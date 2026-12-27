@@ -5,7 +5,7 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/rspot-core", "crates/rspot-cli"]
+members = ["crates/rspot-ansi", "crates/rspot-core", "crates/rspot-cli"]
 
 [workspace.package]
 version = "0.1.0"

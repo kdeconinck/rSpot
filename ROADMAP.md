@@ -72,7 +72,7 @@ Key properties the language grows into:
 
 Small, standalone crates with zero coupling to `rspot-core`, ready to reuse across CLI commands and other projects.
 
-- [ ] **Phase 7: `rspot-ansi` — colors, styles & terminal detection**
+- [x] **Phase 7: `rspot-ansi` — colors, styles & terminal detection**
   Add `Style` (foreground/background colors, bold, dim, underline), `AnsiMode` (`Auto`, `Always`, `Never`),
   `NO_COLOR`/TTY detection, and styled string formatting that emits raw text when disabled. Unit-test enabled vs
   disabled output.
