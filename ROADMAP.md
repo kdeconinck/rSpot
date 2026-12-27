@@ -76,7 +76,7 @@ Small, standalone crates with zero coupling to `rspot-core`, ready to reuse acro
   Add `Style` (foreground/background colors, bold, dim, underline), `AnsiMode` (`Auto`, `Always`, `Never`),
   `NO_COLOR`/TTY detection, and styled string formatting that emits raw text when disabled. Unit-test enabled vs
   disabled output.
-- [ ] **Phase 8: `rspot-ansi` — ANSI-aware width & stripping**
+- [x] **Phase 8: `rspot-ansi` — ANSI-aware width & stripping**
   Add `strip_ansi(&str)` and `visible_width(&str)` so tables and wrapping align accurately even when cells contain
   color codes. Unit-test plain, styled, nested, and UTF-8 strings.
 - [ ] **Phase 9: `rspot-output` — vertically aligned `Table`**

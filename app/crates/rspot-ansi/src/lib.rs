@@ -4,9 +4,11 @@
 // =====================================================================================================================
 //! Zero-dependency ANSI terminal colors, text styles, and color-mode detection.
 mod color;
+mod measure;
 mod mode;
 mod style;
 
 pub use color::Color;
+pub use measure::{strip_ansi, visible_width};
 pub use mode::AnsiMode;
 pub use style::Style;
