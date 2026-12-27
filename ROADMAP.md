@@ -55,7 +55,7 @@ Key properties the language grows into:
 - [x] **Phase 2: `Span` byte-offset range**
   Add `Span { start: u32, end: u32 }` with `len`, `is_empty`, `slice(&str)`, and `merge`. Unit-test edge cases
   (empty, adjacent, invalid range assertion).
-- [ ] **Phase 3: `LineMap` byte-to-line/col index**
+- [x] **Phase 3: `LineMap` byte-to-line/col index**
   Precompute line-start offsets and resolve byte offset -> 1-based `(line, col)` via binary search. Unit-test LF,
   CRLF, empty input, EOF, and multibyte UTF-8.
 - [ ] **Phase 4: `SourceId`, `SourceFile`, and `SourceTable`**

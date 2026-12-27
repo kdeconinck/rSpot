@@ -3,8 +3,10 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Core library for the rSpot static analysis engine.
+mod line_map;
 mod span;
 
+pub use line_map::{LineCol, LineMap};
 pub use span::Span;
 
 /// Returns the crate version string.
