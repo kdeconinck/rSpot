@@ -3,11 +3,13 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Core library for the rSpot static analysis engine.
+mod diagnostic;
 mod interner;
 mod line_map;
 mod source;
 mod span;
 
+pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use interner::{Interner, Symbol};
 pub use line_map::{LineCol, LineMap};
 pub use source::{SourceFile, SourceId, SourceTable};

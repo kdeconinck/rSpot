@@ -64,9 +64,9 @@ Key properties the language grows into:
 - [x] **Phase 5: `Symbol` and `Interner`**
   Deduplicate strings behind `Symbol(u32)` with `intern(&str)` and `resolve(Symbol)`. Unit-test idempotency and
   distinctness.
-- [ ] **Phase 6: `Severity` and `Diagnostic` formatter**
+- [x] **Phase 6: `Severity` and `Diagnostic` formatter**
   Add `Severity` (`Error`, `Warn`, `Info`), `Diagnostic`, and plain-text renderer
-  `path:line:col - severity[RULE_ID]: message` backed by `SourceTable` and `LineMap`. Unit-test all severities.
+  `[Severity]: path@line:col - message` backed by `SourceTable` and `LineMap`. Unit-test all severities.
 
 ## Group B — Reusable Terminal & CLI Crates
 
