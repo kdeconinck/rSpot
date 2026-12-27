@@ -4,9 +4,11 @@
 // =====================================================================================================================
 //! Core library for the rSpot static analysis engine.
 mod line_map;
+mod source;
 mod span;
 
 pub use line_map::{LineCol, LineMap};
+pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
 
 /// Returns the crate version string.

@@ -58,7 +58,7 @@ Key properties the language grows into:
 - [x] **Phase 3: `LineMap` byte-to-line/col index**
   Precompute line-start offsets and resolve byte offset -> 1-based `(line, col)` via binary search. Unit-test LF,
   CRLF, empty input, EOF, and multibyte UTF-8.
-- [ ] **Phase 4: `SourceId`, `SourceFile`, and `SourceTable`**
+- [x] **Phase 4: `SourceId`, `SourceFile`, and `SourceTable`**
   Store loaded files behind `SourceId(u32)` with attached `LineMap` and `dir`/`name`/`ext` path helpers. Unit-test
   insertion, lookup, and path metadata.
 - [ ] **Phase 5: `Symbol` and `Interner`**
