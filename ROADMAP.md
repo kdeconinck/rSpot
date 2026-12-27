@@ -82,7 +82,7 @@ Small, standalone crates with zero coupling to `rspot-core`, ready to reuse acro
 - [x] **Phase 9: `rspot-output` — vertically aligned `Table`**
   Add a `Table` builder with column headers, optional alignment (left/right), padding, ANSI-aware width calculation,
   and vertical column alignment across rows. Unit-test plain, styled, empty, and ragged rows.
-- [ ] **Phase 10: `rspot-output` — `Tree` & indented-block renderer**
+- [x] **Phase 10: `rspot-output` — `Tree` & indented-block renderer**
   Add a lightweight `Tree` formatter using box-drawing connectors (`├──`, `└──`, `│`) for hierarchical output
   (later reused by `parse` and `inspect`). Unit-test single, nested, and empty trees.
 - [ ] **Phase 11: `rspot-cmd` — command spec & argument parser**
