@@ -1,0 +1,27 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Core library for the rSpot static analysis engine.
+
+/// Returns the crate version string.
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version;
+
+    #[test]
+    fn version_called_returns_package_version() {
+        // Arrange.
+        let expected = env!("CARGO_PKG_VERSION");
+
+        // Act.
+        let actual = version();
+
+        // Assert.
+        assert_eq!(actual, expected);
+    }
+}

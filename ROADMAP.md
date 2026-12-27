@@ -50,7 +50,7 @@ Key properties the language grows into:
 
 ## Group A — Core Foundation (`rspot-core`)
 
-- [ ] **Phase 1: Cargo workspace skeleton**
+- [x] **Phase 1: Cargo workspace skeleton**
   Create `rspot-core` (lib) and `rspot-cli` (bin with minimal `--help`/exit). Done when `cargo test` passes.
 - [ ] **Phase 2: `Span` byte-offset range**
   Add `Span { start: u32, end: u32 }` with `len`, `is_empty`, `slice(&str)`, and `merge`. Unit-test edge cases

@@ -28,6 +28,9 @@
 	"[markdown]": {
 		"editor.tabSize": 2
 	},
+	"rust-analyzer.linkedProjects": [
+		"app/Cargo.toml"
+	],
 	"rust-analyzer.cargo.allTargets": true,
 	"rust-analyzer.check.command": "clippy",
 	"rust-analyzer.check.extraArgs": [

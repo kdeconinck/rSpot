@@ -1,0 +1,17 @@
+# ======================================================================================================================
+# == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+# == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+# ======================================================================================================================
+
+[package]
+name = "rspot-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rspot"
+path = "src/main.rs"
+
+[dependencies]
+rspot-core = { path = "../rspot-core" }

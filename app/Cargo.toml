@@ -1,0 +1,13 @@
+# ======================================================================================================================
+# == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+# == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+# ======================================================================================================================
+
+[workspace]
+resolver = "2"
+members = ["crates/rspot-core", "crates/rspot-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
