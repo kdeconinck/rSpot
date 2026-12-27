@@ -61,7 +61,7 @@ Key properties the language grows into:
 - [x] **Phase 4: `SourceId`, `SourceFile`, and `SourceTable`**
   Store loaded files behind `SourceId(u32)` with attached `LineMap` and `dir`/`name`/`ext` path helpers. Unit-test
   insertion, lookup, and path metadata.
-- [ ] **Phase 5: `Symbol` and `Interner`**
+- [x] **Phase 5: `Symbol` and `Interner`**
   Deduplicate strings behind `Symbol(u32)` with `intern(&str)` and `resolve(Symbol)`. Unit-test idempotency and
   distinctness.
 - [ ] **Phase 6: `Severity` and `Diagnostic` formatter**
