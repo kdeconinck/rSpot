@@ -52,7 +52,7 @@ Key properties the language grows into:
 
 - [x] **Phase 1: Cargo workspace skeleton**
   Create `rspot-core` (lib) and `rspot-cli` (bin with minimal `--help`/exit). Done when `cargo test` passes.
-- [ ] **Phase 2: `Span` byte-offset range**
+- [x] **Phase 2: `Span` byte-offset range**
   Add `Span { start: u32, end: u32 }` with `len`, `is_empty`, `slice(&str)`, and `merge`. Unit-test edge cases
   (empty, adjacent, invalid range assertion).
 - [ ] **Phase 3: `LineMap` byte-to-line/col index**

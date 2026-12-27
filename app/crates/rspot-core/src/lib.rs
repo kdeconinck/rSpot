@@ -3,6 +3,9 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Core library for the rSpot static analysis engine.
+mod span;
+
+pub use span::Span;
 
 /// Returns the crate version string.
 pub fn version() -> &'static str {
