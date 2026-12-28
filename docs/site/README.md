@@ -39,15 +39,15 @@ Add a page to `pages.json` and create `content/<slug>.md`; the introduction uses
 controls sidebar groups and previous/next links. Use Markdown links such as `debugger.md#what-you-will-build` for
 internal pages. `playground/` opens the live application, while `playground-guide.md` opens its guide.
 
-The `{{example:path/to/file}}` directive inserts a downloadable file from `examples/` as a fenced block. Source
-license headers are omitted in the displayed snippet. Link downloads with `downloads/path/to/file`. Prefer the
+The `{{example:path/to/file}}` directive inserts a downloadable file from `docs/site/examples/` as a fenced block.
+Source license headers are omitted in the displayed snippet. Link downloads with `downloads/path/to/file`. Prefer the
 same file for the displayed code, download, and executable test to avoid drift.
 
 From the repository root:
 
 ```sh
 cargo build --release -p rspot-cli --manifest-path app/Cargo.toml
-python3 docs/site/build.py
+/tmp/rspot-docs-venv/bin/python docs/site/build.py
 python3 -m unittest discover -s docs/site/tests -p 'test_*.py'
 node docs/site/tests/search.mjs
 node app/crates/rspot-cli/tests/html-model.mjs
@@ -87,6 +87,5 @@ choose **Run workflow**, and select `main`. The deployment job links to the publ
 The workflow uses the built-in `GITHUB_TOKEN` and does not require a personal access token. Repository and
 `github-pages` environment rules still apply to deployment approvals.
 
-The banner is copied from `assets/banner.webp`; its Windows `Zone.Identifier` companion is not used. Existing
-Markdown files under `docs/` remain available in the checkout, while `docs/site/content/` is the published learning
-path and reference.
+The banner is copied from `assets/banner.webp`. Existing Markdown files under `docs/` remain available in the
+checkout, while `docs/site/content/` is the published learning path and reference.

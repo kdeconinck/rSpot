@@ -13,8 +13,9 @@ not implemented yet. Every example below works with the current CLI.
 | `parse` | `rspot parse [-n\|--no-color] <def> <file>` | `1` on load/read failure, else `0` |
 | `inspect` | `rspot inspect [-n\|--no-color] <def> <file>` | `1` on load/read failure, else `0` |
 
-Color output is enabled automatically when stdout is a terminal, disabled when piped or when `NO_COLOR` is set, and
-always disabled with `-n` / `--no-color`.
+Color output is enabled automatically when stdout is a terminal, disabled when piped or when `NO_COLOR` is set to a
+non-empty value, and always disabled with `-n` / `--no-color` (note: `-n` does not suppress color in the startup
+banner).
 
 `analyze --show-snippets` adds source lines, caret underlines, and rule explanations to text findings. It also embeds
 matched text and nearby context in SARIF and HTML reports; the HTML dashboard highlights source in expanded findings.
@@ -70,9 +71,12 @@ ignore strings "\"", "@\"".."\"" except "$\"".."{"
 
 - Single-string markers (`"//"`, `"#"`) skip until the end of the line (or end of file).
 - Paired markers (`"/*".."*/"`) skip until the closing marker (or end of file).
-- String rules handle escaped quotes (`\"`) and doubled quotes (`""`).
+- String escaping depends on the delimiter: paired delimiters (e.g. `@"`..`"`) use doubled closing quotes (`""`) only,
+  single delimiters other than backticks use backslash escapes (`\"`) only, and backtick strings (`` ` ``) have no
+  escape handling.
 - `except "<prefix>".."<open>"` pauses skipping inside interpolated expressions (such as C# `$"...{expr}"` or
-  JavaScript `` `...${expr}` ``) so code inside the holes is still analyzed.
+  JavaScript `` `...${expr}` ``) so code inside the holes is still analyzed. Interpolation strings always use
+  backslash escaping (even for verbatim interpolated prefixes like `$@"`).
 - When a pattern in the same `source` uses the built-in `str` token, plain `"..."` strings are still emitted as
   `str` tokens instead of being skipped — so rules can capture string values while comments and verbatim strings
   remain skipped.
@@ -171,7 +175,8 @@ warn NO_GET
 ```
 
 `report` must name a capture bound on every match and cannot be combined with a nested `match`. `report` is a
-reserved word inside patterns.
+reserved word inside patterns. `forbid` rules cannot reference `file.*`, `line`, `end_line`, or `span` in `where`
+or templates.
 
 ### 2. `fact` & `for each` (structured extraction + rules)
 
@@ -195,8 +200,13 @@ Every extracted fact automatically carries these implicit metadata fields:
 | `file.name` | File name including extension |
 | `file.ext` | File extension without the leading dot |
 | `line` | 1-based line number where the fact starts |
-| `end_line` | 1-based inclusive line number where the fact ends |
+| `end_line` | 1-based inclusive line number where the fact ends (see availability note below) |
 | `span` | Byte range (`start..end`) |
+
+Implicit metadata availability varies by context: top-level `join`, `group`, `derive`, top-level `for each`, and
+deferred cross-fact computed fields expose all 7 fields. `unique` rules do not expose `end_line`, source-scoped
+`for each` rules expose `end_line` only when their `where` filter uses cross-fact expressions, and local computed
+fields only expose `file.path`, `file.dir`, `file.name`, and `file.ext`.
 
 Computed fields can read `file.path`, `file.dir`, `file.name`, and `file.ext`, for example to derive a join key:
 
@@ -222,7 +232,8 @@ fact Route match verb:ident path:ident handler:ident {
 - `count(<relation> Source.Fact [on (...)])` returns the number of matching facts as an integer.
 - `lookup(<relation> Source.Fact [on (...)], <field>)` returns `<field>` from the first matching fact (innermost
   for `within`, nearest following for `before`, nearest preceding for `after`, and sorted by `file.path` then
-  `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line` and `""` for other fields.
+  `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line` and `""` for other fields (including
+  booleans).
 - `matching ... on (...)` accepts shorthand `key` or `left_key == right_key` pairs, including dotted names.
 - When both sides refer to the same `Source.Fact`, a fact never matches itself.
 - Cross-fact computed fields are evaluated after extraction in topological order alongside `derive` rules; cycles,
@@ -245,7 +256,8 @@ error DUPLICATE_RULE
   message "Duplicate rule '{name}' in package '{file.dir}'."
 ```
 
-Keys can be captured fields, computed fields, or dotted metadata fields like `file.dir`.
+Keys can be captured fields, computed fields, or dotted metadata fields like `file.dir`. `message` and `why` templates
+on `unique` rules can only reference fields listed in `by (...)`.
 
 ### 4. Top-level Joins (`require` / `forbid matching`)
 
@@ -262,7 +274,10 @@ warn UNUSED_IMPORT
 ```
 
 `require` flags any left-hand fact with no matching right-hand fact on the given key(s). `forbid matching` flags
-any left-hand fact that *does* match a right-hand fact on the given key(s).
+any left-hand fact that *does* match a right-hand fact on the given key(s). In top-level `require`/`forbid ...
+matching ... on (...)` rules, join keys must have the same field name on both sides (unlike `derive` and cross-fact
+expressions, which accept `left_key == right_key`). Templates on `matching` joins can reference implicit metadata and
+the `on (...)` key fields.
 
 Use a positional relation instead of `matching ... on (...)` to relate facts within the same file:
 
@@ -355,7 +370,7 @@ error BAD_ROUTE_SERVICE
   `<alias>.end_line`, and `<alias>.span`) and sets `<alias>.matched` to `true` when matched or `false` on unmatched
   `left join` rows. If omitted, the alias defaults to `right`.
 - On unmatched `left join` rows, missing right-hand `line` and `end_line` default to `0` and other right-hand fields
-  default to `""`. Alias `file` is rejected to avoid shadowing implicit `file.*` metadata.
+  (including booleans) default to `""`. Alias `file` is rejected to avoid shadowing implicit `file.*` metadata.
 - Left-hand fields and metadata (`file.*`, `line`, `end_line`, `span`) carry through unchanged, so diagnostics on
   derived facts point back to the originating left fact.
 - Optional `where <expr>` filters emitted rows before optional `{ field = expr }` computed fields are evaluated.
@@ -415,7 +430,9 @@ be negative (`-1`). The separator must not be empty.
 
 ### `message` & `why` Templates
 
-- Use `{name}`, `{r.field}`, or `{path.unquote()}` to insert captured values or expressions.
+- Use `{name}`, `{r.field}`, or `{path.unquote()}` to insert a binding (optionally dotted) with chained string
+  helper calls taking literal string or integer arguments. Method arguments are taken literally without escape
+  decoding.
 - Escape literal braces with `{{` and `}}`.
 - Square brackets `[` and `]` are plain literal text.
 - Unknown placeholders fail at compile time with an exact source location.
@@ -477,15 +494,37 @@ the dedented snippet.
   into the next call or attribute. Prefer balanced groups (`parens`, `braces`, `brackets`) or an explicit repeating
   pattern when adjacent constructs appear on neighboring lines.
 - **Rule `excluding` goes after `forbid`**, not before it.
-- **One `expect` per inline `test` block.** Write separate tests if you want to assert different rules or lines.
+- **One `expect` per inline `test` block.** `expect RULE at <line>` requires exactly one diagnostic in total (any
+  second diagnostic fails the test). Write separate tests if you want to assert different rules or lines.
 - **`rspot parse` shows `forbid` rules only.** Use `rspot inspect` to inspect `fact` records.
 - **Duplicate order is deterministic.** `unique` sorts facts by file path and byte offset, keeping the first
   occurrence and flagging subsequent duplicates.
 
 - **Analysis cache:** `analyze` stores per-file diagnostics and facts in `<dir>/.spot-cache/`. Definition, path,
-  or content changes invalidate entries. Uniqueness and joins run on every invocation. Use `--no-cache` to bypass
-  cache reads and writes; corrupt or unavailable cache entries fall back to analysis. Every run still discovers and
-  reads matching files to check for changes.
+  or content changes invalidate entries. Uniqueness, joins, `derive`, deferred cross-fact rules, `group`, and
+  top-level `for each` rules run on every invocation. Only the root `.spot-cache/` directory is skipped during file
+  discovery. Use `--no-cache` to bypass cache reads and writes; corrupt or unavailable cache entries fall back to
+  analysis. Every run still discovers and reads matching files to check for changes.
+
+## Lexical Presets
+
+Use one or more distinct `preset` directives inside a `source` block to reuse bundled lexical declarations:
+
+```rspot
+source Code from "**/*.cs" {
+  preset csharp
+  warn USE_UTC forbid "DateTime" "." "Now" message "Use UTC."
+}
+```
+
+| Preset | Included lexical conventions |
+| --- | --- |
+| `json` | Reusable `json_member = str ":"` pattern; strings remain visible. |
+| `csharp` | Line/block comments, character literals, regular/verbatim strings, and interpolation expression holes. |
+| `python` | `#` comments and single/triple-quoted strings. Formatted strings are skipped in full. |
+
+Presets expand before lowering into inspectable declarations. Unknown or duplicate preset names fail at compile time.
+See [policy language reference](site/content/language.md#lexical-presets) for details.
 
 ## WebAssembly Browser Engine
 

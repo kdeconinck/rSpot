@@ -320,7 +320,8 @@ same **one small reviewable PR per phase** rule.
 
 ### Additional Query Operators
 - Aggregations & scoping: `count(...)` and `group ... by (...)` implemented; `min`, `max`, `sum` remain backlog.
-- Extra predicates: `in [...]`, `exists` / `all` / `any`, `matches <regex>`, collection `contains`.
+- Extra predicates: `in (...)`/`not in (...)`, cross-fact `exists`, and balanced-group `all`/`any`/`none`
+  implemented; `matches <regex>` and collection `contains` remain backlog.
 - Positional rules: `before`, `after`, `within`, `same line as`, `adjacent to` (implemented in Phases 51a and 51c).
 - `let` bindings inside rules and `fact` blocks to keep complex predicates readable.
 

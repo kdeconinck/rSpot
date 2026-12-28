@@ -24,6 +24,10 @@ cargo run --release --example bench_analyze -- --files 300
 cargo run --release --example bench_analyze -- --files 1000
 ```
 
+> **Note:** After Phase 58 (default content-hash caching), `bench_analyze.rs` runs `rspot analyze --no-color`
+> without `--no-cache` across 1 warmup + 7 measured runs against the same temp directory, so measured runs now
+> include warm `.spot-cache/` hits rather than cold pre-cache analysis.
+
 ## Baseline Results — 300 Files per Suite
 
 End-to-end CLI (`rspot analyze --no-color`):

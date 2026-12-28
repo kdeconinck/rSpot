@@ -50,9 +50,12 @@ ignore strings "\"", "@\"".."\"" except "$\"".."{"
 
 - Single-string markers (`"//"`, `"#"`) skip until the end of the line (or end of file).
 - Paired markers (`"/*".."*/"`) skip until the closing marker (or end of file).
-- String rules handle escaped quotes (`\"`) and doubled quotes (`""`).
+- String escaping depends on the delimiter: paired delimiters (e.g. `@"`..`"`) use doubled closing quotes (`""`) only,
+  single delimiters other than backticks use backslash escapes (`\"`) only, and backtick strings (`` ` ``) have no
+  escape handling.
 - `except "<prefix>".."<open>"` pauses skipping inside interpolated expressions (such as C# `$"...{expr}"` or
-  JavaScript `` `...${expr}` ``) so code inside the holes is still analyzed.
+  JavaScript `` `...${expr}` ``) so code inside the holes is still analyzed. Interpolation strings always use
+  backslash escaping (even for verbatim interpolated prefixes like `$@"`).
 - When a pattern in the same `source` uses the built-in `str` token, plain `"..."` strings are still emitted as
   `str` tokens instead of being skipped — so rules can capture string values while comments and verbatim strings
   remain skipped.
@@ -138,6 +141,21 @@ info SUPPRESS_EMPTY_REASON
   message "SuppressMessage has an empty justification ({reason})."
 ```
 
+Use `report <capture>` (after `where` / `excluding`, before `message`) to point the diagnostic at one capture
+instead of the whole match. Tokens before or after it still have to match but are not underlined:
+
+```rspot
+warn NO_GET
+  forbid "app" "." verb:ident
+  where verb == "Get"
+  report verb
+  message "Use MapGet instead of '{verb}'."
+```
+
+`report` must name a capture bound on every match and cannot be combined with a nested `match`. `report` is a
+reserved word inside patterns. `forbid` rules cannot reference `file.*`, `line`, `end_line`, or `span` in `where`
+or templates.
+
 ### 2. `fact` & `for each` (structured extraction + rules)
 
 ```rspot
@@ -160,8 +178,50 @@ Every extracted fact automatically carries these implicit metadata fields:
 | `file.name` | File name including extension |
 | `file.ext` | File extension without the leading dot |
 | `line` | 1-based line number where the fact starts |
-| `end_line` | 1-based inclusive line number where the fact ends |
+| `end_line` | 1-based inclusive line number where the fact ends (see availability note below) |
 | `span` | Byte range (`start..end`) |
+
+Implicit metadata availability varies by context: top-level `join`, `group`, `derive`, top-level `for each`, and
+deferred cross-fact computed fields expose all 7 fields. `unique` rules do not expose `end_line`, source-scoped
+`for each` rules expose `end_line` only when their `where` filter uses cross-fact expressions, and local computed
+fields only expose `file.path`, `file.dir`, `file.name`, and `file.ext`.
+
+Computed fields can read `file.path`, `file.dir`, `file.name`, and `file.ext`, for example to derive a join key:
+
+```rspot
+fact Settings match "settings" braces {
+  project = file.dir.first("/workspaces")
+}
+```
+
+Computed fields on `fact` and `derive` rules (and `where` clauses on `derive` and top-level `for each` rules) can
+also query other facts across files and sources using join relations (`matching ... on (...)`, `within`, `before`,
+`after`, `same line as`, `adjacent to`):
+
+```rspot
+fact Route match verb:ident path:ident handler:ident {
+  has_doc = exists matching Docs.Doc on (verb, path)
+  doc_count = count(matching Docs.Doc on (verb, path))
+  service = lookup(matching Handlers.Handler on (handler == name), service).lower()
+}
+```
+
+- `exists <relation> Source.Fact [on (...)]` returns `true` when at least one other fact matches.
+- `count(<relation> Source.Fact [on (...)])` returns the number of matching facts as an integer.
+- `lookup(<relation> Source.Fact [on (...)], <field>)` returns `<field>` from the first matching fact (innermost
+  for `within`, nearest following for `before`, nearest preceding for `after`, and sorted by `file.path` then
+  `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line` and `""` for other fields (including
+  booleans).
+- When both sides refer to the same `Source.Fact`, a fact never matches itself. Cross-fact computed fields cannot
+  use scoped pattern operators (`contains`, `count(target, pattern)`, `all`/`any`/`none`, `item`, `item_count`).
+  Single-file `rspot inspect` evaluates local computed fields only.
+
+A `fact` can also end with a nested `match` on its last balanced group. One fact is extracted per inner match, with
+the outer and inner captures as fields:
+
+```rspot
+fact Override match "\"feature_flags\"" ":" braces match (key:str ":")
+```
 
 ### 3. `unique` (duplicate detection across files in a source)
 
@@ -171,7 +231,8 @@ error DUPLICATE_RULE
   message "Duplicate rule '{name}' in package '{file.dir}'."
 ```
 
-Keys can be captured fields, computed fields, or dotted metadata fields like `file.dir`.
+Keys can be captured fields, computed fields, or dotted metadata fields like `file.dir`. `message` and `why` templates
+on `unique` rules can only reference fields listed in `by (...)`.
 
 ### 4. Top-level Joins (`require` / `forbid matching`)
 
@@ -188,7 +249,10 @@ warn UNUSED_IMPORT
 ```
 
 `require` flags any left-hand fact with no matching right-hand fact on the given key(s). `forbid matching` flags
-any left-hand fact that *does* match a right-hand fact on the given key(s).
+any left-hand fact that *does* match a right-hand fact on the given key(s). In top-level `require`/`forbid ...
+matching ... on (...)` rules, join keys must have the same field name on both sides (unlike `derive` and cross-fact
+expressions, which accept `left_key == right_key`). Templates on `matching` joins can reference implicit metadata and
+the `on (...)` key fields.
 
 Use a positional relation instead of `matching ... on (...)` to relate facts within the same file:
 
@@ -207,8 +271,8 @@ info SHARED_IN_ALLOW
 ```
 
 For `forbid ... within`, templates and `unless` conditions can also read fields and metadata of the innermost
-enclosing right fact via `parent.<field>`. When both sides refer to the same `Source.Fact`, a fact never matches
-itself.
+enclosing right fact via `parent.<field>` (not available on `require ... within`, where no container matched). When
+both sides refer to the same `Source.Fact`, a fact never matches itself.
 
 Add `unless` clauses before `message` to skip left facts. `unless <expr>` skips a left fact when the condition over
 its fields (bare names, plus `file.*`, `line`, `end_line`, `span`, and `parent.*` for `forbid ... within`) holds;
@@ -276,7 +340,7 @@ error BAD_ROUTE_SERVICE
 - `on (...)` accepts shorthand `key` or `left_key == right_key` pairs, including dotted field names.
 - `as <alias>` prefixes right-hand fields as `<alias>.<field>` (plus metadata) and sets `<alias>.matched` to `true`
   or `false`; omitting `as` defaults the alias to `right`. Unmatched `left join` rows default missing right-hand
-  `line`/`end_line` to `0` and other fields to `""`.
+  `line`/`end_line` to `0` and other fields (including booleans) to `""`.
 - Left-hand fields and metadata carry through unchanged, so diagnostics anchor on the originating left fact.
 - Optional `where <expr>` filters rows before optional `{ field = expr }` computed fields are evaluated.
 - `derive` rules run in topological order regardless of declaration order; cycles, duplicate outputs, conflicts with
@@ -290,6 +354,8 @@ error BAD_ROUTE_SERVICE
 
 - Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`
 - Booleans (with short-circuiting): `!`, `&&`, `||`
+- Set membership: `value in ("a", "b")` and `value not in ("a", "b")` compare with `==` against each item; items
+  may be strings, integers, captures, or helper calls, and the list needs at least one item
 - Scoped pattern checks: `target contains <pattern>` and `target does not contain <pattern>`
 - Scoped pattern counting: `count(target, <pattern>)` counts non-overlapping matches of `<pattern>` inside a capture
   or fact field as an integer, stripping outer `()`/`{}`/`[]` and honoring `ignore comments` / `ignore strings`.
@@ -317,14 +383,22 @@ error BAD_ROUTE_SERVICE
 | `.first("sep")` | Returns text before the first separator, or the whole text if absent. |
 | `.last("sep")` | Returns text after the last separator, or the whole text if absent. |
 | `.parts("sep")` | Counts separator-delimited segments as an integer. |
+| `.part("sep", n)` | Returns the `n`-th part (0-based; negative counts from the end; `""` if out of range). |
+| `.includes("text")` | Returns `true` if the text contains `"text"` anywhere. |
+| `.length()` | Returns the number of characters (not bytes), as an integer. |
+| `.replace("from", "to")` | Replaces every `"from"` with `"to"`; `"from"` must not be empty. |
+| `.matches("pattern")` | Returns `true` if the whole text matches; `*` is any characters (including `/`), `?` one. |
 
 For a capture such as `ref:(ident ("." ident)*)`, `ref.compact()` removes spacing around dots before comparisons.
-`ref.first(".")`, `ref.last(".")`, and `ref.parts(".")` expose its segments. Separators must not be empty.
+`ref.first(".")`, `ref.last(".")`, `ref.part(".", 1)`, and `ref.parts(".")` expose its segments. Integer literals
+may be negative (`-1`). Separators must not be empty.
 
 
 ### `message` & `why` Templates
 
-- Use `{name}`, `{r.field}`, or `{path.unquote()}` to insert captured values or expressions.
+- Use `{name}`, `{r.field}`, or `{path.unquote()}` to insert a binding (optionally dotted) with chained string
+  helper calls taking literal string or integer arguments. Method arguments are taken literally without escape
+  decoding.
 - Escape literal braces with `{{` and `}}`.
 - Square brackets `[` and `]` are plain literal text.
 - Unknown placeholders fail at compile time with an exact source location.
@@ -386,19 +460,21 @@ the dedented snippet.
   into the next call or attribute. Prefer balanced groups (`parens`, `braces`, `brackets`) or an explicit repeating
   pattern when adjacent constructs appear on neighboring lines.
 - **Rule `excluding` goes after `forbid`**, not before it.
-- **One `expect` per inline `test` block.** Write separate tests if you want to assert different rules or lines.
+- **One `expect` per inline `test` block.** `expect RULE at <line>` requires exactly one diagnostic in total (any
+  second diagnostic fails the test). Write separate tests if you want to assert different rules or lines.
 - **`rspot parse` shows `forbid` rules only.** Use `rspot inspect` to inspect `fact` records.
 - **Duplicate order is deterministic.** `unique` sorts facts by file path and byte offset, keeping the first
   occurrence and flagging subsequent duplicates.
 
 - **Analysis cache:** `analyze` stores per-file diagnostics and facts in `<dir>/.spot-cache/`. Definition, path,
-  or content changes invalidate entries. Uniqueness and joins run on every invocation. Use `--no-cache` to bypass
-  cache reads and writes; corrupt or unavailable cache entries fall back to analysis. Every run still discovers and
-  reads matching files to check for changes.
+  or content changes invalidate entries. Uniqueness, joins, `derive`, deferred cross-fact rules, `group`, and
+  top-level `for each` rules run on every invocation. Only the root `.spot-cache/` directory is skipped during file
+  discovery. Use `--no-cache` to bypass cache reads and writes; corrupt or unavailable cache entries fall back to
+  analysis. Every run still discovers and reads matching files to check for changes.
 
 ## Lexical presets
 
-Use one optional preset inside a source to reuse bundled declarations:
+Use one or more distinct presets inside a source to reuse bundled declarations:
 
 ```rspot
 source Code from "**/*.cs" {

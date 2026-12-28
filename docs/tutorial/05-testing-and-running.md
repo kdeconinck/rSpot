@@ -24,8 +24,8 @@ test "Allows clean code." on CSharp """
 - Triple-quoted snippets are **automatically dedented** based on their shared indentation, so you can indent tests
   neatly.
 - Line numbers in `expect RULE at <line>` are 1-based relative to the dedented snippet.
-- Each `test` block supports **one** `expect` clause. Add a second `test` block when you want to verify another
-  rule or line.
+- Each `test` block supports **one** `expect` clause (`expect RULE at <line>` requires exactly one diagnostic in
+  total). Add a second `test` block when you want to verify another rule or line.
 
 ### Multi-file tests
 
@@ -74,8 +74,8 @@ Exit codes are simple and script-friendly:
 - **`rspot analyze`**: returns `0` when there are zero `error` findings (`warn` and `info` still print!), `1` when
   there is at least one `error` finding or a file/definition error.
 
-Colors turn off automatically when stdout is piped or redirected (and when `NO_COLOR` is set). Pass `-n` or
-`--no-color` whenever you want to guarantee plain text.
+Colors turn off automatically when stdout is piped or redirected (and when `NO_COLOR` is set to a non-empty value).
+Pass `-n` or `--no-color` whenever you want to guarantee plain text.
 
 ## 4. Common Mistakes & Quick Fixes
 
@@ -101,5 +101,5 @@ Colors turn off automatically when stdout is piped or redirected (and when `NO_C
 - Browse **[What's Supported](../supported-features.md)** for the full reference table and list of features not yet
   built.
 - Run all bundled demos listed in **[examples/README.md](../../examples/README.md)**.
-- Track upcoming features (caching, parallel scans, JSON/SARIF output, imports, and the browser playground) in
-  **[ROADMAP.md](../../ROADMAP.md)**.
+- Track remaining planned work (standalone binary releases, `min`/`max`/`sum`, suppressions, baselines, and CLI
+  filters) in **[ROADMAP.md](../../ROADMAP.md)**.

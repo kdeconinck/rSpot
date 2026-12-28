@@ -8,13 +8,14 @@ python3 playground/build.py
 ```
 
 Open `playground/dist/index.html` directly in a modern browser. No HTTP server, package installation, network,
-or backend is needed. The generated `dist/` folder can also be hosted on any static host or copied to another
-computer. The build embeds WASM in a classic script so `file://` works without fetching assets or loading modules.
-Pass a different WASM path to `build.py` if using a custom Cargo target directory.
+or backend is needed. The generated `dist/` folder (`index.html`, `style.css`, `favicon.svg`, and `playground.js`)
+can also be hosted on any static host or copied to another computer. The build validates the WASM 1.0 magic bytes
+and embeds WASM and worker code in `playground.js` as a classic script so `file://` works without fetching assets or
+loading modules. Pass a different WASM path to `build.py` if using a custom Cargo target directory.
 
-The workbench opens with an API route example: missing documentation tags and duplicate registrations across
-modules. Choose another example in the header to try cross-file configuration checks or a minimal literal rule.
-Loading an example asks before replacing edited work.
+The workbench opens with **API route guardrails**: missing documentation tags and duplicate registrations across
+modules. Choose another example in the header (**Multi-file rule suite**, **Cross-file configuration**, or
+**Your first rule**) to try other workflows. Loading an example asks before replacing edited work.
 
 Use the **+** beside **Rule definitions** (or the **+** in the editor tabs) to add another `.rspot` file. New files
 receive a small source template and an explicit `import` in `rules.rspot`. The fixed `rules.rspot` file is the entry
@@ -22,10 +23,12 @@ point; additional definition files have their own editable buffers and tabs. Nes
 dependencies, cross-definition joins, and imported inline tests run through the WASM engine. Errors in imported
 files open the correct definition and select its original byte span.
 
-**Import .rspot files…** selects multiple existing rule files at once. If you include `rules.rspot`, it replaces
-the entry and its explicit import statements determine the active suite. Otherwise the new files are imported
-from the existing entry automatically. Conflicting paths leave the workspace unchanged. Use ZIP import to retain
-nested directory paths, since the ordinary file picker supplies filenames without their parent directories.
+**Import .rspot files…** selects multiple existing rule files at once (up to 16 MiB total, strict UTF-8, rejecting
+duplicate filenames in the batch). If you include `rules.rspot`, it replaces only the entry text (preserving existing
+additional definitions unless a path collides) and its explicit import statements determine the active suite.
+Otherwise the new files are imported from the existing entry automatically. Conflicting paths leave the workspace
+unchanged. Use ZIP import to retain nested directory paths, since the ordinary file picker supplies filenames without
+their parent directories.
 
 Choose **Multi-file rule suite** for a working example with separate rules and tests. The entry file is retained
 when other definitions are deleted. Import paths are explicit: after renaming or deleting an imported file, update
@@ -42,18 +45,23 @@ the editor. Monospaced text prefers **Liga Comic Mono** when installed, falling 
 Editor lines are 18 pixels high at every viewport size; syntax colour, line numbers, cursor positions, and
 scrolling remain synchronized. The textarea is the sole scroll source; its paint layer and gutter follow the
 same offsets, and bottom padding keeps the final line clear of the horizontal scrollbar. Drag the divider
-between editor and results to resize the workspace, or focus it and use the arrow keys. Expand results with its
-top-right control to inspect larger reports. The source toolbar supports renaming and deleting input files.
+between editor and results to resize the workspace, or focus it and use the arrow keys (5% step), **Home** (25%), or
+**End** (75%). Expand results with its top-right control to inspect larger reports. The explorer supports collapsible
+folders, and the toolbar supports renaming and deleting input files and additional `.rspot` definitions (**Rename**
+and **Delete** are hidden and disabled on `rules.rspot`).
 
 The overview shows execution time for the last operation, workspace findings, inline tests passed, and tokens for
 the target file. Counts are calculated from engine responses. Changing the workspace clears obsolete counters;
 background requests discard outdated results. Tokens, parse matches, facts, and inline tests are prepared on
 startup, so their counts appear without opening the tabs. Switching to a prepared view reuses its response and
-recorded execution time; editing the workspace or selecting another target invalidates the affected results.
-The Run button explicitly reruns the active operation. Click a counter to open its corresponding view.
+recorded execution time; editing the workspace or selecting another target invalidates the affected results
+(changing **Target** refreshes overview/file views even when Auto-run is disabled). The run button label matches the
+active view (**Run analysis**, **Tokenize file**, **Parse file**, **Extract facts**, or **Run tests**) and
+explicitly reruns the active operation. Click a counter to open its corresponding view.
 With Auto-run enabled, edits refresh findings across the entire workspace as well as tokens, parse matches,
-facts, and tests, whichever tab is visible. With Auto-run disabled, Run refreshes the invalidated views together.
-An `!` badge indicates an engine error for that view; open the view to see its current error details.
+facts, and tests, whichever tab is visible. With Auto-run disabled, clicking the run button refreshes the invalidated
+views together. An `!` badge indicates an engine error for that view (note: existing top overview counters are not
+cleared when a refresh returns an error); open the view to see its current error details.
 The five result badges reserve space for three centered digits, keeping their width stable from 0 through 999;
 larger counts expand instead of being clipped.
 
@@ -77,13 +85,13 @@ actual matched token sequence, including explicit skips. Fact connectors indicat
 they do not assert relationships between records. Select a fact card to inspect all typed fields, computed values,
 and implicit metadata. The quick guide in the header explains the workflow and shortcuts.
 
-**Export ZIP** saves `rules.rspot`, additional definitions at their relative import paths, and source files beneath
-`files/`. **Import ZIP** replaces the workspace only after the archive validates. Existing single-definition ZIPs
-remain compatible. You can edit these files with ordinary archive tools and import them again. The `files/`
-directory is reserved for source inputs, so additional definitions must use other paths.
+**Export ZIP** saves `rspot-workspace.zip` with `rules.rspot`, additional definitions at their relative import paths,
+and source files beneath `files/`. **Import** replaces the workspace only after the archive validates. Existing
+single-definition ZIPs remain compatible. You can edit these files with ordinary archive tools and import them again.
+The `files/` directory is reserved for source inputs, so additional definitions must use other paths.
 Stored and deflated UTF-8 ZIP entries work; ZIP64, encryption, and split archives are unsupported. Workspaces
-are limited to 99 additional definition or source files and 16 MiB including archive overhead; imports also limit
-expanded data to 16 MiB.
+are limited to 99 additional definition or source files (directory entries also count toward the 100-entry limit) and
+16 MiB including archive overhead; imports also limit expanded data to 16 MiB.
 Deflated imports require a browser with `DecompressionStream("deflate-raw")` support. Exported ZIPs use stored
 entries and do not require decompression support.
 

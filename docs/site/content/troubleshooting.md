@@ -81,7 +81,8 @@ See [the playground guide](playground-guide.md) for supported limits.
 
 ## Understand current boundaries
 
-rSpot does not currently implement type inference, semantic symbol resolution, derived/transitive joins, lexical
-scope or `parent.*`, baselines, inline suppression directives, or CLI rule/severity filters.
+rSpot does not currently implement type inference, semantic symbol resolution, transitive dependency closure,
+lexical scope (`parent.*` is supported only on `forbid ... within`), baselines, inline suppression directives, or
+CLI rule/severity filters.
 Do not design a policy around those features. Model the text structure you can inspect and use
 explicit facts and join keys for the relationships available today.

@@ -14,8 +14,9 @@ rspot analyze policies/rules.rspot . --format json --no-cache > findings.json
 load, I/O, or evaluation failure. Warning-only and info-only results exit `0`. There is currently no CLI severity
 threshold flag: use `error` in the policy for checks that must fail the build.
 
-Machine-readable modes emit only a report to stdout; definition and runtime failures go to stderr. A failing command
-may therefore leave an empty or incomplete report file. Check the process status as well as the report.
+Machine-readable modes emit only a report to stdout; definition and runtime failures go to stderr. On error findings,
+the complete report is written before exiting `1`; a load, I/O, or evaluation failure may leave an empty report file.
+Check the process status as well as the report.
 
 ## A minimal GitHub Actions job
 
@@ -58,10 +59,14 @@ rspot analyze policies/rules.rspot . --format sarif --no-cache > findings.sarif
 rspot analyze policies/rules.rspot . --group-by diagnostic --show-snippets
 ```
 
-JSON has `version: 1`, `diagnostics`, and `summary`. Diagnostics contain `ruleId`, `severity`, `path`, `span`,
-`startLine`, `startColumn`, `endLine`, `endColumn`, `message`, and nullable `why`. Spans are zero-based UTF-8 byte
-ranges with exclusive ends. Lines and columns are one-based; columns count Unicode characters. SARIF uses the same
-positions and maps `info` to `note`. Text grouping and snippet flags do not change JSON or SARIF.
+JSON has `version: 1`, `diagnostics`, and `summary` (`files`, `errors`, `warnings`, `info`). Diagnostics contain
+`ruleId`, `severity`, `path`, `span` (`start`, `end`), `startLine`, `startColumn`, `endLine`, `endColumn`, `message`,
+and nullable `why`. Spans are zero-based UTF-8 byte ranges with exclusive ends. Lines and columns are one-based;
+columns count Unicode characters. SARIF 2.1.0 (`$schema`, `version: "2.1.0"`, `tool.driver.{name,version}`,
+`columnKind: "unicodeCodePoints"`) uses the same positions, maps `info` to `note`, percent-encodes artifact URIs, and
+puts non-null explanations in `properties.why`. Text grouping affects text output only. `--show-snippets` does not
+change JSON, but adds `region.snippet.text` and (when it includes surrounding lines) `contextRegion` with one line
+on each side to SARIF.
 
 ## Explore an HTML dashboard
 
@@ -106,8 +111,10 @@ discards unsaved imports. Saved reports also retain embedded source snippets.
 ## Make caching an explicit choice
 
 By default, the CLI stores per-file diagnostics and facts in the analyzed directory's `.spot-cache/`. Entries are
-keyed by definitions, source plans, relative paths, and content. Uniqueness and joins run on every invocation.
-Corrupt or unreadable cache entries trigger fresh analysis.
+keyed by cache format, CLI version, loaded definition paths and contents, source plan index, relative paths, and file
+contents. Uniqueness, joins, `derive`, deferred cross-fact rules, `group`, and top-level `for each` rules run on
+every invocation. Only the root `.spot-cache/` directory is skipped during discovery. Corrupt or unreadable cache
+entries trigger fresh analysis.
 
 Use `--no-cache` for a disposable CI scan. If you reuse the cache, remember that entries contain source text and
 extracted values. Every invocation still discovers and reads matching files to check for changes; cached execution

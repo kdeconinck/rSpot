@@ -6,7 +6,7 @@ with `test`; enforce the policy across a directory with `analyze`.
 To try the current testing release with Docker:
 
 ```sh
-docker run -it --rm ghcr.io/kdeconinck/rspot:v0.2.0-beta1 --help
+docker run --rm ghcr.io/kdeconinck/rspot:v0.2.0-beta1 --help
 ```
 
 See [Start with Docker](installation.md#start-with-docker) to mount your files and run these commands against
@@ -16,10 +16,13 @@ See [Start with Docker](installation.md#start-with-docker) to mount your files a
 
 ```sh
 rspot analyze <def> <dir> [--format text|json|sarif|html] [--group-by file|diagnostic]
+  [--show-snippets] [--no-cache] [-n|--no-color]
 ```
 
 `<def>` is the entry `.rspot` file. `<dir>` is the analysis root. Source globs and report paths are relative to that
-root. Directory traversal skips symlinked files and directories and excludes `.spot-cache`.
+root. Directory traversal skips symlinked files and directories and excludes `.spot-cache` at the analysis root.
+When analyzing 16 or more files, per-file work runs in parallel across available CPU threads while keeping diagnostic
+order deterministic.
 
 | Option | Default | Behavior |
 | --- | --- | --- |
@@ -27,7 +30,7 @@ root. Directory traversal skips symlinked files and directories and excludes `.s
 | `-g`, `--group-by` | `file` | Organize text findings by file or diagnostic. |
 | `--show-snippets` | Off | Show source in text reports; embed snippets in SARIF and HTML. JSON is unchanged. |
 | `--no-cache` | Off | Bypass per-file cache reads and writes. |
-| `-n`, `--no-color` | Automatic | Disable terminal escape colors. |
+| `-n`, `--no-color` | Automatic | Disable terminal escape colors (banner checks `--no-color` only). |
 | `-h`, `--help` | — | Show command usage. |
 
 Text snippets underline every affected line of a multiline match; tabs expand to four-column stops.
@@ -73,8 +76,9 @@ normal; unexpected non-whitespace gaps are worth investigating.
 rspot parse <def> <file> [-n|--no-color]
 ```
 
-Shows matching `forbid` rules with token steps, captures, spans, and flat wildcard skipped-token counts. It does not
-show fact records. Use `inspect` for those. See [the debugger lab](debugger.md) for a complete sequence.
+Shows matching `forbid` rules with token pattern labels, spans, escaped text previews, and flat wildcard
+skipped-token counts (not capture names). Balanced groups may display as their opening delimiter token label. It does
+not show fact records. Use `inspect` for those. See [the debugger lab](debugger.md) for a complete sequence.
 
 ## Inspect facts
 
@@ -91,11 +95,14 @@ wrong booleans, and unexpected key values before debugging a `for each`, `unique
 | --- | --- | --- |
 | `analyze` | Clean or warning/info-only findings. | Error finding, load/I/O failure, or evaluation error. |
 | `test` | All expectations pass. | Failed test or definition/load failure. |
-| `tokenize` | Input processed. | Definition/load/read failure. |
-| `parse`, `inspect` | Input processed. | Definition/load/read failure or evaluation error. |
+| `tokenize` | Input processed. | Definition/load/read failure or no matching source block. |
+| `parse`, `inspect` | Input processed. | Definition/load/read failure, no matching source block, or evaluation error. |
 
-Bad command arguments also fail. All commands support `--help`. Color is automatically disabled when stdout is not
-a terminal or `NO_COLOR` is set. Use `--no-color` explicitly for predictable logs.
+Running with no arguments or `--help` / `-h` exits `0`. Unknown commands and bad command arguments exit `1`. There is
+no `--version` flag; the version is printed in the startup banner. Note that banner suppression for
+`--format json|sarif|html` only takes effect when argument parsing succeeds. Color is automatically disabled when
+stdout is not a terminal or `NO_COLOR` is set to a non-empty value (empty `NO_COLOR=""` is ignored). Use `--no-color`
+explicitly for predictable logs.
 
 Definition errors point to the policy source. Findings point to analyzed input. Byte spans have exclusive ends;
 user-facing line/column positions are one-based. See [CI and reports](ci.md#choose-a-report-format) for JSON fields.
@@ -103,5 +110,7 @@ user-facing line/column positions are one-based. See [CI and reports](ci.md#choo
 ## Cache behavior
 
 `analyze` caches per-file findings and facts under `<dir>/.spot-cache/`. It still discovers and reads matching files
-to check content changes. Cross-file uniqueness and joins are reevaluated every run. Entries may contain source
-text and extracted values. Delete the directory or pass `--no-cache` whenever a cold scan is preferable.
+to check content changes. Cross-file uniqueness, joins, `derive`, deferred cross-fact rules, `group`, and top-level
+`for each` rules are reevaluated every run. Only the root `.spot-cache/` directory is skipped during discovery.
+Entries may contain source text and extracted values. Delete the directory or pass `--no-cache` whenever a cold scan
+is preferable.

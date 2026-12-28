@@ -23,8 +23,9 @@ node crates/rspot-wasm/tests/browser.mjs
 node crates/rspot-wasm/tests/project-browser.mjs
 ```
 
-The Node tests instantiate the actual compiled module through the same wrapper used in browsers. To use a
-different Cargo target directory, pass the `.wasm` path as the script's first argument.
+The Node tests instantiate the actual compiled module through the same wrapper used in browsers. For `browser.mjs`,
+pass a `.wasm` path as the first argument to use a different Cargo target directory (`project-browser.mjs` currently
+reads `target/wasm32-unknown-unknown/release/rspot_wasm.wasm`).
 
 Copy `target/wasm32-unknown-unknown/release/rspot_wasm.wasm` and
 `crates/rspot-wasm/browser.mjs` into your static application's assets. Load the wrapper from a JavaScript module:
@@ -51,7 +52,8 @@ and response buffers. Calls are synchronous and compile the definition afresh; u
 
 Every method returns `{ ok: true, result: ... }` or `{ ok: false, errors: [...] }`. Findings of any severity and
 failed inline test expectations are successful operation results. Syntax, lowering, and evaluation failures return
-the error envelope. Invalid JavaScript argument types throw `TypeError`.
+the error envelope. Invalid JavaScript argument types throw `TypeError`; encoded requests larger than `0xffffffff`
+bytes throw `RangeError`.
 
 | Method | Result |
 | --- | --- |
@@ -61,10 +63,17 @@ the error envelope. Invalid JavaScript argument types throw `TypeError`.
 | `test(definition)` | Array of `{ name, passed, failure }` for single-file and multi-file inline tests. |
 | `analyze(definition, files)` | Diagnostic array sorted by path, byte offset, and rule ID. |
 
+Inside those payloads: `tokens` items are `{ id, span, text }`, `unknown` items are spans, and `definitions` items
+are `{ id, pattern }`. `matches` items are `{ ruleId, severity, span, captures, steps }` (where `captures` maps
+names to spans and `steps` items are `{ kind: "token", id, span }` or `{ kind: "skip", tokenCount, span }`).
+`facts` items are `{ name, path, dir, fileName, ext, line, span, fields }`.
+
 Files are `{ path, text }` objects with UTF-8 text and paths relative to a virtual workspace. Backslash path
 separators normalize to `/`; duplicate normalized paths are rejected. Source globs and exclusions select files for
-all operations. Debug operations require exactly one file and report every matching source block. Analyze includes
-cross-file uniqueness and cross-source joins after per-file evaluation. No files are read, written, cached, or fetched.
+all operations. Debug operations require exactly one file, report every matching source block, and return a
+`request` error if no source block matches. Analyze includes cross-file uniqueness, cross-source joins, `derive`,
+deferred cross-fact computed/fact rules, `group`, and top-level `for each` query rules after per-file evaluation
+(and passes all of them to multi-file tests). No files are read, written, cached, or fetched.
 
 Each operation accepts either a self-contained definition string or a virtual project:
 
@@ -82,11 +91,13 @@ console.log(engine.analyze(project, [{ path: "notes.txt", text: "TODO" }]));
 ```
 
 Projects resolve imports relative to their containing definitions. Dependencies load depth-first in import order,
-once per canonical virtual path; only files reachable from the entry participate. Joins compile after all sources,
-and inline tests from imported files run together. Missing files, cycles, syntax errors, and lowering failures
-retain the original definition path and local byte span. Paths use normalized slashes and `.` / `..` segments;
-absolute paths and escapes outside the virtual workspace are rejected. Import depth is limited to 128 files.
-No imports are fetched or loaded from the host filesystem. Legacy string requests still reject imports.
+once per canonical virtual path; only files reachable from the entry participate. Joins, `derive`, cross-fact plans,
+`group`, and top-level `for each` rules compile after all sources, and inline tests from imported files run
+together. Missing files, cycles, and source syntax/lowering errors retain the original definition path and local
+byte span (errors from `lower_derived_rules` and `lower_cross_fact_plan` currently report the first loaded
+definition's path). Paths use normalized slashes and `.` / `..` segments; empty paths, paths containing `:` or
+control characters, absolute paths, and escapes outside the virtual workspace are rejected. Import depth is limited
+to 128 files. No imports are fetched or loaded from the host filesystem. Legacy string requests still reject imports.
 
 Spans contain zero-based UTF-8 byte offsets with exclusive ends. Diagnostic positions are one-based lines and
 Unicode character columns. Severities are `error`, `warn`, and `info`. Diagnostics include rule ID, file path,
@@ -97,6 +108,11 @@ lowered patterns; treat these labels as display text rather than a stable machin
 Errors include `kind` (`request`, `definition`, or `evaluation`), `message`, and nullable `span`. Evaluation errors
 also include `path` and `subject`. Project definition errors include their originating `path`; spans refer to that
 file's supplied text. Legacy string definition errors retain their existing schema without a path.
+
+## Rust Library API
+
+`rspot-wasm` also builds as an `rlib` exporting `DefinitionProject<'a>`, `execute`, and `execute_project` for
+direct in-memory use from Rust without going through the WebAssembly frame ABI.
 
 ## Raw ABI
 

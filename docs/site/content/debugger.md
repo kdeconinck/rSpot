@@ -55,8 +55,9 @@ Use [02-parse.rspot](downloads/debugger/02-parse.rspot):
 rspot parse --no-color 02-parse.rspot routes.conf
 ```
 
-In the playground, open **Parse tree**, keeping the same input target. Expand the match to see the captured verb,
-path, and body. Click a source location to select its text in the editor.
+In the playground, open **Parse tree**, keeping the same input target. Expand the match to see its token steps,
+spans, and previews (CLI `parse` prints token pattern labels and spans without capture names). Click a source
+location to select its text in the editor.
 
 There is one `PUBLIC_ROUTE` match, starting at line 2. `where` filters out the private health route. The body
 capture includes the balanced `{ ... }` group, and `contains` searches inside that capture for the relevant token
@@ -97,7 +98,8 @@ You should find two facts:
 
 `verb`, `path`, and `body` are captured text. `is_public` is a computed boolean. The quoted path remains quoted in
 the stored capture; `.unquote()` is a transformation you apply when a rule or message needs its contents.
-Each fact also has `file.path`, `file.dir`, `file.name`, `file.ext`, `line`, and `span` metadata.
+Each fact also has `file.path`, `file.dir`, `file.name`, `file.ext`, `line`, and `span` metadata (plus `end_line` in
+top-level joins, `group`, `derive`, top-level `for each`, and deferred cross-fact computed fields).
 
 **Checkpoint:** inspect the boolean value, not just the presence of the record. Change one body's flag and confirm
 that only the corresponding fact changes. If a record is missing, simplify the matching pattern before writing a
