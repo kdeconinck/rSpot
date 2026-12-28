@@ -25,23 +25,27 @@ root. Directory traversal skips symlinked files and directories and excludes `.s
 | --- | --- | --- |
 | `--format` | `text` | Text findings, versioned JSON, SARIF 2.1.0, or an offline HTML dashboard. |
 | `-g`, `--group-by` | `file` | Organize text findings by file or diagnostic. |
-| `--show-snippets` | Off | Add numbered input lines, caret underlines, and interpolated `why` text. |
+| `--show-snippets` | Off | Show source in text reports; embed snippets in SARIF and HTML. JSON is unchanged. |
 | `--no-cache` | Off | Bypass per-file cache reads and writes. |
 | `-n`, `--no-color` | Automatic | Disable terminal escape colors. |
 | `-h`, `--help` | — | Show command usage. |
 
-Snippets underline every affected line of a multiline match; tabs expand to four-column stops. Snippets and grouping
-affect text output only. JSON, SARIF, and HTML output contain no terminal banner, color, or elapsed-time decoration.
+Text snippets underline every affected line of a multiline match; tabs expand to four-column stops.
+For SARIF and HTML, `--show-snippets` embeds the exact match and one surrounding line on each side when available.
+The dashboard numbers the source lines and highlights the matched span in expanded findings. Grouping through the
+CLI affects text output only. JSON, SARIF, and HTML contain no terminal banner, color, or elapsed-time decoration.
 
 ```sh
 rspot analyze rules.rspot src --show-snippets --group-by diagnostic
 rspot analyze rules.rspot src --format json > findings.json
-rspot analyze rules.rspot src --format sarif --no-cache > findings.sarif
-rspot analyze rules.rspot src --format html --no-cache > findings.html
+rspot analyze rules.rspot src --format sarif --show-snippets --no-cache > findings.sarif
+rspot analyze rules.rspot src --format html --show-snippets --no-cache > findings.html
 ```
 
 Open `findings.html` directly in your browser. The [HTML dashboard guide](ci.md#explore-an-html-dashboard) explains
-filters, local SARIF imports, merging, and saving the combined dashboard. Error findings still cause exit `1`,
+filters, grouping by diagnostic or file, local SARIF imports, merging, and saving the combined dashboard.
+The dashboard's **Group by** control defaults to **None** and is independent of the CLI's text-only `--group-by`.
+Error findings still cause exit `1`,
 even though the report is written successfully.
 
 ## Run inline tests

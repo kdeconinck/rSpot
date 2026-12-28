@@ -285,8 +285,9 @@ Prove the engine and syntax against realistic multi-file repositories across dis
   Cargo version changes on main create Git tags and publish Linux amd64 images to GitHub Container Registry;
   standalone binary releases remain pending.
 - [x] **Phase 65a: Offline HTML analysis dashboard**
-  Add `--format html` with the documentation/playground appearance, searchable findings, local SARIF import,
-  duplicate merging, and saved dashboards. Verify CLI output, report models, and offline browser interactions.
+  Add `--format html` with the documentation/playground appearance, searchable/grouped findings, local SARIF import,
+  source snippets, duplicate merging, and saved dashboards. Verify CLI output, report models, and offline
+  browser behavior.
 
 ---
 

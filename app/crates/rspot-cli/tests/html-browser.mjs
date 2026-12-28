@@ -18,11 +18,15 @@ const folder = await mkdtemp(join(tmpdir(), "rspot-dashboard-"));
 const cli = resolve("app/target/release/rspot");
 const policy = resolve("examples/no-todo/rules.rspot");
 const source = resolve("examples/no-todo/sample");
-const invoke = format => spawnSync(cli, ["analyze", policy, source, "--format", format, "--no-cache"],
-  { encoding: "utf8" });
+const invoke = (format, flags = []) => spawnSync(cli,
+  ["analyze", policy, source, "--format", format, ...flags, "--no-cache"], { encoding: "utf8" });
 const html = invoke("html");
 assert.equal(html.status, 1, html.stderr);
 await writeFile(join(folder, "index.html"), html.stdout);
+const snippetHtml = invoke("html", ["--show-snippets"]);
+assert.equal(snippetHtml.status, 1, snippetHtml.stderr);
+await writeFile(join(folder, "snippets.html"), snippetHtml.stdout);
+const snippetSarif = JSON.parse(invoke("sarif", ["--show-snippets"]).stdout);
 const clean = spawnSync(cli, ["analyze", policy, folder, "--format", "html", "--no-cache"], { encoding: "utf8" });
 assert.equal(clean.status, 0, clean.stderr);
 await writeFile(join(folder, "clean.html"), clean.stdout);
@@ -73,6 +77,58 @@ test("open_clean_report_displays_empty_state", async t => {
   [["0", "0", "0", "0"], "All clear. No findings in this report collection."]);
 });
 
+test("open_snippet_report_displays_numbered_context_and_highlight", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  await page.goto(pathToFileURL(join(folder, "snippets.html")).href);
+  // Act.
+  await page.locator(".finding summary").first().click();
+  // Assert.
+  assert.deepEqual([await page.locator(".source-snippet").first().locator(".snippet-number").allTextContents(),
+    await page.locator(".source-snippet").first().locator("mark").allTextContents()], [["3", "4"], ["FIXME"]]);
+});
+
+test("open_report_without_embedded_source_keeps_location_without_preview", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  // Act.
+  await page.locator(".finding summary").first().click();
+  // Assert.
+  assert.equal(await page.locator(".source-snippet").count(), 0);
+});
+
+test("open_dashboard_default_displays_ungrouped_findings", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  // Act.
+  const group = await page.locator("#group").inputValue();
+  // Assert.
+  assert.deepEqual([group, await page.locator(".finding-group").count(), await page.locator(".finding").count()],
+    ["", 0, 3]);
+});
+
+test("group_diagnostic_collects_findings_under_rule_headings", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  // Act.
+  await page.locator("#group").selectOption("diagnostic");
+  const groups = await page.locator(".finding-group").evaluateAll(nodes => nodes.map(node =>
+    [node.querySelector("h3").textContent, node.querySelectorAll(".finding").length]));
+  // Assert.
+  assert.deepEqual(groups, [["NO_FIXME · rSpot", 1], ["NO_TODO · rSpot", 2]]);
+});
+
+test("group_file_collects_different_rules_under_path_headings", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  // Act.
+  await page.locator("#group").selectOption("file");
+  const groups = await page.locator(".finding-group").evaluateAll(nodes => nodes.map(node =>
+    [node.querySelector("h3").textContent, node.querySelectorAll(".finding").length]));
+  // Assert.
+  assert.deepEqual(groups, [["nested/checklist.txt", 1], ["notes.txt", 2]]);
+});
+
 test("import_duplicate_report_merges_findings_and_retains_provenance", async t => {
   // Arrange.
   const page = await openPage(t);
@@ -83,6 +139,18 @@ test("import_duplicate_report_merges_findings_and_retains_provenance", async t =
   // Assert.
   assert.deepEqual([await page.locator(".finding").count(), await page.locator(".provenance").first().textContent()],
     [3, "Reported in: rSpot analysis · import.sarif"]);
+});
+
+test("import_source_report_enriches_existing_findings_without_duplicates", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  // Act.
+  await page.locator("#sarif-files").setInputFiles(sarifFile(snippetSarif));
+  await page.locator("#status").filter({ hasText: "Imported 1 report" }).waitFor();
+  await page.locator(".finding summary").first().click();
+  // Assert.
+  assert.deepEqual([await page.locator(".finding").count(),
+    await page.locator(".source-snippet").first().locator("mark").textContent()], [3, "FIXME"]);
 });
 
 test("import_multiple_reports_merges_all_runs", async t => {
@@ -124,6 +192,30 @@ test("filter_severity_and_query_resets_to_all_findings", async t => {
     [1, "No findings match these filters.", 3]);
 });
 
+test("filter_grouped_findings_updates_counts_and_keeps_grouping", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  await page.locator("#group").selectOption("diagnostic");
+  // Act.
+  await page.locator("#level").selectOption("warning");
+  const filtered = await page.locator(".group-heading").allTextContents();
+  await page.locator("#clear").click();
+  // Assert.
+  assert.deepEqual([filtered, await page.locator("#group").inputValue(),
+    await page.locator(".finding-group").count()], [["NO_TODO · rSpot2 findings"], "diagnostic", 2]);
+});
+
+test("import_grouped_report_retains_findings_without_locations", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  await page.locator("#group").selectOption("file");
+  // Act.
+  await page.locator("#sarif-files").setInputFiles(sarifFile(report(["Project finding"])));
+  await page.locator("#status").filter({ hasText: "Imported 1 report" }).waitFor();
+  // Assert.
+  assert.equal(await page.locator('.finding-group[aria-label="No physical location"] .finding').count(), 1);
+});
+
 test("save_hostile_import_reopens_merged_dashboard_without_execution", async t => {
   // Arrange.
   const page = await openPage(t);
@@ -143,6 +235,29 @@ test("save_hostile_import_reopens_merged_dashboard_without_execution", async t =
     (await page.locator(".finding-message").allTextContents()).includes(hostile)], [4, 0, false, true]);
 });
 
+test("save_imported_source_reopens_literal_snippet_without_executable_markup", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  const hostile = '</script><img src=x onerror="window.compromised=true">';
+  const sarif = report(["Suspicious code"]);
+  sarif.runs[0].results[0].locations = [{ physicalLocation: { region:
+    { startLine: 12, startColumn: 7, snippet: { text: hostile } } } }];
+  await page.locator("#sarif-files").setInputFiles(sarifFile(sarif));
+  await page.locator("#status").filter({ hasText: "Imported 1 report" }).waitFor();
+  // Act.
+  const download = page.waitForEvent("download");
+  await page.locator("#save").click();
+  const saved = join(folder, "saved-source.html");
+  await (await download).saveAs(saved);
+  await page.goto(pathToFileURL(saved).href);
+  const finding = page.locator(".finding").filter({ hasText: "Suspicious code" });
+  await finding.locator("summary").click();
+  // Assert.
+  assert.deepEqual([await finding.locator(".snippet-number").textContent(),
+    await finding.locator(".source-snippet mark").textContent(), await page.locator("img").count()],
+  ["12", hostile, 0]);
+});
+
 test("paginate_large_import_limits_visible_results", async t => {
   // Arrange.
   const page = await openPage(t);
@@ -156,6 +271,22 @@ test("paginate_large_import_limits_visible_results", async t => {
     [50, "Page 2 of 3"]);
 });
 
+test("paginate_grouped_import_continues_large_groups_without_losing_findings", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  const messages = Array.from({ length: 120 }, (_, index) => `Finding ${index}`);
+  await page.locator("#sarif-files").setInputFiles(sarifFile(report(messages)));
+  await page.locator("#status").filter({ hasText: "Imported 1 report" }).waitFor();
+  await page.locator("#group").selectOption("diagnostic");
+  // Act.
+  await page.locator("#next").click();
+  await page.locator("#next").click();
+  const groups = await page.locator(".finding-group").evaluateAll(nodes => nodes.map(node =>
+    [node.querySelector("h3").textContent, node.querySelectorAll(".finding").length]));
+  // Assert.
+  assert.deepEqual(groups, [["EXAMPLE · Other scanner", 20], ["NO_FIXME · rSpot", 1], ["NO_TODO · rSpot", 2]]);
+});
+
 test("open_mobile_dashboard_fits_viewport", async t => {
   // Arrange.
   const page = await openPage(t, { width: 375, height: 812 });
@@ -163,6 +294,25 @@ test("open_mobile_dashboard_fits_viewport", async t => {
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   // Assert.
   assert.equal(fits, true);
+});
+
+test("open_mobile_source_preview_scrolls_long_lines_inside_dashboard", async t => {
+  // Arrange.
+  const page = await openPage(t, { width: 375, height: 812 });
+  const sarif = report(["Long source"]);
+  sarif.runs[0].results[0].locations = [{ physicalLocation: {
+    region: { startLine: 1, startColumn: 201, endColumn: 205 },
+    contextRegion: { startLine: 1, snippet: { text: `${"x".repeat(200)}TODO` } },
+  } }];
+  await page.locator("#sarif-files").setInputFiles(sarifFile(sarif));
+  await page.locator("#status").filter({ hasText: "Imported 1 report" }).waitFor();
+  // Act.
+  const finding = page.locator(".finding").filter({ hasText: "Long source" });
+  await finding.locator("summary").click();
+  const layout = await finding.locator(".source-snippet").evaluate(node =>
+    [node.scrollWidth > node.clientWidth, document.documentElement.scrollWidth <= innerWidth]);
+  // Assert.
+  assert.deepEqual(layout, [true, true]);
 });
 
 test("toggle_theme_switches_dashboard_palette", async t => {

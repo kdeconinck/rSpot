@@ -7,16 +7,22 @@ use std::fmt::Write;
 
 use rspot_core::{Diagnostic, Interner, SourceTable};
 
-use super::format_sarif;
+use super::{ReportOptions, format_sarif};
 
 const ICON: &str = include_str!("../../../../../playground/favicon.svg");
 
 /// Renders a standalone HTML dashboard whose findings can be merged with local SARIF reports.
-pub fn format_html(diagnostics: &[Diagnostic], sources: &SourceTable, interner: &Interner) -> String {
-    let sarif = format_sarif(diagnostics, sources, interner);
+pub fn format_html(
+    diagnostics: &[Diagnostic],
+    sources: &SourceTable,
+    interner: &Interner,
+    options: ReportOptions,
+) -> String {
+    let sarif = format_sarif(diagnostics, sources, interner, options);
     let data = format!(r#"[{{"name":"rSpot analysis","sarif":{sarif}}}]"#);
     let template = include_str!("dashboard.html")
         .replace("{{style}}", include_str!("dashboard.css"))
+        .replace("{{snippets}}", include_str!("snippets.mjs"))
         .replace("{{model}}", include_str!("model.mjs"))
         .replace("{{app}}", include_str!("dashboard.mjs"))
         .replace("{{icon}}", ICON)

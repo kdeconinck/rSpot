@@ -3,22 +3,30 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! SARIF 2.1.0 results with Unicode columns and URI-encoded source-relative paths.
+mod context;
+
 use std::fmt::Write;
 
 use rspot_core::{Diagnostic, Interner, SourceTable};
 
 use super::json::{array, object, string};
-use super::level;
+use super::{ReportOptions, level};
+use context::{context_region, source_region};
 
 /// Renders diagnostics as one SARIF run with locations relative to the analyzed directory.
-pub fn format_sarif(diagnostics: &[Diagnostic], sources: &SourceTable, interner: &Interner) -> String {
+pub fn format_sarif(
+    diagnostics: &[Diagnostic],
+    sources: &SourceTable,
+    interner: &Interner,
+    options: ReportOptions,
+) -> String {
     let driver = object(&[("name", string("rSpot")), ("version", string(rspot_core::version()))]);
     let run = object(&[
         ("tool", object(&[("driver", driver)])),
         ("columnKind", string("unicodeCodePoints")),
         (
             "results",
-            array(diagnostics.iter().map(|d| result(d, sources, interner))),
+            array(diagnostics.iter().map(|d| result(d, sources, interner, options))),
         ),
     ]);
     object(&[
@@ -28,23 +36,18 @@ pub fn format_sarif(diagnostics: &[Diagnostic], sources: &SourceTable, interner:
     ])
 }
 
-fn result(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner) -> String {
+fn result(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner, options: ReportOptions) -> String {
     let file = sources.get(diagnostic.source);
-    let start = file.position(diagnostic.span.start);
-    let end = file.position(diagnostic.span.end);
-    let region = object(&[
-        ("startLine", start.line.to_string()),
-        ("startColumn", start.column.to_string()),
-        ("endLine", end.line.to_string()),
-        ("endColumn", end.column.to_string()),
-    ]);
-    let location = object(&[(
-        "physicalLocation",
-        object(&[
-            ("artifactLocation", object(&[("uri", string(&path_uri(file.path())))])),
-            ("region", region),
-        ]),
-    )]);
+    let mut physical = vec![
+        ("artifactLocation", object(&[("uri", string(&path_uri(file.path())))])),
+        ("region", source_region(file, diagnostic.span, options.show_snippets)),
+    ];
+    if options.show_snippets {
+        if let Some(context) = context_region(file, diagnostic.span) {
+            physical.push(("contextRegion", context));
+        }
+    }
+    let location = object(&[("physicalLocation", object(&physical))]);
     let mut fields = vec![
         ("ruleId", string(interner.resolve(diagnostic.rule_id))),
         ("level", string(level(diagnostic.severity))),

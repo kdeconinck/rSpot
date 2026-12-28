@@ -8,6 +8,8 @@ mod json;
 mod sarif;
 
 #[cfg(test)]
+mod snippet_tests;
+#[cfg(test)]
 mod tests;
 
 use rspot_core::{Diagnostic, Interner, Severity, SourceTable};
@@ -15,6 +17,13 @@ use rspot_core::{Diagnostic, Interner, Severity, SourceTable};
 pub use html::format_html;
 use json::{array, object, string};
 pub use sarif::format_sarif;
+
+/// Optional source content included in analysis reports.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReportOptions {
+    /// Includes matched source text and nearby lines in SARIF and HTML reports.
+    pub show_snippets: bool,
+}
 
 /// Supported analysis report formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

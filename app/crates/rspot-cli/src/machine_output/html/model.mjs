@@ -28,6 +28,16 @@ function artifactUri(location, run) {
   try { return decodeURIComponent(path); } catch { return path; }
 }
 
+function sourceSnippet(physical, run) {
+  const region = physical.region ?? {};
+  const context = physical.contextRegion;
+  const source = typeof context?.snippet?.text === "string" ? context : region;
+  if (typeof source.snippet?.text !== "string") return null;
+  return { text: source.snippet.text, line: position(source.startLine), column: position(source.startColumn) ?? 1,
+    exact: source === region,
+    columnKind: run.columnKind === "unicodeCodePoints" ? "unicodeCodePoints" : "utf16CodeUnits" };
+}
+
 function resultLocations(result, run) {
   if (result.locations !== undefined && !Array.isArray(result.locations)) {
     throw new Error("A result has an invalid locations array.");
@@ -35,8 +45,10 @@ function resultLocations(result, run) {
   return (result.locations ?? []).filter(location => record(location?.physicalLocation)).map(location => {
     const physical = location.physicalLocation;
     const region = physical.region ?? {};
+    const snippet = sourceSnippet(physical, run);
     return { path: artifactUri(physical, run), line: position(region.startLine),
-      column: position(region.startColumn), endLine: position(region.endLine), endColumn: position(region.endColumn) };
+      column: position(region.startColumn), endLine: position(region.endLine), endColumn: position(region.endColumn),
+      ...(snippet ? { snippet } : {}) };
   });
 }
 
@@ -87,7 +99,18 @@ export function readSarif(sarif, name) {
 }
 
 function identity(item) {
-  return JSON.stringify([item.tool, item.rule, item.level, item.message, item.why, item.locations]);
+  const locations = item.locations.map(location =>
+    [location.path, location.line, location.column, location.endLine, location.endColumn]);
+  return JSON.stringify([item.tool, item.rule, item.level, item.message, item.why, locations]);
+}
+
+function mergeFinding(previous, incoming) {
+  previous.reports = [...new Set([...previous.reports, ...incoming.reports])];
+  previous.locations = previous.locations.map((location, index) => {
+    const snippet = incoming.locations[index].snippet;
+    return snippet && (!location.snippet || snippet.text.length > location.snippet.text.length)
+      ? { ...location, snippet } : location;
+  });
 }
 
 /** Combines matching findings from the same tool and retains the names of their source reports. */
@@ -98,7 +121,7 @@ export function mergeReports(reports) {
       const key = identity(item);
       const previous = unique.get(key);
       if (!previous) unique.set(key, item);
-      else previous.reports = [...new Set([...previous.reports, ...item.reports])];
+      else mergeFinding(previous, item);
     }
   }
   const rank = { error: 0, warning: 1, note: 2 };
@@ -126,6 +149,21 @@ export function filterFindings(findings, { query = "", level = "", tool = "" } =
   return findings.filter(item => (!level || item.level === level) && (!tool || item.tool === tool)
     && [item.rule, item.message, item.why, item.tool, ...item.locations.map(location => location.path),
       ...item.reports].join("\n").toLocaleLowerCase().includes(search));
+}
+
+/** Groups filtered findings by tool/rule or primary file, retaining their order inside each group. */
+export function groupFindings(findings, mode = "") {
+  if (!findings.length) return [];
+  if (mode !== "diagnostic" && mode !== "file") return [{ label: "", findings }];
+  const groups = new Map();
+  for (const item of findings) {
+    const path = item.locations[0]?.path || null;
+    const key = mode === "file" ? JSON.stringify(path) : JSON.stringify([item.tool, item.rule]);
+    const label = mode === "file" ? path ?? "No physical location" : `${item.rule} · ${item.tool}`;
+    if (!groups.has(key)) groups.set(key, { label, findings: [] });
+    groups.get(key).findings.push(item);
+  }
+  return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Encodes imported data so saving the dashboard cannot introduce an executable HTML element. */

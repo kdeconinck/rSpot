@@ -68,21 +68,31 @@ positions and maps `info` to `note`. Text grouping and snippet flags do not chan
 Generate a dashboard and open the file in your browser:
 
 ```sh
-rspot analyze policies/rules.rspot . --format html --no-cache > findings.html
+rspot analyze policies/rules.rspot . --format html --show-snippets --no-cache > findings.html
 ```
 
 The file includes its styles, scripts, and findings. It works offline, including when opened directly from disk,
 and follows the documentation and playground's light/dark appearance. Error findings still produce the report
 and exit `1`; configure your CI artifact upload to run after failed analysis if you want to retain it.
 
-Use the search field and severity/tool filters to explore findings. Expand a finding to read its full message,
-rule explanation, physical locations, and source report names. Totals describe the full collection; filters only
+Use the search field and severity/tool filters to explore findings. **Group by** defaults to **None**; choose
+**Diagnostic** to collect findings by tool and rule ID, or **File** to group by their primary file path. Results
+without a file appear under **No physical location**. Group headings count filtered findings across all pages;
+large groups continue on the next page. Resetting filters preserves the selected grouping.
+
+Expand a finding to read its full message, rule explanation, physical locations, and source report names.
+With `--show-snippets`, numbered source previews highlight the match and include one line of surrounding context
+on each side when available. Previews work offline because the source is embedded; reports without snippets
+continue showing locations. Totals describe the full collection; filters only
 change the visible results. Affected files counts distinct reported paths, rather than all scanned files.
 
 Choose **Import SARIF** to select one or more local SARIF 2.1.0 files, including reports from other tools. All runs
 are merged with the current collection. Rule indices, artifact indices, and direct URI bases are resolved;
 project-level results without physical locations are retained. Plain-text messages are preferred, and Markdown
-messages are shown as literal text. The dashboard does not render fixes, code flows, or source snippets.
+messages are shown as literal text. Imported `contextRegion.snippet.text` is preferred over `region.snippet.text`.
+The dashboard uses each run's column convention to highlight matches, including Unicode characters and multiline
+regions. Importing a report with snippets enriches matching findings without counting them again. The dashboard
+does not render fixes or code flows, and does not fetch source files when snippets are missing.
 
 Matching tool names, rule IDs, severity, messages, explanations, and physical locations identify duplicates.
 Duplicates retain their report names and count once. Paths are not rebased across different checkout roots,
@@ -91,7 +101,7 @@ collection unchanged. Imports stay in memory; no files are uploaded or modified.
 
 Choose **Save dashboard** to download a single HTML file containing the full merged collection, including findings
 hidden by filters. Reopen that file later to continue exploring or importing. Reloading the original dashboard
-discards unsaved imports. Reports can include file paths and diagnostic text; share the saved file accordingly.
+discards unsaved imports. Saved reports also retain embedded source snippets.
 
 ## Make caching an explicit choice
 

@@ -589,6 +589,42 @@ fn analyze_html_findings_emits_dashboard_without_terminal_banner() {
 }
 
 #[test]
+fn analyze_snippet_reports_enabled_embeds_source_context() {
+    // Arrange.
+    let ws = report_workspace("snippet_reports", "é TODO\r\nFIXME");
+    let formats = ["sarif", "html"];
+    // Act.
+    let reports = formats.map(|format| {
+        let output = ws.run_analyze_with_flags("rules.rspot", &["--format", format, "--show-snippets"]);
+        String::from_utf8(output.stdout).unwrap()
+    });
+    // Assert.
+    assert!(
+        reports
+            .iter()
+            .all(|report| report.contains("contextRegion") && report.contains("é TODO\\r\\nFIXME"))
+    );
+}
+
+#[test]
+fn analyze_snippet_reports_disabled_omits_source_content() {
+    // Arrange.
+    let ws = report_workspace("without_snippets", "é TODO\r\nFIXME");
+    let formats = ["sarif", "html"];
+    // Act.
+    let reports = formats.map(|format| {
+        let output = ws.run_analyze_with_flags("rules.rspot", &["--format", format]);
+        String::from_utf8(output.stdout).unwrap()
+    });
+    // Assert.
+    assert!(
+        reports
+            .iter()
+            .all(|report| !report.contains("\"contextRegion\"") && !report.contains("\"snippet\""))
+    );
+}
+
+#[test]
 fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
     // Arrange.
     let ws = report_workspace("clean_report", "clean");

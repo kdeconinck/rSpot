@@ -60,6 +60,8 @@
             <option value="error">Errors</option><option value="warning">Warnings</option>
             <option value="note">Notes</option></select></label>
           <label>Tool<select id="tool"><option value="">All tools</option></select></label>
+          <label>Group by<select id="group"><option value="">None</option>
+            <option value="diagnostic">Diagnostic</option><option value="file">File</option></select></label>
           <button id="clear" type="button">Reset filters</button>
         </div>
         <p id="status" role="status" aria-live="polite"></p>
@@ -75,6 +77,7 @@
     No network is needed.</p></noscript>
   <script id="report-data" type="application/json">{{data}}</script>
   <script type="module">
+{{snippets}}
 {{model}}
 {{app}}
   </script>

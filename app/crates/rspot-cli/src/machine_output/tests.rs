@@ -5,7 +5,7 @@
 //! Public report API coverage, including schema snapshots and string escaping.
 use rspot_core::{Diagnostic, Interner, Severity, SourceTable, Span};
 
-use super::{OutputFormat, format_html, format_json, format_sarif};
+use super::{OutputFormat, ReportOptions, format_html, format_json, format_sarif};
 
 fn reports() -> (Vec<Diagnostic>, SourceTable, Interner) {
     let mut sources = SourceTable::new();
@@ -115,7 +115,7 @@ fn format_sarif_findings_matches_schema_snapshot() {
     let (diagnostics, sources, interner) = reports();
 
     // Act.
-    let output = format_sarif(&diagnostics, &sources, &interner);
+    let output = format_sarif(&diagnostics, &sources, &interner, ReportOptions::default());
 
     // Assert.
     assert_eq!(
@@ -132,7 +132,7 @@ fn format_sarif_no_findings_matches_empty_snapshot() {
     let (_, sources, interner) = reports();
 
     // Act.
-    let output = format_sarif(&[], &sources, &interner);
+    let output = format_sarif(&[], &sources, &interner, ReportOptions::default());
 
     // Assert.
     assert_eq!(
@@ -149,14 +149,19 @@ fn format_html_findings_embeds_report_and_offline_assets() {
     let (diagnostics, sources, interner) = reports();
 
     // Act.
-    let output = format_html(&diagnostics, &sources, &interner);
+    let output = format_html(&diagnostics, &sources, &interner, ReportOptions::default());
 
     // Assert.
     assert!(
         output.contains("<!doctype html>")
             && output.contains("Import SARIF")
             && output.contains(r#"<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3C"#)
-            && output.contains(&format_sarif(&diagnostics, &sources, &interner))
+            && output.contains(&format_sarif(
+                &diagnostics,
+                &sources,
+                &interner,
+                ReportOptions::default()
+            ))
             && !output.contains("{{style}}")
             && !output.contains("<script src=")
             && !output.contains("<link rel=\"stylesheet\"")
@@ -170,7 +175,7 @@ fn format_html_hostile_message_escapes_script_delimiters() {
     diagnostics[0].message = "</script><img src=x onerror=alert(1)> & {{style}}".into();
 
     // Act.
-    let output = format_html(&diagnostics[..1], &sources, &interner);
+    let output = format_html(&diagnostics[..1], &sources, &interner, ReportOptions::default());
 
     // Assert.
     assert!(
@@ -185,8 +190,8 @@ fn format_html_no_findings_embeds_empty_results() {
     let (_, sources, interner) = reports();
 
     // Act.
-    let output = format_html(&[], &sources, &interner);
+    let output = format_html(&[], &sources, &interner, ReportOptions::default());
 
     // Assert.
-    assert!(output.contains(&format_sarif(&[], &sources, &interner)));
+    assert!(output.contains(&format_sarif(&[], &sources, &interner, ReportOptions::default())));
 }

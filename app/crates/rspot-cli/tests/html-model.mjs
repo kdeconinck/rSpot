@@ -5,8 +5,9 @@
 /** Public dashboard data behavior without a browser or external dependencies. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterFindings, mergeReports, readSarif, serializeReports, summarize }
+import { filterFindings, groupFindings, mergeReports, readSarif, serializeReports, summarize }
   from "../src/machine_output/html/model.mjs";
+import { snippetLines } from "../src/machine_output/html/snippets.mjs";
 
 function result(fields = {}) {
   return { ruleId: "NO_TODO", level: "error", message: { text: "Remove TODO." },
@@ -16,6 +17,12 @@ function result(fields = {}) {
 
 function report(results = [result()], tool = "rSpot") {
   return { version: "2.1.0", runs: [{ tool: { driver: { name: tool } }, results }] };
+}
+
+function snippetLocation(physical, columnKind) {
+  const sarif = report([result({ locations: [{ physicalLocation: physical }] })]);
+  sarif.runs[0].columnKind = columnKind;
+  return readSarif(sarif, "snippets.sarif")[0].locations[0];
 }
 
 test("read_sarif_multiple_runs_retains_tool_identity", () => {
@@ -96,6 +103,26 @@ test("read_sarif_empty_runs_returns_no_findings", () => {
   assert.deepEqual(findings, []);
 });
 
+test("read_sarif_source_snippets_prefers_surrounding_context", () => {
+  // Arrange.
+  const physical = { region: { startLine: 2, startColumn: 3, snippet: { text: "TODO" } },
+    contextRegion: { startLine: 1, snippet: { text: "header\n  TODO\nfooter" } } };
+  // Act.
+  const location = snippetLocation(physical, "unicodeCodePoints");
+  // Assert.
+  assert.deepEqual(location.snippet, { text: "header\n  TODO\nfooter", line: 1, column: 1,
+    exact: false, columnKind: "unicodeCodePoints" });
+});
+
+test("read_sarif_invalid_context_snippet_falls_back_to_exact_region", () => {
+  // Arrange.
+  const physical = { region: { startLine: 2, snippet: { text: "TODO" } }, contextRegion: { snippet: { text: 42 } } };
+  // Act.
+  const location = snippetLocation(physical);
+  // Assert.
+  assert.deepEqual(location.snippet, { text: "TODO", line: 2, column: 1, exact: true, columnKind: "utf16CodeUnits" });
+});
+
 for (const [scenario, sarif] of [
   ["wrong_version", { version: "1.0", runs: [] }],
   ["invalid_run", { version: "2.1.0", runs: [null] }],
@@ -139,6 +166,21 @@ test("merge_reports_different_regions_preserves_distinct_findings", () => {
   assert.equal(findings.length, 2);
 });
 
+for (const [scenario, sourceFirst] of [["source_first", true], ["source_last", false]]) {
+  test(`merge_reports_${scenario}_enriches_duplicate_without_adding_finding`, () => {
+    // Arrange.
+    const plain = { name: "plain", sarif: report() };
+    const enriched = { name: "source", sarif: report() };
+    const context = "header\n  TODO\nfooter";
+    enriched.sarif.runs[0].results[0].locations[0].physicalLocation.contextRegion =
+      { startLine: 1, snippet: { text: context } };
+    // Act.
+    const findings = mergeReports(sourceFirst ? [enriched, plain] : [plain, enriched]);
+    // Assert.
+    assert.deepEqual(findings.map(item => item.locations[0].snippet.text), [context]);
+  });
+}
+
 test("summarize_mixed_severities_counts_unique_paths", () => {
   // Arrange.
   const findings = readSarif(report([result(), result({ level: "warning" }), result({ level: "none" })]), "one");
@@ -155,6 +197,141 @@ test("filter_findings_combined_filters_matches_literal_text", () => {
   const selected = filterFindings(findings, { query: "A #É", level: "error", tool: "rSpot" });
   // Assert.
   assert.deepEqual(selected, [findings[0]]);
+});
+
+test("group_findings_no_grouping_retains_finding_order", () => {
+  // Arrange.
+  const findings = readSarif(report([result(), result({ ruleId: "OTHER" })]), "one");
+  // Act.
+  const groups = groupFindings(findings);
+  // Assert.
+  assert.deepEqual(groups, [{ label: "", findings }]);
+});
+
+test("group_findings_diagnostic_combines_same_rule_across_severities", () => {
+  // Arrange.
+  const findings = readSarif(report([result(), result({ level: "warning" })]), "one");
+  // Act.
+  const groups = groupFindings(findings, "diagnostic");
+  // Assert.
+  assert.deepEqual(groups, [{ label: "NO_TODO · rSpot", findings }]);
+});
+
+test("group_findings_diagnostic_keeps_tools_separate", () => {
+  // Arrange.
+  const findings = [...readSarif(report(), "one"), ...readSarif(report([result()], "Another tool"), "two")];
+  // Act.
+  const groups = groupFindings(findings, "diagnostic");
+  // Assert.
+  assert.deepEqual(groups.map(group => [group.label, group.findings.length]),
+    [["NO_TODO · Another tool", 1], ["NO_TODO · rSpot", 1]]);
+});
+
+test("group_findings_file_combines_different_rules_in_same_file", () => {
+  // Arrange.
+  const findings = readSarif(report([result(), result({ ruleId: "OTHER" })]), "one");
+  // Act.
+  const groups = groupFindings(findings, "file");
+  // Assert.
+  assert.deepEqual(groups, [{ label: "src/a #é.txt", findings }]);
+});
+
+test("group_findings_file_uses_primary_location_only", () => {
+  // Arrange.
+  const item = result();
+  item.locations.push({ physicalLocation: { artifactLocation: { uri: "another.txt" } } });
+  const findings = readSarif(report([item]), "one");
+  // Act.
+  const groups = groupFindings(findings, "file");
+  // Assert.
+  assert.deepEqual(groups, [{ label: "src/a #é.txt", findings }]);
+});
+
+test("group_findings_file_retains_results_without_locations", () => {
+  // Arrange.
+  const findings = readSarif(report([result({ locations: [] })]), "one");
+  // Act.
+  const groups = groupFindings(findings, "file");
+  // Assert.
+  assert.deepEqual(groups, [{ label: "No physical location", findings }]);
+});
+
+test("group_findings_empty_collection_returns_no_groups", () => {
+  // Arrange / Act.
+  const groups = groupFindings([], "file");
+  // Assert.
+  assert.deepEqual(groups, []);
+});
+
+for (const [kind, startColumn] of [["unicodeCodePoints", 3], ["utf16CodeUnits", 4]]) {
+  const scenario = kind === "unicodeCodePoints" ? "unicode_code_points" : "utf16_code_units";
+  test(`snippet_lines_${scenario}_highlights_after_astral_character`, () => {
+    // Arrange.
+    const location = snippetLocation({ region: { startLine: 7, startColumn, endColumn: startColumn + 4 },
+      contextRegion: { startLine: 7, snippet: { text: "😀 TODO!" } } }, kind);
+    // Act.
+    const lines = snippetLines(location);
+    // Assert.
+    assert.deepEqual(lines, [{ number: 7, before: "😀 ", highlight: "TODO", after: "!", insertion: false }]);
+  });
+}
+
+test("snippet_lines_multiline_match_numbers_and_highlights_crlf_source", () => {
+  // Arrange.
+  const location = snippetLocation({ region: { startLine: 2, startColumn: 1, endLine: 3, endColumn: 6 },
+    contextRegion: { startLine: 1, snippet: { text: "before\r\nTODO\r\nFIXME\r\nafter\r\n" } } });
+  // Act.
+  const lines = snippetLines(location);
+  // Assert.
+  assert.deepEqual(lines.map(line => [line.number, line.highlight]), [[1, ""], [2, "TODO"], [3, "FIXME"], [4, ""]]);
+});
+
+test("snippet_lines_exclusive_next_line_end_leaves_following_line_unmarked", () => {
+  // Arrange.
+  const location = snippetLocation({ region: { startLine: 2, startColumn: 1, endLine: 3, endColumn: 1 },
+    contextRegion: { startLine: 1, snippet: { text: "before\nTODO\nFIXME" } } });
+  // Act.
+  const lines = snippetLines(location);
+  // Assert.
+  assert.deepEqual(lines.map(line => line.highlight), ["", "TODO", ""]);
+});
+
+test("snippet_lines_partial_context_accounts_for_start_column", () => {
+  // Arrange.
+  const location = snippetLocation({ region: { startLine: 10, startColumn: 12, endColumn: 16 },
+    contextRegion: { startLine: 10, startColumn: 5, snippet: { text: "prefix TODO after" } } });
+  // Act.
+  const lines = snippetLines(location);
+  // Assert.
+  assert.deepEqual(lines, [{ number: 10, before: "prefix ", highlight: "TODO", after: " after", insertion: false }]);
+});
+
+test("snippet_lines_exact_region_marks_fragment_without_padding", () => {
+  // Arrange.
+  const location = snippetLocation({ region: { startLine: 8, startColumn: 7, snippet: { text: "TODO" } } });
+  // Act.
+  const lines = snippetLines(location);
+  // Assert.
+  assert.deepEqual(lines, [{ number: 8, before: "", highlight: "TODO", after: "", insertion: false }]);
+});
+
+test("snippet_lines_empty_match_marks_insertion_position", () => {
+  // Arrange.
+  const location = snippetLocation({ region: { startLine: 1, startColumn: 2, endColumn: 2 },
+    contextRegion: { startLine: 1, snippet: { text: "abc" } } });
+  // Act.
+  const lines = snippetLines(location);
+  // Assert.
+  assert.deepEqual(lines, [{ number: 1, before: "a", highlight: "", after: "bc", insertion: true }]);
+});
+
+test("snippet_lines_missing_source_returns_no_preview", () => {
+  // Arrange.
+  const [finding] = readSarif(report(), "plain.sarif");
+  // Act.
+  const lines = snippetLines(finding.locations[0]);
+  // Assert.
+  assert.deepEqual(lines, []);
 });
 
 test("serialize_reports_hostile_text_escapes_html_and_roundtrips", () => {

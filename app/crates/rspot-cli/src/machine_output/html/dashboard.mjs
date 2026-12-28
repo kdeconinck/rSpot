@@ -21,6 +21,26 @@ function locationLabel(location) {
   return `${location.path || "Unknown file"}${position ? `:${position}` : ""}`;
 }
 
+function sourcePreview(location) {
+  const preview = element("pre", "source-snippet");
+  preview.setAttribute("aria-label", "Source snippet");
+  const code = element("code");
+  for (const line of snippetLines(location)) {
+    const row = element("span", "snippet-line");
+    const number = element("span", "snippet-number", line.number === null ? "—" : String(line.number));
+    number.setAttribute("aria-hidden", "true");
+    const source = element("span", "snippet-code", line.before);
+    if (line.highlight || line.insertion) {
+      source.append(element("mark", line.insertion ? "snippet-insertion" : "", line.highlight));
+    }
+    source.append(document.createTextNode(line.after));
+    row.append(number, source);
+    code.append(row);
+  }
+  preview.append(code);
+  return preview;
+}
+
 function findingCard(item) {
   const card = element("details", `finding ${item.level}`);
   const summary = element("summary");
@@ -35,10 +55,40 @@ function findingCard(item) {
   const detail = element("div", "finding-detail");
   detail.append(element("p", "full-message", item.message));
   if (item.why) detail.append(element("p", "explanation", item.why));
-  for (const location of item.locations) detail.append(element("code", "location", locationLabel(location)));
+  for (const location of item.locations) {
+    detail.append(element("code", "location", locationLabel(location)));
+    if (location.snippet) detail.append(sourcePreview(location));
+  }
   detail.append(element("p", "muted provenance", `Reported in: ${item.reports.join(" · ")}`));
   card.append(detail);
   return card;
+}
+
+function renderGroups(groups, start) {
+  // Page through the grouped order, repeating a group's heading if its findings span multiple pages.
+  const nodes = [];
+  let offset = 0;
+  for (const group of groups) {
+    const from = Math.max(0, start - offset);
+    const to = Math.min(group.findings.length, start + pageSize - offset);
+    offset += group.findings.length;
+    if (from >= to) continue;
+    const cards = group.findings.slice(from, to).map(findingCard);
+    if (!group.label) nodes.push(...cards);
+    else nodes.push(findingGroup(group, cards));
+  }
+  byId("findings").replaceChildren(...nodes);
+}
+
+function findingGroup(group, cards) {
+  const section = element("section", "finding-group");
+  section.setAttribute("aria-label", group.label);
+  const heading = element("div", "group-heading");
+  const count = group.findings.length;
+  heading.append(element("h3", "", group.label),
+    element("span", "muted", `${count} finding${count === 1 ? "" : "s"}`));
+  section.append(heading, ...cards);
+  return section;
 }
 
 function renderFindings() {
@@ -47,9 +97,8 @@ function renderFindings() {
   const pages = Math.max(1, Math.ceil(selected.length / pageSize));
   page = Math.min(page, pages - 1);
   const start = page * pageSize;
-  const visible = selected.slice(start, start + pageSize);
   byId("shown").textContent = `${selected.length} of ${findings.length}`;
-  byId("findings").replaceChildren(...visible.map(findingCard));
+  renderGroups(groupFindings(selected, byId("group").value), start);
   if (!selected.length) {
     byId("findings").append(element("p", "empty",
       findings.length ? "No findings match these filters." : "All clear. No findings in this report collection."));
@@ -133,7 +182,7 @@ function toggleTheme() {
   byId("theme").setAttribute("aria-label", `Switch to ${dark ? "light" : "dark"} theme`);
 }
 
-for (const id of ["query", "level", "tool"]) {
+for (const id of ["query", "level", "tool", "group"]) {
   byId(id).addEventListener("input", () => { page = 0; renderFindings(); });
 }
 byId("clear").addEventListener("click", () => {

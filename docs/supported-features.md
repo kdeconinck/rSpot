@@ -16,7 +16,8 @@ not implemented yet. Every example below works with the current CLI.
 Color output is enabled automatically when stdout is a terminal, disabled when piped or when `NO_COLOR` is set, and
 always disabled with `-n` / `--no-color`.
 
-`analyze --show-snippets` adds source lines, caret underlines, and rule explanations to text findings.
+`analyze --show-snippets` adds source lines, caret underlines, and rule explanations to text findings. It also embeds
+matched text and nearby context in SARIF and HTML reports; the HTML dashboard highlights source in expanded findings.
 `analyze --format text|json|sarif|html` selects text (default), versioned JSON, SARIF 2.1.0, or an offline dashboard.
 JSON, SARIF, and HTML emit one report without the banner or terminal formatting. The HTML dashboard supports local
 SARIF import, duplicate merging, filters, and saving the combined file. See the

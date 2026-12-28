@@ -22,7 +22,7 @@ use rspot_output::Table;
 use crate::cache::{AnalysisCache, CacheOptions};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
-use crate::machine_output::{OutputFormat, format_html, format_json, format_sarif};
+use crate::machine_output::{OutputFormat, ReportOptions, format_html, format_json, format_sarif};
 use crate::snippet::format_snippet;
 
 /// Runs a `.rspot` definition against every matching file in a directory.
@@ -37,10 +37,10 @@ impl Command for AnalyzeCommand {
                 "format",
                 "Output format: text (default), json, sarif, or html.",
             ))
-            .flag(FlagSpec::option("group-by", "Group findings by 'file' (default) or 'diagnostic'.").short('g'))
+            .flag(FlagSpec::option("group-by", "Group text findings by 'file' (default) or 'diagnostic'.").short('g'))
             .flag(FlagSpec::flag(
                 "show-snippets",
-                "Show source snippets and rule explanations.",
+                "Include source snippets in text, SARIF, or HTML reports.",
             ))
             .flag(FlagSpec::flag("no-cache", "Bypass analysis cache reads and writes."))
             .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
@@ -126,10 +126,13 @@ impl Command for AnalyzeCommand {
                 io,
             );
         } else {
+            let options = ReportOptions {
+                show_snippets: args.has_flag("show-snippets"),
+            };
             let report = match format {
                 OutputFormat::Json => format_json(&diagnostics, &files, &suite.interner),
-                OutputFormat::Sarif => format_sarif(&diagnostics, &files, &suite.interner),
-                OutputFormat::Html => format_html(&diagnostics, &files, &suite.interner),
+                OutputFormat::Sarif => format_sarif(&diagnostics, &files, &suite.interner, options),
+                OutputFormat::Html => format_html(&diagnostics, &files, &suite.interner, options),
                 OutputFormat::Text => unreachable!(),
             };
             let _ = writeln!(io.stdout, "{report}");
