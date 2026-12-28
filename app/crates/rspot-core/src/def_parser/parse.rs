@@ -3,17 +3,32 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Hand-written recursive-descent parser for `.rspot` definition files.
-use super::{DefParseError, RuleAst, SourceAst};
+use super::dedent::dedent_triple_string;
+use super::{DefParseError, DefinitionAst, RuleAst, SourceAst, TestAst, TestExpectAst};
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
-/// Parses a `.rspot` definition containing a single `source` block and its rules.
+/// Parses a `.rspot` definition and returns its `source` block.
 pub fn parse_definition(source: &str) -> Result<SourceAst, DefParseError> {
+    parse_definition_file(source).map(|file| file.source)
+}
+
+/// Parses a complete `.rspot` file containing a `source` block and optional `test` blocks.
+pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseError> {
     let tokens = lex_definition(source)?;
     let mut parser = Parser::new(source, &tokens);
-    let ast = parser.parse_source()?;
+    let source_ast = parser.parse_source()?;
+    let mut tests = Vec::new();
+
+    while parser.peek_is_keyword("test") {
+        tests.push(parser.parse_test()?);
+    }
+
     parser.expect_eof()?;
 
-    Ok(ast)
+    Ok(DefinitionAst {
+        source: source_ast,
+        tests,
+    })
 }
 
 struct ParsedString {
@@ -139,6 +154,57 @@ impl<'a> Parser<'a> {
                 token.span,
             ))
         }
+    }
+
+    fn parse_test(&mut self) -> Result<TestAst, DefParseError> {
+        self.expect_keyword("test")?;
+        let name = self.expect_string("a test name string")?;
+        self.expect_keyword("on")?;
+        let source_token = self.expect_kind(DefTokenKind::Ident, "a source name")?;
+        let triple = self.expect_kind(DefTokenKind::TripleString, "a triple-quoted snippet")?;
+        let input = dedent_triple_string(triple.span.slice(self.source));
+        let expect = self.parse_expect()?;
+
+        Ok(TestAst {
+            name: name.value,
+            source_name: source_token.span.slice(self.source).to_string(),
+            source_span: source_token.span,
+            input,
+            expect,
+        })
+    }
+
+    fn parse_expect(&mut self) -> Result<TestExpectAst, DefParseError> {
+        self.expect_keyword("expect")?;
+        let target = self.expect_kind(DefTokenKind::Ident, "'none' or a rule identifier")?;
+        let target_text = target.span.slice(self.source);
+
+        if target_text == "none" {
+            return Ok(TestExpectAst::None);
+        }
+
+        self.expect_keyword("at")?;
+        let line_token = self.expect_kind(DefTokenKind::Number, "a 1-based line number")?;
+        let line_text = line_token.span.slice(self.source);
+        let line = line_text
+            .parse::<u32>()
+            .map_err(|_| DefParseError::new(format!("invalid line number '{line_text}'"), line_token.span))?;
+
+        if line == 0 {
+            return Err(DefParseError::new("line numbers must be >= 1", line_token.span));
+        }
+
+        Ok(TestExpectAst::RuleAt {
+            rule_id: target_text.to_string(),
+            rule_span: target.span,
+            line,
+            line_span: line_token.span,
+        })
+    }
+
+    fn peek_is_keyword(&self, expected: &str) -> bool {
+        self.peek()
+            .is_some_and(|token| token.kind == DefTokenKind::Ident && token.span.slice(self.source) == expected)
     }
 
     fn expect_eof(&self) -> Result<(), DefParseError> {
@@ -324,5 +390,110 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(err.span, Span::new(7, 8));
+    }
+
+    #[test]
+    fn parse_definition_file_rule_expectation_sets_name_and_source() {
+        // Arrange.
+        let source = r#"
+source txt from "**/*.txt" {
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+
+test "Flags TODO" on txt """
+  ok
+  TODO
+""" expect NO_TODO at 2
+"#;
+
+        // Act.
+        let file = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert_eq!(
+            (file.tests[0].name.as_str(), file.tests[0].source_name.as_str()),
+            ("Flags TODO", "txt")
+        );
+    }
+
+    #[test]
+    fn parse_definition_file_dedents_triple_quoted_input() {
+        // Arrange.
+        let source = r#"
+source txt from "**/*.txt" {
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+
+test "Flags TODO" on txt """
+  ok
+    TODO
+""" expect NO_TODO at 2
+"#;
+
+        // Act.
+        let file = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert_eq!(file.tests[0].input, "ok\n  TODO");
+    }
+
+    #[test]
+    fn parse_definition_file_expect_rule_at_parses_rule_and_line() {
+        // Arrange.
+        let source = r#"
+source txt from "**/*.txt" {
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+
+test "Flags TODO" on txt """
+  TODO
+""" expect NO_TODO at 1
+"#;
+
+        // Act.
+        let file = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            &file.tests[0].expect,
+            crate::TestExpectAst::RuleAt { rule_id, line: 1, .. } if rule_id == "NO_TODO"
+        ));
+    }
+
+    #[test]
+    fn parse_definition_file_expect_none_parses_none_variant() {
+        // Arrange.
+        let source = r#"
+source txt from "**/*.txt" {
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+
+test "Allows clean input" on txt """
+  all good
+""" expect none
+"#;
+
+        // Act.
+        let file = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert_eq!(file.tests[0].expect, crate::TestExpectAst::None);
+    }
+
+    #[test]
+    fn parse_definition_file_zero_line_number_returns_error() {
+        // Arrange.
+        let source = r#"
+source txt from "*.txt" {}
+test "Bad line" on txt """
+  x
+""" expect R at 0
+"#;
+
+        // Act.
+        let err = super::parse_definition_file(source).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "line numbers must be >= 1");
     }
 }

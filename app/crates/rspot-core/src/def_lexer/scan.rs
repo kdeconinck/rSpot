@@ -42,7 +42,9 @@ impl<'a> Scanner<'a> {
         let token = match ch {
             '{' => DefToken::new(DefTokenKind::OpenBrace, span(start, self.cursor)),
             '}' => DefToken::new(DefTokenKind::CloseBrace, span(start, self.cursor)),
+            '"' if self.source[start..].starts_with("\"\"\"") => self.read_triple_string(start)?,
             '"' => self.read_string(start)?,
+            ch if ch.is_ascii_digit() => self.read_number(start),
             ch if is_ident_start(ch) => self.read_ident(start),
             other => {
                 return Err(DefLexError::UnexpectedChar {
@@ -87,6 +89,33 @@ impl<'a> Scanner<'a> {
         }
 
         DefToken::new(DefTokenKind::Ident, span(start, self.cursor))
+    }
+
+    fn read_number(&mut self, start: usize) -> DefToken {
+        while self.peek().is_some_and(|ch| ch.is_ascii_digit()) {
+            let _ = self.bump();
+        }
+
+        DefToken::new(DefTokenKind::Number, span(start, self.cursor))
+    }
+
+    fn read_triple_string(&mut self, start: usize) -> Result<DefToken, DefLexError> {
+        // First opening quote was already consumed by next_token.
+        self.cursor += 2;
+
+        while self.cursor < self.source.len() {
+            if self.source[self.cursor..].starts_with("\"\"\"") {
+                self.cursor += 3;
+
+                return Ok(DefToken::new(DefTokenKind::TripleString, span(start, self.cursor)));
+            }
+
+            let _ = self.bump();
+        }
+
+        Err(DefLexError::UnterminatedString {
+            span: span(start, self.cursor),
+        })
     }
 
     fn read_string(&mut self, start: usize) -> Result<DefToken, DefLexError> {
@@ -196,6 +225,45 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens, vec![DefToken::new(DefTokenKind::String, Span::new(0, 12))]);
+    }
+
+    #[test]
+    fn lex_definition_triple_string_emits_triple_string_token() {
+        // Arrange.
+        let source = "\"\"\"\nhello\n\"\"\"";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(
+            tokens,
+            vec![DefToken::new(DefTokenKind::TripleString, Span::new(0, 13))]
+        );
+    }
+
+    #[test]
+    fn lex_definition_unterminated_triple_string_returns_error() {
+        // Arrange.
+        let source = "\"\"\"hello";
+
+        // Act.
+        let err = lex_definition(source).unwrap_err();
+
+        // Assert.
+        assert_eq!(err, DefLexError::UnterminatedString { span: Span::new(0, 8) });
+    }
+
+    #[test]
+    fn lex_definition_number_emits_number_token() {
+        // Arrange.
+        let source = "at 42";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(tokens[1], DefToken::new(DefTokenKind::Number, Span::new(3, 5)));
     }
 
     #[test]

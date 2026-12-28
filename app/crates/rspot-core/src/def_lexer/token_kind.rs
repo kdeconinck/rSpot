@@ -13,6 +13,12 @@ pub enum DefTokenKind {
     /// Double-quoted string literal (`"..."`).
     String,
 
+    /// Triple-quoted multiline string literal (`"""..."""`).
+    TripleString,
+
+    /// Unsigned integer literal (`[0-9]+`).
+    Number,
+
     /// Opening curly brace (`{`).
     OpenBrace,
 

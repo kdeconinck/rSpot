@@ -16,7 +16,9 @@ mod span;
 mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
-pub use def_parser::{DefParseError, RuleAst, SourceAst, parse_definition};
+pub use def_parser::{
+    DefParseError, DefinitionAst, RuleAst, SourceAst, TestAst, TestExpectAst, parse_definition, parse_definition_file,
+};
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{evaluate_forbid, evaluate_source};
 pub use interner::{Interner, Symbol};
