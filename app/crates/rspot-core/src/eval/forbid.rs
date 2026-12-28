@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Single-token `forbid` rule evaluator and source runner.
-use crate::{Diagnostic, ForbidRule, SourceFile, SourceId, SourcePlan, TokenStream, lex_literal};
+use crate::{Diagnostic, ForbidRule, SourceFile, SourceId, SourcePlan, TokenStream, lex_literals};
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
 pub fn evaluate_forbid(rule: &ForbidRule, source: SourceId, stream: &TokenStream) -> Vec<Diagnostic> {
@@ -20,16 +20,13 @@ pub fn evaluate_forbid(rule: &ForbidRule, source: SourceId, stream: &TokenStream
         .collect()
 }
 
-/// Lexes `file` for every token in `plan` and evaluates all lowered rules in source order.
+/// Lexes `file` once into a shared [`TokenStream`] and evaluates all lowered rules in source order.
 pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> {
+    let stream = lex_literals(file.text(), &plan.tokens);
     let mut diagnostics = Vec::new();
 
-    for token_def in &plan.tokens {
-        let stream = lex_literal(file.text(), token_def.id, &token_def.literal);
-
-        for rule in plan.rules.iter().filter(|rule| rule.token_id == token_def.id) {
-            diagnostics.extend(evaluate_forbid(rule, file.id(), &stream));
-        }
+    for rule in &plan.rules {
+        diagnostics.extend(evaluate_forbid(rule, file.id(), &stream));
     }
 
     diagnostics.sort_by_key(|diag| diag.span.start);
@@ -130,5 +127,29 @@ source txt from "*.txt" {
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
 
         assert_eq!(messages, vec!["Remove FIXME.", "Remove TODO."]);
+    }
+
+    #[test]
+    fn evaluate_source_overlapping_literals_uses_longest_match() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "*.txt" {
+  warn SINGLE forbid "="  message "single"
+  warn DOUBLE forbid "==" message "double"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("expr.txt", "a == b");
+        let file = sources.get(id);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, file);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["double"]);
     }
 }

@@ -135,7 +135,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 
 ## Group E — Multi-Token Patterns & File Globs
 
-- [ ] **Phase 23: Multiple literals & longest-match lexer**
+- [x] **Phase 23: Multiple literals & longest-match lexer**
   Extend the target lexer to accept N literal tokens, always preferring the longest match at a position. Unit-test
   overlapping literals (e.g. `=` vs `==`, `:` vs `:=`).
 - [ ] **Phase 24: Alphanumeric word-boundary rule**

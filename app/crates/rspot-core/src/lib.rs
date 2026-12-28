@@ -23,7 +23,7 @@ pub use def_parser::{
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{evaluate_forbid, evaluate_source};
 pub use interner::{Interner, Symbol};
-pub use lexer::lex_literal;
+pub use lexer::{lex_literal, lex_literals};
 pub use line_map::{LineCol, LineMap};
 pub use plan::{CompiledDefinition, ForbidRule, LowerError, SourcePlan, TokenDef, lower_source};
 pub use source::{SourceFile, SourceId, SourceTable};

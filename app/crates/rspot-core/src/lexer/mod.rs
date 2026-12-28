@@ -4,5 +4,7 @@
 // =====================================================================================================================
 //! Target source lexing utilities.
 mod literal;
+mod multi;
 
 pub use literal::lex_literal;
+pub use multi::lex_literals;
