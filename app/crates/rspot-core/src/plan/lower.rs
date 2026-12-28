@@ -44,7 +44,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         let captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
         let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens)?;
         let filter = match &rule.filter {
-            Some(expr) => Some(lower_expr(expr, &captures)?),
+            Some(expr) => Some(lower_expr(expr, &captures, &ctx)?),
             None => None,
         };
         let message = MessageTemplate::compile(&rule.message.value, &captures, rule.message.span)?;
@@ -107,7 +107,7 @@ fn collect_pattern_indices(
     Ok(indices)
 }
 
-fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>) -> Result<WhereExpr, LowerError> {
+fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx<'_>) -> Result<WhereExpr, LowerError> {
     match ast {
         ExprAst::String(text) => Ok(WhereExpr::String(text.clone())),
         ExprAst::Int(num) => Ok(WhereExpr::Int(*num)),
@@ -122,32 +122,55 @@ fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>) -> Result<WhereExpr, Lo
 
             Ok(WhereExpr::Capture(name.clone()))
         }
-        ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_expr(inner, allowed)?))),
+        ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_expr(inner, allowed, ctx)?))),
         ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
             op: *op,
-            left: Box::new(lower_expr(left, allowed)?),
-            right: Box::new(lower_expr(right, allowed)?),
+            left: Box::new(lower_expr(left, allowed, ctx)?),
+            right: Box::new(lower_expr(right, allowed, ctx)?),
         }),
         ExprAst::And(left, right) => Ok(WhereExpr::And(
-            Box::new(lower_expr(left, allowed)?),
-            Box::new(lower_expr(right, allowed)?),
+            Box::new(lower_expr(left, allowed, ctx)?),
+            Box::new(lower_expr(right, allowed, ctx)?),
         )),
         ExprAst::Or(left, right) => Ok(WhereExpr::Or(
-            Box::new(lower_expr(left, allowed)?),
-            Box::new(lower_expr(right, allowed)?),
+            Box::new(lower_expr(left, allowed, ctx)?),
+            Box::new(lower_expr(right, allowed, ctx)?),
         )),
         ExprAst::Call {
             receiver, method, arg, ..
         } => {
             let lowered_arg = match arg {
-                Some(expr) => Some(Box::new(lower_expr(expr, allowed)?)),
+                Some(expr) => Some(Box::new(lower_expr(expr, allowed, ctx)?)),
                 None => None,
             };
 
             Ok(WhereExpr::Call {
-                receiver: Box::new(lower_expr(receiver, allowed)?),
+                receiver: Box::new(lower_expr(receiver, allowed, ctx)?),
                 method: *method,
                 arg: lowered_arg,
+            })
+        }
+        ExprAst::Contains {
+            target,
+            target_span,
+            pattern,
+            negated,
+        } => {
+            if !allowed.contains(target) {
+                return Err(LowerError::new(
+                    format!("unknown capture '{target}' in where clause"),
+                    *target_span,
+                ));
+            }
+
+            let mut local_tokens = Vec::new();
+            let steps = lower_rule_steps(pattern, ctx, &mut local_tokens)?;
+
+            Ok(WhereExpr::Contains {
+                target: target.clone(),
+                steps,
+                tokens: local_tokens,
+                negated: *negated,
             })
         }
     }

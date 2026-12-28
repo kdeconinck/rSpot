@@ -22,7 +22,7 @@ pub use comment_spec::CommentSpec;
 pub use compiled::CompiledDefinition;
 
 pub use error::LowerError;
-pub use expr::{Value, WhereExpr, apply_string_method};
+pub use expr::{EvalCtx, Value, WhereExpr, apply_string_method};
 pub use forbid_rule::ForbidRule;
 pub use interp_spec::InterpSpec;
 pub use lower::lower_source;

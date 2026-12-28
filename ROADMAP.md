@@ -204,7 +204,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 43: String helper methods**
   Add `.unquote()`, `.trim()`, `.lower()`, `.startsWith()`, and `.endsWith()` in `where` and interpolation.
   Unit-test each helper, including empty/quoted inputs.
-- [ ] **Phase 44: Scoped `contains` / `does not contain`**
+- [x] **Phase 44: Scoped `contains` / `does not contain`**
   Test whether a captured balanced group contains a sub-pattern (e.g. `args does not contain ("reason" "=" str)`).
   Unit-test present, absent, and nested occurrences.
 - [ ] **Phase 45: Nested `match` inside delimiters**

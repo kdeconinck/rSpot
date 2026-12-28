@@ -5,7 +5,24 @@
 //! Lowered `where` filter expression and evaluator over captured values.
 use std::collections::BTreeMap;
 
-use crate::{CmpOp, Span, StringMethod};
+use super::{RuleStep, TokenDef};
+use crate::{CmpOp, IgnoreRules, Span, StringMethod, lex_literals_ignoring};
+
+/// Context passed when evaluating [`WhereExpr`] predicates against a rule match.
+#[derive(Clone, Copy)]
+pub struct EvalCtx<'a> {
+    /// Bound capture spans from the current rule match.
+    pub captures: &'a BTreeMap<String, Span>,
+
+    /// Source file text backing all capture spans.
+    pub source: &'a str,
+
+    /// Comment/string skip rules applied inside scoped `contains` checks.
+    pub ignore: IgnoreRules<'a>,
+
+    /// Reusable named patterns available inside scoped `contains` checks.
+    pub patterns: &'a [RuleStep],
+}
 
 /// Runtime value produced when evaluating a [`WhereExpr`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,52 +93,88 @@ pub enum WhereExpr {
         /// Optional single argument expression.
         arg: Option<Box<WhereExpr>>,
     },
+
+    /// Scoped sub-pattern check over a captured balanced group (`target [does not] contain (...)`).
+    Contains {
+        /// Capture binding name whose matched text is searched.
+        target: String,
+
+        /// Lowered sub-pattern steps searched inside the captured text.
+        steps: Vec<RuleStep>,
+
+        /// Token definitions local to the sub-pattern (kept separate from `SourcePlan::tokens`).
+        tokens: Vec<TokenDef>,
+
+        /// `true` for `does not contain`, `false` for `contains`.
+        negated: bool,
+    },
 }
 
 impl WhereExpr {
     /// Evaluates this expression as a boolean predicate, returning `false` on type errors.
     pub fn matches(&self, captures: &BTreeMap<String, Span>, source: &str) -> bool {
-        self.eval(captures, source).and_then(Value::into_bool).unwrap_or(false)
+        self.matches_with(EvalCtx {
+            captures,
+            source,
+            ignore: IgnoreRules::default(),
+            patterns: &[],
+        })
+    }
+
+    /// Evaluates this expression as a boolean predicate with skip rules and named patterns.
+    pub fn matches_with(&self, ctx: EvalCtx<'_>) -> bool {
+        self.eval_with(ctx).and_then(Value::into_bool).unwrap_or(false)
     }
 
     /// Evaluates this expression with short-circuiting, returning an error on invalid coercions.
     pub fn eval(&self, captures: &BTreeMap<String, Span>, source: &str) -> Result<Value, String> {
+        self.eval_with(EvalCtx {
+            captures,
+            source,
+            ignore: IgnoreRules::default(),
+            patterns: &[],
+        })
+    }
+
+    /// Evaluates this expression using full [`EvalCtx`], supporting scoped `contains` checks.
+    pub fn eval_with(&self, ctx: EvalCtx<'_>) -> Result<Value, String> {
         match self {
             Self::String(text) => Ok(Value::Str(text.clone())),
             Self::Int(num) => Ok(Value::Int(*num)),
             Self::Bool(flag) => Ok(Value::Bool(*flag)),
-            Self::Capture(name) => captures
+            Self::Capture(name) => ctx
+                .captures
                 .get(name)
-                .map(|span| Value::Str(span.slice(source).to_string()))
+                .map(|span| Value::Str(span.slice(ctx.source).to_string()))
                 .ok_or_else(|| format!("unbound capture '{name}'")),
-            Self::Not(inner) => Ok(Value::Bool(!inner.eval(captures, source)?.into_bool()?)),
+            Self::Not(inner) => Ok(Value::Bool(!inner.eval_with(ctx)?.into_bool()?)),
             Self::Compare { op, left, right } => {
-                let lhs = left.eval(captures, source)?;
-                let rhs = right.eval(captures, source)?;
+                let lhs = left.eval_with(ctx)?;
+                let rhs = right.eval_with(ctx)?;
 
                 eval_compare(*op, lhs, rhs).map(Value::Bool)
             }
             Self::And(left, right) => {
-                if !left.eval(captures, source)?.into_bool()? {
+                if !left.eval_with(ctx)?.into_bool()? {
                     return Ok(Value::Bool(false));
                 }
 
-                right.eval(captures, source)?.into_bool().map(Value::Bool)
+                right.eval_with(ctx)?.into_bool().map(Value::Bool)
             }
             Self::Or(left, right) => {
-                if left.eval(captures, source)?.into_bool()? {
+                if left.eval_with(ctx)?.into_bool()? {
                     return Ok(Value::Bool(true));
                 }
 
-                right.eval(captures, source)?.into_bool().map(Value::Bool)
+                right.eval_with(ctx)?.into_bool().map(Value::Bool)
             }
             Self::Call { receiver, method, arg } => {
-                let target = match receiver.eval(captures, source)? {
+                let target = match receiver.eval_with(ctx)? {
                     Value::Str(text) => text,
                     other => return Err(format!("string method receiver must be a string, got '{other:?}'")),
                 };
                 let arg_value = match arg {
-                    Some(expr) => match expr.eval(captures, source)? {
+                    Some(expr) => match expr.eval_with(ctx)? {
                         Value::Str(text) => Some(text),
                         other => return Err(format!("string method argument must be a string, got '{other:?}'")),
                     },
@@ -130,7 +183,39 @@ impl WhereExpr {
 
                 apply_string_method(*method, &target, arg_value.as_deref())
             }
+            Self::Contains {
+                target,
+                steps,
+                tokens,
+                negated,
+            } => {
+                let span = ctx
+                    .captures
+                    .get(target)
+                    .ok_or_else(|| format!("unbound capture '{target}'"))?;
+                let inner = strip_outer_delimiters(span.slice(ctx.source));
+                let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
+                let found = (0..stream.len()).any(|start| {
+                    crate::eval::match_from(stream.tokens(), ctx.patterns, start, steps, inner)
+                        .is_some_and(|state| state.tok_idx > start)
+                });
+
+                Ok(Value::Bool(if *negated { !found } else { found }))
+            }
         }
+    }
+}
+
+fn strip_outer_delimiters(text: &str) -> &str {
+    let mut chars = text.chars();
+    let (Some(first), Some(last)) = (chars.next(), chars.next_back()) else {
+        return text;
+    };
+
+    if matches!((first, last), ('(', ')') | ('{', '}') | ('[', ']')) {
+        &text[first.len_utf8()..text.len() - last.len_utf8()]
+    } else {
+        text
     }
 }
 

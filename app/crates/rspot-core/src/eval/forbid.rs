@@ -7,22 +7,23 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    Diagnostic, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep, SourceFile, SourcePlan, Span,
-    Token, TokenStream, lex_literals_ignoring,
+    Diagnostic, EvalCtx, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep, SourceFile,
+    SourcePlan, Span, Token, TokenStream, lex_literals_ignoring,
 };
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
 pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<Diagnostic> {
-    evaluate_forbid_with_patterns(rule, &[], file, stream)
+    evaluate_forbid_with_context(rule, &[], IgnoreRules::default(), file, stream)
 }
 
-fn evaluate_forbid_with_patterns(
+fn evaluate_forbid_with_context(
     rule: &ForbidRule,
     patterns: &[RuleStep],
+    ignore: IgnoreRules<'_>,
     file: &SourceFile,
     stream: &TokenStream,
 ) -> Vec<Diagnostic> {
-    collect_matches(rule, patterns, file, stream)
+    collect_matches(rule, patterns, ignore, file, stream)
         .into_iter()
         .map(|matched| Diagnostic {
             rule_id: matched.rule_id,
@@ -47,19 +48,22 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
         return Vec::new();
     }
 
-    let stream = lex_literals_ignoring(
-        file.text(),
-        &plan.tokens,
-        IgnoreRules {
-            comments: &plan.comments,
-            strings: &plan.strings,
-            interpolations: &plan.interpolations,
-        },
-    );
+    let ignore = IgnoreRules {
+        comments: &plan.comments,
+        strings: &plan.strings,
+        interpolations: &plan.interpolations,
+    };
+    let stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
     let mut diagnostics = Vec::new();
 
     for rule in active_rules {
-        diagnostics.extend(evaluate_forbid_with_patterns(rule, &plan.patterns, file, &stream));
+        diagnostics.extend(evaluate_forbid_with_context(
+            rule,
+            &plan.patterns,
+            ignore,
+            file,
+            &stream,
+        ));
     }
 
     diagnostics.sort_by_key(|diag| diag.span.start);
@@ -69,19 +73,16 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
 
 /// Lexes and evaluates `file`, returning the token stream and detailed rule match trees.
 pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> ParseReport {
-    let stream = lex_literals_ignoring(
-        file.text(),
-        &plan.tokens,
-        IgnoreRules {
-            comments: &plan.comments,
-            strings: &plan.strings,
-            interpolations: &plan.interpolations,
-        },
-    );
+    let ignore = IgnoreRules {
+        comments: &plan.comments,
+        strings: &plan.strings,
+        interpolations: &plan.interpolations,
+    };
+    let stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
     let mut matches = Vec::new();
 
     for rule in &plan.rules {
-        matches.extend(collect_matches(rule, &plan.patterns, file, &stream));
+        matches.extend(collect_matches(rule, &plan.patterns, ignore, file, &stream));
     }
 
     matches.sort_by_key(|matched| matched.span.start);
@@ -92,6 +93,7 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> ParseReport {
 fn collect_matches(
     rule: &ForbidRule,
     patterns: &[RuleStep],
+    ignore: IgnoreRules<'_>,
     file: &SourceFile,
     stream: &TokenStream,
 ) -> Vec<RuleMatch> {
@@ -114,7 +116,12 @@ fn collect_matches(
             && state.tok_idx > index
         {
             if let Some(filter) = &rule.filter
-                && !filter.matches(&state.captures, file.text())
+                && !filter.matches_with(EvalCtx {
+                    captures: &state.captures,
+                    source: file.text(),
+                    ignore,
+                    patterns,
+                })
             {
                 index += 1;
                 continue;
@@ -140,8 +147,8 @@ fn collect_matches(
 }
 
 #[derive(Clone)]
-struct MatchState {
-    tok_idx: usize,
+pub(crate) struct MatchState {
+    pub(crate) tok_idx: usize,
     require_ws: bool,
     matched: Vec<MatchedStep>,
     captures: BTreeMap<String, Span>,
@@ -156,7 +163,7 @@ enum Cont<'a> {
     ExitCapture { name: &'a str, start_tok: usize },
 }
 
-fn match_from(
+pub(crate) fn match_from(
     tokens: &[Token],
     patterns: &[RuleStep],
     start: usize,
@@ -843,6 +850,83 @@ source x from "*.x" {
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_does_not_contain_reports_when_subpattern_absent() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore comments "//"
+  ignore strings "\""
+  warn R
+    forbid "SuppressMessage" args:parens
+    where args does not contain ("reason" "=" str)
+    message "Missing reason."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.cs", r#"SuppressMessage("A", "B")"#);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_does_not_contain_ignores_when_subpattern_present() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore strings "\""
+  warn R
+    forbid "SuppressMessage" args:parens
+    where args does not contain ("reason" "=" str)
+    message "Missing reason."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.cs", r#"SuppressMessage("A", reason = "Needed.")"#);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_contains_finds_nested_subpattern_and_ignores_comments() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore comments "//"
+  ignore strings "\""
+  warn R
+    forbid "Call" args:parens
+    where args contains ("flag" "=" str)
+    message "Found flag."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.cs", "Call(// flag = \"no\"\n1)\nCall(inner(flag = \"yes\"))");
+        let file = sources.get(id);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, file);
+
+        // Assert.
+        let pos = file.position(diagnostics[0].span.start);
+
+        assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 3, column: 1 }));
     }
 
     #[test]

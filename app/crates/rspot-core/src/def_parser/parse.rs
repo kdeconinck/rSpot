@@ -420,6 +420,27 @@ impl<'a> Parser<'a> {
 
     fn parse_expr_cmp(&mut self) -> Result<ExprAst, DefParseError> {
         let left = self.parse_expr_unary()?;
+
+        if let ExprAst::Capture { ref name, span } = left
+            && let Some(negated) = self.try_parse_contains_keyword()?
+        {
+            self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+            let sub = self.parse_pattern_alt()?;
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+            let pattern = match sub {
+                PatternItemAst::Seq(items) => items,
+                other => vec![other],
+            };
+
+            return Ok(ExprAst::Contains {
+                target: name.clone(),
+                target_span: span,
+                pattern,
+                negated,
+            });
+        }
+
         let op = match self.peek().map(|token| token.kind) {
             Some(DefTokenKind::EqEq) => CmpOp::Eq,
             Some(DefTokenKind::BangEq) => CmpOp::NotEq,
@@ -438,6 +459,24 @@ impl<'a> Parser<'a> {
             left: Box::new(left),
             right: Box::new(right),
         })
+    }
+
+    fn try_parse_contains_keyword(&mut self) -> Result<Option<bool>, DefParseError> {
+        if self.peek_is_keyword("contains") {
+            self.cursor += 1;
+
+            return Ok(Some(false));
+        }
+
+        if self.peek_is_keyword("does") {
+            self.expect_keyword("does")?;
+            self.expect_keyword("not")?;
+            self.expect_keyword("contain")?;
+
+            return Ok(Some(true));
+        }
+
+        Ok(None)
     }
 
     fn parse_expr_unary(&mut self) -> Result<ExprAst, DefParseError> {

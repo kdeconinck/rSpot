@@ -3,6 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Parsed AST types for `where` filter expressions.
+use super::PatternItemAst;
 use crate::Span;
 
 /// Comparison operator supported inside `where` expressions.
@@ -101,5 +102,20 @@ pub enum ExprAst {
 
         /// Span covering the method name in the definition file.
         span: Span,
+    },
+
+    /// Scoped sub-pattern check over a captured group (`capture [does not] contain (...)`).
+    Contains {
+        /// Capture binding name whose matched text is searched.
+        target: String,
+
+        /// Span covering the capture identifier in the definition file.
+        target_span: Span,
+
+        /// Sub-pattern searched inside the captured text.
+        pattern: Vec<PatternItemAst>,
+
+        /// `true` for `does not contain`, `false` for `contains`.
+        negated: bool,
     },
 }
