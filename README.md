@@ -116,6 +116,22 @@ Add `--show-snippets` to `analyze` to display numbered source lines, caret under
 tabs expand to four-column stops.
 Use `--group-by file` (default) or `--group-by diagnostic` to organize findings.
 
+Use `analyze --format text|json|sarif` to choose a report format; `text` is the default. JSON and SARIF write only
+one report to stdout, without the banner, colors, snippets, or elapsed time. Definition, I/O, and evaluation errors
+go to stderr. All formats exit `1` for error findings and `0` for warning/info-only or clean results.
+
+The JSON report has schema `version: 1`, a `diagnostics` array, and a `summary` with file and severity counts.
+Each diagnostic includes `ruleId`, `severity` (`error`, `warning`, `info`), a path relative to the analyzed directory,
+`span` (zero-based UTF-8 byte offsets, exclusive end), `startLine`, `startColumn`, `endLine`, `endColumn`, `message`,
+and nullable `why`. Lines and columns are one-based; columns count Unicode characters and end positions are exclusive.
+SARIF 2.1.0 uses the same positions, URI-encoded relative paths, levels `error`/`warning`/`note`, and optional
+`properties.why` explanations. `--group-by` and `--show-snippets` affect only text reports.
+
+```sh
+rspot analyze rules.rspot src --format json > findings.json
+rspot analyze rules.rspot src --format sarif > findings.sarif
+```
+
 `analyze` caches per-file diagnostics and facts in `<dir>/.spot-cache/`, keyed by the definition, source plan,
 relative path, and file content. Cross-file uniqueness and joins are checked on every run. Use `--no-cache` to
 bypass cache reads and writes. Unreadable or corrupt entries trigger fresh analysis; the cache directory can be

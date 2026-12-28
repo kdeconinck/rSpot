@@ -22,6 +22,7 @@ use rspot_output::Table;
 use crate::cache::{AnalysisCache, CacheOptions};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
+use crate::machine_output::{OutputFormat, format_json, format_sarif};
 use crate::snippet::format_snippet;
 
 /// Runs a `.rspot` definition against every matching file in a directory.
@@ -32,6 +33,10 @@ impl Command for AnalyzeCommand {
         CommandSpec::new("analyze", "Analyze files matching a definition in a directory.")
             .arg(ArgSpec::required("def", "Path to the .rspot definition file."))
             .arg(ArgSpec::required("dir", "Target directory to analyze."))
+            .flag(FlagSpec::option(
+                "format",
+                "Output format: text (default), json, or sarif.",
+            ))
             .flag(FlagSpec::option("group-by", "Group findings by 'file' (default) or 'diagnostic'.").short('g'))
             .flag(FlagSpec::flag(
                 "show-snippets",
@@ -42,6 +47,13 @@ impl Command for AnalyzeCommand {
     }
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
+        let format = match OutputFormat::parse(args.option("format")) {
+            Ok(format) => format,
+            Err(message) => {
+                io.write_error(&message);
+                return ExitCode::FAILURE;
+            }
+        };
         let color = io.color && !args.has_flag("no-color");
         io.color = color;
         let group_by = match parse_group_by(args.option("group-by")) {
@@ -99,19 +111,28 @@ impl Command for AnalyzeCommand {
         let counts = count_severities(&diagnostics);
         let elapsed = started.elapsed();
 
-        render_output(
-            &diagnostics,
-            &files,
-            &suite.interner,
-            &counts,
-            elapsed,
-            group_by,
-            FindingOptions {
-                color,
-                show_snippets: args.has_flag("show-snippets"),
-            },
-            io,
-        );
+        if format == OutputFormat::Text {
+            render_output(
+                &diagnostics,
+                &files,
+                &suite.interner,
+                &counts,
+                elapsed,
+                group_by,
+                FindingOptions {
+                    color,
+                    show_snippets: args.has_flag("show-snippets"),
+                },
+                io,
+            );
+        } else {
+            let report = match format {
+                OutputFormat::Json => format_json(&diagnostics, &files, &suite.interner),
+                OutputFormat::Sarif => format_sarif(&diagnostics, &files, &suite.interner),
+                OutputFormat::Text => unreachable!(),
+            };
+            let _ = writeln!(io.stdout, "{report}");
+        }
 
         if counts.errors > 0 {
             ExitCode::FAILURE

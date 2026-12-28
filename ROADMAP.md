@@ -258,7 +258,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
   Cache per-file results keyed by definition hash + file hash, with `--no-cache` bypass. Verify cache hit/miss.
 - [x] **Phase 59: Colored snippet diagnostics**
   Render source line context, underline carets, and `why` text using `rspot-ansi` (honoring `--no-color` and TTY).
-- [ ] **Phase 60: JSON & SARIF output formats**
+- [x] **Phase 60: JSON & SARIF output formats**
   Add `--format text|json|sarif` for editor and CI integration. Snapshot-test both schemas.
 - [ ] **Phase 61: `import` across `.rspot` files**
   Allow composing rule suites across files with cycle detection and clear error spans.

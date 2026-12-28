@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "diagnostics": [
+    {
+      "ruleId": "WARN",
+      "severity": "warning",
+      "path": "nested/a #é.txt",
+      "span": {
+        "start": 3,
+        "end": 7
+      },
+      "startLine": 1,
+      "startColumn": 3,
+      "endLine": 1,
+      "endColumn": 7,
+      "message": "é \"quote\"\\path\n\t",
+      "why": "Because."
+    },
+    {
+      "ruleId": "ERR",
+      "severity": "error",
+      "path": "nested/a #é.txt",
+      "span": {
+        "start": 3,
+        "end": 14
+      },
+      "startLine": 1,
+      "startColumn": 3,
+      "endLine": 2,
+      "endColumn": 6,
+      "message": "Remove both.",
+      "why": null
+    },
+    {
+      "ruleId": "INFO",
+      "severity": "info",
+      "path": "nested/a #é.txt",
+      "span": {
+        "start": 9,
+        "end": 14
+      },
+      "startLine": 2,
+      "startColumn": 1,
+      "endLine": 2,
+      "endColumn": 6,
+      "message": "Info.",
+      "why": null
+    }
+  ],
+  "summary": {
+    "files": 1,
+    "errors": 1,
+    "warnings": 1,
+    "info": 1
+  }
+}

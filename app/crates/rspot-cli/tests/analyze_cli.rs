@@ -523,3 +523,149 @@ fn analyze_default_output_omits_snippets_in_both_groupings() {
         );
     }
 }
+
+fn report_workspace(name: &str, content: &str) -> TempWorkspace {
+    let ws = TempWorkspace::new(name);
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" {
+  warn WARN forbid "TODO" message "é \"quote\"\\path\n\t" why "Because."
+  error ERR forbid "TODO" "FIXME" message "Remove both."
+  info INFO forbid "FIXME" message "Info."
+}"#,
+    );
+    ws.write("nested/a #é.txt", content);
+    ws
+}
+
+#[test]
+fn analyze_json_findings_matches_report_snapshot() {
+    // Arrange.
+    let ws = report_workspace("json_report", "é TODO\r\nFIXME");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "json", "--show-snippets"]);
+
+    // Assert.
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        include_str!("snapshots/analyze.json")
+    );
+}
+
+#[test]
+fn analyze_sarif_findings_matches_report_snapshot() {
+    // Arrange.
+    let ws = report_workspace("sarif_report", "é TODO\r\nFIXME");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format=sarif", "--group-by", "diagnostic"]);
+
+    // Assert.
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        include_str!("snapshots/analyze.sarif.json")
+    );
+}
+
+#[test]
+fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
+    // Arrange.
+    let ws = report_workspace("clean_report", "clean");
+    let formats = ["json", "sarif"];
+
+    // Act.
+    let outputs = formats.map(|format| {
+        let output = ws.run_analyze_with_flags("rules.rspot", &["--format", format]);
+        String::from_utf8(output.stdout).unwrap()
+    });
+
+    // Assert.
+    assert_eq!(
+        outputs,
+        [
+            include_str!("snapshots/clean.json"),
+            include_str!("snapshots/clean.sarif.json")
+        ]
+    );
+}
+
+#[test]
+fn analyze_machine_formats_error_findings_exits_with_failure() {
+    // Arrange.
+    let ws = report_workspace("report_error_exit", "TODO FIXME");
+    let formats = ["json", "sarif"];
+
+    // Act.
+    let codes = formats.map(|format| {
+        ws.run_analyze_with_flags("rules.rspot", &["--format", format])
+            .status
+            .code()
+    });
+
+    // Assert.
+    assert_eq!(codes, [Some(1), Some(1)]);
+}
+
+#[test]
+fn analyze_machine_formats_warning_findings_exits_with_success() {
+    // Arrange.
+    let ws = report_workspace("report_warn_exit", "TODO");
+    let formats = ["json", "sarif"];
+
+    // Act.
+    let codes = formats.map(|format| {
+        ws.run_analyze_with_flags("rules.rspot", &["--format", format])
+            .status
+            .code()
+    });
+
+    // Assert.
+    assert_eq!(codes, [Some(0), Some(0)]);
+}
+
+#[test]
+fn analyze_invalid_format_reports_expected_values() {
+    // Arrange.
+    let ws = report_workspace("report_invalid", "clean");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "xml"]);
+
+    // Assert.
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("Invalid value for '--format': 'xml'. Expected 'text', 'json', or 'sarif'.")
+    );
+}
+
+#[test]
+fn analyze_machine_formats_invalid_definition_keeps_stdout_empty() {
+    // Arrange.
+    let ws = TempWorkspace::new("report_invalid_definition");
+    ws.write("rules.rspot", "invalid");
+    let formats = ["json", "sarif"];
+
+    // Act.
+    let outputs = formats.map(|format| ws.run_analyze_with_flags("rules.rspot", &["--format", format]).stdout);
+
+    // Assert.
+    assert_eq!(outputs, [Vec::<u8>::new(), Vec::<u8>::new()]);
+}
+
+#[test]
+fn analyze_explicit_text_format_preserves_summary() {
+    // Arrange.
+    let ws = report_workspace("report_text", "clean");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "text"]);
+
+    // Assert.
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("Analyzed 1 file(s): 0 error(s), 0 warning(s), 0 info")
+    );
+}

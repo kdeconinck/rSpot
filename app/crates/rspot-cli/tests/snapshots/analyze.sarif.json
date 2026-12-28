@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "rSpot",
+          "version": "0.1.0"
+        }
+      },
+      "columnKind": "unicodeCodePoints",
+      "results": [
+        {
+          "ruleId": "WARN",
+          "level": "warning",
+          "message": {
+            "text": "é \"quote\"\\path\n\t"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "nested/a%20%23%C3%A9.txt"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 3,
+                  "endLine": 1,
+                  "endColumn": 7
+                }
+              }
+            }
+          ],
+          "properties": {
+            "why": "Because."
+          }
+        },
+        {
+          "ruleId": "ERR",
+          "level": "error",
+          "message": {
+            "text": "Remove both."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "nested/a%20%23%C3%A9.txt"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 3,
+                  "endLine": 2,
+                  "endColumn": 6
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "INFO",
+          "level": "note",
+          "message": {
+            "text": "Info."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "nested/a%20%23%C3%A9.txt"
+                },
+                "region": {
+                  "startLine": 2,
+                  "startColumn": 1,
+                  "endLine": 2,
+                  "endColumn": 6
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

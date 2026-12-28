@@ -9,6 +9,7 @@ mod commands;
 mod definition;
 mod files;
 mod format;
+mod machine_output;
 mod snippet;
 
 use std::io;
@@ -16,7 +17,7 @@ use std::process::ExitCode;
 
 use commands::{AnalyzeCommand, InspectCommand, ParseCommand, TestCommand, TokenizeCommand};
 use rspot_ansi::AnsiMode;
-use rspot_cmd::{CommandIo, Router};
+use rspot_cmd::{CommandIo, Router, parse_args};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,9 +35,15 @@ fn main() -> ExitCode {
         color,
     };
 
-    let _ = writeln!(io.stdout, "{}\n", banner::format_banner(rspot_core::version(), color));
+    let router = build_router();
+    let machine_output = args.first().is_some_and(|command| command == "analyze")
+        && parse_args(&router.spec(), &args)
+            .is_ok_and(|parsed| matches!(parsed.option("format"), Some("json" | "sarif")));
+    if !machine_output {
+        let _ = writeln!(io.stdout, "{}\n", banner::format_banner(rspot_core::version(), color));
+    }
 
-    build_router().dispatch(&args, &mut io)
+    router.dispatch(&args, &mut io)
 }
 
 fn build_router() -> Router {

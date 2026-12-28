@@ -1,0 +1,107 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Deterministic machine-readable analysis reports without terminal formatting.
+mod json;
+mod sarif;
+
+#[cfg(test)]
+mod tests;
+
+use rspot_core::{Diagnostic, Interner, Severity, SourceTable};
+
+use json::{array, object, string};
+pub use sarif::format_sarif;
+
+/// Supported analysis report formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFormat {
+    /// Human-readable findings and summary.
+    Text,
+    /// rSpot diagnostics with byte spans and character positions.
+    Json,
+    /// SARIF 2.1.0 results for CI and editor integration.
+    Sarif,
+}
+
+impl OutputFormat {
+    /// Parses the format option, defaulting to text.
+    pub fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value {
+            None | Some("text") => Ok(Self::Text),
+            Some("json") => Ok(Self::Json),
+            Some("sarif") => Ok(Self::Sarif),
+            Some(other) => Err(format!(
+                "Invalid value for '--format': '{other}'. Expected 'text', 'json', or 'sarif'."
+            )),
+        }
+    }
+}
+
+/// Renders a versioned JSON report with deterministic diagnostics and summary counts.
+pub fn format_json(diagnostics: &[Diagnostic], sources: &SourceTable, interner: &Interner) -> String {
+    let summary = object(&[
+        ("files", sources.len().to_string()),
+        ("errors", count(diagnostics, Severity::Error)),
+        ("warnings", count(diagnostics, Severity::Warn)),
+        ("info", count(diagnostics, Severity::Info)),
+    ]);
+    object(&[
+        ("version", "1".into()),
+        (
+            "diagnostics",
+            array(diagnostics.iter().map(|d| diagnostic_json(d, sources, interner))),
+        ),
+        ("summary", summary),
+    ])
+}
+
+fn count(diagnostics: &[Diagnostic], severity: Severity) -> String {
+    diagnostics
+        .iter()
+        .filter(|d| d.severity == severity)
+        .count()
+        .to_string()
+}
+
+fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner) -> String {
+    let file = sources.get(diagnostic.source);
+    let start = file.position(diagnostic.span.start);
+    let end = file.position(diagnostic.span.end);
+    object(&[
+        ("ruleId", string(interner.resolve(diagnostic.rule_id))),
+        (
+            "severity",
+            string(match diagnostic.severity {
+                Severity::Info => "info",
+                severity => level(severity),
+            }),
+        ),
+        ("path", string(file.path())),
+        (
+            "span",
+            object(&[
+                ("start", diagnostic.span.start.to_string()),
+                ("end", diagnostic.span.end.to_string()),
+            ]),
+        ),
+        ("startLine", start.line.to_string()),
+        ("startColumn", start.column.to_string()),
+        ("endLine", end.line.to_string()),
+        ("endColumn", end.column.to_string()),
+        ("message", string(&diagnostic.message)),
+        (
+            "why",
+            diagnostic.why.as_deref().map(string).unwrap_or_else(|| "null".into()),
+        ),
+    ])
+}
+
+fn level(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warn => "warning",
+        Severity::Info => "note",
+    }
+}
