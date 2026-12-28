@@ -35,10 +35,15 @@ impl TempWorkspace {
     }
 
     fn run_analyze(&self, def_relative: &str) -> Output {
+        self.run_analyze_with_flags(def_relative, &[])
+    }
+
+    fn run_analyze_with_flags(&self, def_relative: &str, flags: &[&str]) -> Output {
         let def_path = self.root.join(def_relative);
 
         Command::new(env!("CARGO_BIN_EXE_rspot"))
             .args(["analyze", "--no-color"])
+            .args(flags)
             .arg(def_path)
             .arg(&self.root)
             .output()
@@ -315,7 +320,10 @@ source txt from "**/*.txt" {
             format!("item_{idx:02}")
         };
         let todo = if idx % 2 == 0 { "\nTODO" } else { "" };
-        ws.write(&format!("sub_{}/f_{idx:02}.txt", idx % 4), &format!("item \"{name}\"{todo}"));
+        ws.write(
+            &format!("sub_{}/f_{idx:02}.txt", idx % 4),
+            &format!("item \"{name}\"{todo}"),
+        );
     }
 
     // Act.
@@ -326,4 +334,117 @@ source txt from "**/*.txt" {
 
     // Assert.
     assert_eq!(first_body, second_body);
+}
+
+#[test]
+fn analyze_no_cache_skips_creating_cache() {
+    // Arrange.
+    let ws = TempWorkspace::new("no_cache");
+    ws.write("rules.rspot", r#"source txt from "*.txt" {}"#);
+    ws.write("a.txt", "clean");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+
+    // Assert.
+    assert!(output.status.success() && !ws.root.join(".spot-cache").exists());
+}
+
+#[test]
+fn analyze_no_cache_preserves_existing_entries() {
+    // Arrange.
+    let ws = TempWorkspace::new("bypass_cache");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "*.txt" { error R forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("a.txt", "TODO");
+    ws.run_analyze("rules.rspot");
+    let entry = fs::read_dir(ws.root.join(".spot-cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&entry, b"corrupt").unwrap();
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+
+    // Assert.
+    assert!(output.status.code() == Some(1) && fs::read(entry).unwrap() == b"corrupt");
+}
+
+#[test]
+fn analyze_warm_cache_rechecks_joins_after_companion_removal() {
+    // Arrange.
+    let ws = TempWorkspace::new("cached_join");
+    ws.write(
+        "rules.rspot",
+        concat!(
+            "source App from \"*.app\" { fact Item match braces }\n",
+            "source Doc from \"*.doc\" { fact Item match braces }\n",
+            "error MISSING require App.Item matching Doc.Item on (file.dir) message \"Missing doc.\"",
+        ),
+    );
+    ws.write("a.app", "{}");
+    let doc = ws.write("a.doc", "{}");
+    ws.run_analyze("rules.rspot");
+    fs::remove_file(doc).unwrap();
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    assert!(output.status.code() == Some(1) && String::from_utf8(output.stdout).unwrap().contains("MISSING"));
+}
+
+#[test]
+fn analyze_warm_cache_rechecks_uniqueness_after_file_changes() {
+    // Arrange.
+    let ws = TempWorkspace::new("cached_unique");
+    ws.write(
+        "rules.rspot",
+        concat!(
+            "source txt from \"*.txt\" { fact Item match name:ident ",
+            "error DUP unique Item by (name) message \"Duplicate.\" }",
+        ),
+    );
+    ws.write("b.txt", "shared");
+    ws.run_analyze("rules.rspot");
+    ws.write("a.txt", "shared");
+
+    // Act.
+    let cached = ws.run_analyze("rules.rspot");
+    let fresh = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let cached = String::from_utf8(cached.stdout).unwrap();
+    let fresh = String::from_utf8(fresh.stdout).unwrap();
+
+    // Assert.
+    assert_eq!(
+        cached.split(" - Analysis took ").next(),
+        fresh.split(" - Analysis took ").next()
+    );
+}
+
+#[test]
+fn analyze_broad_glob_excludes_cache_entries() {
+    // Arrange.
+    let ws = TempWorkspace::new("cache_glob");
+    ws.write(
+        "rules.rspot",
+        r#"source all from "**/*" { warn R forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("a.txt", "TODO");
+    ws.run_analyze("rules.rspot");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("Analyzed 2 file(s):")
+    );
 }

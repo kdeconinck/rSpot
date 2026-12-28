@@ -13,6 +13,8 @@ use rspot_core::{
 
 /// Parsed definition AST paired with its compiled multi-source [`CompiledSuite`].
 pub struct LoadedDefinition {
+    /// Original definition text used to invalidate cached analysis results.
+    pub text: String,
     /// Full parsed definition AST including inline tests.
     pub ast: DefinitionAst,
     /// Compiled plans for every `source` block and top-level join rule.
@@ -77,6 +79,7 @@ fn load_definition_text(path: &Path, text: &str) -> Result<LoadedDefinition, Str
         .map_err(|err| format_span_error(path, text, &err.message, err.span))?;
 
     Ok(LoadedDefinition {
+        text: text.to_string(),
         ast,
         suite: CompiledSuite { plans, joins, interner },
     })

@@ -270,13 +270,17 @@ the dedented snippet.
 - **Duplicate order is deterministic.** `unique` sorts facts by file path and byte offset, keeping the first
   occurrence and flagging subsequent duplicates.
 
+- **Analysis cache:** `analyze` stores per-file diagnostics and facts in `<dir>/.spot-cache/`. Definition, path,
+  or content changes invalidate entries. Uniqueness and joins run on every invocation. Use `--no-cache` to bypass
+  cache reads and writes; corrupt or unavailable cache entries fall back to analysis. Every run still discovers and
+  reads matching files to check for changes.
+
 ## Not Supported Yet
 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
 - Importing rules across `.rspot` files (`import`)
-- Parallel per-file analysis and content-hash caching (`--no-cache`)
 - Source-snippet diagnostic rendering with underline carets
 - JSON, SARIF, and HTML report output (`--format json|sarif|html`)
 - Bundled language presets (`preset json`, `preset csharp`, etc.)

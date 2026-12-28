@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Recursively collects files under `root` whose normalized relative path satisfies `predicate`.
+/// Skips the root analysis cache directory and all symbolic links.
 pub fn collect_files_matching(root: &Path, predicate: impl Fn(&str) -> bool) -> io::Result<Vec<PathBuf>> {
     let mut results = Vec::new();
     walk_dir(root, root, &predicate, &mut results)?;
@@ -24,6 +25,9 @@ fn walk_dir(
 ) -> io::Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
+        if current == root && entry.file_name() == ".spot-cache" {
+            continue;
+        }
         let file_type = entry.file_type()?;
 
         // Skip symlinks so traversal cannot escape `root` or enter directory cycles.

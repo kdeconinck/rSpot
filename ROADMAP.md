@@ -254,7 +254,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
 
 - [x] **Phase 57: Parallel per-file analysis (`std::thread::scope`)**
   Parallelize lex/parse/extract while sorting final diagnostics deterministically. Verify identical output order.
-- [ ] **Phase 58: Content-hash analysis cache**
+- [x] **Phase 58: Content-hash analysis cache**
   Cache per-file results keyed by definition hash + file hash, with `--no-cache` bypass. Verify cache hit/miss.
 - [ ] **Phase 59: Colored snippet diagnostics**
   Render source line context, underline carets, and `why` text using `rspot-ansi` (honoring `--no-color` and TTY).

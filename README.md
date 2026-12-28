@@ -111,6 +111,15 @@ source api from "**/*.api" {
 All subcommands accept `-n, --no-color` and `-h, --help`. Color output turns off automatically when stdout is not a
 terminal or when `NO_COLOR` is set.
 
+`analyze` caches per-file diagnostics and facts in `<dir>/.spot-cache/`, keyed by the definition, source plan,
+relative path, and file content. Cross-file uniqueness and joins are checked on every run. Use `--no-cache` to
+bypass cache reads and writes. Unreadable or corrupt entries trigger fresh analysis; the cache directory can be
+deleted at any time and is excluded from analysis. Cache entries contain source text and extracted values.
+
+Caching skips per-file rule evaluation; every run still scans directories, reads matching files to check their
+content, and evaluates cross-file rules. If file discovery dominates, cached and uncached runs can take nearly the
+same time. Use `cargo run --release -- analyze ...` for performance comparisons.
+
 ## Documentation
 
 Start with **How to Build a Rule** if you want to learn the debugging workflow fast, or walk through the **Complete

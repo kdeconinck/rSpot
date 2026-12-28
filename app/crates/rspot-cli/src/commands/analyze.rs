@@ -19,6 +19,7 @@ use rspot_core::{
 };
 use rspot_output::Table;
 
+use crate::cache::{AnalysisCache, CacheOptions};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
 
@@ -31,6 +32,7 @@ impl Command for AnalyzeCommand {
             .arg(ArgSpec::required("def", "Path to the .rspot definition file."))
             .arg(ArgSpec::required("dir", "Target directory to analyze."))
             .flag(FlagSpec::option("group-by", "Group findings by 'file' (default) or 'diagnostic'.").short('g'))
+            .flag(FlagSpec::flag("no-cache", "Bypass analysis cache reads and writes."))
             .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
     }
 
@@ -58,6 +60,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
+        let cache = (!args.has_flag("no-cache")).then(|| AnalysisCache::new(target_dir, &loaded.text));
         let suite = loaded.suite;
 
         let files = match load_sources(&suite, target_dir) {
@@ -69,7 +72,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let diagnostics = match run_suite(&suite, &files) {
+        let diagnostics = match run_suite_with_workers(&suite, &files, None, cache.as_ref()) {
             Ok(diagnostics) => diagnostics,
             Err(errors) => {
                 for err in errors {
@@ -157,10 +160,6 @@ fn relative_display(root: &Path, path: &Path) -> String {
 /// Minimum matching files before spawning worker threads for a source plan.
 const MIN_PARALLEL_FILES: usize = 16;
 
-fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
-    run_suite_with_workers(suite, sources, None)
-}
-
 fn default_worker_count(file_count: usize) -> usize {
     if file_count < MIN_PARALLEL_FILES {
         return 1;
@@ -177,13 +176,14 @@ fn run_suite_with_workers(
     suite: &CompiledSuite,
     sources: &SourceTable,
     worker_override: Option<usize>,
+    cache: Option<&AnalysisCache>,
 ) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
     let has_joins = !suite.joins.is_empty();
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
 
-    for plan in &suite.plans {
+    for (plan_index, plan) in suite.plans.iter().enumerate() {
         let need_facts = has_joins || !plan.unique_rules.is_empty();
         let matching: Vec<&SourceFile> = sources.iter().filter(|file| plan.matches_path(file.path())).collect();
         let workers = worker_override
@@ -191,7 +191,16 @@ fn run_suite_with_workers(
             .unwrap_or_else(|| default_worker_count(matching.len()));
         let mut plan_facts = Vec::new();
 
-        for outcome in evaluate_plan_files(plan, &matching, need_facts, workers) {
+        let evaluation = FileEvaluation {
+            plan,
+            cache,
+            options: CacheOptions {
+                plan_index,
+                need_facts,
+                symbol_count: suite.interner.len(),
+            },
+        };
+        for outcome in evaluate_plan_files(evaluation, &matching, workers) {
             match outcome {
                 Ok(eval) => {
                     diagnostics.extend(eval.diagnostics);
@@ -230,17 +239,30 @@ fn run_suite_with_workers(
     Ok(diagnostics)
 }
 
+struct FileEvaluation<'a> {
+    plan: &'a SourcePlan,
+    cache: Option<&'a AnalysisCache>,
+    options: CacheOptions,
+}
+
+impl FileEvaluation<'_> {
+    fn evaluate(&self, file: &SourceFile) -> Result<SourceEval, Vec<EvalError>> {
+        match self.cache {
+            Some(cache) => cache.evaluate(file, self.options, || {
+                evaluate_source_with_facts(self.plan, file, self.options.need_facts)
+            }),
+            None => evaluate_source_with_facts(self.plan, file, self.options.need_facts),
+        }
+    }
+}
+
 fn evaluate_plan_files(
-    plan: &SourcePlan,
+    evaluation: FileEvaluation<'_>,
     files: &[&SourceFile],
-    need_facts: bool,
     workers: usize,
 ) -> Vec<Result<SourceEval, Vec<EvalError>>> {
     if workers <= 1 || files.len() <= 1 {
-        return files
-            .iter()
-            .map(|file| evaluate_source_with_facts(plan, file, need_facts))
-            .collect();
+        return files.iter().map(|file| evaluation.evaluate(file)).collect();
     }
 
     // Pull file indices dynamically across scoped threads, then re-sort by index
@@ -250,6 +272,7 @@ fn evaluate_plan_files(
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 let next_index = &next_index;
+                let evaluation = &evaluation;
                 scope.spawn(move || {
                     let mut local = Vec::new();
 
@@ -259,7 +282,7 @@ fn evaluate_plan_files(
                             break;
                         }
 
-                        let outcome = evaluate_source_with_facts(plan, files[idx], need_facts);
+                        let outcome = evaluation.evaluate(files[idx]);
                         local.push((idx, outcome));
                     }
 
@@ -561,18 +584,15 @@ warn MISSING_DOC require App.Route matching Doc.Entry on (path) message "Missing
                 format!("/r{idx:02}")
             };
             let todo = if idx % 3 == 0 { "\nTODO" } else { "" };
-            sources.add(
-                format!("src/file_{idx:02}.app"),
-                format!("route \"{route}\"{todo}"),
-            );
+            sources.add(format!("src/file_{idx:02}.app"), format!("route \"{route}\"{todo}"));
             if idx % 2 == 0 {
                 sources.add(format!("docs/file_{idx:02}.doc"), format!("doc \"{route}\""));
             }
         }
 
         // Act.
-        let sequential = run_suite_with_workers(&suite, &sources, Some(1)).unwrap();
-        let parallel = run_suite_with_workers(&suite, &sources, Some(4)).unwrap();
+        let sequential = run_suite_with_workers(&suite, &sources, Some(1), None).unwrap();
+        let parallel = run_suite_with_workers(&suite, &sources, Some(4), None).unwrap();
 
         // Assert.
         assert_eq!(
@@ -597,12 +617,12 @@ source Txt from "**/*.txt" {
         }
 
         // Act.
-        let sequential: Vec<String> = run_suite_with_workers(&suite, &sources, Some(1))
+        let sequential: Vec<String> = run_suite_with_workers(&suite, &sources, Some(1), None)
             .unwrap_err()
             .into_iter()
             .map(|e| format!("{}:{}:{}", e.file_path, e.span.start, e.message))
             .collect();
-        let parallel: Vec<String> = run_suite_with_workers(&suite, &sources, Some(4))
+        let parallel: Vec<String> = run_suite_with_workers(&suite, &sources, Some(4), None)
             .unwrap_err()
             .into_iter()
             .map(|e| format!("{}:{}:{}", e.file_path, e.span.start, e.message))
