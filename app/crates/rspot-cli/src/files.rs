@@ -27,14 +27,21 @@ pub fn suffix_from_glob(glob: &str) -> &str {
 fn walk_dir(root: &Path, current: &Path, suffix: &str, results: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
+        let file_type = entry.file_type()?;
+
+        // Skip symlinks so traversal cannot escape `root` or enter directory cycles.
+        if file_type.is_symlink() {
+            continue;
+        }
+
         let path = entry.path();
 
-        if path.is_dir() {
+        if file_type.is_dir() {
             walk_dir(root, &path, suffix, results)?;
             continue;
         }
 
-        if path.is_file() && matches_suffix(root, &path, suffix) {
+        if file_type.is_file() && matches_suffix(root, &path, suffix) {
             results.push(path);
         }
     }
@@ -87,5 +94,70 @@ mod tests {
 
         // Assert.
         assert_eq!(suffix, "notes.txt");
+    }
+
+    #[cfg(unix)]
+    mod symlink_tests {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        use std::path::PathBuf;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::super::collect_files_by_suffix;
+
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+        struct TempDir {
+            path: PathBuf,
+        }
+
+        impl TempDir {
+            fn new(name: &str) -> Self {
+                let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir().join(format!("rspot_files_{name}_{}_{id}", std::process::id()));
+                fs::create_dir_all(&path).unwrap();
+
+                Self { path }
+            }
+        }
+
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.path);
+            }
+        }
+
+        #[test]
+        fn collect_files_by_suffix_skips_symlinked_directory() {
+            // Arrange.
+            let root = TempDir::new("link_dir_root");
+            let outside = TempDir::new("link_dir_outside");
+            fs::write(root.path.join("inside.txt"), "ok").unwrap();
+            fs::write(outside.path.join("outside.txt"), "escaped").unwrap();
+            symlink(&outside.path, root.path.join("linked")).unwrap();
+
+            // Act.
+            let found = collect_files_by_suffix(&root.path, ".txt").unwrap();
+
+            // Assert.
+            assert_eq!(found, vec![root.path.join("inside.txt")]);
+        }
+
+        #[test]
+        fn collect_files_by_suffix_skips_symlinked_file() {
+            // Arrange.
+            let root = TempDir::new("link_file_root");
+            let outside = TempDir::new("link_file_outside");
+            let outside_file = outside.path.join("outside.txt");
+            fs::write(root.path.join("inside.txt"), "ok").unwrap();
+            fs::write(&outside_file, "escaped").unwrap();
+            symlink(&outside_file, root.path.join("linked.txt")).unwrap();
+
+            // Act.
+            let found = collect_files_by_suffix(&root.path, ".txt").unwrap();
+
+            // Assert.
+            assert_eq!(found, vec![root.path.join("inside.txt")]);
+        }
     }
 }
