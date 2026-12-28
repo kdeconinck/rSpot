@@ -217,7 +217,7 @@ fn scan_interp_segment(source: &str, start: usize, spec: &InterpSpec) -> (usize,
     (source.len(), false)
 }
 
-fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> usize {
+pub(crate) fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> usize {
     match spec {
         CommentSpec::Line { prefix } => {
             let mut pos = cursor + prefix.len();
@@ -314,7 +314,12 @@ fn find_longest_match<'a>(
     best
 }
 
-fn match_pattern_len(source: &str, cursor: usize, pattern: &TokenPattern, ignore: IgnoreRules<'_>) -> Option<usize> {
+pub(crate) fn match_pattern_len(
+    source: &str,
+    cursor: usize,
+    pattern: &TokenPattern,
+    ignore: IgnoreRules<'_>,
+) -> Option<usize> {
     match pattern {
         TokenPattern::Literal(lit) => matches_literal(source, cursor, lit).then_some(lit.len()),
         TokenPattern::Ident => match_ident_len(source, cursor),

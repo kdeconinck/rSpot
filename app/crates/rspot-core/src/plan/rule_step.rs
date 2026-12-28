@@ -11,6 +11,15 @@ pub enum RuleStep {
     /// Matches a specific registered token identifier.
     Token(TokenId),
 
+    /// Matches a balanced delimiter pair (`parens`, `braces`, `brackets`) over flat tokens.
+    Delim {
+        /// Token ID of the opening delimiter (`"("`, `"{"`, or `"["`).
+        open: TokenId,
+
+        /// Token ID of the closing delimiter (`")"`, `"}"`, or `"]"`).
+        close: TokenId,
+    },
+
     /// Flatly skips zero or more tokens and unknown text up to the next anchor token.
     Skip,
 

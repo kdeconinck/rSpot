@@ -31,7 +31,17 @@ fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> T
 
     let mut sources = SourceTable::new();
     let id = sources.add("test_input", test.input.as_str());
-    let diagnostics = evaluate_source(plan, sources.get(id));
+    let diagnostics = match evaluate_source(plan, sources.get(id)) {
+        Ok(diagnostics) => diagnostics,
+        Err(errors) => {
+            let formatted = errors
+                .iter()
+                .map(|err| format!("{}: {}", err.display_subject(interner), err.message))
+                .collect();
+
+            return TestOutcome::Failed(TestFailure::EvaluationFailed { errors: formatted });
+        }
+    };
 
     check_expect(&diagnostics, &sources, interner, &test.expect)
 }
@@ -312,5 +322,27 @@ test "Bad source" on other """
                 name: "other".to_string(),
             })
         );
+    }
+
+    #[test]
+    fn run_tests_evaluation_error_fails_expect_none_test() {
+        // Arrange.
+        let def = r#"
+source cs from "*.cs" {
+  warn BAD forbid "var" name:ident where name > 5 message "bad"
+}
+test "Looks clean without error propagation" on cs """
+  var x
+""" expect none
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert!(matches!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::EvaluationFailed { .. })
+        ));
     }
 }

@@ -55,7 +55,21 @@ impl Command for InspectCommand {
         let mut sources = SourceTable::new();
         let source_id = sources.add(display_path, content);
         let file = sources.get(source_id);
-        let facts = loaded.compiled.extract_facts(file);
+        let facts = match loaded.compiled.extract_facts(file) {
+            Ok(facts) => facts,
+            Err(errors) => {
+                for err in errors {
+                    let pos = file.position(err.span.start);
+                    let subject = err.display_subject(loaded.compiled.interner());
+                    io.write_error(&format!(
+                        "{}@{}:{}: {subject}: {}",
+                        err.file_path, pos.line, pos.column, err.message
+                    ));
+                }
+
+                return ExitCode::FAILURE;
+            }
+        };
 
         render_facts(file, &facts, &loaded.compiled.plan().facts, color, io);
 

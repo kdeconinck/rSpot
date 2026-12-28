@@ -5,15 +5,16 @@
 //! Evaluator for cross-file and cross-source `require` / `forbid matching` join rules.
 use std::collections::{BTreeMap, HashSet};
 
-use super::FactInstance;
+use super::{EvalError, FactInstance};
 use crate::{Diagnostic, JoinKind, JoinRule, Value};
 
 /// Evaluates all `join_rules` after every referenced source has finished extracting its facts.
 pub fn evaluate_joins(
     join_rules: &[JoinRule],
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
-) -> Vec<Diagnostic> {
+) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let mut diagnostics = Vec::new();
+    let mut errors = Vec::new();
 
     for rule in join_rules {
         let Some(left_all) = facts_by_source.get(&rule.left_source) else {
@@ -22,11 +23,13 @@ pub fn evaluate_joins(
         let empty = Vec::new();
         let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
 
-        let right_keys: HashSet<Vec<String>> = right_all
-            .iter()
-            .filter(|fact| fact.fact_name == rule.right_fact)
-            .map(|fact| extract_key(fact, &rule.on))
-            .collect();
+        let mut right_keys: HashSet<Vec<String>> = HashSet::new();
+
+        for fact in right_all.iter().filter(|fact| fact.fact_name == rule.right_fact) {
+            if let Some(key) = extract_key(fact, &rule.on, rule.id, &mut errors) {
+                right_keys.insert(key);
+            }
+        }
 
         let mut left_facts: Vec<&FactInstance> = left_all
             .iter()
@@ -39,7 +42,9 @@ pub fn evaluate_joins(
         });
 
         for fact in left_facts {
-            let key = extract_key(fact, &rule.on);
+            let Some(key) = extract_key(fact, &rule.on, rule.id, &mut errors) else {
+                continue;
+            };
             let matched = right_keys.contains(&key);
             let violated = match rule.kind {
                 JoinKind::Require => !matched,
@@ -60,20 +65,40 @@ pub fn evaluate_joins(
         }
     }
 
-    diagnostics
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    Ok(diagnostics)
 }
 
-fn extract_key(fact: &FactInstance, fields: &[String]) -> Vec<String> {
-    fields
-        .iter()
-        .map(|field| {
-            fact.get(field).map_or_else(String::new, |val| match val {
-                Value::Str(text) => text,
-                Value::Int(num) => num.to_string(),
-                Value::Bool(flag) => flag.to_string(),
-            })
-        })
-        .collect()
+fn extract_key(
+    fact: &FactInstance,
+    fields: &[String],
+    rule_id: crate::Symbol,
+    errors: &mut Vec<EvalError>,
+) -> Option<Vec<String>> {
+    let mut key = Vec::with_capacity(fields.len());
+
+    for field in fields {
+        let Some(val) = fact.get(field) else {
+            errors.push(EvalError::for_rule(
+                fact.file_path.clone(),
+                fact.span,
+                rule_id,
+                format!("missing join key field '{field}' on fact '{}'", fact.fact_name),
+            ));
+            continue;
+        };
+
+        key.push(match val {
+            Value::Str(text) => text,
+            Value::Int(num) => num.to_string(),
+            Value::Bool(flag) => flag.to_string(),
+        });
+    }
+
+    (key.len() == fields.len()).then_some(key)
 }
 
 fn build_template_values(fact: &FactInstance, keys: &[String]) -> BTreeMap<String, Value> {
@@ -118,7 +143,7 @@ mod tests {
             if let Some((_, files)) = files_by_source.iter().find(|(name, _)| *name == source_ast.name) {
                 for &(path, text) in *files {
                     let id = sources.add(path, text);
-                    extracted.extend(extract_facts(&plan, sources.get(id)));
+                    extracted.extend(extract_facts(&plan, sources.get(id)).unwrap());
                 }
             }
 
@@ -127,7 +152,7 @@ mod tests {
         }
 
         let joins = lower_join_rules(&parsed.join_rules, &plans, &mut interner).unwrap();
-        let diagnostics = evaluate_joins(&joins, &facts_by_source);
+        let diagnostics = evaluate_joins(&joins, &facts_by_source).unwrap();
 
         (diagnostics, sources)
     }

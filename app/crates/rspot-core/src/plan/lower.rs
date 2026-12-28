@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRuleAst, Interner, InterpSpecAst, JoinRuleAst,
-    PatternDeclAst, PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
+    PatternDeclAst, PatternItemAst, SourceAst, Span, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
 };
 
 struct LowerCtx<'a> {
@@ -107,6 +107,8 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     for rule in &ast.unique_rules {
         unique_rules.push(lower_unique_rule(rule, &facts, interner)?);
     }
+
+    validate_custom_token_overlaps(&tokens, &ast.token_decls)?;
 
     Ok(SourcePlan {
         name,
@@ -554,6 +556,146 @@ fn lower_rule_steps(
     Ok(steps)
 }
 
+fn register_delim_step(open: &str, close: &str, tokens: &mut Vec<TokenDef>) -> RuleStep {
+    let open_id = intern_token(tokens, TokenPattern::Literal(open.to_string()));
+    let close_id = intern_token(tokens, TokenPattern::Literal(close.to_string()));
+
+    RuleStep::Delim {
+        open: open_id,
+        close: close_id,
+    }
+}
+
+/// Rejects custom `token` definitions that can swallow other tokens or compete unpredictably in the shared lexer.
+fn validate_custom_token_overlaps(tokens: &[TokenDef], decls: &[TokenDeclAst]) -> Result<(), LowerError> {
+    let custom_defs: Vec<&TokenExpr> = tokens
+        .iter()
+        .filter_map(|def| match &def.pattern {
+            TokenPattern::Custom(expr) => Some(expr),
+            _ => None,
+        })
+        .collect();
+
+    if custom_defs.is_empty() {
+        return Ok(());
+    }
+
+    let first_span = decls.first().map_or(Span::new(0, 0), |decl| decl.name_span);
+
+    // Check pairs of custom tokens for overlapping starting characters.
+    for (i, left) in custom_defs.iter().enumerate() {
+        for right in &custom_defs[i + 1..] {
+            if let Some(ch) = find_shared_start_char(left, right) {
+                return Err(LowerError::new(
+                    format!(
+                        "custom tokens overlap at starting character '{ch}'; \
+                         combine them or make their prefixes disjoint"
+                    ),
+                    first_span,
+                ));
+            }
+        }
+    }
+
+    // Check whether a custom token can swallow a registered punctuation/symbol literal.
+    for expr in &custom_defs {
+        for def in tokens {
+            let TokenPattern::Literal(lit) = &def.pattern else {
+                continue;
+            };
+
+            if lit.chars().any(char::is_alphanumeric) {
+                continue;
+            }
+
+            if expr_can_contain_literal(expr, lit) {
+                return Err(LowerError::new(
+                    format!(
+                        "custom token can match symbol literal '{lit}' used by another rule; \
+                         restrict its character classes so rules do not interfere"
+                    ),
+                    first_span,
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn find_shared_start_char(left: &TokenExpr, right: &TokenExpr) -> Option<char> {
+    // Scan ASCII printable range plus underscore/tab/newline as a fast, deterministic overlap check.
+    ('\x01'..='\x7f').find(|&ch| expr_can_start_with(left, ch) && expr_can_start_with(right, ch))
+}
+
+fn expr_can_start_with(expr: &TokenExpr, ch: char) -> bool {
+    match expr {
+        TokenExpr::Char(expected) => ch == *expected,
+        TokenExpr::Range { start, end } => ch >= *start && ch <= *end,
+        TokenExpr::Literal(lit) => lit.starts_with(ch),
+        TokenExpr::Negated(inner) => !inner.matches_char(ch),
+        TokenExpr::Alt(items) => items.iter().any(|item| expr_can_start_with(item, ch)),
+        TokenExpr::Optional(inner) | TokenExpr::ZeroOrMore(inner) | TokenExpr::OneOrMore(inner) => {
+            expr_can_start_with(inner, ch)
+        }
+        TokenExpr::Seq(items) => {
+            for item in items {
+                if expr_can_start_with(item, ch) {
+                    return true;
+                }
+
+                if !expr_is_nullable(item) {
+                    break;
+                }
+            }
+
+            false
+        }
+    }
+}
+
+fn expr_is_nullable(expr: &TokenExpr) -> bool {
+    match expr {
+        TokenExpr::Optional(_) | TokenExpr::ZeroOrMore(_) => true,
+        TokenExpr::Literal(lit) => lit.is_empty(),
+        TokenExpr::Alt(items) => items.iter().any(expr_is_nullable),
+        TokenExpr::Seq(items) => items.iter().all(expr_is_nullable),
+        _ => false,
+    }
+}
+
+fn expr_can_contain_literal(expr: &TokenExpr, lit: &str) -> bool {
+    let mut chars = lit.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+
+    if chars.next().is_some() {
+        // Multi-char symbol literals: check direct literal match inside the expression tree.
+        return match expr {
+            TokenExpr::Literal(text) => text.contains(lit),
+            TokenExpr::Seq(items) | TokenExpr::Alt(items) => {
+                items.iter().any(|item| expr_can_contain_literal(item, lit))
+            }
+            TokenExpr::Optional(inner) | TokenExpr::ZeroOrMore(inner) | TokenExpr::OneOrMore(inner) => {
+                expr_can_contain_literal(inner, lit)
+            }
+            _ => false,
+        };
+    }
+
+    match expr {
+        TokenExpr::Char(expected) => *expected == first,
+        TokenExpr::Range { start, end } => first >= *start && first <= *end,
+        TokenExpr::Literal(text) => text.contains(first),
+        TokenExpr::Negated(inner) => !inner.matches_char(first),
+        TokenExpr::Seq(items) | TokenExpr::Alt(items) => items.iter().any(|item| expr_can_contain_literal(item, lit)),
+        TokenExpr::Optional(inner) | TokenExpr::ZeroOrMore(inner) | TokenExpr::OneOrMore(inner) => {
+            expr_can_contain_literal(inner, lit)
+        }
+    }
+}
+
 fn lower_pattern_item(
     item: &PatternItemAst,
     ctx: &LowerCtx<'_>,
@@ -572,9 +714,15 @@ fn lower_pattern_item(
             BuiltinToken::Int => TokenPattern::Int,
             BuiltinToken::Str => TokenPattern::Str,
             BuiltinToken::Newline => TokenPattern::Newline,
-            BuiltinToken::Parens => TokenPattern::Parens,
-            BuiltinToken::Braces => TokenPattern::Braces,
-            BuiltinToken::Brackets => TokenPattern::Brackets,
+            BuiltinToken::Parens => {
+                return Ok(register_delim_step("(", ")", tokens));
+            }
+            BuiltinToken::Braces => {
+                return Ok(register_delim_step("{", "}", tokens));
+            }
+            BuiltinToken::Brackets => {
+                return Ok(register_delim_step("[", "]", tokens));
+            }
         },
         PatternItemAst::Named { name, span } => {
             if let Some(expr) = ctx.custom_tokens.get(name) {
@@ -1278,5 +1426,50 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(err.span, Span::new(40, 42));
+    }
+
+    #[test]
+    fn lower_source_overlapping_custom_tokens_returns_error() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"
+source cs from "*.cs" {
+  token word = ('a'..'z')+
+  token tag  = 'a' ('a'..'z')*
+  warn R1 forbid word message "w"
+  warn R2 forbid tag  message "t"
+}
+"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("overlap at starting character 'a'"));
+    }
+
+    #[test]
+    fn lower_source_custom_token_swallowing_symbol_literal_returns_error() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"
+source cs from "*.cs" {
+  token pair = ('a'..'z')+ ':' ('a'..'z')+
+  warn R1 forbid pair message "p"
+  warn R2 forbid "foo" ":" "bar" message "c"
+}
+"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("can match symbol literal ':'"));
     }
 }

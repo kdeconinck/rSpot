@@ -83,8 +83,12 @@ Colors turn off automatically when stdout is piped or redirected (and when `NO_C
   Put `excluding "<glob>"` **after** `forbid`, not before it.
 - **`unexpected trailing token ','` in a `test` block**
   Use one `expect RULE at <line>` (or `expect none`) per `test` block.
-- **Pattern using `"("` / `")"` never matches**
-  Check if another rule in the same `source` uses `parens`. Avoid mixing them in one `source`.
+- **Custom tokens overlap at starting character or swallow a symbol literal**
+  Make custom `token` definitions disjoint or restrict their character classes so they cannot swallow other rules'
+  symbols.
+- **Evaluation error in `analyze` / `test` / `inspect`**
+  Check the failing rule or `Fact.field` name printed in stderr (e.g. a non-boolean `where` predicate or invalid
+  comparison) and fix the expression — rSpot fails with exit code `1` instead of ignoring it.
 - **Flat `...` matches onto the next line**
   Replace `"(" ... ")"` with a balanced group (`parens`) or an explicit repeating pattern like `named_arg*`.
 - **`rspot parse` prints `0 match(es)` for a `fact` rule**

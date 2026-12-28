@@ -137,7 +137,7 @@ fn analyze_app_code_suite_reports_missing_and_empty_attribute_reasons() {
             && line.contains("SuppressMessage is missing a 'Justification' argument.")
     });
     let has_empty = stdout.lines().any(|line| {
-        line.contains("src/Billing/BillingEndpoints.cs@9:6")
+        line.contains("src/Billing/BillingEndpoints.cs@9:42")
             && line.contains("SuppressMessage has an empty justification (\"   \").")
     });
 

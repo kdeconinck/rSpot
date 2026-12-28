@@ -5,13 +5,13 @@
 //! Extracts [`FactInstance`] records from a target source file.
 use std::collections::BTreeMap;
 
-use super::{FactInstance, match_from};
+use super::{EvalError, FactInstance, MatchCtx, match_from};
 use crate::{EvalCtx, IgnoreRules, SourceFile, SourcePlan, Span, Value, lex_literals_ignoring};
 
 /// Lexes `file` once and extracts all facts declared in `plan` in source order.
-pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Vec<FactInstance> {
+pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactInstance>, Vec<EvalError>> {
     if plan.facts.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let ignore = IgnoreRules {
@@ -22,12 +22,21 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Vec<FactInstance> 
     let stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
     let tokens = stream.tokens();
     let mut facts = Vec::new();
+    let mut errors = Vec::new();
 
     for def in &plan.facts {
         let mut index = 0;
 
         while index < tokens.len() {
-            if let Some(state) = match_from(tokens, &plan.patterns, index, &def.steps, file.text())
+            let match_ctx = MatchCtx {
+                tokens,
+                token_defs: &plan.tokens,
+                patterns: &plan.patterns,
+                ignore,
+                source: file.text(),
+            };
+
+            if let Some(state) = match_from(match_ctx, index, &def.steps)
                 && state.tok_idx > index
             {
                 let span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
@@ -47,8 +56,18 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Vec<FactInstance> 
                         patterns: &plan.patterns,
                     };
 
-                    if let Ok(value) = computed.expr.eval_with(ctx) {
-                        fields.insert(computed.name.clone(), value);
+                    match computed.expr.eval_with(ctx) {
+                        Ok(value) => {
+                            fields.insert(computed.name.clone(), value);
+                        }
+                        Err(message) => {
+                            errors.push(EvalError::for_subject(
+                                file.path().to_string(),
+                                span,
+                                format!("{}.{}", def.name, computed.name),
+                                message,
+                            ));
+                        }
                     }
                 }
 
@@ -72,9 +91,13 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Vec<FactInstance> 
         }
     }
 
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
     facts.sort_by_key(|fact| fact.span.start);
 
-    facts
+    Ok(facts)
 }
 
 #[cfg(test)]
@@ -104,7 +127,7 @@ source cs from "**/*.cs" {
         let id = sources.add("src/api/Users.cs", "app.MapGet(\"/users\")");
 
         // Act.
-        let facts = extract_facts(&plan, sources.get(id));
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(
@@ -139,7 +162,7 @@ source cs from "**/*.cs" {
         );
 
         // Act.
-        let facts = extract_facts(&plan, sources.get(id));
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(
@@ -174,7 +197,7 @@ source cs from "**/*.cs" {
         let id = sources.add("src/api/Users.cs", "// header\nRun()");
 
         // Act.
-        let facts = extract_facts(&plan, sources.get(id));
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
         let fact = &facts[0];
 
         // Assert.
@@ -196,5 +219,29 @@ source cs from "**/*.cs" {
                 Some(Value::Str("10..15".to_string())),
             )
         );
+    }
+
+    #[test]
+    fn extract_facts_failed_computed_field_returns_eval_error() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  fact Call match name:ident "(" ")" {
+    bad = name > 5
+  }
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "Run()");
+
+        // Act.
+        let result = extract_facts(&plan, sources.get(id));
+
+        // Assert.
+        let errors = result.unwrap_err();
+
+        assert!(errors.len() == 1 && errors[0].subject == "Call.bad");
     }
 }

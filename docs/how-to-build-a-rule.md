@@ -241,10 +241,10 @@ Analyzed 1 file(s): 0 error(s), 1 warning(s), 0 info - Analysis took 0.000 secon
 When something surprises you, check these four things first:
 
 1. **Zero matches even though the text is obviously there?**
-   Run `rspot tokenize`. Check whether a comment or string rule skipped it, or whether `parens` / `braces` /
-   `brackets` wrapped it into a single group token.
-   In rSpot, using `parens` anywhere inside a `source` wraps *every* `(...)` in that source into a single `parens`
-   token — so literal `"("` / `")"` patterns inside the same `source` will not see inside those parentheses.
+   Run `rspot tokenize`. Check whether a comment or string rule skipped it, or whether another rule's literal
+   operator (like `"=="` vs `"="`) claimed a longer span.
+   (Balanced groups like `parens`, `braces`, and `brackets` match structurally over flat delimiter tokens, and
+   exact literals like `"foo"` also satisfy built-in `ident` matches — so rules no longer shadow each other there.)
 2. **A `forbid` rule reports on the wrong line next to a similar item?**
    Remember that flat `...` skips tokens up to the next matching anchor without counting parentheses or braces.
    Use a balanced group (`parens`, `braces`, `brackets`) or an explicit repeating pattern instead.

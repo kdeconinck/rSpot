@@ -54,7 +54,21 @@ impl Command for ParseCommand {
         let mut sources = SourceTable::new();
         let source_id = sources.add(display_path, content);
         let file = sources.get(source_id);
-        let report = loaded.compiled.parse(file);
+        let report = match loaded.compiled.parse(file) {
+            Ok(report) => report,
+            Err(errors) => {
+                for err in errors {
+                    let pos = file.position(err.span.start);
+                    let subject = err.display_subject(loaded.compiled.interner());
+                    io.write_error(&format!(
+                        "{}@{}:{}: {subject}: {}",
+                        err.file_path, pos.line, pos.column, err.message
+                    ));
+                }
+
+                return ExitCode::FAILURE;
+            }
+        };
 
         render_report(file, &report, &loaded.compiled, color, io);
 

@@ -55,6 +55,12 @@ pub enum TestFailure {
         /// All formatted `RULE@line` entries reported by the engine.
         actual: Vec<String>,
     },
+
+    /// Evaluation failed due to a broken predicate, computed field, or key lookup.
+    EvaluationFailed {
+        /// Formatted runtime evaluation errors.
+        errors: Vec<String>,
+    },
 }
 
 impl fmt::Display for TestFailure {
@@ -103,6 +109,9 @@ impl fmt::Display for TestFailure {
                     "Expected only '{rule_id}' at line {expected_line}, got [{}].",
                     actual.join(", ")
                 )
+            }
+            Self::EvaluationFailed { errors } => {
+                write!(formatter, "Evaluation error: {}", errors.join("; "))
             }
         }
     }

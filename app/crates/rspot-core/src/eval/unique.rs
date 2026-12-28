@@ -5,16 +5,17 @@
 //! Cross-file uniqueness evaluator for `unique <Fact> by (a, b)` rules.
 use std::collections::{BTreeMap, HashSet};
 
-use super::FactInstance;
+use super::{EvalError, FactInstance};
 use crate::{Diagnostic, SourcePlan, Value};
 
 /// Evaluates all `unique` rules in `plan` across the combined `facts` extracted from every file.
-pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Vec<Diagnostic> {
+pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     if plan.unique_rules.is_empty() || facts.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let mut diagnostics = Vec::new();
+    let mut errors = Vec::new();
 
     for rule in &plan.unique_rules {
         let mut seen: HashSet<Vec<String>> = HashSet::new();
@@ -32,11 +33,26 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Vec<Diagnos
         for fact in candidates {
             let mut key = Vec::with_capacity(rule.keys.len());
             let mut values = BTreeMap::new();
+            let mut missing_key = false;
 
             for field in &rule.keys {
-                let value = fact.get(field).unwrap_or_else(|| Value::Str(String::new()));
+                let Some(value) = fact.get(field) else {
+                    errors.push(EvalError::for_rule(
+                        fact.file_path.clone(),
+                        fact.span,
+                        rule.id,
+                        format!("missing key field '{field}' on fact '{}'", fact.fact_name),
+                    ));
+                    missing_key = true;
+                    continue;
+                };
+
                 key.push(value_key(&value));
                 values.insert(field.clone(), value);
+            }
+
+            if missing_key {
+                continue;
             }
 
             if !seen.insert(key) {
@@ -52,7 +68,11 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Vec<Diagnos
         }
     }
 
-    diagnostics
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    Ok(diagnostics)
 }
 
 fn value_key(value: &Value) -> String {
@@ -77,10 +97,10 @@ mod tests {
 
         for &(path, text) in files {
             let id = sources.add(path, text);
-            facts.extend(extract_facts(&plan, sources.get(id)));
+            facts.extend(extract_facts(&plan, sources.get(id)).unwrap());
         }
 
-        let diagnostics = evaluate_unique(&plan, &facts);
+        let diagnostics = evaluate_unique(&plan, &facts).unwrap();
 
         (diagnostics, sources)
     }
@@ -173,5 +193,33 @@ source policy from "**/*.policy" {
             ),
             (1, "pkg-a/two.policy", "Duplicate 'allow' in 'pkg-a'.")
         );
+    }
+
+    #[test]
+    fn evaluate_unique_missing_key_field_returns_eval_error() {
+        // Arrange.
+        let def = r#"
+source policy from "**/*.policy" {
+  fact Rule match "rule" name:ident
+  error DUP_RULE
+    unique Rule by (name)
+    message "Duplicate."
+}
+"#;
+        let ast = parse_definition(def).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(&ast, &mut interner).unwrap();
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.policy", "rule allow");
+        let mut facts = extract_facts(&plan, sources.get(id)).unwrap();
+        facts[0].fields.clear();
+
+        // Act.
+        let result = evaluate_unique(&plan, &facts);
+
+        // Assert.
+        let errors = result.unwrap_err();
+
+        assert!(errors.len() == 1 && errors[0].message.contains("missing key field 'name'"));
     }
 }

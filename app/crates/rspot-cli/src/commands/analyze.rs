@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
-    Diagnostic, FactInstance, Severity, SourceTable, evaluate_joins, evaluate_source, evaluate_unique, extract_facts,
+    Diagnostic, EvalError, FactInstance, Severity, SourceTable, evaluate_joins, evaluate_source, evaluate_unique,
+    extract_facts,
 };
 use rspot_output::Table;
 
@@ -64,7 +65,25 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let diagnostics = run_suite(&suite, &files);
+        let diagnostics = match run_suite(&suite, &files) {
+            Ok(diagnostics) => diagnostics,
+            Err(errors) => {
+                for err in errors {
+                    let location = files
+                        .iter()
+                        .find(|file| file.path() == err.file_path)
+                        .map(|file| {
+                            let pos = file.position(err.span.start);
+                            format!("{}@{}:{}", err.file_path, pos.line, pos.column)
+                        })
+                        .unwrap_or_else(|| err.file_path.clone());
+                    let subject = err.display_subject(&suite.interner);
+                    io.write_error(&format!("{location}: {subject}: {}", err.message));
+                }
+
+                return ExitCode::FAILURE;
+            }
+        };
         let counts = count_severities(&diagnostics);
         let elapsed = started.elapsed();
 
@@ -106,8 +125,9 @@ fn relative_display(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Vec<Diagnostic> {
+fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let mut diagnostics = Vec::new();
+    let mut errors = Vec::new();
     let has_joins = !suite.joins.is_empty();
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
 
@@ -120,15 +140,27 @@ fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Vec<Diagnostic> {
                 continue;
             }
 
-            diagnostics.extend(evaluate_source(plan, file));
+            let file_had_fact_rules = plan.fact_rules.iter().any(|rule| !rule.is_excluded(file.path()));
+
+            match evaluate_source(plan, file) {
+                Ok(found) => diagnostics.extend(found),
+                Err(found) => errors.extend(found),
+            }
 
             if need_facts {
-                plan_facts.extend(extract_facts(plan, file));
+                match extract_facts(plan, file) {
+                    Ok(found) => plan_facts.extend(found),
+                    Err(found) if !file_had_fact_rules => errors.extend(found),
+                    Err(_) => {}
+                }
             }
         }
 
         if !plan.unique_rules.is_empty() {
-            diagnostics.extend(evaluate_unique(plan, &plan_facts));
+            match evaluate_unique(plan, &plan_facts) {
+                Ok(found) => diagnostics.extend(found),
+                Err(found) => errors.extend(found),
+            }
         }
 
         if has_joins {
@@ -138,7 +170,14 @@ fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Vec<Diagnostic> {
     }
 
     if has_joins {
-        diagnostics.extend(evaluate_joins(&suite.joins, &facts_by_source));
+        match evaluate_joins(&suite.joins, &facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if !errors.is_empty() {
+        return Err(errors);
     }
 
     diagnostics.sort_by(|a, b| {
@@ -150,7 +189,7 @@ fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Vec<Diagnostic> {
             .then_with(|| suite.interner.resolve(a.rule_id).cmp(suite.interner.resolve(b.rule_id)))
     });
 
-    diagnostics
+    Ok(diagnostics)
 }
 
 fn count_severities(diagnostics: &[Diagnostic]) -> SeverityCounts {

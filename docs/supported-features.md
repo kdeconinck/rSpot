@@ -248,10 +248,18 @@ the dedented snippet.
 
 ## Important Rules & Gotchas
 
-- **Do not mix `parens` and literal `"("` / `")"` in the same `source`.** Longest-match lexing turns every `(...)`
-  into one `parens` token when `parens` is used anywhere in that `source`, so literal `"("` patterns will not match
-  inside them. Use `parens` consistently (with `match` or `contains`), or use `"(" ... ")"` / explicit patterns
-  everywhere in that source. (The same applies to `braces` vs `"{"` / `"}"` and `brackets` vs `"["` / `"]"`.)
+- **Rule isolation & token priority:** Balanced groups (`parens`, `braces`, `brackets`) match structurally over
+  flat delimiter tokens, so they coexist safely with literal `"("` / `"{"` / `"["` patterns in the same `source`.
+  Exact literals (like `"foo"`) also satisfy built-in classes (like `ident`), while intentional longer-match
+  operator priority (`"=="` over `"="`) still applies.
+- **Overlapping custom `token` definitions fail at compile time.** Two custom tokens with overlapping starting
+  characters — or a custom token that can swallow a registered symbol literal (such as `:` or `.`) — are rejected
+  with a compile error so rules cannot silently interfere.
+- **Ignored comments are allowed between adjacent tokens.** For example, `foo /* comment */ ()` matches
+  `"foo" "(" ")"`. Unknown text and ignored strings between adjacent tokens still prevent a match.
+- **Evaluation errors fail loudly.** Invalid `where` predicates, failed computed fields, and missing key fields
+  report explicit errors (to stderr with exit code `1` in `analyze`/`parse`/`inspect`, or as a failed test in
+  `test`) instead of silently passing.
 - **Flat `...` does not balance delimiters.** In `"(" ... "Justification" ... ")"`, `...` can skip right over `)`
   into the next call or attribute. Prefer balanced groups (`parens`, `braces`, `brackets`) or an explicit repeating
   pattern when adjacent constructs appear on neighboring lines.

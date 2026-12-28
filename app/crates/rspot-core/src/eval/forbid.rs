@@ -6,24 +6,29 @@
 
 use std::collections::BTreeMap;
 
+use super::EvalError;
 use crate::{
     Diagnostic, EvalCtx, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep, SourceFile,
-    SourcePlan, Span, Token, TokenStream, lex_literals_ignoring,
+    SourcePlan, Span, Token, TokenDef, TokenId, TokenStream, lex_literals_ignoring,
 };
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
 pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<Diagnostic> {
-    evaluate_forbid_with_context(rule, &[], IgnoreRules::default(), file, stream)
+    let mut errors = Vec::new();
+
+    evaluate_forbid_with_context(rule, &[], &[], IgnoreRules::default(), file, stream, &mut errors)
 }
 
 fn evaluate_forbid_with_context(
     rule: &ForbidRule,
+    token_defs: &[TokenDef],
     patterns: &[RuleStep],
     ignore: IgnoreRules<'_>,
     file: &SourceFile,
     stream: &TokenStream,
+    errors: &mut Vec<EvalError>,
 ) -> Vec<Diagnostic> {
-    collect_matches(rule, patterns, ignore, file, stream)
+    collect_matches(rule, token_defs, patterns, ignore, file, stream, errors)
         .into_iter()
         .map(|matched| Diagnostic {
             rule_id: matched.rule_id,
@@ -37,7 +42,7 @@ fn evaluate_forbid_with_context(
 }
 
 /// Lexes `file` once into a shared [`TokenStream`] and evaluates all lowered rules in source order.
-pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> {
+pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let active_rules: Vec<&ForbidRule> = plan
         .rules
         .iter()
@@ -50,7 +55,7 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
         .collect();
 
     if active_rules.is_empty() && active_fact_rules.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let ignore = IgnoreRules {
@@ -60,28 +65,45 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
     };
     let stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
     let mut diagnostics = Vec::new();
+    let mut errors = Vec::new();
 
     for rule in active_rules {
         diagnostics.extend(evaluate_forbid_with_context(
             rule,
+            &plan.tokens,
             &plan.patterns,
             ignore,
             file,
             &stream,
+            &mut errors,
         ));
     }
 
     if !active_fact_rules.is_empty() {
-        let facts = crate::extract_facts(plan, file);
-
-        for rule in active_fact_rules {
-            diagnostics.extend(evaluate_fact_rule(rule, &facts, &plan.patterns, ignore, file));
+        match crate::extract_facts(plan, file) {
+            Ok(facts) => {
+                for rule in active_fact_rules {
+                    diagnostics.extend(evaluate_fact_rule(
+                        rule,
+                        &facts,
+                        &plan.patterns,
+                        ignore,
+                        file,
+                        &mut errors,
+                    ));
+                }
+            }
+            Err(fact_errors) => errors.extend(fact_errors),
         }
+    }
+
+    if !errors.is_empty() {
+        return Err(errors);
     }
 
     diagnostics.sort_by_key(|diag| diag.span.start);
 
-    diagnostics
+    Ok(diagnostics)
 }
 
 fn evaluate_fact_rule(
@@ -90,6 +112,7 @@ fn evaluate_fact_rule(
     patterns: &[RuleStep],
     ignore: IgnoreRules<'_>,
     file: &SourceFile,
+    errors: &mut Vec<EvalError>,
 ) -> Vec<Diagnostic> {
     let empty_caps = BTreeMap::new();
     let mut diagnostics = Vec::new();
@@ -107,16 +130,26 @@ fn evaluate_fact_rule(
             values.insert(format!("{}.{name}", rule.var), val.clone());
         }
 
-        if let Some(filter) = &rule.filter
-            && !filter.matches_with(EvalCtx {
+        if let Some(filter) = &rule.filter {
+            match filter.try_matches_with(EvalCtx {
                 captures: &empty_caps,
                 values: Some(&values),
                 source: file.text(),
                 ignore,
                 patterns,
-            })
-        {
-            continue;
+            }) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(message) => {
+                    errors.push(EvalError::for_rule(
+                        file.path().to_string(),
+                        fact.span,
+                        rule.id,
+                        message,
+                    ));
+                    continue;
+                }
+            }
         }
 
         diagnostics.push(Diagnostic {
@@ -133,7 +166,7 @@ fn evaluate_fact_rule(
 }
 
 /// Lexes and evaluates `file`, returning the token stream and detailed rule match trees.
-pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> ParseReport {
+pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport, Vec<EvalError>> {
     let ignore = IgnoreRules {
         comments: &plan.comments,
         strings: &plan.strings,
@@ -141,22 +174,37 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> ParseReport {
     };
     let stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
     let mut matches = Vec::new();
+    let mut errors = Vec::new();
 
     for rule in &plan.rules {
-        matches.extend(collect_matches(rule, &plan.patterns, ignore, file, &stream));
+        matches.extend(collect_matches(
+            rule,
+            &plan.tokens,
+            &plan.patterns,
+            ignore,
+            file,
+            &stream,
+            &mut errors,
+        ));
+    }
+
+    if !errors.is_empty() {
+        return Err(errors);
     }
 
     matches.sort_by_key(|matched| matched.span.start);
 
-    ParseReport { stream, matches }
+    Ok(ParseReport { stream, matches })
 }
 
 fn collect_matches(
     rule: &ForbidRule,
+    token_defs: &[TokenDef],
     patterns: &[RuleStep],
     ignore: IgnoreRules<'_>,
     file: &SourceFile,
     stream: &TokenStream,
+    errors: &mut Vec<EvalError>,
 ) -> Vec<RuleMatch> {
     if rule.is_excluded(file.path()) {
         return Vec::new();
@@ -173,36 +221,51 @@ fn collect_matches(
     let mut index = 0;
 
     while index < tokens.len() {
-        if let Some(state) = match_from(tokens, patterns, index, steps, file.text())
+        let match_ctx = MatchCtx {
+            tokens,
+            token_defs,
+            patterns,
+            ignore,
+            source: file.text(),
+        };
+
+        if let Some(state) = match_from(match_ctx, index, steps)
             && state.tok_idx > index
         {
             let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
 
             if let Some(inner) = &rule.inner_match {
                 matches.extend(collect_inner_matches(
-                    rule,
-                    inner,
-                    &state,
-                    outer_span,
-                    patterns,
-                    ignore,
-                    file.text(),
+                    rule, inner, &state, outer_span, patterns, ignore, file, errors,
                 ));
                 index = state.tok_idx;
                 continue;
             }
 
-            if let Some(filter) = &rule.filter
-                && !filter.matches_with(EvalCtx {
+            if let Some(filter) = &rule.filter {
+                match filter.try_matches_with(EvalCtx {
                     captures: &state.captures,
                     values: None,
                     source: file.text(),
                     ignore,
                     patterns,
-                })
-            {
-                index += 1;
-                continue;
+                }) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        index += 1;
+                        continue;
+                    }
+                    Err(message) => {
+                        errors.push(EvalError::for_rule(
+                            file.path().to_string(),
+                            outer_span,
+                            rule.id,
+                            message,
+                        ));
+                        index = state.tok_idx;
+                        continue;
+                    }
+                }
             }
 
             matches.push(RuleMatch {
@@ -223,6 +286,7 @@ fn collect_matches(
     matches
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_inner_matches(
     rule: &ForbidRule,
     inner: &crate::InnerMatch,
@@ -230,8 +294,10 @@ fn collect_inner_matches(
     outer_span: Span,
     patterns: &[RuleStep],
     ignore: IgnoreRules<'_>,
-    source: &str,
+    file: &SourceFile,
+    errors: &mut Vec<EvalError>,
 ) -> Vec<RuleMatch> {
+    let source = file.text();
     let scope_span = find_inner_scope_span(&outer_state.matched, outer_span, source);
     let inner_text = scope_span.slice(source);
     let inner_stream = lex_literals_ignoring(inner_text, &inner.tokens, ignore);
@@ -240,7 +306,15 @@ fn collect_inner_matches(
     let mut idx = 0;
 
     while idx < inner_tokens.len() {
-        if let Some(inner_state) = match_from(inner_tokens, patterns, idx, &inner.steps, inner_text)
+        let match_ctx = MatchCtx {
+            tokens: inner_tokens,
+            token_defs: &inner.tokens,
+            patterns,
+            ignore,
+            source: inner_text,
+        };
+
+        if let Some(inner_state) = match_from(match_ctx, idx, &inner.steps)
             && inner_state.tok_idx > idx
         {
             let offset = scope_span.start;
@@ -250,23 +324,36 @@ fn collect_inner_matches(
                 merged_captures.insert(name, Span::new(offset + cap_span.start, offset + cap_span.end));
             }
 
-            if let Some(filter) = &rule.filter
-                && !filter.matches_with(EvalCtx {
+            let match_span = Span::new(
+                offset + inner_tokens[idx].span.start,
+                offset + inner_tokens[inner_state.tok_idx - 1].span.end,
+            );
+
+            if let Some(filter) = &rule.filter {
+                match filter.try_matches_with(EvalCtx {
                     captures: &merged_captures,
                     values: None,
                     source,
                     ignore,
                     patterns,
-                })
-            {
-                idx += 1;
-                continue;
+                }) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        idx += 1;
+                        continue;
+                    }
+                    Err(message) => {
+                        errors.push(EvalError::for_rule(
+                            file.path().to_string(),
+                            match_span,
+                            rule.id,
+                            message,
+                        ));
+                        idx = inner_state.tok_idx;
+                        continue;
+                    }
+                }
             }
-
-            let match_span = Span::new(
-                offset + inner_tokens[idx].span.start,
-                offset + inner_tokens[inner_state.tok_idx - 1].span.end,
-            );
             let shifted_steps = inner_state
                 .matched
                 .into_iter()
@@ -324,6 +411,15 @@ fn shift_matched_step(step: MatchedStep, offset: u32) -> MatchedStep {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MatchCtx<'a> {
+    pub(crate) tokens: &'a [Token],
+    pub(crate) token_defs: &'a [TokenDef],
+    pub(crate) patterns: &'a [RuleStep],
+    pub(crate) ignore: IgnoreRules<'a>,
+    pub(crate) source: &'a str,
+}
+
 #[derive(Clone)]
 pub(crate) struct MatchState {
     pub(crate) tok_idx: usize,
@@ -341,13 +437,7 @@ enum Cont<'a> {
     ExitCapture { name: &'a str, start_tok: usize },
 }
 
-pub(crate) fn match_from(
-    tokens: &[Token],
-    patterns: &[RuleStep],
-    start: usize,
-    steps: &[RuleStep],
-    source: &str,
-) -> Option<MatchState> {
+pub(crate) fn match_from(ctx: MatchCtx<'_>, start: usize, steps: &[RuleStep]) -> Option<MatchState> {
     let cont: Vec<Cont<'_>> = steps.iter().map(Cont::Step).collect();
     let state = MatchState {
         tok_idx: start,
@@ -357,32 +447,79 @@ pub(crate) fn match_from(
         active_patterns: Vec::new(),
     };
 
-    match_cont(tokens, patterns, source, &cont, state)
+    match_cont(ctx, &cont, state)
 }
 
-fn match_cont(
-    tokens: &[Token],
-    patterns: &[RuleStep],
-    source: &str,
-    cont: &[Cont<'_>],
-    mut state: MatchState,
-) -> Option<MatchState> {
+/// Returns `true` when `source[start..end]` contains only whitespace and ignored comments.
+fn is_trivia_gap(source: &str, start: usize, end: usize, ignore: IgnoreRules<'_>) -> bool {
+    let mut pos = start;
+
+    while pos < end {
+        let rest = &source[pos..end];
+
+        if let Some(ch) = rest.chars().next()
+            && ch.is_whitespace()
+        {
+            pos += ch.len_utf8();
+            continue;
+        }
+
+        let longest_comment = ignore
+            .comments
+            .iter()
+            .filter(|spec| !spec.start_marker().is_empty() && rest.starts_with(spec.start_marker()))
+            .max_by_key(|spec| spec.start_marker().len());
+
+        let Some(comment) = longest_comment else {
+            return false;
+        };
+
+        let next_pos = crate::lexer::skip_comment(source, pos, comment);
+
+        if next_pos <= pos || next_pos > end {
+            return false;
+        }
+
+        pos = next_pos;
+    }
+
+    true
+}
+
+fn token_matches(ctx: MatchCtx<'_>, token: Token, expected_id: TokenId) -> bool {
+    if token.id == expected_id {
+        return true;
+    }
+
+    let Some(expected_def) = ctx.token_defs.iter().find(|def| def.id == expected_id) else {
+        return false;
+    };
+
+    // Allow built-in, custom, or literal patterns to match when another rule claimed the same exact span.
+    crate::lexer::match_pattern_len(ctx.source, token.span.start as usize, &expected_def.pattern, ctx.ignore)
+        == Some(token.span.len())
+}
+
+fn match_cont(ctx: MatchCtx<'_>, cont: &[Cont<'_>], mut state: MatchState) -> Option<MatchState> {
+    let tokens = ctx.tokens;
+    let patterns = ctx.patterns;
+    let source = ctx.source;
     let Some((&first, rest)) = cont.split_first() else {
         return Some(state);
     };
 
     match first {
         Cont::Step(RuleStep::Token(expected_id)) => {
-            if state.tok_idx >= tokens.len() || tokens[state.tok_idx].id != *expected_id {
+            if state.tok_idx >= tokens.len() || !token_matches(ctx, tokens[state.tok_idx], *expected_id) {
                 return None;
             }
 
-            // Adjacent token steps may only be separated by whitespace.
+            // Adjacent token steps may be separated only by whitespace and ignored comments.
             if state.require_ws {
                 let prev_end = tokens[state.tok_idx - 1].span.end as usize;
                 let next_start = tokens[state.tok_idx].span.start as usize;
 
-                if !source[prev_end..next_start].chars().all(char::is_whitespace) {
+                if !is_trivia_gap(source, prev_end, next_start, ctx.ignore) {
                     return None;
                 }
             }
@@ -394,15 +531,57 @@ fn match_cont(
             state.tok_idx += 1;
             state.require_ws = true;
 
-            match_cont(tokens, patterns, source, rest, state)
+            match_cont(ctx, rest, state)
+        }
+        Cont::Step(RuleStep::Delim { open, close }) => {
+            if state.tok_idx >= tokens.len() || tokens[state.tok_idx].id != *open {
+                return None;
+            }
+
+            if state.require_ws {
+                let prev_end = tokens[state.tok_idx - 1].span.end as usize;
+                let next_start = tokens[state.tok_idx].span.start as usize;
+
+                if !is_trivia_gap(source, prev_end, next_start, ctx.ignore) {
+                    return None;
+                }
+            }
+
+            let mut depth = 1usize;
+            let mut idx = state.tok_idx + 1;
+
+            while idx < tokens.len() {
+                if tokens[idx].id == *open {
+                    depth += 1;
+                } else if tokens[idx].id == *close {
+                    depth -= 1;
+
+                    if depth == 0 {
+                        let span = Span::new(tokens[state.tok_idx].span.start, tokens[idx].span.end);
+                        state.matched.push(MatchedStep::Token { token_id: *open, span });
+                        state.tok_idx = idx + 1;
+                        state.require_ws = true;
+
+                        return match_cont(ctx, rest, state);
+                    }
+                }
+
+                idx += 1;
+            }
+
+            None
         }
         Cont::Step(RuleStep::Skip) => {
-            let Some((&Cont::Step(RuleStep::Token(anchor_id)), after_anchor)) = rest.split_first() else {
-                return None;
+            let (&anchor_step, after_anchor) = rest.split_first()?;
+
+            let (anchor_id, consume_anchor) = match anchor_step {
+                Cont::Step(RuleStep::Token(anchor_id)) => (*anchor_id, true),
+                Cont::Step(RuleStep::Delim { open, .. }) => (*open, false),
+                _ => return None,
             };
 
             // Flatly advance to the first matching anchor without inferring delimiter nesting.
-            let anchor_idx = (state.tok_idx..tokens.len()).find(|&idx| tokens[idx].id == *anchor_id)?;
+            let anchor_idx = (state.tok_idx..tokens.len()).find(|&idx| token_matches(ctx, tokens[idx], anchor_id))?;
             let skip_start = if state.tok_idx > 0 {
                 tokens[state.tok_idx - 1].span.end
             } else {
@@ -414,21 +593,29 @@ fn match_cont(
                 token_count: anchor_idx - state.tok_idx,
                 span: skip_span,
             });
-            state.matched.push(MatchedStep::Token {
-                token_id: *anchor_id,
-                span: tokens[anchor_idx].span,
-            });
-            state.tok_idx = anchor_idx + 1;
-            state.require_ws = true;
 
-            match_cont(tokens, patterns, source, after_anchor, state)
+            if consume_anchor {
+                state.matched.push(MatchedStep::Token {
+                    token_id: anchor_id,
+                    span: tokens[anchor_idx].span,
+                });
+                state.tok_idx = anchor_idx + 1;
+                state.require_ws = true;
+
+                match_cont(ctx, after_anchor, state)
+            } else {
+                state.tok_idx = anchor_idx;
+                state.require_ws = false;
+
+                match_cont(ctx, rest, state)
+            }
         }
         Cont::Step(RuleStep::Seq(items)) => {
             let mut next = Vec::with_capacity(items.len() + rest.len());
             next.extend(items.iter().map(Cont::Step));
             next.extend_from_slice(rest);
 
-            match_cont(tokens, patterns, source, &next, state)
+            match_cont(ctx, &next, state)
         }
         Cont::Step(RuleStep::Alt(branches)) => {
             let mut next = Vec::with_capacity(rest.len() + 1);
@@ -438,7 +625,7 @@ fn match_cont(
                 next.push(Cont::Step(branch));
                 next.extend_from_slice(rest);
 
-                if let Some(found) = match_cont(tokens, patterns, source, &next, state.clone()) {
+                if let Some(found) = match_cont(ctx, &next, state.clone()) {
                     return Some(found);
                 }
             }
@@ -450,11 +637,11 @@ fn match_cont(
             next.push(Cont::Step(inner));
             next.extend_from_slice(rest);
 
-            if let Some(found) = match_cont(tokens, patterns, source, &next, state.clone()) {
+            if let Some(found) = match_cont(ctx, &next, state.clone()) {
                 return Some(found);
             }
 
-            match_cont(tokens, patterns, source, rest, state)
+            match_cont(ctx, rest, state)
         }
         Cont::Step(RuleStep::ZeroOrMore(inner)) => {
             let mut next = Vec::with_capacity(rest.len() + 2);
@@ -465,11 +652,11 @@ fn match_cont(
             });
             next.extend_from_slice(rest);
 
-            if let Some(found) = match_cont(tokens, patterns, source, &next, state.clone()) {
+            if let Some(found) = match_cont(ctx, &next, state.clone()) {
                 return Some(found);
             }
 
-            match_cont(tokens, patterns, source, rest, state)
+            match_cont(ctx, rest, state)
         }
         Cont::Step(RuleStep::OneOrMore(inner)) => {
             let mut next = Vec::with_capacity(rest.len() + 2);
@@ -480,7 +667,7 @@ fn match_cont(
             });
             next.extend_from_slice(rest);
 
-            match_cont(tokens, patterns, source, &next, state)
+            match_cont(ctx, &next, state)
         }
         Cont::Step(RuleStep::Pattern(pattern_id)) => {
             let key = (*pattern_id, state.tok_idx);
@@ -498,7 +685,7 @@ fn match_cont(
             next.push(Cont::ExitPattern);
             next.extend_from_slice(rest);
 
-            match_cont(tokens, patterns, source, &next, state)
+            match_cont(ctx, &next, state)
         }
         Cont::Repeat { inner, min_tok } => {
             if state.tok_idx >= min_tok {
@@ -510,12 +697,12 @@ fn match_cont(
                 });
                 next.extend_from_slice(rest);
 
-                if let Some(found) = match_cont(tokens, patterns, source, &next, state.clone()) {
+                if let Some(found) = match_cont(ctx, &next, state.clone()) {
                     return Some(found);
                 }
             }
 
-            match_cont(tokens, patterns, source, rest, state)
+            match_cont(ctx, rest, state)
         }
         Cont::Step(RuleStep::Capture { name, inner }) => {
             let mut next = Vec::with_capacity(rest.len() + 2);
@@ -526,7 +713,7 @@ fn match_cont(
             });
             next.extend_from_slice(rest);
 
-            match_cont(tokens, patterns, source, &next, state)
+            match_cont(ctx, &next, state)
         }
         Cont::ExitCapture { name, start_tok } => {
             let span = if state.tok_idx > start_tok {
@@ -538,12 +725,12 @@ fn match_cont(
 
             state.captures.insert(name.to_string(), span);
 
-            match_cont(tokens, patterns, source, rest, state)
+            match_cont(ctx, rest, state)
         }
         Cont::ExitPattern => {
             let _ = state.active_patterns.pop();
 
-            match_cont(tokens, patterns, source, rest, state)
+            match_cont(ctx, rest, state)
         }
     }
 }
@@ -622,7 +809,7 @@ mod tests {
         let file = sources.get(id);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, file);
+        let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
         let pos = file.position(diagnostics[0].span.start);
@@ -646,7 +833,7 @@ source txt from "*.txt" {
         let file = sources.get(id);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, file);
+        let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -670,7 +857,7 @@ source txt from "*.txt" {
         let file = sources.get(id);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, file);
+        let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -686,7 +873,7 @@ source txt from "*.txt" {
         let id = sources.add("app.js", "console.log('hi')");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 11));
@@ -700,7 +887,7 @@ source txt from "*.txt" {
         let id = sources.add("app.js", "console  .\n  log('hi')");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 16));
@@ -714,7 +901,7 @@ source txt from "*.txt" {
         let id = sources.add("app.js", "console foo.log('hi')");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert!(diagnostics.is_empty());
@@ -728,7 +915,7 @@ source txt from "*.txt" {
         let id = sources.add("app.js", "console.info('hi')");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert!(diagnostics.is_empty());
@@ -749,7 +936,7 @@ source txt from "**/*.txt" {
         let id = sources.add("src/generated/notes.txt", "TODO FIXME");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -773,7 +960,7 @@ source cs from "**/*.cs" {
         let file = sources.get(id);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, file);
+        let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
         let pos = file.position(diagnostics[0].span.start);
@@ -797,7 +984,7 @@ source cs from "**/*.cs" {
         let file = sources.get(id);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, file);
+        let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
         let pos = file.position(diagnostics[0].span.start);
@@ -821,7 +1008,7 @@ source cs from "**/*.cs" {
         let file = sources.get(id);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, file);
+        let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
         let pos = file.position(diagnostics[0].span.start);
@@ -837,7 +1024,7 @@ source cs from "**/*.cs" {
         let id = sources.add("a.x", "fn(a; b: [1, 2],)");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 17));
@@ -851,7 +1038,7 @@ source cs from "**/*.cs" {
         let id = sources.add("a.x", "(a, (b))");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 7));
@@ -865,7 +1052,7 @@ source cs from "**/*.cs" {
         let id = sources.add("a.x", "call()");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(4, 6));
@@ -886,7 +1073,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "f(\")\", x)");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(1, 9));
@@ -900,7 +1087,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "a b c");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 5));
@@ -914,7 +1101,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "async fn; fn");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.span).collect();
@@ -930,7 +1117,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "a.b.c");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 5));
@@ -944,7 +1131,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "a a a");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 5));
@@ -958,7 +1145,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "b");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 1));
@@ -980,7 +1167,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "call a.b; drop c.d");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -1003,7 +1190,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "( ( ) ( ) )");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 11));
@@ -1025,7 +1212,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "x");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert!(diagnostics.is_empty());
@@ -1056,7 +1243,7 @@ source cs from "**/*.cs" {
         let id = sources.add("api/Routes.cs", "MapGet(\"/ok\").tag(\"Ok\"); MapPost(\"/missing\")");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(
@@ -1094,7 +1281,7 @@ source cs from "**/*.cs" {
         let file = sources.get(id);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, file);
+        let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
         let pos = file.position(diagnostics[0].span.start);
@@ -1124,7 +1311,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "options { first = \"\"; ok = \"yes\"; second = \"   \"; }");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -1151,7 +1338,7 @@ source cs from "**/*.cs" {
         let id = sources.add("a.cs", r#"SuppressMessage("A", "B")"#);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics.len(), 1);
@@ -1175,7 +1362,7 @@ source cs from "**/*.cs" {
         let id = sources.add("a.cs", r#"SuppressMessage("A", reason = "Needed.")"#);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert!(diagnostics.is_empty());
@@ -1201,7 +1388,7 @@ source cs from "**/*.cs" {
         let file = sources.get(id);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, file);
+        let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
         let pos = file.position(diagnostics[0].span.start);
@@ -1226,7 +1413,7 @@ source x from "*.x" {
         let id = sources.add("a.x", r#""  EmPtY  " "other" """#);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -1251,7 +1438,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "tests_foo_ok test_foo_ok tests_foo_bad");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -1267,7 +1454,7 @@ source x from "*.x" {
         let id = sources.add("a.x", r#""" "a""#);
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics.len(), 1);
@@ -1290,7 +1477,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "port = 80; port = 8080; port = 70000");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -1307,7 +1494,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "ok bad");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
@@ -1325,7 +1512,8 @@ source x from "*.x" {
         let report = super::parse_source(
             &plan_for(r#"source x from "*.x" { warn R forbid name:ident message "m" }"#),
             file,
-        );
+        )
+        .unwrap();
 
         // Act.
         let value = plan.rules[0]
@@ -1348,7 +1536,8 @@ source x from "*.x" {
         let report = super::parse_source(
             &plan_for(r#"source x from "*.x" { warn R forbid name:ident message "m" }"#),
             file,
-        );
+        )
+        .unwrap();
 
         // Act.
         let value = plan.rules[0]
@@ -1378,7 +1567,7 @@ source x from "*.x" {
         let id = sources.add("a.x", "alert(1)");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(
@@ -1403,7 +1592,7 @@ source x from "*.x" {
         let file = sources.get(id);
 
         // Act.
-        let report = super::parse_source(&plan, file);
+        let report = super::parse_source(&plan, file).unwrap();
 
         // Assert.
         let captured = report.matches[0].captures["target"].slice(file.text());
@@ -1420,7 +1609,7 @@ source x from "*.x" {
         let file = sources.get(id);
 
         // Act.
-        let report = super::parse_source(&plan, file);
+        let report = super::parse_source(&plan, file).unwrap();
 
         // Assert.
         let captured = report.matches[0].captures["verb"].slice(file.text());
@@ -1442,9 +1631,140 @@ source txt from "**/*.txt" {
         let id = sources.add("src/notes.txt", "TODO");
 
         // Act.
-        let diagnostics = evaluate_source(&plan, sources.get(id));
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_adjacent_tokens_separated_by_block_comment_matches() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore comments "/*".."*/"
+  warn NO_FOO forbid "foo" "(" ")" message "Avoid foo."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "foo /* comment */ ()");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_adjacent_tokens_separated_by_line_comment_matches() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore comments "//"
+  warn NO_FOO forbid "foo" "(" ")" message "Avoid foo."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "foo // comment\n()");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_adjacent_tokens_separated_by_ignored_string_does_not_match() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore strings "\""
+  warn NO_FOO forbid "foo" "(" ")" message "Avoid foo."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "foo \"text\" ()");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_invalid_where_predicate_returns_eval_error() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  warn BAD_WHERE forbid "var" name:ident where name > 5 message "bad"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "var x");
+
+        // Act.
+        let result = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let errors = result.unwrap_err();
+
+        assert!(errors.len() == 1 && errors[0].file_path == "app.cs");
+    }
+
+    #[test]
+    fn evaluate_source_ident_matches_even_when_other_rule_uses_same_literal() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  warn CALL_RULE forbid name:ident "(" ")" message "call:{name}"
+  warn FOO_RULE  forbid "foo" message "foo"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "foo()");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["call:foo", "foo"]);
+    }
+
+    #[test]
+    fn evaluate_source_literal_parens_matches_alongside_unrelated_parens_rule() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  warn CALL_RULE  forbid name:ident "(" ")" message "call:{name}"
+  warn OTHER_RULE forbid "bar" parens message "bar"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "foo() bar(1)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["call:foo", "bar"]);
     }
 }

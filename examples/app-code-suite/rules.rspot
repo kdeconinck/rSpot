@@ -7,7 +7,7 @@ source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/*
   pattern raw_output = ("Console" | "Debug") "." "WriteLine"
 
   warn NO_RAW_OUTPUT
-    forbid kind:raw_output "(" ... ")"
+    forbid kind:raw_output parens
     message "Avoid '{kind}' in application code."
     why "Use structured logging instead of raw console or debug output."
 
@@ -17,16 +17,14 @@ source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/*
     message "Use 'DateTime.UtcNow' instead of 'DateTime.Now'."
     why "Local wall-clock time causes timezone and DST bugs."
 
-  pattern named_arg = "," ident "=" str
-
   warn SUPPRESS_MISSING_REASON
-    forbid "SuppressMessage" args:("(" str "," str named_arg* ")")
+    forbid "SuppressMessage" args:parens
     where args does not contain ("Justification" "=" str)
     message "SuppressMessage is missing a 'Justification' argument."
     why "Document why a static-analysis warning is suppressed."
 
   info SUPPRESS_EMPTY_REASON
-    forbid "SuppressMessage" "(" str "," str named_arg* "," "Justification" "=" reason:str named_arg* ")"
+    forbid "SuppressMessage" parens match ("Justification" "=" reason:str)
     where reason.unquote().trim() == ""
     message "SuppressMessage has an empty justification ({reason})."
     why "Provide a meaningful explanation instead of a blank string."

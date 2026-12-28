@@ -26,7 +26,7 @@ pub use def_parser::{
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
-    FactInstance, MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_joins, evaluate_source,
+    EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_joins, evaluate_source,
     evaluate_unique, extract_facts, parse_source,
 };
 pub use glob::glob_match;

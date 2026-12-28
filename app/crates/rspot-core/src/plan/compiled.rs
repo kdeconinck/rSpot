@@ -41,22 +41,22 @@ impl CompiledDefinition {
     }
 
     /// Extracts all declared fact instances from `file`.
-    pub fn extract_facts(&self, file: &SourceFile) -> Vec<FactInstance> {
+    pub fn extract_facts(&self, file: &SourceFile) -> Result<Vec<FactInstance>, Vec<crate::EvalError>> {
         extract_facts(&self.plan, file)
     }
 
     /// Evaluates all lowered rules against `file`.
-    pub fn evaluate(&self, file: &SourceFile) -> Vec<Diagnostic> {
+    pub fn evaluate(&self, file: &SourceFile) -> Result<Vec<Diagnostic>, Vec<crate::EvalError>> {
         evaluate_source(&self.plan, file)
     }
 
     /// Evaluates all `unique` rules across `facts` extracted from every file in a source.
-    pub fn evaluate_unique(&self, facts: &[FactInstance]) -> Vec<Diagnostic> {
+    pub fn evaluate_unique(&self, facts: &[FactInstance]) -> Result<Vec<Diagnostic>, Vec<crate::EvalError>> {
         evaluate_unique(&self.plan, facts)
     }
 
     /// Parses `file` into its token stream and detailed rule match trees.
-    pub fn parse(&self, file: &SourceFile) -> ParseReport {
+    pub fn parse(&self, file: &SourceFile) -> Result<ParseReport, Vec<crate::EvalError>> {
         parse_source(&self.plan, file)
     }
 
@@ -115,7 +115,7 @@ test "Flags TODO" on txt """
         let id = sources.add("notes.txt", "TODO");
 
         // Act.
-        let diagnostics = compiled.evaluate(sources.get(id));
+        let diagnostics = compiled.evaluate(sources.get(id)).unwrap();
 
         // Assert.
         assert_eq!(diagnostics.len(), 1);

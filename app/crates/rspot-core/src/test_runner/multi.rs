@@ -48,6 +48,7 @@ fn evaluate_multi_outcome(
     }
 
     let mut diagnostics = Vec::new();
+    let mut errors = Vec::new();
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
 
     for plan in plans {
@@ -62,22 +63,43 @@ fn evaluate_multi_outcome(
                 continue;
             }
 
-            diagnostics.extend(evaluate_source(plan, file));
+            match evaluate_source(plan, file) {
+                Ok(found) => diagnostics.extend(found),
+                Err(found) => errors.extend(found),
+            }
 
             if need_facts {
-                plan_facts.extend(extract_facts(plan, file));
+                match extract_facts(plan, file) {
+                    Ok(found) => plan_facts.extend(found),
+                    Err(found) => errors.extend(found),
+                }
             }
         }
 
         if !plan.unique_rules.is_empty() {
-            diagnostics.extend(evaluate_unique(plan, &plan_facts));
+            match evaluate_unique(plan, &plan_facts) {
+                Ok(found) => diagnostics.extend(found),
+                Err(found) => errors.extend(found),
+            }
         }
 
         facts_by_source.insert(source_name, plan_facts);
     }
 
     if !joins.is_empty() {
-        diagnostics.extend(evaluate_joins(joins, &facts_by_source));
+        match evaluate_joins(joins, &facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if !errors.is_empty() {
+        let formatted = errors
+            .iter()
+            .map(|err| format!("{}: {}", err.display_subject(interner), err.message))
+            .collect();
+
+        return TestOutcome::Failed(super::TestFailure::EvaluationFailed { errors: formatted });
     }
 
     diagnostics.sort_by(|a, b| {

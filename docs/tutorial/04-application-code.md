@@ -32,7 +32,7 @@ Reusable `pattern` declarations keep rules readable:
   pattern raw_output = ("Console" | "Debug") "." "WriteLine"
 
   warn NO_RAW_OUTPUT
-    forbid kind:raw_output "(" ... ")"
+    forbid kind:raw_output parens
     message "Avoid '{kind}' in application code."
     why "Use structured logging instead of raw console or debug output."
 
@@ -61,30 +61,25 @@ Consider two adjacent attributes in `src/Billing/BillingEndpoints.cs`:
 We want `SUPPRESS_MISSING_REASON` on line 8 and `SUPPRESS_EMPTY_REASON` on line 9 — never letting the first
 attribute's search leak into the second attribute.
 
-A reusable `named_arg` pattern keeps the match strictly inside the `(...)` of one attribute:
+Using balanced `parens` keeps each rule strictly inside one attribute and lets `SUPPRESS_EMPTY_REASON` pinpoint
+the exact `Justification = "   "` span (`@9:42`):
 
 ```rspot
-  pattern named_arg = "," ident "=" str
-
   warn SUPPRESS_MISSING_REASON
-    forbid "SuppressMessage" args:("(" str "," str named_arg* ")")
+    forbid "SuppressMessage" args:parens
     where args does not contain ("Justification" "=" str)
     message "SuppressMessage is missing a 'Justification' argument."
     why "Document why a static-analysis warning is suppressed."
 
   info SUPPRESS_EMPTY_REASON
-    forbid "SuppressMessage" "(" str "," str named_arg* "," "Justification" "=" reason:str named_arg* ")"
+    forbid "SuppressMessage" parens match ("Justification" "=" reason:str)
     where reason.unquote().trim() == ""
     message "SuppressMessage has an empty justification ({reason})."
     why "Provide a meaningful explanation instead of a blank string."
 ```
 
-> **Why not use `parens` here?**
-> In rSpot, using `parens` anywhere inside a `source` wraps *every* `(...)` in that source into a single `parens`
-> token. That is great when you do not need to look inside other `(...)` calls with literal `"("` / `")"` — for
-> example in `examples/patterns-demo/rules.rspot`. Here, `fact Route` needs to pull `path` out of
-> `MapGet("/users", ListUsers)` as a literal `"(" path:str ... ")"`, so keeping `"("` and `")"` consistent across
-> the whole `source` makes every rule work cleanly together.
+Because `parens` matches structurally over flat `"("` and `")"` tokens, it coexists peacefully with `fact Route`
+using literal `"(" path:str ... ")"` in the same `source`.
 
 ## Step 4 — Required Chained Calls With `fact Route`
 
@@ -169,7 +164,7 @@ All 14 inline tests pass, and `analyze` reports:
 
 ```text
 [Warn]:  src/Billing/BillingEndpoints.cs@8:6   - SuppressMessage is missing a 'Justification' argument.
-[Info]:  src/Billing/BillingEndpoints.cs@9:6   - SuppressMessage has an empty justification ("   ").
+[Info]:  src/Billing/BillingEndpoints.cs@9:42  - SuppressMessage has an empty justification ("   ").
 [Warn]:  src/Billing/BillingEndpoints.cs@12:21 - Use 'DateTime.UtcNow' instead of 'DateTime.Now'.
 [Warn]:  src/Health/HealthEndpoints.cs@8:31    - Use 'DateTime.UtcNow' instead of 'DateTime.Now'.
 [Warn]:  src/Orders/OrdersEndpoints.cs@8:9     - Avoid 'Console.WriteLine' in application code.

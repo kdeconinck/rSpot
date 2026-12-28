@@ -127,7 +127,12 @@ impl WhereExpr {
 
     /// Evaluates this expression as a boolean predicate with skip rules and named patterns.
     pub fn matches_with(&self, ctx: EvalCtx<'_>) -> bool {
-        self.eval_with(ctx).and_then(Value::into_bool).unwrap_or(false)
+        self.try_matches_with(ctx).unwrap_or(false)
+    }
+
+    /// Evaluates this expression as a boolean predicate, returning an error on invalid evaluation.
+    pub fn try_matches_with(&self, ctx: EvalCtx<'_>) -> Result<bool, String> {
+        self.eval_with(ctx)?.into_bool()
     }
 
     /// Evaluates this expression with short-circuiting, returning an error on invalid coercions.
@@ -206,8 +211,15 @@ impl WhereExpr {
                 let inner = strip_outer_delimiters(span.slice(ctx.source));
                 let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
                 let found = (0..stream.len()).any(|start| {
-                    crate::eval::match_from(stream.tokens(), ctx.patterns, start, steps, inner)
-                        .is_some_and(|state| state.tok_idx > start)
+                    let match_ctx = crate::eval::MatchCtx {
+                        tokens: stream.tokens(),
+                        token_defs: tokens,
+                        patterns: ctx.patterns,
+                        ignore: ctx.ignore,
+                        source: inner,
+                    };
+
+                    crate::eval::match_from(match_ctx, start, steps).is_some_and(|state| state.tok_idx > start)
                 });
 
                 Ok(Value::Bool(if *negated { !found } else { found }))
