@@ -5,6 +5,7 @@
 //! Parsed AST node for a `source` block in a `.rspot` definition.
 use super::{
     CommentSpecAst, FactDeclAst, FactRuleAst, InterpSpecAst, PatternDeclAst, RuleAst, StringSpecAst, TokenDeclAst,
+    UniqueRuleAst,
 };
 use crate::Span;
 
@@ -46,4 +47,7 @@ pub struct SourceAst {
 
     /// Fact-based `for each` rules declared inside the source block.
     pub fact_rules: Vec<FactRuleAst>,
+
+    /// Cross-file `unique <Fact> by (...)` rules declared inside the source block.
+    pub unique_rules: Vec<UniqueRuleAst>,
 }

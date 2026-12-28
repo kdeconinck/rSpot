@@ -7,7 +7,7 @@ use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
     FactRuleAst, InterpSpecAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod,
-    StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
+    StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -43,6 +43,7 @@ struct ParsedString {
 enum ParsedRule {
     Pattern(RuleAst),
     Fact(FactRuleAst),
+    Unique(UniqueRuleAst),
 }
 
 struct Parser<'a> {
@@ -76,6 +77,7 @@ impl<'a> Parser<'a> {
         let mut fact_decls = Vec::new();
         let mut rules = Vec::new();
         let mut fact_rules = Vec::new();
+        let mut unique_rules = Vec::new();
 
         while let Some(token) = self.peek() {
             if token.kind == DefTokenKind::CloseBrace {
@@ -105,6 +107,7 @@ impl<'a> Parser<'a> {
             match self.parse_rule()? {
                 ParsedRule::Pattern(rule) => rules.push(rule),
                 ParsedRule::Fact(rule) => fact_rules.push(rule),
+                ParsedRule::Unique(rule) => unique_rules.push(rule),
             }
         }
 
@@ -123,6 +126,7 @@ impl<'a> Parser<'a> {
             fact_decls,
             rules,
             fact_rules,
+            unique_rules,
         })
     }
 
@@ -439,6 +443,43 @@ impl<'a> Parser<'a> {
                 fact_name: fact_tok.span.slice(self.source).to_string(),
                 fact_span: fact_tok.span,
                 filter,
+                excludes,
+                message,
+                why,
+            }));
+        }
+
+        if self.peek_is_keyword("unique") {
+            self.expect_keyword("unique")?;
+            let fact_tok = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
+            self.expect_keyword("by")?;
+            self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+            let first = self.expect_kind(DefTokenKind::Ident, "a key field name")?;
+            let mut keys = vec![LiteralAst {
+                value: first.span.slice(self.source).to_string(),
+                span: first.span,
+            }];
+
+            while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+                self.expect_kind(DefTokenKind::Comma, "','")?;
+                let next = self.expect_kind(DefTokenKind::Ident, "a key field name")?;
+                keys.push(LiteralAst {
+                    value: next.span.slice(self.source).to_string(),
+                    span: next.span,
+                });
+            }
+
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+            let excludes = self.parse_optional_excludes()?;
+            let (message, why) = self.parse_message_and_why()?;
+
+            return Ok(ParsedRule::Unique(UniqueRuleAst {
+                severity,
+                id: id_token.span.slice(self.source).to_string(),
+                id_span: id_token.span,
+                fact_name: fact_tok.span.slice(self.source).to_string(),
+                fact_span: fact_tok.span,
+                keys,
                 excludes,
                 message,
                 why,

@@ -224,7 +224,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 49: CLI `rspot inspect`**
   Register via `rspot-cmd` and dump extracted facts, fields, computed values, and spans via `rspot-output` `Tree`.
   Add CLI integration test.
-- [ ] **Phase 50: Cross-file `unique Fact by (a, b)`**
+- [x] **Phase 50: Cross-file `unique Fact by (a, b)`**
   Detect duplicate composite keys across all files in a source and report each duplicate location. Unit-test same
   file, cross file, and distinct partial keys.
 - [ ] **Phase 51: Cross-file & cross-source joins**

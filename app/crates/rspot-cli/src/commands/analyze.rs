@@ -96,9 +96,19 @@ fn relative_display(root: &Path, path: &Path) -> String {
 
 fn run_plan(compiled: &CompiledDefinition, sources: &SourceTable) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    let has_unique = !compiled.plan().unique_rules.is_empty();
+    let mut all_facts = Vec::new();
 
     for file in sources.iter() {
         diagnostics.extend(compiled.evaluate(file));
+
+        if has_unique {
+            all_facts.extend(compiled.extract_facts(file));
+        }
+    }
+
+    if has_unique {
+        diagnostics.extend(compiled.evaluate_unique(&all_facts));
     }
 
     diagnostics

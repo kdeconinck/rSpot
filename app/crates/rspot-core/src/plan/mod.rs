@@ -20,6 +20,7 @@ mod template;
 mod token_def;
 mod token_expr;
 mod token_pattern;
+mod unique_rule;
 
 pub use comment_spec::CommentSpec;
 pub use compiled::CompiledDefinition;
@@ -39,3 +40,4 @@ pub use template::{MessageTemplate, TemplateCall, TemplatePart};
 pub use token_def::TokenDef;
 pub use token_expr::TokenExpr;
 pub use token_pattern::TokenPattern;
+pub use unique_rule::UniqueRule;

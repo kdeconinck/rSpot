@@ -7,11 +7,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::{
     CommentSpec, ComputedField, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate,
-    RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, WhereExpr,
+    RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule, WhereExpr,
 };
 use crate::{
     BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRuleAst, Interner, InterpSpecAst, PatternDeclAst,
-    PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId,
+    PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
 };
 
 struct LowerCtx<'a> {
@@ -101,6 +101,12 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         fact_rules.push(lower_fact_rule(rule, &facts, &ctx, interner)?);
     }
 
+    let mut unique_rules = Vec::with_capacity(ast.unique_rules.len());
+
+    for rule in &ast.unique_rules {
+        unique_rules.push(lower_unique_rule(rule, &facts, interner)?);
+    }
+
     Ok(SourcePlan {
         name,
         includes: ast.includes.clone(),
@@ -113,6 +119,57 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         facts,
         rules,
         fact_rules,
+        unique_rules,
+    })
+}
+
+fn lower_unique_rule(
+    rule: &UniqueRuleAst,
+    facts: &[FactDef],
+    interner: &mut Interner,
+) -> Result<UniqueRule, LowerError> {
+    let Some(def) = facts.iter().find(|def| def.name == rule.fact_name) else {
+        return Err(LowerError::new(
+            format!("unknown fact '{}'", rule.fact_name),
+            rule.fact_span,
+        ));
+    };
+
+    let mut known_fields: BTreeSet<String> = ["file.path", "file.dir", "file.name", "file.ext", "line", "span"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    known_fields.extend(def.fields.iter().cloned());
+    known_fields.extend(def.computed.iter().map(|field| field.name.clone()));
+
+    let mut keys = Vec::with_capacity(rule.keys.len());
+
+    for key in &rule.keys {
+        if !known_fields.contains(&key.value) {
+            return Err(LowerError::new(
+                format!("unknown field '{}' on fact '{}'", key.value, def.name),
+                key.span,
+            ));
+        }
+
+        keys.push(key.value.clone());
+    }
+
+    let allowed: BTreeSet<String> = keys.iter().cloned().collect();
+    let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
+    let why = match &rule.why {
+        Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
+        None => None,
+    };
+
+    Ok(UniqueRule {
+        id: interner.intern(&rule.id),
+        severity: rule.severity,
+        fact_name: rule.fact_name.clone(),
+        keys,
+        excludes: rule.excludes.clone(),
+        message,
+        why,
     })
 }
 

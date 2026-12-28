@@ -6,7 +6,7 @@
 use super::{LowerError, SourcePlan, lower_source};
 use crate::{
     Diagnostic, FactInstance, IgnoreRules, Interner, ParseReport, SourceAst, SourceFile, TestAst, TestResult,
-    TokenStream, evaluate_source, extract_facts, lex_literals_ignoring, parse_source, run_tests,
+    TokenStream, evaluate_source, evaluate_unique, extract_facts, lex_literals_ignoring, parse_source, run_tests,
 };
 
 /// Lowered execution plan bundled with the [`Interner`] that owns its symbols.
@@ -48,6 +48,11 @@ impl CompiledDefinition {
     /// Evaluates all lowered rules against `file`.
     pub fn evaluate(&self, file: &SourceFile) -> Vec<Diagnostic> {
         evaluate_source(&self.plan, file)
+    }
+
+    /// Evaluates all `unique` rules across `facts` extracted from every file in a source.
+    pub fn evaluate_unique(&self, facts: &[FactInstance]) -> Vec<Diagnostic> {
+        evaluate_unique(&self.plan, facts)
     }
 
     /// Parses `file` into its token stream and detailed rule match trees.
