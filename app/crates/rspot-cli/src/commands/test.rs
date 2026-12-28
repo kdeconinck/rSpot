@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{TestOutcome, TestResult};
+use rspot_core::{TestOutcome, TestResult, run_multi_tests};
 use rspot_output::Table;
 
 use crate::definition::load_definition;
@@ -37,7 +37,26 @@ impl Command for TestCommand {
             }
         };
 
-        let results = loaded.compiled.run_tests(&loaded.ast.tests);
+        let mut results = loaded.compiled.run_tests(&loaded.ast.tests);
+
+        if !loaded.ast.multi_tests.is_empty() {
+            let suite = match loaded.compile_suite(def_path) {
+                Ok(suite) => suite,
+                Err(message) => {
+                    io.write_error(&message);
+
+                    return ExitCode::FAILURE;
+                }
+            };
+
+            results.extend(run_multi_tests(
+                &suite.plans,
+                &suite.joins,
+                &loaded.ast.multi_tests,
+                &suite.interner,
+            ));
+        }
+
         let counts = count_results(&results);
         let elapsed = started.elapsed();
 

@@ -6,8 +6,9 @@
 use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    FactRefAst, FactRuleAst, InterpSpecAst, JoinKind, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst,
-    SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
+    FactRefAst, FactRuleAst, InterpSpecAst, JoinKind, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
+    PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst,
+    TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -24,6 +25,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     let mut extra_sources = Vec::new();
     let mut join_rules = Vec::new();
     let mut tests = Vec::new();
+    let mut multi_tests = Vec::new();
 
     while let Some(token) = parser.peek() {
         if token.kind != DefTokenKind::Ident {
@@ -33,7 +35,10 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
         match token.span.slice(source) {
             "source" => extra_sources.push(parser.parse_source()?),
             "error" | "warn" | "info" => join_rules.push(parser.parse_join_rule()?),
-            "test" => tests.push(parser.parse_test()?),
+            "test" => match parser.parse_test()? {
+                ParsedTest::Single(test) => tests.push(test),
+                ParsedTest::Multi(test) => multi_tests.push(test),
+            },
             _ => break,
         }
     }
@@ -45,7 +50,13 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
         extra_sources,
         join_rules,
         tests,
+        multi_tests,
     })
+}
+
+enum ParsedTest {
+    Single(TestAst),
+    Multi(MultiTestAst),
 }
 
 struct ParsedString {
@@ -1094,22 +1105,66 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_test(&mut self) -> Result<TestAst, DefParseError> {
+    fn parse_test(&mut self) -> Result<ParsedTest, DefParseError> {
         self.expect_keyword("test")?;
         let name = self.expect_string("a test name string")?;
+
+        if self.peek().is_some_and(|token| token.kind == DefTokenKind::OpenBrace) {
+            return Ok(ParsedTest::Multi(self.parse_multi_test(name.value)?));
+        }
+
         self.expect_keyword("on")?;
         let source_token = self.expect_kind(DefTokenKind::Ident, "a source name")?;
         let triple = self.expect_kind(DefTokenKind::TripleString, "a triple-quoted snippet")?;
         let input = dedent_triple_string(triple.span.slice(self.source));
         let expect = self.parse_expect()?;
 
-        Ok(TestAst {
+        Ok(ParsedTest::Single(TestAst {
             name: name.value,
             source_name: source_token.span.slice(self.source).to_string(),
             source_span: source_token.span,
             input,
             expect,
-        })
+        }))
+    }
+
+    fn parse_multi_test(&mut self, name: String) -> Result<MultiTestAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
+        let mut files = Vec::new();
+
+        while self.peek_is_keyword("file") {
+            self.expect_keyword("file")?;
+            let path = self.expect_string("a test file path")?;
+            self.expect_kind(DefTokenKind::Equals, "'='")?;
+            let triple = self.expect_kind(DefTokenKind::TripleString, "a triple-quoted snippet")?;
+            let input = dedent_triple_string(triple.span.slice(self.source));
+            self.consume_optional_semicolon();
+
+            files.push(TestFileAst {
+                path: path.value,
+                path_span: path.span,
+                input,
+            });
+        }
+
+        if files.is_empty() {
+            return Err(DefParseError::new(
+                "expected at least one 'file' entry in multi-file test block",
+                self.peek().map_or_else(|| self.eof_span(), |token| token.span),
+            ));
+        }
+
+        let expect = self.parse_expect()?;
+        self.consume_optional_semicolon();
+        self.expect_kind(DefTokenKind::CloseBrace, "'}'")?;
+
+        Ok(MultiTestAst { name, files, expect })
+    }
+
+    fn consume_optional_semicolon(&mut self) {
+        if self.peek().is_some_and(|token| token.kind == DefTokenKind::Semicolon) {
+            self.cursor += 1;
+        }
     }
 
     fn parse_expect(&mut self) -> Result<TestExpectAst, DefParseError> {
@@ -1775,5 +1830,59 @@ test "Bad line" on txt """
 
         // Assert.
         assert_eq!(err.message, "line numbers must be >= 1");
+    }
+
+    #[test]
+    fn parse_definition_file_multi_file_test_parses_files_and_expect() {
+        // Arrange.
+        let source = r#"
+source a from "*.a" {}
+source b from "*.b" {}
+
+test "Cross-file" {
+  file "one.a" = """
+    hello
+  """;
+  file "two.b" = """
+    world
+  """;
+  expect MISSING at 1
+}
+"#;
+
+        // Act.
+        let file = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert_eq!(file.multi_tests.len(), 1);
+        assert_eq!(file.multi_tests[0].name, "Cross-file");
+        assert_eq!(file.multi_tests[0].files.len(), 2);
+        assert_eq!(file.multi_tests[0].files[0].path, "one.a");
+        assert_eq!(file.multi_tests[0].files[0].input, "hello");
+        assert_eq!(file.multi_tests[0].files[1].path, "two.b");
+        assert!(matches!(
+            &file.multi_tests[0].expect,
+            crate::TestExpectAst::RuleAt { rule_id, line: 1, .. } if rule_id == "MISSING"
+        ));
+    }
+
+    #[test]
+    fn parse_definition_file_multi_file_test_without_files_returns_error() {
+        // Arrange.
+        let source = r#"
+source a from "*.a" {}
+test "Empty" {
+  expect none
+}
+"#;
+
+        // Act.
+        let err = super::parse_definition_file(source).unwrap_err();
+
+        // Assert.
+        assert_eq!(
+            err.message,
+            "expected at least one 'file' entry in multi-file test block"
+        );
     }
 }

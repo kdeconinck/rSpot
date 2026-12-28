@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Top-level AST for a complete `.rspot` definition file.
 
-use super::{JoinRuleAst, SourceAst, TestAst};
+use super::{JoinRuleAst, MultiTestAst, SourceAst, TestAst};
 
 /// Parsed representation of a `.rspot` file containing one or more `source` blocks, joins, and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,9 @@ pub struct DefinitionAst {
 
     /// Inline single-file `test` blocks declared after the sources.
     pub tests: Vec<TestAst>,
+
+    /// Inline multi-file `test` blocks declared after the sources.
+    pub multi_tests: Vec<MultiTestAst>,
 }
 
 impl DefinitionAst {

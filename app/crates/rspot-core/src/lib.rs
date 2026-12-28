@@ -20,9 +20,9 @@ mod token;
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    FactRefAst, FactRuleAst, InterpSpecAst, JoinKind, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst,
-    SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
-    parse_definition, parse_definition_file,
+    FactRefAst, FactRuleAst, InterpSpecAst, JoinKind, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
+    PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst,
+    TokenExprAst, UniqueRuleAst, parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
@@ -40,7 +40,7 @@ pub use plan::{
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
-pub use test_runner::{TestFailure, TestOutcome, TestResult, run_tests};
+pub use test_runner::{TestFailure, TestOutcome, TestResult, run_multi_tests, run_tests};
 pub use token::{Token, TokenId, TokenStream};
 
 /// Returns the crate version string.

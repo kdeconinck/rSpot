@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Executes inline `test` blocks in memory against a lowered [`SourcePlan`].
 use super::{TestFailure, TestOutcome, TestResult};
-use crate::{Diagnostic, Interner, SourceFile, SourcePlan, SourceTable, TestAst, TestExpectAst, evaluate_source};
+use crate::{Diagnostic, Interner, SourcePlan, SourceTable, TestAst, TestExpectAst, evaluate_source};
 
 /// Executes each test in `tests` against `plan` using an in-memory [`SourceTable`].
 pub fn run_tests(plan: &SourcePlan, tests: &[TestAst], interner: &Interner) -> Vec<TestResult> {
@@ -31,15 +31,24 @@ fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> T
 
     let mut sources = SourceTable::new();
     let id = sources.add("test_input", test.input.as_str());
-    let file = sources.get(id);
-    let diagnostics = evaluate_source(plan, file);
+    let diagnostics = evaluate_source(plan, sources.get(id));
+
+    check_expect(&diagnostics, &sources, interner, &test.expect)
+}
+
+pub(super) fn check_expect(
+    diagnostics: &[Diagnostic],
+    sources: &SourceTable,
+    interner: &Interner,
+    expect: &TestExpectAst,
+) -> TestOutcome {
     let context = TestContext {
-        diagnostics: &diagnostics,
-        file,
+        diagnostics,
+        sources,
         interner,
     };
 
-    match &test.expect {
+    match expect {
         TestExpectAst::None => context.check_none(),
         TestExpectAst::RuleAt { rule_id, line, .. } => context.check_rule_at(rule_id, *line),
     }
@@ -47,7 +56,7 @@ fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> T
 
 struct TestContext<'a> {
     diagnostics: &'a [Diagnostic],
-    file: &'a SourceFile,
+    sources: &'a SourceTable,
     interner: &'a Interner,
 }
 
@@ -67,7 +76,7 @@ impl TestContext<'_> {
             .diagnostics
             .iter()
             .filter(|diag| self.interner.resolve(diag.rule_id) == expected_rule)
-            .map(|diag| self.file.position(diag.span.start).line)
+            .map(|diag| self.sources.get(diag.source).position(diag.span.start).line)
             .collect();
 
         if actual_lines.is_empty() {
@@ -102,7 +111,7 @@ impl TestContext<'_> {
         self.diagnostics
             .iter()
             .map(|diag| {
-                let line = self.file.position(diag.span.start).line;
+                let line = self.sources.get(diag.source).position(diag.span.start).line;
                 let rule = self.interner.resolve(diag.rule_id);
 
                 format!("{rule}@{line}")

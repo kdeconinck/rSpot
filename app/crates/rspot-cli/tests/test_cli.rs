@@ -127,3 +127,35 @@ fn test_failing_expectation_reports_fail_diff() {
 
     assert!(stdout.contains("[FAIL]: Wrong line - Expected 'NO_TODO' at line 1, got line(s) [2]."));
 }
+
+#[test]
+fn test_multi_file_join_passing_exits_with_success() {
+    // Arrange.
+    let def = r#"
+source AppSettings from "**/appsettings.json" {
+  fact Settings match "{"
+}
+
+source DevAppSettings from "**/appsettings.Development.json" {
+  fact DevSettings match "{"
+}
+
+warn MISSING_DEV
+  require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir)
+  message "Missing dev settings in '{file.dir}'."
+
+test "Flags missing dev settings" {
+  file "svc/appsettings.json" = """
+    {}
+  """;
+  expect MISSING_DEV at 1
+}
+"#;
+    let file = TempFile::new("multi_pass", def);
+
+    // Act.
+    let output = file.run_test();
+
+    // Assert.
+    assert_eq!(output.status.code(), Some(0));
+}

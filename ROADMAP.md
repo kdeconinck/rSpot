@@ -230,7 +230,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 51: Cross-file & cross-source joins**
   Support `require` and `forbid matching` across one or more `source` blocks; automatically schedule join evaluation
   after all referenced sources finish parsing. Unit-test missing companion files and cross-source matches.
-- [ ] **Phase 52: Multi-file `test` blocks**
+- [x] **Phase 52: Multi-file `test` blocks**
   Support `test "name" { file "a.ext" = """..."""; file "b.ext" = """..."""; expect ... }` for testing uniqueness
   and joins directly in `.rspot` files. Unit-test passing and failing cross-file tests.
 

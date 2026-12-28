@@ -46,6 +46,7 @@ impl<'a> Scanner<'a> {
             ')' => DefToken::new(DefTokenKind::CloseParen, span(start, self.cursor)),
             ',' => DefToken::new(DefTokenKind::Comma, span(start, self.cursor)),
             ':' => DefToken::new(DefTokenKind::Colon, span(start, self.cursor)),
+            ';' => DefToken::new(DefTokenKind::Semicolon, span(start, self.cursor)),
             '=' if self.source[self.cursor..].starts_with('=') => {
                 self.cursor += 1;
                 DefToken::new(DefTokenKind::EqEq, span(start, self.cursor))
@@ -342,6 +343,18 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens[1], DefToken::new(DefTokenKind::Colon, Span::new(4, 5)));
+    }
+
+    #[test]
+    fn lex_definition_semicolon_emits_semicolon_token() {
+        // Arrange.
+        let source = "a;b";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(tokens[1], DefToken::new(DefTokenKind::Semicolon, Span::new(1, 2)));
     }
 
     #[test]
