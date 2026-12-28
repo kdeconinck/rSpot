@@ -30,7 +30,7 @@ order deterministic.
 | `-g`, `--group-by` | `file` | Organize text findings by file or diagnostic. |
 | `--show-snippets` | Off | Show source in text reports; embed snippets in SARIF and HTML. JSON is unchanged. |
 | `--no-cache` | Off | Bypass per-file cache reads and writes. |
-| `-n`, `--no-color` | Automatic | Disable terminal escape colors (banner checks `--no-color` only). |
+| `-n`, `--no-color` | Automatic | Disable terminal escape colors. |
 | `-h`, `--help` | — | Show command usage. |
 
 Text snippets underline every affected line of a multiline match; tabs expand to four-column stops.

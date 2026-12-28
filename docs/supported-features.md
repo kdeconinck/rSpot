@@ -14,8 +14,7 @@ not implemented yet. Every example below works with the current CLI.
 | `inspect` | `rspot inspect [-n\|--no-color] <def> <file>` | `1` on load/read failure, else `0` |
 
 Color output is enabled automatically when stdout is a terminal, disabled when piped or when `NO_COLOR` is set to a
-non-empty value, and always disabled with `-n` / `--no-color` (note: `-n` does not suppress color in the startup
-banner).
+non-empty value, and always disabled with `-n` / `--no-color`.
 
 `analyze --show-snippets` adds source lines, caret underlines, and rule explanations to text findings. It also embeds
 matched text and nearby context in SARIF and HTML reports; the HTML dashboard highlights source in expanded findings.

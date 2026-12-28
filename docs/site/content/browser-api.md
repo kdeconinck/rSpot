@@ -23,9 +23,8 @@ node crates/rspot-wasm/tests/browser.mjs
 node crates/rspot-wasm/tests/project-browser.mjs
 ```
 
-The Node tests instantiate the actual compiled module through the same wrapper used in browsers. For `browser.mjs`,
-pass a `.wasm` path as the first argument to use a different Cargo target directory (`project-browser.mjs` currently
-reads `target/wasm32-unknown-unknown/release/rspot_wasm.wasm`).
+The Node tests instantiate the actual compiled module through the same wrapper used in browsers. To use a
+different Cargo target directory, pass the `.wasm` path as the first argument.
 
 Copy `target/wasm32-unknown-unknown/release/rspot_wasm.wasm` and
 `crates/rspot-wasm/browser.mjs` into your static application's assets. Load the wrapper from a JavaScript module:

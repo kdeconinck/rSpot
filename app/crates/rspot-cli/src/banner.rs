@@ -16,7 +16,7 @@ const ASCII_ART: &str = concat!(
 );
 
 const AUTHOR: &str = "Kevin De Coninck <kevin.dconinck@gmail.com>";
-const REPOSITORY: &str = "https://github.com/kdeconinck/spot";
+const REPOSITORY: &str = "https://github.com/kdeconinck/rSpot";
 const TAGLINE: &str = "Any language. Your rules.";
 
 /// Renders the startup banner with optional ANSI styling.
@@ -63,6 +63,18 @@ mod tests {
 
         // Assert.
         assert!(output.contains("Version:    0.1.0"));
+    }
+
+    #[test]
+    fn format_banner_without_color_includes_repository() {
+        // Arrange.
+        let version = "0.1.0";
+
+        // Act.
+        let output = format_banner(version, false);
+
+        // Assert.
+        assert!(output.contains("https://github.com/kdeconinck/rSpot"));
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub enum DefTokenKind {
     /// Triple-quoted multiline string literal (`"""..."""`).
     TripleString,
 
-    /// Unsigned integer literal (`[0-9]+`).
+    /// Signed integer literal (`-?[0-9]+`).
     Number,
 
     /// Opening curly brace (`{`).

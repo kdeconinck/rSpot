@@ -26,7 +26,7 @@ fn main() -> ExitCode {
     let no_color = args
         .iter()
         .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "--no-color");
+        .any(|arg| arg == "--no-color" || arg == "-n");
 
     let color = AnsiMode::Auto.is_enabled() && !no_color;
     let mut io = CommandIo {

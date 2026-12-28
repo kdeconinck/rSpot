@@ -8,7 +8,8 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createEngine } from "../browser.mjs";
 
-const bytes = await readFile("target/wasm32-unknown-unknown/release/rspot_wasm.wasm");
+const wasmPath = process.argv[2] ?? "target/wasm32-unknown-unknown/release/rspot_wasm.wasm";
+const bytes = await readFile(wasmPath);
 const engine = await createEngine(bytes);
 const rules = `source txt from "**/*.txt" {
   fact Item match name:ident

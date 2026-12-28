@@ -263,7 +263,7 @@ fn benchmark_suite(
 fn run_cli_once(bin_path: &Path, rules_path: &Path, repo_dir: &Path) -> Result<Duration, String> {
     let start = Instant::now();
     let output = Command::new(bin_path)
-        .args(["analyze", "--no-color"])
+        .args(["analyze", "--no-color", "--no-cache"])
         .arg(rules_path)
         .arg(repo_dir)
         .output()
