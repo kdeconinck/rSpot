@@ -100,18 +100,18 @@ fn analyze_app_code_suite_reports_style_violations_and_exclusions() {
 
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let has_console = stdout.lines().any(|line| {
-        line.contains("src/Orders/OrdersEndpoints.cs@8:9")
-            && line.contains("Avoid 'Console.WriteLine' in application code.")
-    });
-    let has_billing_now = stdout.lines().any(|line| {
-        line.contains("src/Billing/BillingEndpoints.cs@12:21")
-            && line.contains("Use 'DateTime.UtcNow' instead of 'DateTime.Now'.")
-    });
-    let has_interp_now = stdout.lines().any(|line| {
-        line.contains("src/Health/HealthEndpoints.cs@8:31")
-            && line.contains("Use 'DateTime.UtcNow' instead of 'DateTime.Now'.")
-    });
+    let has_console = stdout.contains("src/Orders/OrdersEndpoints.cs (")
+        && stdout
+            .lines()
+            .any(|line| line.contains("8:9") && line.contains("Avoid 'Console.WriteLine' in application code."));
+    let has_billing_now = stdout.contains("src/Billing/BillingEndpoints.cs (")
+        && stdout
+            .lines()
+            .any(|line| line.contains("12:21") && line.contains("Use 'DateTime.UtcNow' instead of 'DateTime.Now'."));
+    let has_interp_now = stdout.contains("src/Health/HealthEndpoints.cs (")
+        && stdout
+            .lines()
+            .any(|line| line.contains("8:31") && line.contains("Use 'DateTime.UtcNow' instead of 'DateTime.Now'."));
     let has_excluded = stdout.contains("src/Tests/") || stdout.contains("src/Generated/");
 
     assert!(has_console && has_billing_now && has_interp_now && !has_excluded);
@@ -132,14 +132,14 @@ fn analyze_app_code_suite_reports_missing_and_empty_attribute_reasons() {
 
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let has_missing = stdout.lines().any(|line| {
-        line.contains("src/Billing/BillingEndpoints.cs@8:6")
-            && line.contains("SuppressMessage is missing a 'Justification' argument.")
-    });
-    let has_empty = stdout.lines().any(|line| {
-        line.contains("src/Billing/BillingEndpoints.cs@9:42")
-            && line.contains("SuppressMessage has an empty justification (\"   \").")
-    });
+    let has_missing = stdout.contains("src/Billing/BillingEndpoints.cs (")
+        && stdout.lines().any(|line| {
+            line.contains("8:6") && line.contains("SuppressMessage is missing a 'Justification' argument.")
+        });
+    let has_empty = stdout.contains("src/Billing/BillingEndpoints.cs (")
+        && stdout.lines().any(|line| {
+            line.contains("9:42") && line.contains("SuppressMessage has an empty justification (\"   \").")
+        });
 
     assert!(has_missing && has_empty);
 }
@@ -159,18 +159,18 @@ fn analyze_app_code_suite_reports_missing_chained_calls_and_duplicate_route() {
 
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let has_missing_auth = stdout.lines().any(|line| {
-        line.contains("src/Orders/OrdersEndpoints.cs@10:13")
-            && line.contains("Route 'MapGet /orders' must declare auth policy.")
-    });
-    let has_missing_tags = stdout.lines().any(|line| {
-        line.contains("src/Orders/OrdersEndpoints.cs@13:13")
-            && line.contains("Route 'MapPost /orders' is missing '.WithTags(...)'.")
-    });
-    let has_dup_route = stdout.lines().any(|line| {
-        line.contains("src/Users/UsersEndpoints.cs@15:13")
-            && line.contains("Route 'MapGet /users' is registered more than once.")
-    });
+    let has_missing_auth = stdout.contains("src/Orders/OrdersEndpoints.cs (")
+        && stdout
+            .lines()
+            .any(|line| line.contains("10:13") && line.contains("Route 'MapGet /orders' must declare auth policy."));
+    let has_missing_tags = stdout.contains("src/Orders/OrdersEndpoints.cs (")
+        && stdout.lines().any(|line| {
+            line.contains("13:13") && line.contains("Route 'MapPost /orders' is missing '.WithTags(...)'.")
+        });
+    let has_dup_route = stdout.contains("src/Users/UsersEndpoints.cs (")
+        && stdout
+            .lines()
+            .any(|line| line.contains("15:13") && line.contains("Route 'MapGet /users' is registered more than once."));
 
     assert!(has_missing_auth && has_missing_tags && has_dup_route);
 }

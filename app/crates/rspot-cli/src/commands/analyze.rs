@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
-    Diagnostic, EvalError, FactInstance, Severity, SourceTable, evaluate_joins, evaluate_source_with_facts,
+    Diagnostic, EvalError, FactInstance, Interner, Severity, SourceTable, evaluate_joins, evaluate_source_with_facts,
     evaluate_unique,
 };
 use rspot_output::Table;
@@ -28,12 +28,21 @@ impl Command for AnalyzeCommand {
         CommandSpec::new("analyze", "Analyze files matching a definition in a directory.")
             .arg(ArgSpec::required("def", "Path to the .rspot definition file."))
             .arg(ArgSpec::required("dir", "Target directory to analyze."))
+            .flag(FlagSpec::option("group-by", "Group findings by 'file' (default) or 'diagnostic'.").short('g'))
             .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
     }
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
         let color = io.color && !args.has_flag("no-color");
         io.color = color;
+        let group_by = match parse_group_by(args.option("group-by")) {
+            Ok(mode) => mode,
+            Err(message) => {
+                io.write_error(&message);
+
+                return ExitCode::FAILURE;
+            }
+        };
         let def_path = Path::new(&args.positionals()[0]);
         let target_dir = Path::new(&args.positionals()[1]);
 
@@ -80,13 +89,38 @@ impl Command for AnalyzeCommand {
         let counts = count_severities(&diagnostics);
         let elapsed = started.elapsed();
 
-        render_output(&diagnostics, &files, &counts, elapsed, color, io);
+        render_output(
+            &diagnostics,
+            &files,
+            &suite.interner,
+            &counts,
+            elapsed,
+            group_by,
+            color,
+            io,
+        );
 
         if counts.errors > 0 {
             ExitCode::FAILURE
         } else {
             ExitCode::SUCCESS
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupBy {
+    File,
+    Diagnostic,
+}
+
+fn parse_group_by(value: Option<&str>) -> Result<GroupBy, String> {
+    match value {
+        None | Some("file") => Ok(GroupBy::File),
+        Some("diagnostic") => Ok(GroupBy::Diagnostic),
+        Some(other) => Err(format!(
+            "Invalid value for '--group-by': '{other}'. Expected 'file' or 'diagnostic'."
+        )),
     }
 }
 
@@ -196,31 +230,129 @@ fn count_severities(diagnostics: &[Diagnostic]) -> SeverityCounts {
     counts
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_output(
     diagnostics: &[Diagnostic],
     sources: &SourceTable,
+    interner: &Interner,
     counts: &SeverityCounts,
     elapsed: Duration,
+    group_by: GroupBy,
     color: bool,
     io: &mut CommandIo<'_>,
 ) {
     if !diagnostics.is_empty() {
-        let mut table = Table::new().column_gap(1);
-
-        for diagnostic in diagnostics {
-            let file = sources.get(diagnostic.source);
-            let pos = file.position(diagnostic.span.start);
-            let badge = format!("[{}]", diagnostic.severity);
-            let styled_badge = format!("{}:", severity_style(diagnostic.severity).paint(&badge, color));
-            let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
-
-            table.row([styled_badge, location, "-".to_string(), diagnostic.message.clone()]);
-        }
-
-        let _ = writeln!(io.stdout, "{}\n", table.render());
+        let rendered = match group_by {
+            GroupBy::File => format_grouped_by_file(diagnostics, sources, interner, color),
+            GroupBy::Diagnostic => format_grouped_by_diagnostic(diagnostics, sources, interner, color),
+        };
+        let _ = writeln!(io.stdout, "{rendered}\n");
     }
 
     let _ = writeln!(io.stdout, "{}", format_summary(sources.len(), counts, elapsed, color));
+}
+
+fn format_grouped_by_file(
+    diagnostics: &[Diagnostic],
+    sources: &SourceTable,
+    interner: &Interner,
+    color: bool,
+) -> String {
+    let mut groups: BTreeMap<&str, Vec<&Diagnostic>> = BTreeMap::new();
+
+    for diagnostic in diagnostics {
+        groups
+            .entry(sources.get(diagnostic.source).path())
+            .or_default()
+            .push(diagnostic);
+    }
+
+    let bold = Style::new().bold();
+    let detail_style = Style::new().fg(Color::BrightBlack);
+    let mut sections = Vec::with_capacity(groups.len());
+
+    for (path, items) in groups {
+        let header = format!(
+            "{} {}",
+            bold.paint(path, color),
+            detail_style.paint(&format!("({})", items.len()), color)
+        );
+        let mut table = Table::new().column_gap(1);
+
+        for diagnostic in items {
+            let file = sources.get(diagnostic.source);
+            let pos = file.position(diagnostic.span.start);
+            let badge = severity_style(diagnostic.severity).paint(&format!("[{}]", diagnostic.severity), color);
+            let location = format!("{}:{}", pos.line, pos.column);
+            let rule = interner.resolve(diagnostic.rule_id).to_string();
+            let sep = detail_style.paint("-", color);
+            let message = detail_style.paint(&diagnostic.message, color);
+
+            table.row([badge, location, rule, sep, message]);
+        }
+
+        sections.push(format!("{header}\n\n{}", indent_lines(&table.render(), "  ")));
+    }
+
+    sections.join("\n\n")
+}
+
+fn format_grouped_by_diagnostic(
+    diagnostics: &[Diagnostic],
+    sources: &SourceTable,
+    interner: &Interner,
+    color: bool,
+) -> String {
+    let mut groups: BTreeMap<(u8, &str, Severity), Vec<&Diagnostic>> = BTreeMap::new();
+
+    for diagnostic in diagnostics {
+        let rule = interner.resolve(diagnostic.rule_id);
+        let key = (severity_rank(diagnostic.severity), rule, diagnostic.severity);
+        groups.entry(key).or_default().push(diagnostic);
+    }
+
+    let bold = Style::new().bold();
+    let detail_style = Style::new().fg(Color::BrightBlack);
+    let mut sections = Vec::with_capacity(groups.len());
+
+    for ((_, rule, severity), items) in groups {
+        let badge = severity_style(severity).paint(&format!("[{severity}]"), color);
+        let header = format!(
+            "{badge} {} {}",
+            bold.paint(rule, color),
+            detail_style.paint(&format!("({})", items.len()), color)
+        );
+        let mut table = Table::new().column_gap(1);
+
+        for diagnostic in items {
+            let file = sources.get(diagnostic.source);
+            let pos = file.position(diagnostic.span.start);
+            let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
+            let sep = detail_style.paint("-", color);
+            let message = detail_style.paint(&diagnostic.message, color);
+
+            table.row([location, sep, message]);
+        }
+
+        sections.push(format!("{header}\n\n{}", indent_lines(&table.render(), "  ")));
+    }
+
+    sections.join("\n\n")
+}
+
+fn severity_rank(severity: Severity) -> u8 {
+    match severity {
+        Severity::Error => 0,
+        Severity::Warn => 1,
+        Severity::Info => 2,
+    }
+}
+
+fn indent_lines(text: &str, prefix: &str) -> String {
+    text.lines()
+        .map(|line| format!("{prefix}{line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn format_summary(file_count: usize, counts: &SeverityCounts, elapsed: Duration, color: bool) -> String {
@@ -256,7 +388,130 @@ fn severity_style(severity: Severity) -> Style {
 mod tests {
     use std::time::Duration;
 
-    use super::{SeverityCounts, format_summary};
+    use rspot_core::{Diagnostic, Interner, Severity, SourceTable, Span};
+
+    use super::{
+        GroupBy, SeverityCounts, format_grouped_by_diagnostic, format_grouped_by_file, format_summary, parse_group_by,
+    };
+
+    #[test]
+    fn parse_group_by_defaults_to_file() {
+        // Arrange.
+        let value = None;
+
+        // Act.
+        let mode = parse_group_by(value).unwrap();
+
+        // Assert.
+        assert_eq!(mode, GroupBy::File);
+    }
+
+    #[test]
+    fn parse_group_by_accepts_diagnostic_mode() {
+        // Arrange.
+        let value = Some("diagnostic");
+
+        // Act.
+        let mode = parse_group_by(value).unwrap();
+
+        // Assert.
+        assert_eq!(mode, GroupBy::Diagnostic);
+    }
+
+    #[test]
+    fn parse_group_by_rejects_unknown_value() {
+        // Arrange.
+        let value = Some("line");
+
+        // Act.
+        let err = parse_group_by(value).unwrap_err();
+
+        // Assert.
+        assert_eq!(
+            err,
+            "Invalid value for '--group-by': 'line'. Expected 'file' or 'diagnostic'."
+        );
+    }
+
+    #[test]
+    fn format_grouped_by_file_groups_and_dims_descriptions() {
+        // Arrange.
+        let mut sources = SourceTable::new();
+        let source = sources.add("app.rego", "input\nother");
+        let mut interner = Interner::new();
+        let diagnostics = [
+            Diagnostic {
+                rule_id: interner.intern("REQ"),
+                severity: Severity::Error,
+                source,
+                span: Span::new(0, 5),
+                message: "Missing check.".to_string(),
+                why: None,
+            },
+            Diagnostic {
+                rule_id: interner.intern("HINT"),
+                severity: Severity::Warn,
+                source,
+                span: Span::new(6, 11),
+                message: "Check style.".to_string(),
+                why: None,
+            },
+        ];
+
+        // Act.
+        let rendered = format_grouped_by_file(&diagnostics, &sources, &interner, true);
+
+        // Assert.
+        assert_eq!(
+            rendered,
+            concat!(
+                "\x1b[1mapp.rego\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
+                "  \x1b[1;31m[Error]\x1b[0m 1:1 REQ  \x1b[90m-\x1b[0m \x1b[90mMissing check.\x1b[0m\n",
+                "  \x1b[1;33m[Warn]\x1b[0m  2:1 HINT \x1b[90m-\x1b[0m \x1b[90mCheck style.\x1b[0m"
+            )
+        );
+    }
+
+    #[test]
+    fn format_grouped_by_diagnostic_orders_errors_before_warnings() {
+        // Arrange.
+        let mut sources = SourceTable::new();
+        let first = sources.add("a.rego", "x");
+        let second = sources.add("b.rego", "y");
+        let mut interner = Interner::new();
+        let diagnostics = [
+            Diagnostic {
+                rule_id: interner.intern("STYLE"),
+                severity: Severity::Warn,
+                source: first,
+                span: Span::new(0, 1),
+                message: "Warn msg.".to_string(),
+                why: None,
+            },
+            Diagnostic {
+                rule_id: interner.intern("REQ"),
+                severity: Severity::Error,
+                source: second,
+                span: Span::new(0, 1),
+                message: "Error msg.".to_string(),
+                why: None,
+            },
+        ];
+
+        // Act.
+        let rendered = format_grouped_by_diagnostic(&diagnostics, &sources, &interner, false);
+
+        // Assert.
+        assert_eq!(
+            rendered,
+            concat!(
+                "[Error] REQ (1)\n\n",
+                "  b.rego@1:1 - Error msg.\n\n",
+                "[Warn] STYLE (1)\n\n",
+                "  a.rego@1:1 - Warn msg."
+            )
+        );
+    }
 
     #[test]
     fn format_summary_without_color_emits_plain_text() {

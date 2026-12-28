@@ -87,7 +87,7 @@ fn analyze_error_rule_reports_finding_line() {
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
 
-    assert!(stdout.contains("[Error]: notes/todo.txt@2:3 - Remove TODO."));
+    assert!(stdout.contains("notes/todo.txt (1)\n\n  [Error] 2:3 NO_TODO - Remove TODO."));
 }
 
 #[test]
@@ -214,7 +214,9 @@ fn analyze_multi_source_join_reports_missing_companion_file() {
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
 
-    assert!(stdout.contains("[Warn]: svc-b/appsettings.json@1:1 - Missing dev settings in 'svc-b'."));
+    assert!(
+        stdout.contains("svc-b/appsettings.json (1)\n\n  [Warn] 1:1 MISSING_DEV - Missing dev settings in 'svc-b'.")
+    );
 }
 
 #[test]
@@ -241,4 +243,53 @@ fn analyze_multi_source_join_counts_all_matching_files() {
     let stdout = String::from_utf8(output.stdout).unwrap();
 
     assert!(stdout.contains("Analyzed 3 file(s): 0 error(s), 1 warning(s), 0 info - Analysis took "));
+}
+
+#[test]
+fn analyze_group_by_diagnostic_groups_findings_under_rule_header() {
+    // Arrange.
+    let ws = TempWorkspace::new("group_by_diag");
+    ws.write(
+        "rules.rspot",
+        r#"
+source txt from "**/*.txt" {
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+"#,
+    );
+    ws.write("a.txt", "TODO");
+    ws.write("b.txt", "TODO");
+
+    // Act.
+    let output = Command::new(env!("CARGO_BIN_EXE_rspot"))
+        .args(["analyze", "--no-color", "--group-by", "diagnostic"])
+        .arg(ws.root.join("rules.rspot"))
+        .arg(&ws.root)
+        .output()
+        .unwrap();
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("[Warn] NO_TODO (2)\n\n  a.txt@1:1 - Remove TODO.\n  b.txt@1:1 - Remove TODO."));
+}
+
+#[test]
+fn analyze_invalid_group_by_exits_with_failure() {
+    // Arrange.
+    let ws = TempWorkspace::new("bad_group_by");
+    ws.write("rules.rspot", r#"source txt from "*.txt" {}"#);
+
+    // Act.
+    let output = Command::new(env!("CARGO_BIN_EXE_rspot"))
+        .args(["analyze", "--no-color", "--group-by", "invalid"])
+        .arg(ws.root.join("rules.rspot"))
+        .arg(&ws.root)
+        .output()
+        .unwrap();
+
+    // Assert.
+    let stderr = String::from_utf8(output.stderr).unwrap();
+
+    assert!(output.status.code() == Some(1) && stderr.contains("Invalid value for '--group-by': 'invalid'."));
 }
