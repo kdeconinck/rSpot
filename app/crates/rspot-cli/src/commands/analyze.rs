@@ -22,6 +22,7 @@ use rspot_output::Table;
 use crate::cache::{AnalysisCache, CacheOptions};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
+use crate::snippet::format_snippet;
 
 /// Runs a `.rspot` definition against every matching file in a directory.
 pub struct AnalyzeCommand;
@@ -32,6 +33,10 @@ impl Command for AnalyzeCommand {
             .arg(ArgSpec::required("def", "Path to the .rspot definition file."))
             .arg(ArgSpec::required("dir", "Target directory to analyze."))
             .flag(FlagSpec::option("group-by", "Group findings by 'file' (default) or 'diagnostic'.").short('g'))
+            .flag(FlagSpec::flag(
+                "show-snippets",
+                "Show source snippets and rule explanations.",
+            ))
             .flag(FlagSpec::flag("no-cache", "Bypass analysis cache reads and writes."))
             .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
     }
@@ -101,7 +106,10 @@ impl Command for AnalyzeCommand {
             &counts,
             elapsed,
             group_by,
-            color,
+            FindingOptions {
+                color,
+                show_snippets: args.has_flag("show-snippets"),
+            },
             io,
         );
 
@@ -127,6 +135,12 @@ fn parse_group_by(value: Option<&str>) -> Result<GroupBy, String> {
             "Invalid value for '--group-by': '{other}'. Expected 'file' or 'diagnostic'."
         )),
     }
+}
+
+#[derive(Clone, Copy)]
+struct FindingOptions {
+    color: bool,
+    show_snippets: bool,
 }
 
 struct SeverityCounts {
@@ -344,26 +358,31 @@ fn render_output(
     counts: &SeverityCounts,
     elapsed: Duration,
     group_by: GroupBy,
-    color: bool,
+    options: FindingOptions,
     io: &mut CommandIo<'_>,
 ) {
     if !diagnostics.is_empty() {
         let rendered = match group_by {
-            GroupBy::File => format_grouped_by_file(diagnostics, sources, interner, color),
-            GroupBy::Diagnostic => format_grouped_by_diagnostic(diagnostics, sources, interner, color),
+            GroupBy::File => format_grouped_by_file(diagnostics, sources, interner, options),
+            GroupBy::Diagnostic => format_grouped_by_diagnostic(diagnostics, sources, interner, options),
         };
         let _ = writeln!(io.stdout, "{rendered}\n");
     }
 
-    let _ = writeln!(io.stdout, "{}", format_summary(sources.len(), counts, elapsed, color));
+    let _ = writeln!(
+        io.stdout,
+        "{}",
+        format_summary(sources.len(), counts, elapsed, options.color)
+    );
 }
 
 fn format_grouped_by_file(
     diagnostics: &[Diagnostic],
     sources: &SourceTable,
     interner: &Interner,
-    color: bool,
+    options: FindingOptions,
 ) -> String {
+    let color = options.color;
     let mut groups: BTreeMap<&str, Vec<&Diagnostic>> = BTreeMap::new();
 
     for diagnostic in diagnostics {
@@ -385,7 +404,7 @@ fn format_grouped_by_file(
         );
         let mut table = Table::new().column_gap(1);
 
-        for diagnostic in items {
+        for diagnostic in &items {
             let file = sources.get(diagnostic.source);
             let pos = file.position(diagnostic.span.start);
             let badge = severity_style(diagnostic.severity).paint(&format!("[{}]", diagnostic.severity), color);
@@ -397,7 +416,10 @@ fn format_grouped_by_file(
             table.row([badge, location, rule, sep, message]);
         }
 
-        sections.push(format!("{header}\n\n{}", indent_lines(&table.render(), "  ")));
+        sections.push(format!(
+            "{header}\n\n{}",
+            indent_lines(&format_findings(&table, &items, sources, options), "  ")
+        ));
     }
 
     sections.join("\n\n")
@@ -407,8 +429,9 @@ fn format_grouped_by_diagnostic(
     diagnostics: &[Diagnostic],
     sources: &SourceTable,
     interner: &Interner,
-    color: bool,
+    options: FindingOptions,
 ) -> String {
+    let color = options.color;
     let mut groups: BTreeMap<(u8, &str, Severity), Vec<&Diagnostic>> = BTreeMap::new();
 
     for diagnostic in diagnostics {
@@ -430,7 +453,7 @@ fn format_grouped_by_diagnostic(
         );
         let mut table = Table::new().column_gap(1);
 
-        for diagnostic in items {
+        for diagnostic in &items {
             let file = sources.get(diagnostic.source);
             let pos = file.position(diagnostic.span.start);
             let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
@@ -440,10 +463,34 @@ fn format_grouped_by_diagnostic(
             table.row([location, sep, message]);
         }
 
-        sections.push(format!("{header}\n\n{}", indent_lines(&table.render(), "  ")));
+        sections.push(format!(
+            "{header}\n\n{}",
+            indent_lines(&format_findings(&table, &items, sources, options), "  ")
+        ));
     }
 
     sections.join("\n\n")
+}
+
+fn format_findings(table: &Table, items: &[&Diagnostic], sources: &SourceTable, options: FindingOptions) -> String {
+    let rendered = table.render();
+    if !options.show_snippets {
+        return rendered;
+    }
+    let mut rows = rendered.split('\n');
+    let mut blocks = Vec::new();
+
+    for diagnostic in items {
+        let heading = rows
+            .by_ref()
+            .take(diagnostic.message.split('\n').count())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let snippet = format_snippet(diagnostic, sources.get(diagnostic.source), options.color);
+        blocks.push(format!("{heading}\n\n{}", indent_lines(&snippet, "  ")));
+    }
+
+    blocks.join("\n\n")
 }
 
 fn severity_rank(severity: Severity) -> u8 {
@@ -456,7 +503,13 @@ fn severity_rank(severity: Severity) -> u8 {
 
 fn indent_lines(text: &str, prefix: &str) -> String {
     text.lines()
-        .map(|line| format!("{prefix}{line}"))
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("{prefix}{line}")
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -499,8 +552,8 @@ mod tests {
     };
 
     use super::{
-        GroupBy, SeverityCounts, default_worker_count, format_grouped_by_diagnostic, format_grouped_by_file,
-        format_summary, parse_group_by, run_suite_with_workers,
+        FindingOptions, GroupBy, SeverityCounts, default_worker_count, format_grouped_by_diagnostic,
+        format_grouped_by_file, format_summary, parse_group_by, run_suite_with_workers,
     };
     use crate::definition::CompiledSuite;
 
@@ -697,15 +750,27 @@ source Txt from "**/*.txt" {
         ];
 
         // Act.
-        let rendered = format_grouped_by_file(&diagnostics, &sources, &interner, true);
+        let rendered = format_grouped_by_file(
+            &diagnostics,
+            &sources,
+            &interner,
+            FindingOptions {
+                color: true,
+                show_snippets: true,
+            },
+        );
 
         // Assert.
         assert_eq!(
             rendered,
             concat!(
                 "\x1b[1mapp.rego\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
-                "  \x1b[1;31m[Error]\x1b[0m 1:1 REQ  \x1b[90m-\x1b[0m \x1b[90mMissing check.\x1b[0m\n",
-                "  \x1b[1;33m[Warn]\x1b[0m  2:1 HINT \x1b[90m-\x1b[0m \x1b[90mCheck style.\x1b[0m"
+                "  \x1b[1;31m[Error]\x1b[0m 1:1 REQ  \x1b[90m-\x1b[0m \x1b[90mMissing check.\x1b[0m\n\n",
+                "    \x1b[90m1 |\x1b[0m input\n",
+                "      | \x1b[1;31m^^^^^\x1b[0m\n\n",
+                "  \x1b[1;33m[Warn]\x1b[0m  2:1 HINT \x1b[90m-\x1b[0m \x1b[90mCheck style.\x1b[0m\n\n",
+                "    \x1b[90m2 |\x1b[0m other\n",
+                "      | \x1b[1;33m^^^^^\x1b[0m"
             )
         );
     }
@@ -737,16 +802,24 @@ source Txt from "**/*.txt" {
         ];
 
         // Act.
-        let rendered = format_grouped_by_diagnostic(&diagnostics, &sources, &interner, false);
+        let rendered = format_grouped_by_diagnostic(
+            &diagnostics,
+            &sources,
+            &interner,
+            FindingOptions {
+                color: false,
+                show_snippets: true,
+            },
+        );
 
         // Assert.
         assert_eq!(
             rendered,
             concat!(
                 "[Error] REQ (1)\n\n",
-                "  b.rego@1:1 - Error msg.\n\n",
+                "  b.rego@1:1 - Error msg.\n\n    1 | y\n      | ^\n\n",
                 "[Warn] STYLE (1)\n\n",
-                "  a.rego@1:1 - Warn msg."
+                "  a.rego@1:1 - Warn msg.\n\n    1 | x\n      | ^"
             )
         );
     }

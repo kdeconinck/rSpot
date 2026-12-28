@@ -111,6 +111,11 @@ source api from "**/*.api" {
 All subcommands accept `-n, --no-color` and `-h, --help`. Color output turns off automatically when stdout is not a
 terminal or when `NO_COLOR` is set.
 
+Add `--show-snippets` to `analyze` to display numbered source lines, caret underlines, and the rule's interpolated
+`why` explanation when present. Snippets are hidden by default. Multiline matches underline each affected line;
+tabs expand to four-column stops.
+Use `--group-by file` (default) or `--group-by diagnostic` to organize findings.
+
 `analyze` caches per-file diagnostics and facts in `<dir>/.spot-cache/`, keyed by the definition, source plan,
 relative path, and file content. Cross-file uniqueness and joins are checked on every run. Use `--no-cache` to
 bypass cache reads and writes. Unreadable or corrupt entries trigger fresh analysis; the cache directory can be

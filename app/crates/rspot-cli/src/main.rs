@@ -9,6 +9,7 @@ mod commands;
 mod definition;
 mod files;
 mod format;
+mod snippet;
 
 use std::io;
 use std::process::ExitCode;

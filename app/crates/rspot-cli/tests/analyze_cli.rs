@@ -87,12 +87,15 @@ fn analyze_error_rule_reports_finding_line() {
     ws.write("notes/todo.txt", "ok\n  TODO");
 
     // Act.
-    let output = ws.run_analyze("rules.rspot");
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--show-snippets"]);
 
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
 
-    assert!(stdout.contains("notes/todo.txt (1)\n\n  [Error] 2:3 NO_TODO - Remove TODO."));
+    assert!(stdout.contains(concat!(
+        "notes/todo.txt (1)\n\n  [Error] 2:3 NO_TODO - Remove TODO.\n\n",
+        "    2 |   TODO\n      |   ^^^^"
+    )));
 }
 
 #[test]
@@ -267,7 +270,7 @@ source txt from "**/*.txt" {
 
     // Act.
     let output = Command::new(env!("CARGO_BIN_EXE_rspot"))
-        .args(["analyze", "--no-color", "--group-by", "diagnostic"])
+        .args(["analyze", "--no-color", "--group-by", "diagnostic", "--show-snippets"])
         .arg(ws.root.join("rules.rspot"))
         .arg(&ws.root)
         .output()
@@ -276,7 +279,10 @@ source txt from "**/*.txt" {
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
 
-    assert!(stdout.contains("[Warn] NO_TODO (2)\n\n  a.txt@1:1 - Remove TODO.\n  b.txt@1:1 - Remove TODO."));
+    assert!(stdout.contains(concat!(
+        "[Warn] NO_TODO (2)\n\n  a.txt@1:1 - Remove TODO.\n\n    1 | TODO\n      | ^^^^\n\n",
+        "  b.txt@1:1 - Remove TODO.\n\n    1 | TODO\n      | ^^^^"
+    )));
 }
 
 #[test]
@@ -447,4 +453,73 @@ fn analyze_broad_glob_excludes_cache_entries() {
             .unwrap()
             .contains("Analyzed 2 file(s):")
     );
+}
+
+#[test]
+fn analyze_no_color_renders_source_and_interpolated_explanation() {
+    // Arrange.
+    let ws = TempWorkspace::new("snippet_why");
+    ws.write(
+        "rules.rspot",
+        concat!(
+            "source txt from \"*.txt\" { error R forbid name:ident ",
+            "message \"Remove {name}.\" why \"Finish {name}.\" }",
+        ),
+    );
+    ws.write("a.txt", "\n  TODO later");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--show-snippets"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(!stdout.contains('\x1b') && stdout.contains("    2 |   TODO later\n      |   ^^^^\n    why: Finish TODO."));
+}
+
+#[test]
+fn analyze_redirected_output_disables_ansi_automatically() {
+    // Arrange.
+    let ws = TempWorkspace::new("snippet_pipe");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "*.txt" { warn R forbid "TODO" message "Remove TODO." why "Finish the work." }"#,
+    );
+    ws.write("a.txt", "TODO");
+
+    // Act.
+    let output = Command::new(env!("CARGO_BIN_EXE_rspot"))
+        .args(["analyze", "--show-snippets"])
+        .arg(ws.root.join("rules.rspot"))
+        .arg(&ws.root)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(!stdout.contains('\x1b') && stdout.contains("    1 | TODO\n      | ^^^^\n    why: Finish the work."));
+}
+
+#[test]
+fn analyze_default_output_omits_snippets_in_both_groupings() {
+    // Arrange.
+    let ws = TempWorkspace::new("snippets_default");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "*.txt" { warn R forbid "TODO" message "Remove TODO." why "Finish the work." }"#,
+    );
+    ws.write("a.txt", "TODO");
+
+    for grouping in ["file", "diagnostic"] {
+        // Act.
+        let output = ws.run_analyze_with_flags("rules.rspot", &["--group-by", grouping]);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+
+        // Assert.
+        assert!(
+            stdout.contains("Remove TODO.")
+                && !stdout.contains("1 | TODO")
+                && !stdout.contains("^^^^")
+                && !stdout.contains("why: Finish the work.")
+        );
+    }
 }

@@ -256,7 +256,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
   Parallelize lex/parse/extract while sorting final diagnostics deterministically. Verify identical output order.
 - [x] **Phase 58: Content-hash analysis cache**
   Cache per-file results keyed by definition hash + file hash, with `--no-cache` bypass. Verify cache hit/miss.
-- [ ] **Phase 59: Colored snippet diagnostics**
+- [x] **Phase 59: Colored snippet diagnostics**
   Render source line context, underline carets, and `why` text using `rspot-ansi` (honoring `--no-color` and TTY).
 - [ ] **Phase 60: JSON & SARIF output formats**
   Add `--format text|json|sarif` for editor and CI integration. Snapshot-test both schemas.
