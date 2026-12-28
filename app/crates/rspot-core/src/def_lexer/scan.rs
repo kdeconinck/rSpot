@@ -46,7 +46,34 @@ impl<'a> Scanner<'a> {
             ')' => DefToken::new(DefTokenKind::CloseParen, span(start, self.cursor)),
             ',' => DefToken::new(DefTokenKind::Comma, span(start, self.cursor)),
             ':' => DefToken::new(DefTokenKind::Colon, span(start, self.cursor)),
+            '=' if self.source[self.cursor..].starts_with('=') => {
+                self.cursor += 1;
+                DefToken::new(DefTokenKind::EqEq, span(start, self.cursor))
+            }
             '=' => DefToken::new(DefTokenKind::Equals, span(start, self.cursor)),
+            '!' if self.source[self.cursor..].starts_with('=') => {
+                self.cursor += 1;
+                DefToken::new(DefTokenKind::BangEq, span(start, self.cursor))
+            }
+            '!' => DefToken::new(DefTokenKind::Bang, span(start, self.cursor)),
+            '<' if self.source[self.cursor..].starts_with('=') => {
+                self.cursor += 1;
+                DefToken::new(DefTokenKind::LtEq, span(start, self.cursor))
+            }
+            '<' => DefToken::new(DefTokenKind::Lt, span(start, self.cursor)),
+            '>' if self.source[self.cursor..].starts_with('=') => {
+                self.cursor += 1;
+                DefToken::new(DefTokenKind::GtEq, span(start, self.cursor))
+            }
+            '>' => DefToken::new(DefTokenKind::Gt, span(start, self.cursor)),
+            '&' if self.source[self.cursor..].starts_with('&') => {
+                self.cursor += 1;
+                DefToken::new(DefTokenKind::AndAnd, span(start, self.cursor))
+            }
+            '|' if self.source[self.cursor..].starts_with('|') => {
+                self.cursor += 1;
+                DefToken::new(DefTokenKind::OrOr, span(start, self.cursor))
+            }
             '|' => DefToken::new(DefTokenKind::Pipe, span(start, self.cursor)),
             '~' => DefToken::new(DefTokenKind::Tilde, span(start, self.cursor)),
             '?' => DefToken::new(DefTokenKind::Question, span(start, self.cursor)),
@@ -350,6 +377,35 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens[1], DefToken::new(DefTokenKind::DotDot, Span::new(4, 6)));
+    }
+
+    #[test]
+    fn lex_definition_comparison_and_boolean_operators_emit_expected_tokens() {
+        // Arrange.
+        let source = "== != < <= > >= ! && ||";
+
+        // Act.
+        let kinds: Vec<DefTokenKind> = lex_definition(source)
+            .unwrap()
+            .into_iter()
+            .map(|tok| tok.kind)
+            .collect();
+
+        // Assert.
+        assert_eq!(
+            kinds,
+            vec![
+                DefTokenKind::EqEq,
+                DefTokenKind::BangEq,
+                DefTokenKind::Lt,
+                DefTokenKind::LtEq,
+                DefTokenKind::Gt,
+                DefTokenKind::GtEq,
+                DefTokenKind::Bang,
+                DefTokenKind::AndAnd,
+                DefTokenKind::OrOr,
+            ]
+        );
     }
 
     #[test]

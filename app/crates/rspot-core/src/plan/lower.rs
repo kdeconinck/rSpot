@@ -7,11 +7,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::{
     CommentSpec, ForbidRule, InterpSpec, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec,
-    TokenDef, TokenExpr, TokenPattern,
+    TokenDef, TokenExpr, TokenPattern, WhereExpr,
 };
 use crate::{
-    BuiltinToken, CommentSpecAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst, SourceAst, StringSpecAst,
-    TokenDeclAst, TokenExprAst, TokenId,
+    BuiltinToken, CommentSpecAst, ExprAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst, SourceAst,
+    StringSpecAst, TokenDeclAst, TokenExprAst, TokenId,
 };
 
 struct LowerCtx<'a> {
@@ -43,6 +43,10 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     for rule in &ast.rules {
         let captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
         let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens)?;
+        let filter = match &rule.filter {
+            Some(expr) => Some(lower_expr(expr, &captures)?),
+            None => None,
+        };
         let message = MessageTemplate::compile(&rule.message.value, &captures, rule.message.span)?;
         let why = match &rule.why {
             Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &captures, why_lit.span)?),
@@ -56,6 +60,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             severity: rule.severity,
             steps,
             captures: captures.into_iter().collect(),
+            filter,
             excludes: rule.excludes.clone(),
             message,
             why,
@@ -100,6 +105,38 @@ fn collect_pattern_indices(
     }
 
     Ok(indices)
+}
+
+fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>) -> Result<WhereExpr, LowerError> {
+    match ast {
+        ExprAst::String(text) => Ok(WhereExpr::String(text.clone())),
+        ExprAst::Int(num) => Ok(WhereExpr::Int(*num)),
+        ExprAst::Bool(flag) => Ok(WhereExpr::Bool(*flag)),
+        ExprAst::Capture { name, span } => {
+            if !allowed.contains(name) {
+                return Err(LowerError::new(
+                    format!("unknown capture '{name}' in where clause"),
+                    *span,
+                ));
+            }
+
+            Ok(WhereExpr::Capture(name.clone()))
+        }
+        ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_expr(inner, allowed)?))),
+        ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
+            op: *op,
+            left: Box::new(lower_expr(left, allowed)?),
+            right: Box::new(lower_expr(right, allowed)?),
+        }),
+        ExprAst::And(left, right) => Ok(WhereExpr::And(
+            Box::new(lower_expr(left, allowed)?),
+            Box::new(lower_expr(right, allowed)?),
+        )),
+        ExprAst::Or(left, right) => Ok(WhereExpr::Or(
+            Box::new(lower_expr(left, allowed)?),
+            Box::new(lower_expr(right, allowed)?),
+        )),
+    }
 }
 
 fn validate_guaranteed_captures(
@@ -781,6 +818,20 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(err.message, "character range 'z'..'a' is reversed");
+    }
+
+    #[test]
+    fn lower_source_unknown_where_capture_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid a:int where missing > 1 message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown capture 'missing' in where clause");
     }
 
     #[test]

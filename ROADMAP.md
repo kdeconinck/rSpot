@@ -198,7 +198,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 41: Message & `why` interpolation**
   Support `{name}` in both `message` and `why`, with `{{`/`}}` escapes, keeping `[...]` as literal text. Unit-test
   interpolation, escapes, brackets, and unknown-placeholder errors.
-- [ ] **Phase 42: `where` comparison & boolean operators**
+- [x] **Phase 42: `where` comparison & boolean operators**
   Add `==`, `!=`, `<`, `<=`, `>`, `>=`, `!`, `&&`, `||` over captured strings/ints/bools. Unit-test precedence and
   short-circuit behavior.
 - [ ] **Phase 43: String helper methods**

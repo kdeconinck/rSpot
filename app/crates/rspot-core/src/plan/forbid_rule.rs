@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowered `forbid` rule inside a [`SourcePlan`](super::SourcePlan).
-use super::{MessageTemplate, RuleStep};
+use super::{MessageTemplate, RuleStep, WhereExpr};
 use crate::{Severity, Symbol, glob_match};
 
 /// Rule that emits a diagnostic whenever `steps` matches in a target file.
@@ -20,6 +20,9 @@ pub struct ForbidRule {
 
     /// Names of captures guaranteed to be bound on every match.
     pub captures: Vec<String>,
+
+    /// Optional `where` filter expression evaluated against bound captures.
+    pub filter: Option<WhereExpr>,
 
     /// Exclude globs skipping this rule on matching file paths.
     pub excludes: Vec<String>,

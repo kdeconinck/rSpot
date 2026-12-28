@@ -49,6 +49,33 @@ pub enum DefTokenKind {
     /// Equals sign (`=`).
     Equals,
 
+    /// Equality operator (`==`).
+    EqEq,
+
+    /// Inequality operator (`!=`).
+    BangEq,
+
+    /// Logical negation (`!`).
+    Bang,
+
+    /// Less-than operator (`<`).
+    Lt,
+
+    /// Less-than-or-equal operator (`<=`).
+    LtEq,
+
+    /// Greater-than operator (`>`).
+    Gt,
+
+    /// Greater-than-or-equal operator (`>=`).
+    GtEq,
+
+    /// Logical AND operator (`&&`).
+    AndAnd,
+
+    /// Logical OR operator (`||`).
+    OrOr,
+
     /// Alternation bar (`|`).
     Pipe,
 

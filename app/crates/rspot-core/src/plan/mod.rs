@@ -6,6 +6,7 @@
 mod comment_spec;
 mod compiled;
 mod error;
+mod expr;
 mod forbid_rule;
 mod interp_spec;
 mod lower;
@@ -21,6 +22,7 @@ pub use comment_spec::CommentSpec;
 pub use compiled::CompiledDefinition;
 
 pub use error::LowerError;
+pub use expr::{Value, WhereExpr};
 pub use forbid_rule::ForbidRule;
 pub use interp_spec::InterpSpec;
 pub use lower::lower_source;

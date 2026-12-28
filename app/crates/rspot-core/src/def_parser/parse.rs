@@ -5,8 +5,9 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    BuiltinToken, CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, PatternDeclAst,
-    PatternItemAst, RuleAst, SourceAst, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
+    BuiltinToken, CmpOp, CommentSpecAst, DefParseError, DefinitionAst, ExprAst, InterpSpecAst, LiteralAst,
+    PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst,
+    TokenExprAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -365,6 +366,12 @@ impl<'a> Parser<'a> {
         let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
         self.expect_keyword("forbid")?;
         let pattern = self.parse_forbid_pattern()?;
+        let filter = if self.peek_is_keyword("where") {
+            self.expect_keyword("where")?;
+            Some(self.parse_expr_or()?)
+        } else {
+            None
+        };
         let excludes = self.parse_optional_excludes()?;
         self.expect_keyword("message")?;
         let message = self.expect_literal("a message string")?;
@@ -380,10 +387,117 @@ impl<'a> Parser<'a> {
             id: id_token.span.slice(self.source).to_string(),
             id_span: id_token.span,
             pattern,
+            filter,
             excludes,
             message,
             why,
         })
+    }
+
+    fn parse_expr_or(&mut self) -> Result<ExprAst, DefParseError> {
+        let mut left = self.parse_expr_and()?;
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::OrOr) {
+            self.cursor += 1;
+            let right = self.parse_expr_and()?;
+            left = ExprAst::Or(Box::new(left), Box::new(right));
+        }
+
+        Ok(left)
+    }
+
+    fn parse_expr_and(&mut self) -> Result<ExprAst, DefParseError> {
+        let mut left = self.parse_expr_cmp()?;
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::AndAnd) {
+            self.cursor += 1;
+            let right = self.parse_expr_cmp()?;
+            left = ExprAst::And(Box::new(left), Box::new(right));
+        }
+
+        Ok(left)
+    }
+
+    fn parse_expr_cmp(&mut self) -> Result<ExprAst, DefParseError> {
+        let left = self.parse_expr_unary()?;
+        let op = match self.peek().map(|token| token.kind) {
+            Some(DefTokenKind::EqEq) => CmpOp::Eq,
+            Some(DefTokenKind::BangEq) => CmpOp::NotEq,
+            Some(DefTokenKind::Lt) => CmpOp::Lt,
+            Some(DefTokenKind::LtEq) => CmpOp::LtEq,
+            Some(DefTokenKind::Gt) => CmpOp::Gt,
+            Some(DefTokenKind::GtEq) => CmpOp::GtEq,
+            _ => return Ok(left),
+        };
+
+        self.cursor += 1;
+        let right = self.parse_expr_unary()?;
+
+        Ok(ExprAst::Compare {
+            op,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    }
+
+    fn parse_expr_unary(&mut self) -> Result<ExprAst, DefParseError> {
+        if self.peek().is_some_and(|token| token.kind == DefTokenKind::Bang) {
+            self.cursor += 1;
+
+            return Ok(ExprAst::Not(Box::new(self.parse_expr_unary()?)));
+        }
+
+        self.parse_expr_primary()
+    }
+
+    fn parse_expr_primary(&mut self) -> Result<ExprAst, DefParseError> {
+        let Some(token) = self.peek().copied() else {
+            return Err(DefParseError::new(
+                "expected an expression, found end of input",
+                self.eof_span(),
+            ));
+        };
+
+        match token.kind {
+            DefTokenKind::OpenParen => {
+                self.cursor += 1;
+                let inner = self.parse_expr_or()?;
+                self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+                Ok(inner)
+            }
+            DefTokenKind::String => {
+                let lit = self.expect_literal("a string literal")?;
+
+                Ok(ExprAst::String(lit.value))
+            }
+            DefTokenKind::Number => {
+                self.cursor += 1;
+                let raw = token.span.slice(self.source);
+                let num = raw
+                    .parse::<i64>()
+                    .map_err(|_| DefParseError::new(format!("invalid integer '{raw}'"), token.span))?;
+
+                Ok(ExprAst::Int(num))
+            }
+            DefTokenKind::Ident => {
+                self.cursor += 1;
+                let text = token.span.slice(self.source);
+
+                match text {
+                    "true" => Ok(ExprAst::Bool(true)),
+                    "false" => Ok(ExprAst::Bool(false)),
+                    _ => Ok(ExprAst::Capture {
+                        name: text.to_string(),
+                        span: token.span,
+                    }),
+                }
+            }
+            _ => Err(DefParseError::new(
+                format!("expected an expression, found '{}'", token.span.slice(self.source)),
+                token.span,
+            )),
+        }
     }
 
     fn parse_optional_excludes(&mut self) -> Result<Vec<String>, DefParseError> {
@@ -500,7 +614,7 @@ impl<'a> Parser<'a> {
 
             if matches!(
                 text,
-                "excluding" | "message" | "ignore" | "token" | "pattern" | "warn" | "error" | "info"
+                "where" | "excluding" | "message" | "why" | "ignore" | "token" | "pattern" | "warn" | "error" | "info"
             ) {
                 return Ok(None);
             }
@@ -1013,6 +1127,21 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(ast.rules[0].excludes, vec!["**/gen/**", "*.tmp"]);
+    }
+
+    #[test]
+    fn parse_definition_where_precedence_binds_and_tighter_than_or() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid a:int where a == 1 || a > 2 && a <= 5 message "m" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            &ast.rules[0].filter,
+            Some(crate::ExprAst::Or(_, rhs)) if matches!(rhs.as_ref(), crate::ExprAst::And(_, _))
+        ));
     }
 
     #[test]

@@ -1,0 +1,71 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Parsed AST types for `where` filter expressions.
+use crate::Span;
+
+/// Comparison operator supported inside `where` expressions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CmpOp {
+    /// Equality (`==`).
+    Eq,
+
+    /// Inequality (`!=`).
+    NotEq,
+
+    /// Less than (`<`).
+    Lt,
+
+    /// Less than or equal (`<=`).
+    LtEq,
+
+    /// Greater than (`>`).
+    Gt,
+
+    /// Greater than or equal (`>=`).
+    GtEq,
+}
+
+/// Parsed boolean or comparison expression used inside a rule's `where` clause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExprAst {
+    /// String literal value.
+    String(String),
+
+    /// Integer literal value.
+    Int(i64),
+
+    /// Boolean literal value (`true` or `false`).
+    Bool(bool),
+
+    /// Reference to a named capture bound by the rule's pattern.
+    Capture {
+        /// Capture binding name.
+        name: String,
+
+        /// Span covering the identifier in the definition file.
+        span: Span,
+    },
+
+    /// Logical negation (`!expr`).
+    Not(Box<ExprAst>),
+
+    /// Binary comparison (`lhs op rhs`).
+    Compare {
+        /// Comparison operator.
+        op: CmpOp,
+
+        /// Left-hand operand.
+        left: Box<ExprAst>,
+
+        /// Right-hand operand.
+        right: Box<ExprAst>,
+    },
+
+    /// Short-circuit logical AND (`lhs && rhs`).
+    And(Box<ExprAst>, Box<ExprAst>),
+
+    /// Short-circuit logical OR (`lhs || rhs`).
+    Or(Box<ExprAst>, Box<ExprAst>),
+}

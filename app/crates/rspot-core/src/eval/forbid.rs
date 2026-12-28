@@ -113,6 +113,13 @@ fn collect_matches(
         if let Some(state) = match_from(tokens, patterns, index, steps, file.text())
             && state.tok_idx > index
         {
+            if let Some(filter) = &rule.filter
+                && !filter.matches(&state.captures, file.text())
+            {
+                index += 1;
+                continue;
+            }
+
             let span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
             matches.push(RuleMatch {
                 rule_id: rule.id,
@@ -373,6 +380,7 @@ mod tests {
             severity: Severity::Warn,
             steps: token_ids.into_iter().map(RuleStep::Token).collect(),
             captures: Vec::new(),
+            filter: None,
             excludes: Vec::new(),
             message: crate::MessageTemplate::literal("Remove TODO."),
             why: None,
@@ -835,6 +843,94 @@ source x from "*.x" {
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_where_comparison_filters_matches() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid "port" "=" p:int
+    where p > 1024 && p <= 65535
+    message "High port {p}."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "port = 80; port = 8080; port = 70000");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["High port 8080."]);
+    }
+
+    #[test]
+    fn evaluate_source_where_not_operator_negates_comparison() {
+        // Arrange.
+        let plan =
+            plan_for(r#"source x from "*.x" { warn R forbid name:ident where !(name == "ok") message "{name}" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "ok bad");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["bad"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_and_short_circuits_invalid_rhs() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid name:ident where false && name > 5 message "m" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "abc");
+        let file = sources.get(id);
+        let report = super::parse_source(
+            &plan_for(r#"source x from "*.x" { warn R forbid name:ident message "m" }"#),
+            file,
+        );
+
+        // Act.
+        let value = plan.rules[0]
+            .filter
+            .as_ref()
+            .unwrap()
+            .eval(&report.matches[0].captures, file.text());
+
+        // Assert.
+        assert_eq!(value, Ok(crate::Value::Bool(false)));
+    }
+
+    #[test]
+    fn evaluate_source_where_or_short_circuits_invalid_rhs() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid name:ident where true || name > 5 message "m" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "abc");
+        let file = sources.get(id);
+        let report = super::parse_source(
+            &plan_for(r#"source x from "*.x" { warn R forbid name:ident message "m" }"#),
+            file,
+        );
+
+        // Act.
+        let value = plan.rules[0]
+            .filter
+            .as_ref()
+            .unwrap()
+            .eval(&report.matches[0].captures, file.text());
+
+        // Assert.
+        assert_eq!(value, Ok(crate::Value::Bool(true)));
     }
 
     #[test]
