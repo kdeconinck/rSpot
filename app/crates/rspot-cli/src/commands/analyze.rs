@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{Diagnostic, Interner, Severity, SourcePlan, SourceTable, evaluate_source};
+use rspot_core::{CompiledDefinition, Diagnostic, Severity, SourceTable};
 use rspot_output::Table;
 
 use crate::definition::load_definition;
@@ -34,8 +34,7 @@ impl Command for AnalyzeCommand {
         let target_dir = Path::new(&args.positionals()[1]);
 
         let started = Instant::now();
-        let mut interner = Interner::new();
-        let loaded = match load_definition(def_path, &mut interner) {
+        let loaded = match load_definition(def_path) {
             Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
@@ -44,7 +43,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let files = match load_sources(&loaded.plan, target_dir) {
+        let files = match load_sources(&loaded.compiled, target_dir) {
             Ok(table) => table,
             Err(message) => {
                 io.write_error(&message);
@@ -53,7 +52,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let diagnostics = run_plan(&loaded.plan, &files);
+        let diagnostics = run_plan(&loaded.compiled, &files);
         let counts = count_severities(&diagnostics);
         let elapsed = started.elapsed();
 
@@ -73,10 +72,11 @@ struct SeverityCounts {
     info: usize,
 }
 
-fn load_sources(plan: &SourcePlan, root: &Path) -> Result<SourceTable, String> {
-    let suffix = suffix_from_glob(&plan.glob);
+fn load_sources(compiled: &CompiledDefinition, root: &Path) -> Result<SourceTable, String> {
+    let suffix = suffix_from_glob(&compiled.plan().glob);
     let paths =
         collect_files_by_suffix(root, suffix).map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
+
     let mut table = SourceTable::new();
 
     for path in paths {
@@ -95,11 +95,11 @@ fn relative_display(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn run_plan(plan: &SourcePlan, sources: &SourceTable) -> Vec<Diagnostic> {
+fn run_plan(compiled: &CompiledDefinition, sources: &SourceTable) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
 
     for file in sources.iter() {
-        diagnostics.extend(evaluate_source(plan, file));
+        diagnostics.extend(compiled.evaluate(file));
     }
 
     diagnostics

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{Interner, TestOutcome, TestResult, run_tests};
+use rspot_core::{TestOutcome, TestResult};
 use rspot_output::Table;
 
 use crate::definition::load_definition;
@@ -28,9 +28,7 @@ impl Command for TestCommand {
         io.color = io.color && !args.has_flag("no-color");
         let def_path = Path::new(&args.positionals()[0]);
         let started = Instant::now();
-
-        let mut interner = Interner::new();
-        let loaded = match load_definition(def_path, &mut interner) {
+        let loaded = match load_definition(def_path) {
             Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
@@ -39,7 +37,7 @@ impl Command for TestCommand {
             }
         };
 
-        let results = run_tests(&loaded.plan, &loaded.ast.tests, &interner);
+        let results = loaded.compiled.run_tests(&loaded.ast.tests);
         let counts = count_results(&results);
         let elapsed = started.elapsed();
 

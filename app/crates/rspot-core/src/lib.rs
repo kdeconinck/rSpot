@@ -25,7 +25,7 @@ pub use eval::{evaluate_forbid, evaluate_source};
 pub use interner::{Interner, Symbol};
 pub use lexer::lex_literal;
 pub use line_map::{LineCol, LineMap};
-pub use plan::{ForbidRule, LowerError, SourcePlan, TokenDef, lower_source};
+pub use plan::{CompiledDefinition, ForbidRule, LowerError, SourcePlan, TokenDef, lower_source};
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
 pub use test_runner::{TestFailure, TestOutcome, TestResult, run_tests};

@@ -3,11 +3,14 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowered execution plan types and AST-to-IR lowering.
+mod compiled;
 mod error;
 mod forbid_rule;
 mod lower;
 mod source_plan;
 mod token_def;
+
+pub use compiled::CompiledDefinition;
 
 pub use error::LowerError;
 pub use forbid_rule::ForbidRule;
