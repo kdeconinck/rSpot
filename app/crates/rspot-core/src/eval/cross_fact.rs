@@ -11,8 +11,11 @@ use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
 use crate::{
     CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery, DerivedRule, Diagnostic, EvalCtx, IgnoreRules,
-    Interner, JoinRelation, SourcePlan, Value,
+    Interner, JoinRelation, ResolveQuery, SourcePlan, Value,
 };
+
+/// Maximum recursion depth allowed while expanding nested holes in `resolve(...)`.
+const MAX_RESOLVE_DEPTH: usize = 16;
 
 /// Evaluates `exists <relation> Source.Fact [on (...)]` as a boolean value.
 pub(crate) fn eval_cross_fact_exists(query: &CrossFactQuery, ctx: &EvalCtx<'_>) -> Result<Value, String> {
@@ -29,11 +32,7 @@ pub(crate) fn eval_cross_fact_count(query: &CrossFactQuery, ctx: &EvalCtx<'_>) -
 }
 
 /// Evaluates `lookup(<relation> Source.Fact [on (...)], field)` from the first matching target fact.
-pub(crate) fn eval_cross_fact_lookup(
-    query: &CrossFactQuery,
-    field: &str,
-    ctx: &EvalCtx<'_>,
-) -> Result<Value, String> {
+pub(crate) fn eval_cross_fact_lookup(query: &CrossFactQuery, field: &str, ctx: &EvalCtx<'_>) -> Result<Value, String> {
     let matches = find_matching_facts(query, ctx)?;
 
     let Some(first) = matches.first() else {
@@ -43,6 +42,145 @@ pub(crate) fn eval_cross_fact_lookup(
     first
         .get(field)
         .ok_or_else(|| format!("missing field '{field}' on '{}.{}'", query.source, query.fact))
+}
+
+/// Evaluates `resolve(text, matching Source.Fact on (key), value[, open, close])` with bounded recursion,
+/// doubled-delimiter escaping, and cycle detection.
+pub(crate) fn eval_resolve(input: &str, query: &ResolveQuery, ctx: &EvalCtx<'_>) -> Result<Value, String> {
+    let table = build_resolve_table(query, ctx)?;
+    let mut active = Vec::new();
+    let resolved = resolve_text(input, query, &table, 0, &mut active)?;
+
+    Ok(Value::Str(resolved))
+}
+
+fn build_resolve_table(query: &ResolveQuery, ctx: &EvalCtx<'_>) -> Result<BTreeMap<String, String>, String> {
+    let Some(cross) = ctx.cross_facts else {
+        return Err("resolve expression cannot be evaluated without cross-source context".to_string());
+    };
+
+    let Some(target_all) = cross.facts_by_source.get(&query.source) else {
+        return Ok(BTreeMap::new());
+    };
+
+    let current = cross.current_fact;
+    let same_kind = cross.current_source == query.source && current.fact_name == query.fact;
+
+    let mut candidates: Vec<&FactInstance> = target_all
+        .iter()
+        .filter(|cand| cand.fact_name == query.fact)
+        .filter(|cand| !(same_kind && cand.file_path == current.file_path && cand.span == current.span))
+        .collect();
+
+    // Sort deterministically so the first matching definition wins when duplicate keys exist.
+    candidates.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
+
+    let mut table = BTreeMap::new();
+    for cand in candidates {
+        let Some(key_val) = cand.get(&query.key) else {
+            return Err(format!(
+                "missing field '{}' on '{}.{}'",
+                query.key, query.source, query.fact
+            ));
+        };
+        let Some(value_val) = cand.get(&query.value) else {
+            return Err(format!(
+                "missing field '{}' on '{}.{}'",
+                query.value, query.source, query.fact
+            ));
+        };
+
+        table
+            .entry(value_to_key(key_val))
+            .or_insert_with(|| value_to_key(value_val));
+    }
+
+    Ok(table)
+}
+
+fn resolve_text(
+    input: &str,
+    query: &ResolveQuery,
+    table: &BTreeMap<String, String>,
+    depth: usize,
+    active: &mut Vec<String>,
+) -> Result<String, String> {
+    let open = query.open.as_str();
+    let close = query.close.as_str();
+    let open_escaped = format!("{open}{open}");
+    let close_escaped = format!("{close}{close}");
+    let mut output = String::with_capacity(input.len());
+    let mut cursor = 0;
+
+    while cursor < input.len() {
+        let rest = &input[cursor..];
+
+        if rest.starts_with(&open_escaped) {
+            output.push_str(open);
+            cursor += open_escaped.len();
+            continue;
+        }
+
+        if rest.starts_with(&close_escaped) {
+            output.push_str(close);
+            cursor += close_escaped.len();
+            continue;
+        }
+
+        if rest.starts_with(open) {
+            let after_open = &rest[open.len()..];
+            let Some(end_rel) = after_open.find(close) else {
+                output.push_str(rest);
+                break;
+            };
+
+            let raw_hole = &after_open[..end_rel];
+            let key = raw_hole.trim();
+            cursor += open.len() + end_rel + close.len();
+
+            if key.is_empty() {
+                output.push_str(open);
+                output.push_str(raw_hole);
+                output.push_str(close);
+                continue;
+            }
+
+            if active.iter().any(|item| item == key) {
+                return Err(format!("cyclic resolve dependency involving '{key}'"));
+            }
+
+            let Some(replacement) = table.get(key) else {
+                output.push_str(open);
+                output.push_str(raw_hole);
+                output.push_str(close);
+                continue;
+            };
+
+            if depth >= MAX_RESOLVE_DEPTH {
+                return Err(format!(
+                    "resolve exceeded maximum depth of {MAX_RESOLVE_DEPTH} while expanding '{key}'"
+                ));
+            }
+
+            active.push(key.to_string());
+            let expanded = resolve_text(replacement, query, table, depth + 1, active)?;
+            active.pop();
+            output.push_str(&expanded);
+            continue;
+        }
+
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        output.push(ch);
+        cursor += ch.len_utf8();
+    }
+
+    Ok(output)
 }
 
 fn default_field_value(field: &str) -> Value {
@@ -140,7 +278,11 @@ fn sort_matches(relation: JoinRelation, matches: &mut [&FactInstance]) {
             matches.sort_by_key(|cand| (Reverse(cand.span.end), Reverse(cand.span.start)));
         }
         JoinRelation::Matching | JoinRelation::SameLine | JoinRelation::Adjacent => {
-            matches.sort_by(|a, b| a.file_path.cmp(&b.file_path).then_with(|| a.span.start.cmp(&b.span.start)));
+            matches.sort_by(|a, b| {
+                a.file_path
+                    .cmp(&b.file_path)
+                    .then_with(|| a.span.start.cmp(&b.span.start))
+            });
         }
     }
 }
@@ -272,7 +414,11 @@ pub fn evaluate_deferred_fact_rules(
                 .iter()
                 .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
                 .collect();
-            matching.sort_by(|a, b| a.file_path.cmp(&b.file_path).then_with(|| a.span.start.cmp(&b.span.start)));
+            matching.sort_by(|a, b| {
+                a.file_path
+                    .cmp(&b.file_path)
+                    .then_with(|| a.span.start.cmp(&b.span.start))
+            });
 
             for fact in matching {
                 let mut values = BTreeMap::new();
@@ -302,12 +448,7 @@ pub fn evaluate_deferred_fact_rules(
                         Ok(true) => {}
                         Ok(false) => continue,
                         Err(message) => {
-                            errors.push(EvalError::for_rule(
-                                fact.file_path.clone(),
-                                fact.span,
-                                rule.id,
-                                message,
-                            ));
+                            errors.push(EvalError::for_rule(fact.file_path.clone(), fact.span, rule.id, message));
                             continue;
                         }
                     }
@@ -587,10 +728,7 @@ source Code from "**/*.txt" {
 
         // Act.
         evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap();
-        let calls: Vec<_> = facts["Code"]
-            .iter()
-            .filter(|fact| fact.fact_name == "Call")
-            .collect();
+        let calls: Vec<_> = facts["Code"].iter().filter(|fact| fact.fact_name == "Call").collect();
 
         // Assert.
         assert_eq!(
@@ -628,10 +766,7 @@ source Code from "**/*.txt" {
 
         // Act.
         let out = run_suite(def, &[("a.txt", "#first\n#second\nitem x #inline\n#after")]);
-        let item = out.facts["Code"]
-            .iter()
-            .find(|fact| fact.fact_name == "Item")
-            .unwrap();
+        let item = out.facts["Code"].iter().find(|fact| fact.fact_name == "Item").unwrap();
 
         // Assert.
         assert_eq!(
@@ -789,7 +924,10 @@ source B from "**/*.b" {
         let err = compile_err(def);
 
         // Assert.
-        assert!(err.contains("cyclic cross-fact computed field dependency"), "got: {err}");
+        assert!(
+            err.contains("cyclic cross-fact computed field dependency"),
+            "got: {err}"
+        );
     }
 
     #[test]
@@ -869,7 +1007,10 @@ source Routes from "**/*.api" {
         let err = compile_err(def);
 
         // Assert.
-        assert!(err.contains("cross-fact expressions cannot be used in a 'forbid' rule"), "got: {err}");
+        assert!(
+            err.contains("cross-fact expressions cannot be used in a 'forbid' rule"),
+            "got: {err}"
+        );
     }
 
     #[test]
@@ -889,7 +1030,10 @@ warn BAD
         let err = compile_err(def);
 
         // Assert.
-        assert!(err.contains("cross-fact expressions cannot be used in a 'group' rule"), "got: {err}");
+        assert!(
+            err.contains("cross-fact expressions cannot be used in a 'group' rule"),
+            "got: {err}"
+        );
     }
 
     #[test]
@@ -911,5 +1055,504 @@ source Docs from "**/*.md" {
 
         // Assert.
         assert!(err.contains("'contains' cannot be used"), "got: {err}");
+    }
+
+    fn run_suite_err(definition: &str, files: &[(&str, &str)]) -> String {
+        let parsed = parse_definition_file(definition).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+
+        let mut sources = SourceTable::new();
+        for (path, text) in files {
+            sources.add(*path, *text);
+        }
+
+        let mut facts = BTreeMap::new();
+        for plan in &plans {
+            let name = interner.resolve(plan.name).to_string();
+            let mut extracted = Vec::new();
+            for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
+                extracted.extend(extract_facts(plan, file).unwrap());
+            }
+            facts.insert(name, extracted);
+        }
+
+        let errs = evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap_err();
+        errs[0].message.clone()
+    }
+
+    #[test]
+    fn evaluate_concat_joins_computed_and_literal_strings() {
+        // Arrange.
+        let def = r#"
+source Api from "**/*.api" {
+  fact Route match prefix:ident path:ident {
+    full = prefix + "/" + path
+  }
+}
+"#;
+
+        // Act.
+        let res = run_suite(def, &[("a.api", "v1 tags")]);
+
+        // Assert.
+        assert_eq!(res.facts["Api"][0].get("full"), Some(Value::Str("v1/tags".to_string())));
+    }
+
+    #[test]
+    fn evaluate_concat_works_in_for_each_comparison() {
+        // Arrange.
+        let def = r#"
+source Api from "**/*.api" {
+  fact Route match prefix:ident path:ident
+}
+warn HIT
+  for each r in Api.Route
+  where r.prefix + "/" + r.path == "v1/tags"
+  message "hit"
+"#;
+
+        // Act.
+        let res = run_suite(def, &[("a.api", "v1 tags")]);
+
+        // Assert.
+        assert_eq!(res.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_format_renders_placeholders_and_method_calls() {
+        // Arrange.
+        let def = r#"
+source Api from "**/*.api" {
+  fact Route match prefix:ident path:str {
+    full = format("{prefix}/{path.unquote().lower()}")
+  }
+}
+"#;
+
+        // Act.
+        let res = run_suite(def, &[("a.api", "v1 \"Tags\"")]);
+
+        // Assert.
+        assert_eq!(res.facts["Api"][0].get("full"), Some(Value::Str("v1/tags".to_string())));
+    }
+
+    #[test]
+    fn evaluate_format_preserves_escaped_braces() {
+        // Arrange.
+        let def = r#"
+source Api from "**/*.api" {
+  fact Route match prefix:ident param:ident {
+    full = format("/{prefix}/{{{param}}}")
+  }
+}
+"#;
+
+        // Act.
+        let res = run_suite(def, &[("a.api", "tags tagId")]);
+
+        // Assert.
+        assert_eq!(
+            res.facts["Api"][0].get("full"),
+            Some(Value::Str("/tags/{tagId}".to_string()))
+        );
+    }
+
+    #[test]
+    fn evaluate_format_leaves_plain_string_braces_literal() {
+        // Arrange.
+        let def = r#"
+source Api from "**/*.api" {
+  fact Route match prefix:ident {
+    pattern = "{resourceType}/{resourceId}/versions"
+  }
+}
+"#;
+
+        // Act.
+        let res = run_suite(def, &[("a.api", "tags")]);
+
+        // Assert.
+        assert_eq!(
+            res.facts["Api"][0].get("pattern"),
+            Some(Value::Str("{resourceType}/{resourceId}/versions".to_string()))
+        );
+    }
+
+    #[test]
+    fn evaluate_format_orders_deferred_computed_field_dependency() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.cs" {
+  fact Constant match name:ident "=" raw:str {
+    value = raw.unquote()
+  }
+  fact Route match prefix:ident path:str {
+    resolved = resolve(path.unquote(), matching Code.Constant on (name), value)
+    full = format("/{prefix}/{resolved}")
+  }
+}
+"#;
+        let files = [("a.cs", "Seg = \"tags\"\nv1 \"{Seg}\"")];
+
+        // Act.
+        let res = run_suite(def, &files);
+        let route = res.facts["Code"].iter().find(|f| f.fact_name == "Route").unwrap();
+
+        // Assert.
+        assert_eq!(route.get("full"), Some(Value::Str("/v1/tags".to_string())));
+    }
+
+    #[test]
+    fn lower_source_format_rejects_unknown_placeholder() {
+        // Arrange.
+        let def = r#"
+source Api from "**/*.api" {
+  fact Route match prefix:ident {
+    full = format("{missing}")
+  }
+}
+"#;
+
+        // Act.
+        let err = compile_err(def);
+
+        // Assert.
+        assert!(err.contains("unknown placeholder '{missing}'"), "got: {err}");
+    }
+
+    #[test]
+    fn evaluate_resolve_expands_escaped_and_interpolated_csharp_route() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  token dotted = ('a'..'z' | 'A'..'Z' | '0'..'9' | '_' | '.')+
+  fact Constant match "const" name:dotted "=" raw:str {
+    value = raw.unquote()
+  }
+  fact Route match "route" path:str {
+    resolved = resolve(path.unquote(), matching Code.Constant on (name), value)
+  }
+}
+"#;
+        let input = concat!(
+            "const TagsRoutingModule.ResourcePathSegment = \"tags\"\n",
+            "const tagIdRouteParameter = \"tagId\"\n",
+            "route \"/{TagsRoutingModule.ResourcePathSegment}/{{{tagIdRouteParameter}}}\"\n",
+        );
+
+        // Act.
+        let res = run_suite(def, &[("routes.txt", input)]);
+        let route = res.facts["Code"].iter().find(|f| f.fact_name == "Route").unwrap();
+
+        // Assert.
+        assert_eq!(route.get("resolved"), Some(Value::Str("/tags/{tagId}".to_string())));
+    }
+
+    #[test]
+    fn evaluate_resolve_expands_nested_constants_and_keeps_unknown_holes() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match "const" name:ident "=" raw:str {
+    value = raw.unquote()
+  }
+  fact Route match "route" path:str {
+    resolved = resolve(path.unquote(), matching Code.Constant on (name), value)
+  }
+}
+"#;
+        let input = concat!(
+            "const ResourcePathSegment = \"tags\"\n",
+            "const versionRoute = \"{ResourcePathSegment}/{resourceType}/{resourceId}/versions\"\n",
+            "route \"/{versionRoute}\"\n",
+        );
+
+        // Act.
+        let res = run_suite(def, &[("routes.txt", input)]);
+        let route = res.facts["Code"].iter().find(|f| f.fact_name == "Route").unwrap();
+
+        // Assert.
+        assert_eq!(
+            route.get("resolved"),
+            Some(Value::Str("/tags/{resourceType}/{resourceId}/versions".to_string()))
+        );
+    }
+
+    #[test]
+    fn evaluate_resolve_allows_repeated_and_diamond_references() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match "const" name:ident "=" raw:str {
+    value = raw.unquote()
+  }
+  fact Route match "route" path:str {
+    resolved = resolve(path.unquote(), matching Code.Constant on (name), value)
+  }
+}
+"#;
+        let input = "const a = \"x\"\nconst b = \"{a}/y\"\nroute \"/{a}/{b}\"\n";
+
+        // Act.
+        let res = run_suite(def, &[("routes.txt", input)]);
+        let route = res.facts["Code"].iter().find(|f| f.fact_name == "Route").unwrap();
+
+        // Assert.
+        assert_eq!(route.get("resolved"), Some(Value::Str("/x/x/y".to_string())));
+    }
+
+    #[test]
+    fn evaluate_resolve_supports_custom_delimiters() {
+        // Arrange.
+        let def = r#"
+source Vars from "**/*.txt" {
+  fact Var match "var" name:ident "=" raw:str {
+    value = raw.unquote()
+  }
+  fact Path match "path" raw:str {
+    resolved = resolve(raw.unquote(), matching Vars.Var on (name), value, "${", "}")
+  }
+}
+"#;
+        let input = "var base = \"api\"\npath \"/${base}/${${lit}}\"\n";
+
+        // Act.
+        let res = run_suite(def, &[("vars.txt", input)]);
+        let path = res.facts["Vars"].iter().find(|f| f.fact_name == "Path").unwrap();
+
+        // Assert.
+        assert_eq!(path.get("resolved"), Some(Value::Str("/api/${lit}".to_string())));
+    }
+
+    #[test]
+    fn evaluate_resolve_detects_cyclic_reference() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match "const" name:ident "=" raw:str {
+    value = raw.unquote()
+  }
+  fact Route match "route" path:str {
+    resolved = resolve(path.unquote(), matching Code.Constant on (name), value)
+  }
+}
+"#;
+        let input = "const a = \"{b}\"\nconst b = \"{a}\"\nroute \"{a}\"\n";
+
+        // Act.
+        let err = run_suite_err(def, &[("cycle.txt", input)]);
+
+        // Assert.
+        assert!(err.contains("cyclic resolve dependency involving 'a'"), "got: {err}");
+    }
+
+    #[test]
+    fn evaluate_resolve_enforces_max_depth() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match "const" name:ident "=" raw:str {
+    value = raw.unquote()
+  }
+  fact Route match "route" path:str {
+    resolved = resolve(path.unquote(), matching Code.Constant on (name), value)
+  }
+}
+"#;
+        let mut input = String::new();
+        for idx in 0..18 {
+            input.push_str(&format!("const c{idx} = \"{{c{}}}\"\n", idx + 1));
+        }
+        input.push_str("const c18 = \"end\"\nroute \"{c0}\"\n");
+
+        // Act.
+        let err = run_suite_err(def, &[("deep.txt", &input)]);
+
+        // Assert.
+        assert!(err.contains("exceeded maximum depth of 16"), "got: {err}");
+    }
+
+    #[test]
+    fn evaluate_resolve_excludes_self_when_targeting_same_fact() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match "const" name:ident "=" raw:str {
+    value = raw.unquote()
+    resolved = resolve(raw.unquote(), matching Code.Constant on (name), value)
+  }
+}
+"#;
+
+        // Act.
+        let res = run_suite(def, &[("self.txt", "const a = \"{a}\"\n")]);
+
+        // Assert.
+        assert_eq!(
+            res.facts["Code"][0].get("resolved"),
+            Some(Value::Str("{a}".to_string()))
+        );
+    }
+
+    #[test]
+    fn evaluate_resolve_and_format_compose_in_policy_match_derive() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match "const" name:ident "=" raw:str {
+    value = raw.unquote()
+  }
+  fact Route match "route" verb:ident group:ident path:str {
+    resolved = resolve(path.unquote(), matching Code.Constant on (name), value)
+    full = format("/{group}{resolved}")
+  }
+}
+source Policy from "**/*.rego" {
+  fact Rule match "allow" verb:ident pat:str {
+    p = pat.unquote()
+  }
+}
+derive Check.Hit from Code.Route join Policy.Rule as r on (verb) where full.matches(r.p)
+"#;
+        let files = [
+            ("r.txt", "const seg = \"tags\"\nroute get api \"/{seg}/{{{id}}}\"\n"),
+            ("p.rego", "allow get \"/api/tags/*\"\n"),
+        ];
+
+        // Act.
+        let res = run_suite(def, &files);
+
+        // Assert.
+        assert_eq!(res.facts["Check"].len(), 1);
+    }
+
+    #[test]
+    fn lower_source_rejects_empty_resolve_delimiter() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match name:ident v:str
+  fact Route match path:str {
+    out = resolve(path, matching Code.Constant on (name), v, "", "}")
+  }
+}
+"#;
+
+        // Act.
+        let err = compile_err(def);
+
+        // Assert.
+        assert!(err.contains("resolve requires a non-empty delimiter"), "got: {err}");
+    }
+
+    #[test]
+    fn lower_source_rejects_unknown_resolve_key_field() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match name:ident v:str
+  fact Route match path:str {
+    out = resolve(path, matching Code.Constant on (missing), v)
+  }
+}
+"#;
+
+        // Act.
+        let err = compile_err(def);
+
+        // Assert.
+        assert!(err.contains("unknown join key 'missing'"), "got: {err}");
+    }
+
+    #[test]
+    fn lower_source_rejects_unknown_resolve_value_field() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match name:ident v:str
+  fact Route match path:str {
+    out = resolve(path, matching Code.Constant on (name), missing)
+  }
+}
+"#;
+
+        // Act.
+        let err = compile_err(def);
+
+        // Assert.
+        assert!(err.contains("unknown field 'missing'"), "got: {err}");
+    }
+
+    #[test]
+    fn lower_source_rejects_resolve_in_forbid_rule() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match name:ident v:str
+  warn BAD
+    forbid path:str
+    where resolve(path, matching Code.Constant on (name), v) == "x"
+    message "no"
+}
+"#;
+
+        // Act.
+        let err = compile_err(def);
+
+        // Assert.
+        assert!(
+            err.contains("cross-fact expressions cannot be used in a 'forbid' rule"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn lower_source_rejects_resolve_in_group_rule() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match name:ident v:str
+}
+warn BAD
+  group Code.Constant by (name)
+  where resolve(name, matching Code.Constant on (name), v) == "x"
+  message "no"
+"#;
+
+        // Act.
+        let err = compile_err(def);
+
+        // Assert.
+        assert!(
+            err.contains("cross-fact expressions cannot be used in a 'group' rule"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn lower_source_rejects_cyclic_deferred_resolve_dependency() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match name:ident raw:str {
+    value = resolve(raw, matching Code.Constant on (name), value)
+  }
+}
+"#;
+
+        // Act.
+        let err = compile_err(def);
+
+        // Assert.
+        assert!(
+            err.contains("cyclic cross-fact computed field dependency"),
+            "got: {err}"
+        );
     }
 }

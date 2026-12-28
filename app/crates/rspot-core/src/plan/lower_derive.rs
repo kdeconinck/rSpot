@@ -384,7 +384,10 @@ pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), Low
             *target_span,
         )),
         ExprAst::Not(inner) => reject_scoped_pattern_ops(inner),
-        ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
+        ExprAst::Compare { left, right, .. }
+        | ExprAst::And(left, right)
+        | ExprAst::Or(left, right)
+        | ExprAst::Concat(left, right) => {
             reject_scoped_pattern_ops(left)?;
             reject_scoped_pattern_ops(right)
         }
@@ -402,10 +405,12 @@ pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), Low
             }
             Ok(())
         }
+        ExprAst::Resolve { text, .. } => reject_scoped_pattern_ops(text),
         ExprAst::Capture { .. }
         | ExprAst::String(_)
         | ExprAst::Int(_)
         | ExprAst::Bool(_)
+        | ExprAst::Format { .. }
         | ExprAst::ExistsFact { .. }
         | ExprAst::CountFact { .. }
         | ExprAst::LookupFact { .. } => Ok(()),

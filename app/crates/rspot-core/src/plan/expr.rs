@@ -5,7 +5,7 @@
 //! Lowered `where` filter expression and evaluator over captured values.
 use std::collections::BTreeMap;
 
-use super::{DerivedKeyPair, RuleStep, TokenDef};
+use super::{DerivedKeyPair, MessageTemplate, RuleStep, TokenDef};
 use crate::lexer::strip_outer_delimiters;
 use crate::split_top_level;
 use crate::{
@@ -238,6 +238,52 @@ pub enum WhereExpr {
         /// Span covering the field name in the definition file.
         field_span: Span,
     },
+
+    /// String concatenation (`lhs + rhs`).
+    Concat(Box<WhereExpr>, Box<WhereExpr>),
+
+    /// Formatted string template (`format("{a}/{b}")`).
+    Format(MessageTemplate),
+
+    /// Bounded recursive hole substitution backed by a target fact lookup.
+    Resolve {
+        /// Expression producing the input text to expand.
+        text: Box<WhereExpr>,
+
+        /// Target fact lookup and delimiter configuration.
+        query: ResolveQuery,
+    },
+}
+
+/// Compiled configuration for `resolve(text, matching Source.Fact on (key), value[, open, close])`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolveQuery {
+    /// Target source name.
+    pub source: String,
+
+    /// Target fact name within `source`.
+    pub fact: String,
+
+    /// Dotted key field on `target` matched against each hole name.
+    pub key: String,
+
+    /// Span covering the key field name in the definition file.
+    pub key_span: Span,
+
+    /// Dotted value field on `target` substituted for matched holes.
+    pub value: String,
+
+    /// Span covering the value field name in the definition file.
+    pub value_span: Span,
+
+    /// Opening delimiter string (defaults to `"{"`).
+    pub open: String,
+
+    /// Closing delimiter string (defaults to `"}"`).
+    pub close: String,
+
+    /// Source span covering the target `Source.Fact` reference in the definition file.
+    pub span: Span,
 }
 
 impl WhereExpr {
@@ -434,10 +480,7 @@ impl WhereExpr {
                 };
                 let items = split_top_level(&text, separator, ctx.ignore);
                 let resolved = if idx < 0 { idx + items.len() as i64 } else { idx };
-                let item = usize::try_from(resolved)
-                    .ok()
-                    .and_then(|pos| items.get(pos))
-                    .copied();
+                let item = usize::try_from(resolved).ok().and_then(|pos| items.get(pos)).copied();
 
                 Ok(Value::Str(item.unwrap_or_default().to_string()))
             }
@@ -450,6 +493,29 @@ impl WhereExpr {
             Self::ExistsFact { query } => crate::eval::eval_cross_fact_exists(query, &ctx),
             Self::CountFact { query } => crate::eval::eval_cross_fact_count(query, &ctx),
             Self::LookupFact { query, field, .. } => crate::eval::eval_cross_fact_lookup(query, field, &ctx),
+            Self::Concat(left, right) => {
+                let lhs = match left.eval_with(ctx)? {
+                    Value::Str(text) => text,
+                    other => return Err(format!("cannot concatenate non-string value '{other:?}'")),
+                };
+                let rhs = match right.eval_with(ctx)? {
+                    Value::Str(text) => text,
+                    other => return Err(format!("cannot concatenate non-string value '{other:?}'")),
+                };
+
+                Ok(Value::Str(format!("{lhs}{rhs}")))
+            }
+            Self::Format(template) => {
+                let values = template_values(&ctx);
+                template.try_render_values(&values).map(Value::Str)
+            }
+            Self::Resolve { text, query } => {
+                let input = match text.eval_with(ctx)? {
+                    Value::Str(s) => s,
+                    other => return Err(format!("resolve requires a string expression, got '{other:?}'")),
+                };
+                crate::eval::eval_resolve(&input, query, &ctx)
+            }
         }
     }
 }
@@ -482,6 +548,22 @@ pub fn apply_string_method(method: StringMethod, text: &str, args: &[Value]) -> 
         StringMethod::Matches => Ok(Value::Bool(wildcard_match(str_arg(args, 0, "matches")?, text))),
         StringMethod::Part => part_at(text, separator(args, "part")?, int_arg(args, 1, "part")?),
     }
+}
+
+fn template_values(ctx: &EvalCtx<'_>) -> BTreeMap<String, Value> {
+    let mut values: BTreeMap<String, Value> = ctx
+        .captures
+        .iter()
+        .map(|(k, span)| (k.clone(), Value::Str(span.slice(ctx.source).to_string())))
+        .collect();
+
+    if let Some(pre) = ctx.values {
+        for (k, v) in pre {
+            values.insert(k.clone(), v.clone());
+        }
+    }
+
+    values
 }
 
 /// Resolves the text searched by `contains`: a rule capture, or a fact field value in `for each` rules.

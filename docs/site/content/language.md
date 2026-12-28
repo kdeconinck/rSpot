@@ -212,6 +212,17 @@ fact Route match verb:ident path:ident handler:ident {
   for `within`, nearest following for `before`, nearest preceding for `after`, and sorted by `file.path` then
   `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line` and `""` for other fields (including
   booleans).
+- `resolve(text, matching Source.Fact on (key), value[, open, close])` recursively expands delimiter-wrapped holes
+  in `text` by matching each trimmed hole name against `key` on `Source.Fact` and substituting `value`.
+  - Default delimiters are `"{"` and `"}"`; optional `open` and `close` string literals must be non-empty.
+  - Outside a hole, doubled delimiters (`{{`, `}}`, or doubled custom delimiters) emit one literal delimiter
+    without re-scanning; inside a hole, scanning stops at the first `close`, so `{{{id}}}` expands to `{<value>}`.
+  - Empty and unmatched holes stay verbatim (preserving route parameters such as `{resourceType}`).
+  - Duplicate keys pick the first fact ordered by `file.path`, then `span.start`, excluding self when targeting
+    the same `Source.Fact`.
+  - Detects cycles at runtime, caps recursion depth at `16`, and allows repeated or diamond references.
+  - `key` must be a single dotted field name on `Source.Fact`; `resolve` cannot be used in `forbid`, `unique`,
+    `unless`, or `group` rules.
 - When both sides refer to the same `Source.Fact`, a fact never matches itself. Cross-fact computed fields cannot
   use scoped pattern operators (`contains`, `count(target, pattern)`, `all`/`any`/`none`, `item`, `item_count`).
   Single-file `rspot inspect` evaluates local computed fields only.
@@ -353,6 +364,12 @@ error BAD_ROUTE_SERVICE
 ### Operators
 
 - Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`
+- String concatenation: `a + b` joins two strings (fails on non-string operands; binds tighter than comparisons and
+  looser than `!` and `.method(...)`).
+- Formatted templates: `format("{prefix}/{path}")` uses the same `{expr}`, chained string helpers, `{{`/`}}`
+  escapes, and compile-time placeholder checks as `message` and `why`, failing loudly on unbound placeholders or
+  invalid calls at runtime. Plain `"..."` strings remain literal so `{...}` segments (such as route parameters) are
+  never altered.
 - Booleans (with short-circuiting): `!`, `&&`, `||`
 - Set membership: `value in ("a", "b")` and `value not in ("a", "b")` compare with `==` against each item; items
   may be strings, integers, captures, or helper calls, and the list needs at least one item
@@ -368,6 +385,9 @@ error BAD_ROUTE_SERVICE
   - `item(<target>, "<sep>", <index>)` returns the 0-based top-level item (negative counts from the end; `""` if
     out of range).
   - `item_count(<target>, "<sep>")` returns the count of non-empty top-level items as an integer.
+- Cross-fact lookup & expansion: `exists`, `count(<relation> ...)`, `lookup(...)`, and bounded `resolve(...)`
+  (see [`fact` & `for each`](#2-fact--for-each-structured-extraction--rules)). `format` and `resolve` remain valid
+  capture names when not followed by `(`.
 - Group counting (in `group` rule `where` clauses only): `count()` and `count(Source.Fact)`.
 
 ### String Helper Methods

@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lower_derive::find_fact_fields;
-use super::{CrossFactQuery, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, SourcePlan, WhereExpr};
+use super::{
+    CrossFactQuery, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, ResolveQuery, SourcePlan, WhereExpr,
+};
 use crate::{FactRefAst, Interner, Span};
 
 /// One evaluation step in the unified post-extraction cross-fact dependency graph.
@@ -170,8 +172,33 @@ pub(super) fn validate_expr_cross_refs(
             }
             Ok(())
         }
+        WhereExpr::Resolve { text, query } => {
+            validate_expr_cross_refs(text, plans, derives, interner)?;
+            let fact_ref = FactRefAst {
+                source_name: query.source.clone(),
+                fact_name: query.fact.clone(),
+                span: query.span,
+            };
+            let fields = find_fact_fields(plans, derives, interner, &fact_ref)?;
+            if !fields.contains(&query.key) {
+                return Err(LowerError::new(
+                    format!("unknown join key '{}' on '{}.{}'", query.key, query.source, query.fact),
+                    query.key_span,
+                ));
+            }
+            if !fields.contains(&query.value) {
+                return Err(LowerError::new(
+                    format!("unknown field '{}' on '{}.{}'", query.value, query.source, query.fact),
+                    query.value_span,
+                ));
+            }
+            Ok(())
+        }
         WhereExpr::Not(inner) => validate_expr_cross_refs(inner, plans, derives, interner),
-        WhereExpr::Compare { left, right, .. } | WhereExpr::And(left, right) | WhereExpr::Or(left, right) => {
+        WhereExpr::Compare { left, right, .. }
+        | WhereExpr::And(left, right)
+        | WhereExpr::Or(left, right)
+        | WhereExpr::Concat(left, right) => {
             validate_expr_cross_refs(left, plans, derives, interner)?;
             validate_expr_cross_refs(right, plans, derives, interner)
         }
@@ -197,7 +224,8 @@ pub(super) fn validate_expr_cross_refs(
         | WhereExpr::Capture(_)
         | WhereExpr::Contains { .. }
         | WhereExpr::Count { .. }
-        | WhereExpr::ItemCount { .. } => Ok(()),
+        | WhereExpr::ItemCount { .. }
+        | WhereExpr::Format(_) => Ok(()),
     }
 }
 
@@ -248,7 +276,8 @@ fn build_deferred_deps(
         let expr = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index].expr;
         let mut captures = BTreeSet::new();
         let mut queries: Vec<(&CrossFactQuery, Option<&str>)> = Vec::new();
-        collect_expr_deps(expr, &mut captures, &mut queries);
+        let mut resolves: Vec<&ResolveQuery> = Vec::new();
+        collect_expr_deps(expr, &mut captures, &mut queries, &mut resolves);
 
         for cap in captures {
             let key = (source.clone(), fact.clone(), cap);
@@ -273,11 +302,14 @@ fn build_deferred_deps(
             }
 
             if let Some(field) = lookup_field
-                && let Some(&dep) =
-                    deferred_index.get(&(query.source.clone(), query.fact.clone(), field.to_string()))
+                && let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), field.to_string()))
             {
                 deps[node_id].push(dep);
             }
+        }
+
+        for query in resolves {
+            add_resolve_deps(node_id, query, deferred_index, derive_index, deps);
         }
     }
 }
@@ -309,11 +341,12 @@ fn build_derive_deps(
 
         let mut queries = Vec::new();
         let mut captures = BTreeSet::new();
+        let mut resolves = Vec::new();
         if let Some(filter) = &rule.filter {
-            collect_expr_deps(filter, &mut captures, &mut queries);
+            collect_expr_deps(filter, &mut captures, &mut queries, &mut resolves);
         }
         for field in &rule.computed {
-            collect_expr_deps(&field.expr, &mut captures, &mut queries);
+            collect_expr_deps(&field.expr, &mut captures, &mut queries, &mut resolves);
         }
 
         for (query, lookup_field) in queries {
@@ -327,12 +360,33 @@ fn build_derive_deps(
                 }
             }
             if let Some(field) = lookup_field
-                && let Some(&dep) =
-                    deferred_index.get(&(query.source.clone(), query.fact.clone(), field.to_string()))
+                && let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), field.to_string()))
             {
                 deps[node_id].push(dep);
             }
         }
+
+        for query in resolves {
+            add_resolve_deps(node_id, query, deferred_index, derive_index, deps);
+        }
+    }
+}
+
+fn add_resolve_deps(
+    node_id: usize,
+    query: &ResolveQuery,
+    deferred_index: &BTreeMap<(String, String, String), usize>,
+    derive_index: &BTreeMap<(String, String), usize>,
+    deps: &mut [Vec<usize>],
+) {
+    if let Some(&dep) = derive_index.get(&(query.source.clone(), query.fact.clone())) {
+        deps[node_id].push(dep);
+    }
+    if let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), query.key.clone())) {
+        deps[node_id].push(dep);
+    }
+    if let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), query.value.clone())) {
+        deps[node_id].push(dep);
     }
 }
 
@@ -340,6 +394,7 @@ fn collect_expr_deps<'a>(
     expr: &'a WhereExpr,
     captures: &mut BTreeSet<String>,
     queries: &mut Vec<(&'a CrossFactQuery, Option<&'a str>)>,
+    resolves: &mut Vec<&'a ResolveQuery>,
 ) {
     match expr {
         WhereExpr::Capture(name) => {
@@ -351,25 +406,37 @@ fn collect_expr_deps<'a>(
         WhereExpr::LookupFact { query, field, .. } => {
             queries.push((query, Some(field.as_str())));
         }
-        WhereExpr::Not(inner) => collect_expr_deps(inner, captures, queries),
-        WhereExpr::Compare { left, right, .. } | WhereExpr::And(left, right) | WhereExpr::Or(left, right) => {
-            collect_expr_deps(left, captures, queries);
-            collect_expr_deps(right, captures, queries);
+        WhereExpr::Resolve { text, query } => {
+            collect_expr_deps(text, captures, queries, resolves);
+            resolves.push(query);
+        }
+        WhereExpr::Format(template) => {
+            for name in template.placeholder_names() {
+                captures.insert(name.to_string());
+            }
+        }
+        WhereExpr::Not(inner) => collect_expr_deps(inner, captures, queries, resolves),
+        WhereExpr::Compare { left, right, .. }
+        | WhereExpr::And(left, right)
+        | WhereExpr::Or(left, right)
+        | WhereExpr::Concat(left, right) => {
+            collect_expr_deps(left, captures, queries, resolves);
+            collect_expr_deps(right, captures, queries, resolves);
         }
         WhereExpr::In { value, items, .. } => {
-            collect_expr_deps(value, captures, queries);
+            collect_expr_deps(value, captures, queries, resolves);
             for item in items {
-                collect_expr_deps(item, captures, queries);
+                collect_expr_deps(item, captures, queries, resolves);
             }
         }
         WhereExpr::Call { receiver, args, .. } => {
-            collect_expr_deps(receiver, captures, queries);
+            collect_expr_deps(receiver, captures, queries, resolves);
             for arg in args {
-                collect_expr_deps(arg, captures, queries);
+                collect_expr_deps(arg, captures, queries, resolves);
             }
         }
-        WhereExpr::Quantify { predicate, .. } => collect_expr_deps(predicate, captures, queries),
-        WhereExpr::Item { index, .. } => collect_expr_deps(index, captures, queries),
+        WhereExpr::Quantify { predicate, .. } => collect_expr_deps(predicate, captures, queries, resolves),
+        WhereExpr::Item { index, .. } => collect_expr_deps(index, captures, queries, resolves),
         WhereExpr::String(_)
         | WhereExpr::Int(_)
         | WhereExpr::Bool(_)
@@ -384,10 +451,12 @@ fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
         WhereExpr::ExistsFact { query } | WhereExpr::CountFact { query } | WhereExpr::LookupFact { query, .. } => {
             Some(query.span)
         }
+        WhereExpr::Resolve { query, .. } => Some(query.span),
         WhereExpr::Not(inner) => first_cross_span(inner),
-        WhereExpr::Compare { left, right, .. } | WhereExpr::And(left, right) | WhereExpr::Or(left, right) => {
-            first_cross_span(left).or_else(|| first_cross_span(right))
-        }
+        WhereExpr::Compare { left, right, .. }
+        | WhereExpr::And(left, right)
+        | WhereExpr::Or(left, right)
+        | WhereExpr::Concat(left, right) => first_cross_span(left).or_else(|| first_cross_span(right)),
         WhereExpr::In { value, items, .. } => {
             first_cross_span(value).or_else(|| items.iter().find_map(first_cross_span))
         }
@@ -402,7 +471,8 @@ fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
         | WhereExpr::Capture(_)
         | WhereExpr::Contains { .. }
         | WhereExpr::Count { .. }
-        | WhereExpr::ItemCount { .. } => None,
+        | WhereExpr::ItemCount { .. }
+        | WhereExpr::Format(_) => None,
     }
 }
 
@@ -434,7 +504,10 @@ fn visit_node(
             return Err(LocatedLowerError::new(
                 nodes[idx].origin(),
                 LowerError::new(
-                    format!("cyclic cross-fact computed field dependency involving '{}'", nodes[idx].label),
+                    format!(
+                        "cyclic cross-fact computed field dependency involving '{}'",
+                        nodes[idx].label
+                    ),
                     nodes[idx].span,
                 ),
             ));

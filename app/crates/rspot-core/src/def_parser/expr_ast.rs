@@ -298,6 +298,37 @@ pub enum ExprAst {
         query: CrossFactQueryAst,
     },
 
+    /// String concatenation (`lhs + rhs`).
+    Concat(Box<ExprAst>, Box<ExprAst>),
+
+    /// Formatted string template (`format("{a}/{b}")`), using `message` template syntax.
+    Format {
+        /// Raw template string literal.
+        template: LiteralAst,
+    },
+
+    /// Bounded recursive hole substitution backed by a target fact lookup
+    /// (`resolve(text, matching Source.Fact on (key), value[, open, close])`).
+    Resolve {
+        /// Expression producing the input text to expand.
+        text: Box<ExprAst>,
+
+        /// Qualified target fact reference (`Source.Fact`).
+        target: FactRefAst,
+
+        /// Dotted key field on `target` matched against each hole name.
+        key: LiteralAst,
+
+        /// Dotted value field on `target` substituted for matched holes.
+        value: LiteralAst,
+
+        /// Optional opening delimiter (defaults to `"{"`).
+        open: Option<LiteralAst>,
+
+        /// Optional closing delimiter (defaults to `"}"`).
+        close: Option<LiteralAst>,
+    },
+
     /// Cross-fact field lookup (`lookup(<relation> Source.Fact [on (...)], field)`).
     LookupFact {
         /// Relation and target fact query.

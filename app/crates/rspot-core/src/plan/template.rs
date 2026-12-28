@@ -150,10 +150,81 @@ impl MessageTemplate {
         output
     }
 
+    /// Renders this template by substituting `{name}` placeholders from pre-evaluated `values`,
+    /// failing on unbound placeholders or invalid method calls.
+    pub fn try_render_values(&self, values: &BTreeMap<String, Value>) -> Result<String, String> {
+        let mut output = String::new();
+
+        for part in &self.parts {
+            match part {
+                TemplatePart::Literal(text) => output.push_str(text),
+                TemplatePart::Placeholder { name, calls } => {
+                    let Some(initial) = values.get(name) else {
+                        return Err(format!("unbound placeholder '{{{name}}}' in format template"));
+                    };
+
+                    let mut current = initial.clone();
+
+                    for call in calls {
+                        let Value::Str(ref text) = current else {
+                            return Err(format!("string method receiver must be a string, got '{current:?}'"));
+                        };
+
+                        current = apply_string_method(call.method, text, &call.args)?;
+                    }
+
+                    match current {
+                        Value::Str(text) => output.push_str(&text),
+                        Value::Int(num) => output.push_str(&num.to_string()),
+                        Value::Bool(flag) => output.push_str(&flag.to_string()),
+                    }
+                }
+            }
+        }
+
+        Ok(output)
+    }
+
+    /// Returns the placeholder binding names referenced by this template.
+    pub fn placeholder_names(&self) -> impl Iterator<Item = &str> {
+        self.parts.iter().filter_map(|part| match part {
+            TemplatePart::Placeholder { name, .. } => Some(name.as_str()),
+            TemplatePart::Literal(_) => None,
+        })
+    }
+
     /// Returns the compiled template segments.
     pub fn parts(&self) -> &[TemplatePart] {
         &self.parts
     }
+}
+
+/// Extracts placeholder binding names from a raw template string (best-effort for dependency detection).
+pub(crate) fn extract_placeholder_names(raw: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut chars = raw.chars().peekable();
+    let dummy = Span::new(0, 0);
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '{' if chars.peek() == Some(&'{') => {
+                let _ = chars.next();
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                let _ = chars.next();
+            }
+            '{' => {
+                if let Ok(expr_text) = read_placeholder(&mut chars, dummy)
+                    && let Ok((name, _)) = parse_placeholder_expr(&expr_text, dummy)
+                {
+                    names.insert(name);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    names
 }
 
 fn flush_literal(parts: &mut Vec<TemplatePart>, literal: &mut String) {

@@ -962,7 +962,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr_cmp(&mut self) -> Result<ExprAst, DefParseError> {
-        let left = self.parse_expr_unary()?;
+        let left = self.parse_expr_concat()?;
 
         if let ExprAst::Capture { ref name, span } = left
             && let Some(negated) = self.try_parse_contains_keyword()?
@@ -1003,13 +1003,25 @@ impl<'a> Parser<'a> {
         };
 
         self.cursor += 1;
-        let right = self.parse_expr_unary()?;
+        let right = self.parse_expr_concat()?;
 
         Ok(ExprAst::Compare {
             op,
             left: Box::new(left),
             right: Box::new(right),
         })
+    }
+
+    fn parse_expr_concat(&mut self) -> Result<ExprAst, DefParseError> {
+        let mut left = self.parse_expr_unary()?;
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Plus) {
+            self.cursor += 1;
+            let right = self.parse_expr_unary()?;
+            left = ExprAst::Concat(Box::new(left), Box::new(right));
+        }
+
+        Ok(left)
     }
 
     fn try_parse_in_keyword(&mut self) -> Result<Option<bool>, DefParseError> {
@@ -1031,11 +1043,11 @@ impl<'a> Parser<'a> {
 
     fn parse_in_items(&mut self, value: ExprAst, negated: bool) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
-        let mut items = vec![self.parse_expr_unary()?];
+        let mut items = vec![self.parse_expr_concat()?];
 
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
             self.cursor += 1;
-            items.push(self.parse_expr_unary()?);
+            items.push(self.parse_expr_concat()?);
         }
 
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
@@ -1150,13 +1162,17 @@ impl<'a> Parser<'a> {
                     "count" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
                         self.parse_count_expr(token.span)
                     }
-                    "exists" if self.starts_join_relation() => {
-                        Ok(ExprAst::ExistsFact {
-                            query: self.parse_cross_fact_query()?,
-                        })
-                    }
+                    "exists" if self.starts_join_relation() => Ok(ExprAst::ExistsFact {
+                        query: self.parse_cross_fact_query()?,
+                    }),
                     "lookup" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
                         self.parse_lookup_fact_expr()
+                    }
+                    "format" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
+                        self.parse_format_expr()
+                    }
+                    "resolve" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
+                        self.parse_resolve_expr()
                     }
                     "all" | "any" | "none"
                         if self.peek_at_is_kind(0, DefTokenKind::Ident) && self.peek_at_is_keyword(1, "in") =>
@@ -1264,6 +1280,49 @@ impl<'a> Parser<'a> {
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::LookupFact { query, field })
+    }
+
+    fn parse_format_expr(&mut self) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let template = self.expect_literal("a format template string")?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::Format { template })
+    }
+
+    fn parse_resolve_expr(&mut self) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let text = Box::new(self.parse_expr_or()?);
+        self.expect_kind(DefTokenKind::Comma, "','")?;
+        self.expect_keyword("matching")?;
+        let target = self.parse_fact_ref()?;
+        self.expect_keyword("on")?;
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let key = self.parse_dotted_key()?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+        self.expect_kind(DefTokenKind::Comma, "','")?;
+        let value = self.parse_dotted_key()?;
+
+        let (open, close) = if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Comma) {
+            self.cursor += 1;
+            let open = self.expect_literal("an opening delimiter string")?;
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            let close = self.expect_literal("a closing delimiter string")?;
+            (Some(open), Some(close))
+        } else {
+            (None, None)
+        };
+
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::Resolve {
+            text,
+            target,
+            key,
+            value,
+            open,
+            close,
+        })
     }
 
     fn parse_quantify_expr(&mut self, kind: QuantifierKind) -> Result<ExprAst, DefParseError> {
@@ -2607,5 +2666,68 @@ source s from "*.s" {
             Some(crate::ExprAst::Compare { left: ref inner, .. })
                 if matches!(inner.as_ref(), crate::ExprAst::Capture { name, .. } if name == "item")
         ));
+    }
+
+    #[test]
+    fn parse_definition_reads_concat_and_format_and_resolve_expressions() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  fact C match k:ident v:str
+  fact R match a:ident b:ident {
+    joined = a + "/" + b
+    templated = format("{a}/{b}")
+    expanded = resolve(b, matching s.C on (k), v, "${", "}")
+  }
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+        let computed = &parsed.fact_decls[1].computed;
+
+        // Assert.
+        assert!(matches!(computed[0].expr, crate::ExprAst::Concat(..)));
+        assert!(matches!(computed[1].expr, crate::ExprAst::Format { .. }));
+        assert!(matches!(computed[2].expr, crate::ExprAst::Resolve { .. }));
+    }
+
+    #[test]
+    fn parse_definition_format_and_resolve_words_remain_valid_captures() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R forbid format:ident resolve:ident where format == "x" message "m"
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            parsed.rules[0].filter,
+            Some(crate::ExprAst::Compare { left: ref inner, .. })
+                if matches!(inner.as_ref(), crate::ExprAst::Capture { name, .. } if name == "format")
+        ));
+    }
+
+    #[test]
+    fn parse_definition_rejects_multiple_keys_in_resolve_on_clause() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  fact C match a:ident b:ident v:str
+  fact R match p:str {
+    out = resolve(p, matching s.C on (a, b), v)
+  }
+}
+"#;
+
+        // Act.
+        let err = parse_definition(source).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("')'"), "got: {}", err.message);
     }
 }

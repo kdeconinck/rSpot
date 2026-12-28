@@ -17,7 +17,7 @@ mod parse_report;
 mod rule_match;
 mod unique;
 
-pub(crate) use cross_fact::{eval_cross_fact_count, eval_cross_fact_exists, eval_cross_fact_lookup};
+pub(crate) use cross_fact::{eval_cross_fact_count, eval_cross_fact_exists, eval_cross_fact_lookup, eval_resolve};
 pub use cross_fact::{evaluate_cross_plan, evaluate_deferred_fact_rules};
 pub use derive::{evaluate_derives, evaluate_queries};
 pub use error::EvalError;

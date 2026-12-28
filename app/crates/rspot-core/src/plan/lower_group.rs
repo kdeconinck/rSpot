@@ -145,9 +145,20 @@ fn lower_group_expr(
             "'item_count(...)' cannot be used in a 'group' rule",
             *target_span,
         )),
-        ExprAst::ExistsFact { query } | ExprAst::CountFact { query } | ExprAst::LookupFact { query, .. } => Err(
-            LowerError::new("cross-fact expressions cannot be used in a 'group' rule", query.target.span),
-        ),
+        ExprAst::ExistsFact { query } | ExprAst::CountFact { query } | ExprAst::LookupFact { query, .. } => {
+            Err(LowerError::new(
+                "cross-fact expressions cannot be used in a 'group' rule",
+                query.target.span,
+            ))
+        }
+        ExprAst::Resolve { target, .. } => Err(LowerError::new(
+            "cross-fact expressions cannot be used in a 'group' rule",
+            target.span,
+        )),
+        ExprAst::Concat(left, right) => Ok(WhereExpr::Concat(
+            Box::new(lower_group_expr(left, ctx, counts)?),
+            Box::new(lower_group_expr(right, ctx, counts)?),
+        )),
         ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_group_expr(inner, ctx, counts)?))),
         ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
             op: *op,

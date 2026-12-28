@@ -33,7 +33,7 @@ pub use compiled::CompiledDefinition;
 pub use derive_rule::{DerivedKeyPair, DerivedRule, QueryRule};
 
 pub use error::{ErrorOrigin, LocatedLowerError, LowerError};
-pub use expr::{CrossFactCtx, CrossFactQuery, EvalCtx, Value, WhereExpr, apply_string_method};
+pub use expr::{CrossFactCtx, CrossFactQuery, EvalCtx, ResolveQuery, Value, WhereExpr, apply_string_method};
 pub use fact_def::{ComputedField, FactDef};
 pub use fact_rule::FactRule;
 pub use forbid_rule::ForbidRule;

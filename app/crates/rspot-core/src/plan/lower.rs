@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::lower_derive::{find_fact_fields, reject_scoped_pattern_ops};
 use super::{
-    CommentSpec, ComputedField, CrossFactQuery, DerivedKeyPair, DerivedRule, FactDef, FactRule, ForbidRule,
-    InnerMatch, InterpSpec, JoinExemption, JoinRule, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape,
+    CommentSpec, ComputedField, CrossFactQuery, DerivedKeyPair, DerivedRule, FactDef, FactRule, ForbidRule, InnerMatch,
+    InterpSpec, JoinExemption, JoinRule, LowerError, MessageTemplate, ResolveQuery, RuleStep, SourcePlan, StringEscape,
     StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule, WhereExpr,
 };
 use crate::{
@@ -703,6 +703,53 @@ pub(super) fn lower_expr(
             field: field.value.clone(),
             field_span: field.span,
         }),
+        ExprAst::Concat(left, right) => Ok(WhereExpr::Concat(
+            Box::new(lower_expr(left, allowed, ctx)?),
+            Box::new(lower_expr(right, allowed, ctx)?),
+        )),
+        ExprAst::Format { template } => Ok(WhereExpr::Format(MessageTemplate::compile(
+            &template.value,
+            allowed,
+            template.span,
+        )?)),
+        ExprAst::Resolve {
+            text,
+            target,
+            key,
+            value,
+            open,
+            close,
+        } => {
+            let open_str = match open {
+                Some(lit) if lit.value.is_empty() => {
+                    return Err(LowerError::new("resolve requires a non-empty delimiter", lit.span));
+                }
+                Some(lit) => lit.value.clone(),
+                None => "{".to_string(),
+            };
+            let close_str = match close {
+                Some(lit) if lit.value.is_empty() => {
+                    return Err(LowerError::new("resolve requires a non-empty delimiter", lit.span));
+                }
+                Some(lit) => lit.value.clone(),
+                None => "}".to_string(),
+            };
+
+            Ok(WhereExpr::Resolve {
+                text: Box::new(lower_expr(text, allowed, ctx)?),
+                query: ResolveQuery {
+                    source: target.source_name.clone(),
+                    fact: target.fact_name.clone(),
+                    key: key.value.clone(),
+                    key_span: key.span,
+                    value: value.value.clone(),
+                    value_span: value.span,
+                    open: open_str,
+                    close: close_str,
+                    span: target.span,
+                },
+            })
+        }
     }
 }
 
@@ -734,11 +781,15 @@ fn lower_cross_fact_query(query: &CrossFactQueryAst, allowed: &BTreeSet<String>)
 
 fn expr_has_cross_fact(expr: &ExprAst) -> bool {
     match expr {
-        ExprAst::ExistsFact { .. } | ExprAst::CountFact { .. } | ExprAst::LookupFact { .. } => true,
+        ExprAst::ExistsFact { .. }
+        | ExprAst::CountFact { .. }
+        | ExprAst::LookupFact { .. }
+        | ExprAst::Resolve { .. } => true,
         ExprAst::Not(inner) => expr_has_cross_fact(inner),
-        ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
-            expr_has_cross_fact(left) || expr_has_cross_fact(right)
-        }
+        ExprAst::Compare { left, right, .. }
+        | ExprAst::And(left, right)
+        | ExprAst::Or(left, right)
+        | ExprAst::Concat(left, right) => expr_has_cross_fact(left) || expr_has_cross_fact(right),
         ExprAst::In { value, items, .. } => expr_has_cross_fact(value) || items.iter().any(expr_has_cross_fact),
         ExprAst::Call { receiver, args, .. } => expr_has_cross_fact(receiver) || args.iter().any(expr_has_cross_fact),
         ExprAst::Quantify { predicate, .. } => expr_has_cross_fact(predicate),
@@ -750,7 +801,8 @@ fn expr_has_cross_fact(expr: &ExprAst) -> bool {
         | ExprAst::Contains { .. }
         | ExprAst::Count { .. }
         | ExprAst::GroupCount { .. }
-        | ExprAst::ItemCount { .. } => false,
+        | ExprAst::ItemCount { .. }
+        | ExprAst::Format { .. } => false,
     }
 }
 
@@ -762,9 +814,10 @@ fn expr_reads_any(expr: &ExprAst, names: &BTreeSet<String>) -> bool {
     match expr {
         ExprAst::Capture { name, .. } => names.contains(name),
         ExprAst::Not(inner) => expr_reads_any(inner, names),
-        ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
-            expr_reads_any(left, names) || expr_reads_any(right, names)
-        }
+        ExprAst::Compare { left, right, .. }
+        | ExprAst::And(left, right)
+        | ExprAst::Or(left, right)
+        | ExprAst::Concat(left, right) => expr_reads_any(left, names) || expr_reads_any(right, names),
         ExprAst::In { value, items, .. } => {
             expr_reads_any(value, names) || items.iter().any(|item| expr_reads_any(item, names))
         }
@@ -773,6 +826,10 @@ fn expr_reads_any(expr: &ExprAst, names: &BTreeSet<String>) -> bool {
         }
         ExprAst::Quantify { predicate, .. } => expr_reads_any(predicate, names),
         ExprAst::Item { index, .. } => expr_reads_any(index, names),
+        ExprAst::Format { template } => super::template::extract_placeholder_names(&template.value)
+            .iter()
+            .any(|name| names.contains(name)),
+        ExprAst::Resolve { text, .. } => expr_reads_any(text, names),
         ExprAst::String(_)
         | ExprAst::Int(_)
         | ExprAst::Bool(_)
@@ -794,8 +851,15 @@ pub(super) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(),
                 query.target.span,
             ))
         }
+        ExprAst::Resolve { target, .. } => Err(LowerError::new(
+            format!("cross-fact expressions cannot be used in {context}"),
+            target.span,
+        )),
         ExprAst::Not(inner) => reject_cross_fact_ops(inner, context),
-        ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
+        ExprAst::Compare { left, right, .. }
+        | ExprAst::And(left, right)
+        | ExprAst::Or(left, right)
+        | ExprAst::Concat(left, right) => {
             reject_cross_fact_ops(left, context)?;
             reject_cross_fact_ops(right, context)
         }
@@ -822,7 +886,8 @@ pub(super) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(),
         | ExprAst::Contains { .. }
         | ExprAst::Count { .. }
         | ExprAst::GroupCount { .. }
-        | ExprAst::ItemCount { .. } => Ok(()),
+        | ExprAst::ItemCount { .. }
+        | ExprAst::Format { .. } => Ok(()),
     }
 }
 
