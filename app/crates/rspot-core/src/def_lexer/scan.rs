@@ -51,6 +51,11 @@ impl<'a> Scanner<'a> {
             '?' => DefToken::new(DefTokenKind::Question, span(start, self.cursor)),
             '*' => DefToken::new(DefTokenKind::Star, span(start, self.cursor)),
             '+' => DefToken::new(DefTokenKind::Plus, span(start, self.cursor)),
+            '.' if self.source[self.cursor..].starts_with("..") => {
+                self.cursor += 2;
+
+                DefToken::new(DefTokenKind::Ellipsis, span(start, self.cursor))
+            }
             '.' if self.source[self.cursor..].starts_with('.') => {
                 self.cursor += 1;
 
@@ -308,6 +313,18 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens[1], DefToken::new(DefTokenKind::Comma, Span::new(3, 4)));
+    }
+
+    #[test]
+    fn lex_definition_ellipsis_emits_ellipsis_token() {
+        // Arrange.
+        let source = "\"(\" ... \")\"";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(tokens[1], DefToken::new(DefTokenKind::Ellipsis, Span::new(4, 7)));
     }
 
     #[test]

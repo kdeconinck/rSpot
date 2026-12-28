@@ -174,7 +174,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 34: Explicit paired delimiters (`parens`, `braces`, `brackets`)**
   Match nested balanced `(...)`, `{...}`, and `[...]` safely while ignoring delimiters inside comments/strings.
   Unit-test nesting, empty groups, and unclosed-delimiter failure.
-- [ ] **Phase 35: Explicit flat `...` skip**
+- [x] **Phase 35: Explicit flat `...` skip**
   Skip tokens flatly up to the next anchor token without inferring a delimiter from the preceding token. Unit-test
   trailing commas and mixed punctuation inside skipped spans.
 - [ ] **Phase 36: CLI `rspot tokenize`**

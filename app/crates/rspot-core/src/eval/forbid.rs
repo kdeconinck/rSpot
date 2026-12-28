@@ -5,7 +5,8 @@
 //! Token-sequence `forbid` rule evaluator and source runner.
 
 use crate::{
-    Diagnostic, ForbidRule, IgnoreRules, SourceFile, SourcePlan, Span, Token, TokenStream, lex_literals_ignoring,
+    Diagnostic, ForbidRule, IgnoreRules, RuleStep, SourceFile, SourcePlan, Span, Token, TokenStream,
+    lex_literals_ignoring,
 };
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
@@ -14,21 +15,19 @@ pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStrea
         return Vec::new();
     }
 
-    let pattern = &rule.token_ids;
+    let steps = &rule.steps;
     let tokens = stream.tokens();
 
-    if pattern.is_empty() || tokens.len() < pattern.len() {
+    if steps.is_empty() || tokens.is_empty() {
         return Vec::new();
     }
 
     let mut diagnostics = Vec::new();
     let mut index = 0;
 
-    while index + pattern.len() <= tokens.len() {
-        let slice = &tokens[index..index + pattern.len()];
-
-        if matches_sequence(slice, pattern, file.text()) {
-            let span = Span::new(slice[0].span.start, slice[slice.len() - 1].span.end);
+    while index < tokens.len() {
+        if let Some(end_index) = match_steps(tokens, index, steps, file.text()) {
+            let span = Span::new(tokens[index].span.start, tokens[end_index - 1].span.end);
             diagnostics.push(Diagnostic {
                 rule_id: rule.id,
                 severity: rule.severity,
@@ -37,8 +36,7 @@ pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStrea
                 message: rule.message.clone(),
             });
 
-            index += pattern.len();
-
+            index = end_index;
             continue;
         }
 
@@ -80,30 +78,56 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
     diagnostics
 }
 
-// Adjacent sequence tokens may only be separated by whitespace.
-fn matches_sequence(tokens: &[Token], pattern: &[crate::TokenId], source: &str) -> bool {
-    for (token, &expected_id) in tokens.iter().zip(pattern.iter()) {
-        if token.id != expected_id {
-            return false;
+fn match_steps(tokens: &[Token], start: usize, steps: &[RuleStep], source: &str) -> Option<usize> {
+    let RuleStep::Token(first_id) = steps[0] else {
+        return None;
+    };
+
+    if tokens[start].id != first_id {
+        return None;
+    }
+
+    let mut tok_idx = start + 1;
+    let mut step_idx = 1;
+
+    while step_idx < steps.len() {
+        match steps[step_idx] {
+            RuleStep::Token(expected_id) => {
+                if tok_idx >= tokens.len() || tokens[tok_idx].id != expected_id {
+                    return None;
+                }
+
+                // Adjacent token steps may only be separated by whitespace.
+                let gap = &source[tokens[tok_idx - 1].span.end as usize..tokens[tok_idx].span.start as usize];
+
+                if !gap.chars().all(char::is_whitespace) {
+                    return None;
+                }
+
+                tok_idx += 1;
+                step_idx += 1;
+            }
+            RuleStep::Skip => {
+                let RuleStep::Token(anchor_id) = *steps.get(step_idx + 1)? else {
+                    return None;
+                };
+
+                // Flatly advance to the first matching anchor without inferring delimiter nesting.
+                let anchor_idx = (tok_idx..tokens.len()).find(|&idx| tokens[idx].id == anchor_id)?;
+                tok_idx = anchor_idx + 1;
+                step_idx += 2;
+            }
         }
     }
 
-    for pair in tokens.windows(2) {
-        let gap = &source[pair[0].span.end as usize..pair[1].span.start as usize];
-
-        if !gap.chars().all(char::is_whitespace) {
-            return false;
-        }
-    }
-
-    true
+    Some(tok_idx)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{evaluate_forbid, evaluate_source};
     use crate::{
-        ForbidRule, Interner, LineCol, Severity, SourceTable, Span, Token, TokenId, TokenStream, lex_literal,
+        ForbidRule, Interner, LineCol, RuleStep, Severity, SourceTable, Span, Token, TokenId, TokenStream, lex_literal,
         lower_source, parse_definition,
     };
 
@@ -114,7 +138,7 @@ mod tests {
         ForbidRule {
             id,
             severity: Severity::Warn,
-            token_ids,
+            steps: token_ids.into_iter().map(RuleStep::Token).collect(),
             excludes: Vec::new(),
             message: "Remove TODO.".to_string(),
         }
@@ -374,6 +398,69 @@ source cs from "**/*.cs" {
         let pos = file.position(diagnostics[0].span.start);
 
         assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 2, column: 12 }));
+    }
+
+    #[test]
+    fn evaluate_source_flat_skip_allows_trailing_comma_and_mixed_punctuation() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid "fn" "(" ... ")" message "call" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "fn(a; b: [1, 2],)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 17));
+    }
+
+    #[test]
+    fn evaluate_source_flat_skip_stops_at_first_anchor_without_nesting() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid "(" ... ")" message "group" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "(a, (b))");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 7));
+    }
+
+    #[test]
+    fn evaluate_source_flat_skip_matches_empty_span_between_anchors() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid "(" ... ")" message "group" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "call()");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(4, 6));
+    }
+
+    #[test]
+    fn evaluate_source_flat_skip_ignores_anchor_inside_string() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  ignore strings "\""
+  warn R forbid "(" ... ")" message "group"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "f(\")\", x)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(1, 9));
     }
 
     #[test]

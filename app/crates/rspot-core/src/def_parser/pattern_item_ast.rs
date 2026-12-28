@@ -54,4 +54,10 @@ pub enum PatternItemAst {
         /// Span covering the token name in the definition file.
         span: Span,
     },
+
+    /// Flat wildcard skip (`...`) advancing to the next anchor token.
+    Ellipsis {
+        /// Span covering `...` in the definition file.
+        span: Span,
+    },
 }

@@ -40,6 +40,9 @@ pub enum DefTokenKind {
     /// Range separator (`..`).
     DotDot,
 
+    /// Flat wildcard skip (`...`).
+    Ellipsis,
+
     /// Equals sign (`=`).
     Equals,
 

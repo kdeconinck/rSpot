@@ -390,6 +390,12 @@ impl<'a> Parser<'a> {
             return Ok(None);
         };
 
+        if token.kind == DefTokenKind::Ellipsis {
+            self.cursor += 1;
+
+            return Ok(Some(PatternItemAst::Ellipsis { span: token.span }));
+        }
+
         if token.kind == DefTokenKind::String {
             let literal = self.expect_literal("a literal string to forbid")?;
 
@@ -835,7 +841,9 @@ source txt from "**/*.txt" {
             .iter()
             .filter_map(|item| match item {
                 crate::PatternItemAst::Literal(lit) => Some(lit.value.as_str()),
-                crate::PatternItemAst::Builtin { .. } | crate::PatternItemAst::Named { .. } => None,
+                crate::PatternItemAst::Builtin { .. }
+                | crate::PatternItemAst::Named { .. }
+                | crate::PatternItemAst::Ellipsis { .. } => None,
             })
             .collect();
 
@@ -856,7 +864,9 @@ source txt from "**/*.txt" {
             .iter()
             .filter_map(|item| match item {
                 crate::PatternItemAst::Builtin { kind, .. } => Some(*kind),
-                crate::PatternItemAst::Literal(_) | crate::PatternItemAst::Named { .. } => None,
+                crate::PatternItemAst::Literal(_)
+                | crate::PatternItemAst::Named { .. }
+                | crate::PatternItemAst::Ellipsis { .. } => None,
             })
             .collect();
 
@@ -885,6 +895,21 @@ source txt from "**/*.txt" {
     }
 
     #[test]
+    fn parse_definition_ellipsis_parses_skip_item() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid "(" ... ")" message "m" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            ast.rules[0].pattern[1],
+            crate::PatternItemAst::Ellipsis { .. }
+        ));
+    }
+
+    #[test]
     fn parse_definition_paired_delimiter_tokens_parse_all_kinds() {
         // Arrange.
         let source = r#"source x from "*.x" { warn R forbid parens braces brackets message "m" }"#;
@@ -898,7 +923,9 @@ source txt from "**/*.txt" {
             .iter()
             .filter_map(|item| match item {
                 crate::PatternItemAst::Builtin { kind, .. } => Some(*kind),
-                crate::PatternItemAst::Literal(_) | crate::PatternItemAst::Named { .. } => None,
+                crate::PatternItemAst::Literal(_)
+                | crate::PatternItemAst::Named { .. }
+                | crate::PatternItemAst::Ellipsis { .. } => None,
             })
             .collect();
 

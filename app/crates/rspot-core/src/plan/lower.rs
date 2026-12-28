@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 
 use super::{
-    CommentSpec, ForbidRule, InterpSpec, LowerError, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr,
-    TokenPattern,
+    CommentSpec, ForbidRule, InterpSpec, LowerError, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef,
+    TokenExpr, TokenPattern,
 };
 use crate::{
     BuiltinToken, CommentSpecAst, Interner, InterpSpecAst, PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst,
@@ -25,44 +25,14 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
     for rule in &ast.rules {
-        let mut token_ids = Vec::with_capacity(rule.pattern.len());
-
-        for item in &rule.pattern {
-            let pattern = match item {
-                PatternItemAst::Literal(literal) => {
-                    if literal.value.is_empty() {
-                        return Err(LowerError::new("forbidden literal must not be empty", literal.span));
-                    }
-
-                    TokenPattern::Literal(literal.value.clone())
-                }
-                PatternItemAst::Builtin { kind, .. } => match kind {
-                    BuiltinToken::Ident => TokenPattern::Ident,
-                    BuiltinToken::Int => TokenPattern::Int,
-                    BuiltinToken::Str => TokenPattern::Str,
-                    BuiltinToken::Newline => TokenPattern::Newline,
-                    BuiltinToken::Parens => TokenPattern::Parens,
-                    BuiltinToken::Braces => TokenPattern::Braces,
-                    BuiltinToken::Brackets => TokenPattern::Brackets,
-                },
-                PatternItemAst::Named { name, span } => {
-                    let Some(expr) = custom_tokens.get(name) else {
-                        return Err(LowerError::new(format!("unknown token '{name}'"), *span));
-                    };
-
-                    TokenPattern::Custom(expr.clone())
-                }
-            };
-
-            token_ids.push(intern_token(&mut tokens, pattern));
-        }
+        let steps = lower_rule_steps(&rule.pattern, &custom_tokens, &mut tokens)?;
 
         let id = interner.intern(&rule.id);
 
         rules.push(ForbidRule {
             id,
             severity: rule.severity,
-            token_ids,
+            steps,
             excludes: rule.excludes.clone(),
             message: rule.message.clone(),
         });
@@ -78,6 +48,64 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         tokens,
         rules,
     })
+}
+
+fn lower_rule_steps(
+    items: &[PatternItemAst],
+    custom_tokens: &HashMap<String, TokenExpr>,
+    tokens: &mut Vec<TokenDef>,
+) -> Result<Vec<RuleStep>, LowerError> {
+    let mut steps = Vec::with_capacity(items.len());
+
+    for (index, item) in items.iter().enumerate() {
+        if let PatternItemAst::Ellipsis { span } = item {
+            if index == 0 {
+                return Err(LowerError::new("'...' cannot start a pattern", *span));
+            }
+
+            if index + 1 == items.len() {
+                return Err(LowerError::new("'...' must be followed by an anchor token", *span));
+            }
+
+            if matches!(steps.last(), Some(RuleStep::Skip)) {
+                return Err(LowerError::new("consecutive '...' skips are not allowed", *span));
+            }
+
+            steps.push(RuleStep::Skip);
+            continue;
+        }
+
+        let pattern = match item {
+            PatternItemAst::Literal(literal) => {
+                if literal.value.is_empty() {
+                    return Err(LowerError::new("forbidden literal must not be empty", literal.span));
+                }
+
+                TokenPattern::Literal(literal.value.clone())
+            }
+            PatternItemAst::Builtin { kind, .. } => match kind {
+                BuiltinToken::Ident => TokenPattern::Ident,
+                BuiltinToken::Int => TokenPattern::Int,
+                BuiltinToken::Str => TokenPattern::Str,
+                BuiltinToken::Newline => TokenPattern::Newline,
+                BuiltinToken::Parens => TokenPattern::Parens,
+                BuiltinToken::Braces => TokenPattern::Braces,
+                BuiltinToken::Brackets => TokenPattern::Brackets,
+            },
+            PatternItemAst::Named { name, span } => {
+                let Some(expr) = custom_tokens.get(name) else {
+                    return Err(LowerError::new(format!("unknown token '{name}'"), *span));
+                };
+
+                TokenPattern::Custom(expr.clone())
+            }
+            PatternItemAst::Ellipsis { .. } => unreachable!("handled above"),
+        };
+
+        steps.push(RuleStep::Token(intern_token(tokens, pattern)));
+    }
+
+    Ok(steps)
 }
 
 fn lower_interpolations(specs: &[InterpSpecAst]) -> Result<Vec<InterpSpec>, LowerError> {
@@ -404,10 +432,15 @@ source txt from "**/*.txt" {
             (
                 interner.resolve(rule.id),
                 rule.severity,
-                rule.token_ids.as_slice(),
+                rule.steps.as_slice(),
                 rule.message.as_str()
             ),
-            ("NO_TODO", Severity::Warn, [TokenId(0)].as_slice(), "Remove TODO.")
+            (
+                "NO_TODO",
+                Severity::Warn,
+                [crate::RuleStep::Token(TokenId(0))].as_slice(),
+                "Remove TODO."
+            )
         );
     }
 
@@ -587,6 +620,34 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(err.message, "character range 'z'..'a' is reversed");
+    }
+
+    #[test]
+    fn lower_source_leading_ellipsis_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid ... ")" message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "'...' cannot start a pattern");
+    }
+
+    #[test]
+    fn lower_source_trailing_ellipsis_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid "(" ... message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "'...' must be followed by an anchor token");
     }
 
     #[test]
