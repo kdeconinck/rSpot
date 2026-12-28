@@ -8,12 +8,14 @@ mod interner;
 mod line_map;
 mod source;
 mod span;
+mod token;
 
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use interner::{Interner, Symbol};
 pub use line_map::{LineCol, LineMap};
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
+pub use token::{Token, TokenId, TokenStream};
 
 /// Returns the crate version string.
 pub fn version() -> &'static str {
