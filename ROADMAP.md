@@ -114,7 +114,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 18: Single-token `forbid` evaluator**
   Match the lowered `ForbidRule` over a `TokenStream` and emit `Diagnostic`s with exact `(line, col)`. Unit-test
   zero hits, multiple hits, and line positions.
-- [ ] **Phase 19: CLI `rspot analyze` (wired via `rspot-cmd`)**
+- [x] **Phase 19: CLI `rspot analyze` (wired via `rspot-cmd`)**
   Register `analyze <def.rspot> <dir>` as a `rspot-cmd` handler with `--no-color`, walk files by simple suffix
   matching (e.g. `.txt`), run the pipeline, render aligned findings via `rspot-output`/`rspot-ansi`, and exit `1`
   on errors / `0` otherwise. Add an end-to-end CLI integration test.

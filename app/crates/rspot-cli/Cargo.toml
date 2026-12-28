@@ -14,4 +14,7 @@ name = "rspot"
 path = "src/main.rs"
 
 [dependencies]
+rspot-ansi = { path = "../rspot-ansi" }
+rspot-cmd = { path = "../rspot-cmd" }
 rspot-core = { path = "../rspot-core" }
+rspot-output = { path = "../rspot-output" }

@@ -10,7 +10,10 @@ version = "0.1.0"
 name = "rspot-cli"
 version = "0.1.0"
 dependencies = [
+ "rspot-ansi",
+ "rspot-cmd",
  "rspot-core",
+ "rspot-output",
 ]
 
 [[package]]

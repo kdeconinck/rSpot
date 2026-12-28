@@ -1,0 +1,149 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! End-to-end integration tests for the `rspot analyze` CLI command.
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+struct TempWorkspace {
+    root: PathBuf,
+}
+
+impl TempWorkspace {
+    fn new(name: &str) -> Self {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("rspot_cli_{name}_{}_{id}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+
+        Self { root }
+    }
+
+    fn write(&self, relative: &str, content: &str) -> PathBuf {
+        let path = self.root.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+
+        fs::write(&path, content).unwrap();
+
+        path
+    }
+
+    fn run_analyze(&self, def_relative: &str) -> Output {
+        let def_path = self.root.join(def_relative);
+
+        Command::new(env!("CARGO_BIN_EXE_rspot"))
+            .args(["analyze", "--no-color"])
+            .arg(def_path)
+            .arg(&self.root)
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn analyze_error_rule_exits_with_failure() {
+    // Arrange.
+    let ws = TempWorkspace::new("err_exit");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+
+    ws.write("notes/todo.txt", "ok\n  TODO");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn analyze_error_rule_reports_finding_line() {
+    // Arrange.
+    let ws = TempWorkspace::new("err_out");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+
+    ws.write("notes/todo.txt", "ok\n  TODO");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("[Error]: notes/todo.txt@2:3 - Remove TODO."));
+}
+
+#[test]
+fn analyze_warn_only_rule_exits_with_success() {
+    // Arrange.
+    let ws = TempWorkspace::new("warn_exit");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+
+    ws.write("notes/todo.txt", "TODO");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn analyze_no_matches_reports_zero_findings() {
+    // Arrange.
+    let ws = TempWorkspace::new("clean");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+
+    ws.write("notes/clean.txt", "all good");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert_eq!(stdout, "Analyzed 1 file(s): 0 error(s), 0 warning(s), 0 info.\n");
+}
+
+#[test]
+fn analyze_ignores_non_matching_extension() {
+    // Arrange.
+    let ws = TempWorkspace::new("ext_filter");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+
+    ws.write("notes/todo.md", "TODO");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert_eq!(stdout, "Analyzed 0 file(s): 0 error(s), 0 warning(s), 0 info.\n");
+}
