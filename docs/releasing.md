@@ -8,13 +8,13 @@ To release, change `[workspace.package].version` in `app/Cargo.toml`, using a Ca
 
 ```toml
 [workspace.package]
-version = "0.4.0-beta1"
+version = "0.5.0-beta1"
 ```
 
 Run `cargo check --workspace --manifest-path app/Cargo.toml` to update `app/Cargo.lock`, then commit both files
 and merge or push to `main`. The workflow compares the version with the previous push, builds the image, runs
-the Rust workspace tests and container smoke tests, creates Git tag `v0.4.0-beta1`, and publishes
-`ghcr.io/kdeconinck/rspot:v0.4.0-beta1`. You do not need to create or push the tag yourself.
+the Rust workspace tests and container smoke tests, creates Git tag `v0.5.0-beta1`, and publishes
+`ghcr.io/kdeconinck/rspot:v0.5.0-beta1`. You do not need to create or push the tag yourself.
 
 Other manifest changes skip publishing. Existing tags are never moved; use a new version for a different commit.
 For a failed release, rerun the workflow, or use **Actions → Publish Docker image → Run workflow** on `main`
