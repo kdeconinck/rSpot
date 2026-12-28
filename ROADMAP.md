@@ -85,7 +85,7 @@ Small, standalone crates with zero coupling to `rspot-core`, ready to reuse acro
 - [x] **Phase 10: `rspot-output` — `Tree` & indented-block renderer**
   Add a lightweight `Tree` formatter using box-drawing connectors (`├──`, `└──`, `│`) for hierarchical output
   (later reused by `parse` and `inspect`). Unit-test single, nested, and empty trees.
-- [ ] **Phase 11: `rspot-cmd` — command spec & argument parser**
+- [x] **Phase 11: `rspot-cmd` — command spec & argument parser**
   Define `CommandSpec`, subcommands, positional args, and flags (`--bool`, `--opt <value>`, `-s` short forms, `--`
   terminator). Return structured `ParsedArgs` or clear errors on unknown flags, missing values, or extra args.
   Unit-test parsing and error cases.

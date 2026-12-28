@@ -14,6 +14,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rspot-cmd"
+version = "0.1.0"
+
+[[package]]
 name = "rspot-core"
 version = "0.1.0"
 
