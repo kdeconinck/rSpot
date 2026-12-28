@@ -9,3 +9,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rspot-ansi = { path = "../rspot-ansi" }
+rspot-output = { path = "../rspot-output" }

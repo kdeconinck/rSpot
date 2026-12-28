@@ -89,7 +89,7 @@ Small, standalone crates with zero coupling to `rspot-core`, ready to reuse acro
   Define `CommandSpec`, subcommands, positional args, and flags (`--bool`, `--opt <value>`, `-s` short forms, `--`
   terminator). Return structured `ParsedArgs` or clear errors on unknown flags, missing values, or extra args.
   Unit-test parsing and error cases.
-- [ ] **Phase 12: `rspot-cmd` — handler dispatch & auto-generated help**
+- [x] **Phase 12: `rspot-cmd` — handler dispatch & auto-generated help**
   Add a `Command` trait/router so each command lives in its own module, plus formatted `--help` output built with
   `rspot-output` tables and `rspot-ansi` styling (including subcommand help). Unit-test dispatch and help rendering.
 

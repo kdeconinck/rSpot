@@ -1,0 +1,266 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Top-level command router handling `--help`, parsing errors, and subcommand dispatch.
+use std::process::ExitCode;
+
+use super::{Command, CommandIo};
+use crate::{CommandSpec, format_help, parse_args};
+
+/// Registers CLI subcommands, renders help, and dispatches invocations to handlers.
+pub struct Router {
+    name: &'static str,
+    summary: &'static str,
+    commands: Vec<Box<dyn Command>>,
+}
+
+impl Router {
+    /// Creates a new root router with the given program name and summary.
+    pub fn new(name: &'static str, summary: &'static str) -> Self {
+        Self {
+            name,
+            summary,
+            commands: Vec::new(),
+        }
+    }
+
+    /// Registers a subcommand handler on this router.
+    pub fn register<C: Command + 'static>(mut self, command: C) -> Self {
+        self.commands.push(Box::new(command));
+
+        self
+    }
+
+    /// Builds the root [`CommandSpec`] including all registered subcommands.
+    pub fn spec(&self) -> CommandSpec {
+        let mut root = CommandSpec::new(self.name, self.summary);
+
+        for command in &self.commands {
+            root = root.subcommand(command.spec());
+        }
+
+        root
+    }
+
+    /// Parses `raw_args`, prints help or errors as needed, and runs the matched command.
+    pub fn dispatch(&self, raw_args: &[String], io: &mut CommandIo<'_>) -> ExitCode {
+        let root_spec = self.spec();
+
+        if raw_args.is_empty() || is_help_flag(&raw_args[0]) {
+            let _ = writeln!(io.stdout, "{}", format_help(&root_spec, &[self.name], io.color));
+
+            return ExitCode::SUCCESS;
+        }
+
+        let Some(handler) = self.find_command(&raw_args[0]) else {
+            let _ = writeln!(io.stderr, "{}: unknown command '{}'", self.name, raw_args[0]);
+
+            return ExitCode::FAILURE;
+        };
+
+        let sub_spec = handler.spec();
+        let sub_args = &raw_args[1..];
+
+        if requests_help(sub_args) {
+            let _ = writeln!(
+                io.stdout,
+                "{}",
+                format_help(&sub_spec, &[self.name, sub_spec.name], io.color)
+            );
+
+            return ExitCode::SUCCESS;
+        }
+
+        let parsed = match parse_args(&root_spec, raw_args) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                let _ = writeln!(io.stderr, "{}: {err}", self.name);
+
+                return ExitCode::FAILURE;
+            }
+        };
+
+        handler.run(&parsed, io)
+    }
+
+    fn find_command(&self, name: &str) -> Option<&dyn Command> {
+        self.commands
+            .iter()
+            .find(|cmd| cmd.spec().name == name)
+            .map(Box::as_ref)
+    }
+}
+
+fn is_help_flag(token: &str) -> bool {
+    token == "--help" || token == "-h"
+}
+
+fn requests_help(args: &[String]) -> bool {
+    for token in args {
+        if token == "--" {
+            return false;
+        }
+
+        if is_help_flag(token) {
+            return true;
+        }
+    }
+
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::ExitCode;
+
+    use super::{Command, CommandIo, Router};
+    use crate::{ArgSpec, CommandSpec, ParsedArgs};
+
+    struct EchoCommand;
+
+    impl Command for EchoCommand {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("echo", "Print input.").arg(ArgSpec::required("text", "Text to print."))
+        }
+
+        fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
+            let text = &args.positionals()[0];
+            let _ = writeln!(io.stdout, "{text}");
+
+            ExitCode::SUCCESS
+        }
+    }
+
+    fn router() -> Router {
+        Router::new("rspot", "Static analyzer.").register(EchoCommand)
+    }
+
+    fn run_router(args: &[&str]) -> (ExitCode, String, String) {
+        let owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = {
+            let mut io = CommandIo {
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+                color: false,
+            };
+            router().dispatch(&owned, &mut io)
+        };
+
+        (
+            code,
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+        )
+    }
+
+    #[test]
+    fn dispatch_no_args_returns_success() {
+        // Arrange.
+        let args: &[&str] = &[];
+
+        // Act.
+        let (code, _, _) = run_router(args);
+
+        // Assert.
+        assert_eq!(code, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn dispatch_no_args_prints_root_help() {
+        // Arrange.
+        let args: &[&str] = &[];
+
+        // Act.
+        let (_, stdout, _) = run_router(args);
+
+        // Assert.
+        assert!(stdout.contains("Usage: rspot <COMMAND>"));
+    }
+
+    #[test]
+    fn dispatch_root_help_flag_prints_subcommand_list() {
+        // Arrange.
+        let args = ["--help"];
+
+        // Act.
+        let (_, stdout, _) = run_router(&args);
+
+        // Assert.
+        assert!(stdout.contains("echo  Print input."));
+    }
+
+    #[test]
+    fn dispatch_subcommand_help_flag_prints_subcommand_usage_without_required_arg() {
+        // Arrange.
+        let args = ["echo", "--help"];
+
+        // Act.
+        let (_, stdout, _) = run_router(&args);
+
+        // Assert.
+        assert!(stdout.contains("Usage: rspot echo [OPTIONS] <text>"));
+    }
+
+    #[test]
+    fn dispatch_help_flag_after_terminator_runs_command() {
+        // Arrange.
+        let args = ["echo", "--", "--help"];
+
+        // Act.
+        let (_, stdout, _) = run_router(&args);
+
+        // Assert.
+        assert_eq!(stdout, "--help\n");
+    }
+
+    #[test]
+    fn dispatch_valid_subcommand_runs_handler_and_writes_output() {
+        // Arrange.
+        let args = ["echo", "hello"];
+
+        // Act.
+        let (_, stdout, _) = run_router(&args);
+
+        // Assert.
+        assert_eq!(stdout, "hello\n");
+    }
+
+    #[test]
+    fn dispatch_unknown_command_returns_failure() {
+        // Arrange.
+        let args = ["bogus"];
+
+        // Act.
+        let (code, _, _) = run_router(&args);
+
+        // Assert.
+        assert_eq!(code, ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn dispatch_unknown_command_reports_error_to_stderr() {
+        // Arrange.
+        let args = ["bogus"];
+
+        // Act.
+        let (_, _, stderr) = run_router(&args);
+
+        // Assert.
+        assert!(stderr.contains("unknown command 'bogus'"));
+    }
+
+    #[test]
+    fn dispatch_parse_error_reports_error_to_stderr() {
+        // Arrange.
+        let args = ["echo"];
+
+        // Act.
+        let (_, _, stderr) = run_router(&args);
+
+        // Assert.
+        assert!(stderr.contains("missing required argument '<text>'"));
+    }
+}
