@@ -419,17 +419,17 @@ fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx<'_>) -> 
             Box::new(lower_expr(right, allowed, ctx)?),
         )),
         ExprAst::Call {
-            receiver, method, arg, ..
+            receiver, method, args, ..
         } => {
-            let lowered_arg = match arg {
-                Some(expr) => Some(Box::new(lower_expr(expr, allowed, ctx)?)),
-                None => None,
-            };
+            let lowered_args = args
+                .iter()
+                .map(|expr| lower_expr(expr, allowed, ctx))
+                .collect::<Result<Vec<_>, _>>()?;
 
             Ok(WhereExpr::Call {
                 receiver: Box::new(lower_expr(receiver, allowed, ctx)?),
                 method: *method,
-                arg: lowered_arg,
+                args: lowered_args,
             })
         }
         ExprAst::Contains {

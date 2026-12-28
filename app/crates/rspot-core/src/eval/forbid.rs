@@ -1781,6 +1781,123 @@ source x from "*.x" {
     }
 
     #[test]
+    fn evaluate_source_where_part_returns_segment_at_index() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.part(".", 1) == "request"
+    message "{p.part(\".\", 1)}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input.request.path");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["request"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_part_negative_index_counts_from_end() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.part(".", -1) == "path"
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input.request.path");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_where_part_out_of_range_returns_empty_text() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.part(".", 5) == ""
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input.request.path");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_where_part_negative_index_out_of_range_returns_empty_text() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.part(".", -9) == ""
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_where_part_with_text_index_reports_evaluation_error() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p.part(".", "1") == "x"
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input");
+
+        // Act.
+        let result = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn evaluate_source_where_first_with_empty_separator_reports_evaluation_error() {
         // Arrange.
         let plan = plan_for(

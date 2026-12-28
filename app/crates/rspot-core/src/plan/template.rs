@@ -14,8 +14,8 @@ pub struct TemplateCall {
     /// Helper method invoked on the current string value.
     pub method: StringMethod,
 
-    /// Optional literal string argument (for `startsWith` / `endsWith`).
-    pub arg: Option<String>,
+    /// Literal arguments (quoted strings or integers), in call order.
+    pub args: Vec<Value>,
 }
 
 /// Single segment of a compiled [`MessageTemplate`].
@@ -122,7 +122,7 @@ impl MessageTemplate {
                             break;
                         };
 
-                        match apply_string_method(call.method, text, call.arg.as_deref()) {
+                        match apply_string_method(call.method, text, &call.args) {
                             Ok(next) => current = next,
                             Err(_) => break,
                         }
@@ -175,6 +175,10 @@ fn read_placeholder(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, span: 
 
 /// Splits on `.` characters that are not inside a double-quoted argument.
 fn split_outside_quotes(raw: &str) -> Vec<&str> {
+    split_outside_quotes_on(raw, '.')
+}
+
+fn split_outside_quotes_on(raw: &str, separator: char) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut quoted = false;
@@ -182,7 +186,7 @@ fn split_outside_quotes(raw: &str) -> Vec<&str> {
     for (idx, ch) in raw.char_indices() {
         match ch {
             '"' => quoted = !quoted,
-            '.' if !quoted => {
+            ch if ch == separator && !quoted => {
                 parts.push(&raw[start..idx]);
                 start = idx + 1;
             }
@@ -192,6 +196,28 @@ fn split_outside_quotes(raw: &str) -> Vec<&str> {
 
     parts.push(&raw[start..]);
     parts
+}
+
+/// Parses comma-separated literal arguments: double-quoted strings or integers.
+fn parse_call_args(text: &str, span: Span) -> Result<Vec<Value>, LowerError> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+
+    split_outside_quotes_on(text, ',')
+        .into_iter()
+        .map(|raw| parse_literal(raw.trim(), span))
+        .collect()
+}
+
+fn parse_literal(raw: &str, span: Span) -> Result<Value, LowerError> {
+    if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+        return Ok(Value::Str(raw[1..raw.len() - 1].to_string()));
+    }
+
+    raw.parse::<i64>()
+        .map(Value::Int)
+        .map_err(|_| LowerError::new(format!("argument '{raw}' must be a quoted string or an integer"), span))
 }
 
 fn parse_placeholder_expr(raw: &str, span: Span) -> Result<(String, Vec<TemplateCall>), LowerError> {
@@ -223,30 +249,26 @@ fn parse_placeholder_expr(raw: &str, span: Span) -> Result<(String, Vec<Template
                 span,
             ));
         };
-        let Some((method, expects_arg)) = StringMethod::from_name(method_name.trim()) else {
+        let Some((method, arity)) = StringMethod::from_name(method_name.trim()) else {
             return Err(LowerError::new(
                 format!("unknown string helper '.{}()' in message template", method_name.trim()),
                 span,
             ));
         };
+        let args = parse_call_args(arg_text, span)?;
 
-        let arg_trimmed = arg_text.trim();
-        let arg = if expects_arg {
-            if arg_trimmed.len() >= 2 && arg_trimmed.starts_with('"') && arg_trimmed.ends_with('"') {
-                Some(arg_trimmed[1..arg_trimmed.len() - 1].to_string())
-            } else {
-                return Err(LowerError::new(
-                    format!("'.{method_name}(...)' requires a quoted string argument"),
-                    span,
-                ));
-            }
-        } else if !arg_trimmed.is_empty() {
-            return Err(LowerError::new(format!("'.{method_name}()' takes no arguments"), span));
-        } else {
-            None
-        };
+        if args.len() != arity {
+            return Err(LowerError::new(
+                format!(
+                    "'.{}()' takes {arity} argument(s), got {}",
+                    method_name.trim(),
+                    args.len()
+                ),
+                span,
+            ));
+        }
 
-        calls.push(TemplateCall { method, arg });
+        calls.push(TemplateCall { method, args });
     }
 
     Ok((name, calls))

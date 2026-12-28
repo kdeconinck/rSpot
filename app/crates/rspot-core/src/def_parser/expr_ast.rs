@@ -57,21 +57,25 @@ pub enum StringMethod {
 
     /// Returns the number of separator-delimited parts as an integer.
     Parts,
+
+    /// Returns the separator-delimited part at an index (negative counts from the end, empty if out of range).
+    Part,
 }
 
 impl StringMethod {
-    /// Resolves a helper name to its method and whether it requires one argument.
-    pub fn from_name(name: &str) -> Option<(Self, bool)> {
+    /// Resolves a helper name to its method and the number of arguments it requires.
+    pub fn from_name(name: &str) -> Option<(Self, usize)> {
         match name {
-            "unquote" => Some((Self::Unquote, false)),
-            "trim" => Some((Self::Trim, false)),
-            "lower" => Some((Self::Lower, false)),
-            "startsWith" => Some((Self::StartsWith, true)),
-            "endsWith" => Some((Self::EndsWith, true)),
-            "compact" => Some((Self::Compact, false)),
-            "first" => Some((Self::First, true)),
-            "last" => Some((Self::Last, true)),
-            "parts" => Some((Self::Parts, true)),
+            "unquote" => Some((Self::Unquote, 0)),
+            "trim" => Some((Self::Trim, 0)),
+            "lower" => Some((Self::Lower, 0)),
+            "startsWith" => Some((Self::StartsWith, 1)),
+            "endsWith" => Some((Self::EndsWith, 1)),
+            "compact" => Some((Self::Compact, 0)),
+            "first" => Some((Self::First, 1)),
+            "last" => Some((Self::Last, 1)),
+            "parts" => Some((Self::Parts, 1)),
+            "part" => Some((Self::Part, 2)),
             _ => None,
         }
     }
@@ -127,8 +131,8 @@ pub enum ExprAst {
         /// Built-in string helper method.
         method: StringMethod,
 
-        /// Optional single argument expression (for `startsWith` / `endsWith`).
-        arg: Option<Box<ExprAst>>,
+        /// Argument expressions, in call order.
+        args: Vec<ExprAst>,
 
         /// Span covering the method name in the definition file.
         span: Span,

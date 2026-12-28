@@ -93,8 +93,8 @@ pub enum WhereExpr {
         /// Built-in string helper method.
         method: StringMethod,
 
-        /// Optional single argument expression.
-        arg: Option<Box<WhereExpr>>,
+        /// Argument expressions, in call order.
+        args: Vec<WhereExpr>,
     },
 
     /// Scoped sub-pattern check over a captured balanced group (`target [does not] contain (...)`).
@@ -183,20 +183,17 @@ impl WhereExpr {
 
                 right.eval_with(ctx)?.into_bool().map(Value::Bool)
             }
-            Self::Call { receiver, method, arg } => {
+            Self::Call { receiver, method, args } => {
                 let target = match receiver.eval_with(ctx)? {
                     Value::Str(text) => text,
                     other => return Err(format!("string method receiver must be a string, got '{other:?}'")),
                 };
-                let arg_value = match arg {
-                    Some(expr) => match expr.eval_with(ctx)? {
-                        Value::Str(text) => Some(text),
-                        other => return Err(format!("string method argument must be a string, got '{other:?}'")),
-                    },
-                    None => None,
-                };
+                let values = args
+                    .iter()
+                    .map(|expr| expr.eval_with(ctx))
+                    .collect::<Result<Vec<_>, _>>()?;
 
-                apply_string_method(*method, &target, arg_value.as_deref())
+                apply_string_method(*method, &target, &values)
             }
             Self::Contains {
                 target,
@@ -242,43 +239,57 @@ fn strip_outer_delimiters(text: &str) -> &str {
 }
 
 /// Applies a built-in string helper method to `text`.
-pub fn apply_string_method(method: StringMethod, text: &str, arg: Option<&str>) -> Result<Value, String> {
+pub fn apply_string_method(method: StringMethod, text: &str, args: &[Value]) -> Result<Value, String> {
     match method {
         StringMethod::Unquote => Ok(Value::Str(unquote_text(text).to_string())),
         StringMethod::Trim => Ok(Value::Str(text.trim().to_string())),
         StringMethod::Lower => Ok(Value::Str(text.to_lowercase())),
-        StringMethod::StartsWith => {
-            let prefix = arg.ok_or_else(|| "startsWith requires a prefix argument".to_string())?;
-            Ok(Value::Bool(text.starts_with(prefix)))
-        }
-        StringMethod::EndsWith => {
-            let suffix = arg.ok_or_else(|| "endsWith requires a suffix argument".to_string())?;
-            Ok(Value::Bool(text.ends_with(suffix)))
-        }
+        StringMethod::StartsWith => Ok(Value::Bool(text.starts_with(str_arg(args, 0, "startsWith")?))),
+        StringMethod::EndsWith => Ok(Value::Bool(text.ends_with(str_arg(args, 0, "endsWith")?))),
         StringMethod::Compact => Ok(Value::Str(text.chars().filter(|ch| !ch.is_whitespace()).collect())),
         StringMethod::First => {
-            let sep = separator(arg, "first")?;
+            let sep = separator(args, "first")?;
             Ok(Value::Str(
                 text.split_once(sep).map_or(text, |(head, _)| head).to_string(),
             ))
         }
         StringMethod::Last => {
-            let sep = separator(arg, "last")?;
+            let sep = separator(args, "last")?;
             Ok(Value::Str(
                 text.rsplit_once(sep).map_or(text, |(_, tail)| tail).to_string(),
             ))
         }
-        StringMethod::Parts => {
-            let sep = separator(arg, "parts")?;
-            Ok(Value::Int(text.split(sep).count() as i64))
-        }
+        StringMethod::Parts => Ok(Value::Int(text.split(separator(args, "parts")?).count() as i64)),
+        StringMethod::Part => part_at(text, separator(args, "part")?, int_arg(args, 1, "part")?),
     }
 }
 
-fn separator<'a>(arg: Option<&'a str>, method: &str) -> Result<&'a str, String> {
-    match arg {
-        Some(sep) if !sep.is_empty() => Ok(sep),
-        _ => Err(format!("{method} requires a non-empty separator argument")),
+fn part_at(text: &str, sep: &str, index: i64) -> Result<Value, String> {
+    let parts: Vec<&str> = text.split(sep).collect();
+    let resolved = if index < 0 { index + parts.len() as i64 } else { index };
+    let part = usize::try_from(resolved).ok().and_then(|idx| parts.get(idx)).copied();
+
+    Ok(Value::Str(part.unwrap_or_default().to_string()))
+}
+
+fn str_arg<'a>(args: &'a [Value], index: usize, method: &str) -> Result<&'a str, String> {
+    match args.get(index) {
+        Some(Value::Str(text)) => Ok(text),
+        other => Err(format!("{method} requires a string argument, got '{other:?}'")),
+    }
+}
+
+fn int_arg(args: &[Value], index: usize, method: &str) -> Result<i64, String> {
+    match args.get(index) {
+        Some(Value::Int(num)) => Ok(*num),
+        other => Err(format!("{method} requires an integer argument, got '{other:?}'")),
+    }
+}
+
+fn separator<'a>(args: &'a [Value], method: &str) -> Result<&'a str, String> {
+    match str_arg(args, 0, method)? {
+        "" => Err(format!("{method} requires a non-empty separator argument")),
+        sep => Ok(sep),
     }
 }
 

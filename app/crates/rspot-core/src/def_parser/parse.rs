@@ -771,7 +771,7 @@ impl<'a> Parser<'a> {
             self.cursor += 1;
             let method_tok = self.expect_kind(DefTokenKind::Ident, "a method name")?;
             let method_name = method_tok.span.slice(self.source);
-            let Some((method, expects_arg)) = StringMethod::from_name(method_name) else {
+            let Some((method, arity)) = StringMethod::from_name(method_name) else {
                 return Err(DefParseError::new(
                     format!("unknown string helper '.{method_name}()'"),
                     method_tok.span,
@@ -779,17 +779,19 @@ impl<'a> Parser<'a> {
             };
 
             self.expect_kind(DefTokenKind::OpenParen, "'('")?;
-            let arg = if expects_arg {
-                Some(Box::new(self.parse_expr_or()?))
-            } else {
-                None
-            };
+            let mut args = Vec::new();
+            for index in 0..arity {
+                if index > 0 {
+                    self.expect_kind(DefTokenKind::Comma, "','")?;
+                }
+                args.push(self.parse_expr_or()?);
+            }
             self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
             expr = ExprAst::Call {
                 receiver: Box::new(expr),
                 method,
-                arg,
+                args,
                 span: method_tok.span,
             };
         }
