@@ -78,14 +78,23 @@ impl TestContext<'_> {
             });
         }
 
-        if actual_lines.contains(&expected_line) {
+        if !actual_lines.contains(&expected_line) {
+            return TestOutcome::Failed(TestFailure::WrongLine {
+                rule_id: expected_rule.to_string(),
+                expected_line,
+                actual_lines,
+            });
+        }
+
+        // Exact-match contract: no extra occurrences or unrelated diagnostics are allowed.
+        if self.diagnostics.len() == 1 {
             return TestOutcome::Passed;
         }
 
-        TestOutcome::Failed(TestFailure::WrongLine {
+        TestOutcome::Failed(TestFailure::ExtraDiagnostics {
             rule_id: expected_rule.to_string(),
             expected_line,
-            actual_lines,
+            actual: self.format_actual(),
         })
     }
 
@@ -217,6 +226,59 @@ test "Wrong line" on txt """
                 rule_id: "NO_TODO".to_string(),
                 expected_line: 1,
                 actual_lines: vec![2],
+            })
+        );
+    }
+
+    #[test]
+    fn run_tests_extra_hit_of_same_rule_reports_extra_diagnostics() {
+        // Arrange.
+        let def = r#"
+source txt from "*.txt" { warn NO_TODO forbid "TODO" message "m" }
+test "Extra same rule" on txt """
+  TODO
+  TODO
+""" expect NO_TODO at 1
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::ExtraDiagnostics {
+                rule_id: "NO_TODO".to_string(),
+                expected_line: 1,
+                actual: vec!["NO_TODO@1".to_string(), "NO_TODO@2".to_string()],
+            })
+        );
+    }
+
+    #[test]
+    fn run_tests_unrelated_rule_alongside_expected_reports_extra_diagnostics() {
+        // Arrange.
+        let def = r#"
+source txt from "*.txt" {
+  warn FIRST  forbid "TODO"  message "m1"
+  error SECOND forbid "FIXME" message "m2"
+}
+test "Extra other rule" on txt """
+  TODO
+  FIXME
+""" expect FIRST at 1
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::ExtraDiagnostics {
+                rule_id: "FIRST".to_string(),
+                expected_line: 1,
+                actual: vec!["FIRST@1".to_string(), "SECOND@2".to_string()],
             })
         );
     }

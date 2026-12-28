@@ -43,6 +43,18 @@ pub enum TestFailure {
         /// Actual 1-based line numbers where `rule_id` fired.
         actual_lines: Vec<u32>,
     },
+
+    /// Expected rule fired at the expected line, but additional diagnostics were also reported.
+    ExtraDiagnostics {
+        /// Expected rule identifier.
+        rule_id: String,
+
+        /// Expected 1-based line number.
+        expected_line: u32,
+
+        /// All formatted `RULE@line` entries reported by the engine.
+        actual: Vec<String>,
+    },
 }
 
 impl fmt::Display for TestFailure {
@@ -79,6 +91,17 @@ impl fmt::Display for TestFailure {
                 write!(
                     formatter,
                     "Expected '{rule_id}' at line {expected_line}, got line(s) [{lines}]."
+                )
+            }
+            Self::ExtraDiagnostics {
+                rule_id,
+                expected_line,
+                actual,
+            } => {
+                write!(
+                    formatter,
+                    "Expected only '{rule_id}' at line {expected_line}, got [{}].",
+                    actual.join(", ")
                 )
             }
         }
