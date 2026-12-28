@@ -22,7 +22,7 @@ use rspot_output::Table;
 use crate::cache::{AnalysisCache, CacheOptions};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
-use crate::machine_output::{OutputFormat, format_json, format_sarif};
+use crate::machine_output::{OutputFormat, format_html, format_json, format_sarif};
 use crate::snippet::format_snippet;
 
 /// Runs a `.rspot` definition against every matching file in a directory.
@@ -35,7 +35,7 @@ impl Command for AnalyzeCommand {
             .arg(ArgSpec::required("dir", "Target directory to analyze."))
             .flag(FlagSpec::option(
                 "format",
-                "Output format: text (default), json, or sarif.",
+                "Output format: text (default), json, sarif, or html.",
             ))
             .flag(FlagSpec::option("group-by", "Group findings by 'file' (default) or 'diagnostic'.").short('g'))
             .flag(FlagSpec::flag(
@@ -129,6 +129,7 @@ impl Command for AnalyzeCommand {
             let report = match format {
                 OutputFormat::Json => format_json(&diagnostics, &files, &suite.interner),
                 OutputFormat::Sarif => format_sarif(&diagnostics, &files, &suite.interner),
+                OutputFormat::Html => format_html(&diagnostics, &files, &suite.interner),
                 OutputFormat::Text => unreachable!(),
             };
             let _ = writeln!(io.stdout, "{report}");

@@ -1,0 +1,151 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+/** Dashboard interactions; report text is always rendered as text, never interpreted as markup. */
+const byId = id => document.getElementById(id);
+const pageSize = 50;
+let reports = JSON.parse(byId("report-data").textContent);
+let findings = mergeReports(reports);
+let page = 0;
+
+function element(tag, className = "", value = "") {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = value;
+  return node;
+}
+
+function locationLabel(location) {
+  const position = [location.line, location.column].filter(value => value !== null).join(":");
+  return `${location.path || "Unknown file"}${position ? `:${position}` : ""}`;
+}
+
+function findingCard(item) {
+  const card = element("details", `finding ${item.level}`);
+  const summary = element("summary");
+  const heading = element("span", "finding-heading");
+  heading.append(element("span", `badge ${item.level}`, item.level === "note" ? "note" : item.level),
+    element("code", "rule", item.rule), element("span", "finding-message", item.message));
+  const meta = element("span", "finding-meta");
+  meta.append(element("span", "tool-name", item.tool),
+    element("code", "path", item.locations[0] ? locationLabel(item.locations[0]) : "No physical location"));
+  summary.append(heading, meta);
+  card.append(summary);
+  const detail = element("div", "finding-detail");
+  detail.append(element("p", "full-message", item.message));
+  if (item.why) detail.append(element("p", "explanation", item.why));
+  for (const location of item.locations) detail.append(element("code", "location", locationLabel(location)));
+  detail.append(element("p", "muted provenance", `Reported in: ${item.reports.join(" · ")}`));
+  card.append(detail);
+  return card;
+}
+
+function renderFindings() {
+  const selected = filterFindings(findings,
+    { query: byId("query").value, level: byId("level").value, tool: byId("tool").value });
+  const pages = Math.max(1, Math.ceil(selected.length / pageSize));
+  page = Math.min(page, pages - 1);
+  const start = page * pageSize;
+  const visible = selected.slice(start, start + pageSize);
+  byId("shown").textContent = `${selected.length} of ${findings.length}`;
+  byId("findings").replaceChildren(...visible.map(findingCard));
+  if (!selected.length) {
+    byId("findings").append(element("p", "empty",
+      findings.length ? "No findings match these filters." : "All clear. No findings in this report collection."));
+  }
+  byId("page").textContent = `Page ${page + 1} of ${pages}`;
+  byId("previous").disabled = page === 0;
+  byId("next").disabled = page + 1 === pages;
+}
+
+function renderCollection() {
+  const totals = summarize(findings);
+  for (const [id, count] of Object.entries(totals)) byId(id).textContent = String(count);
+  byId("reports").replaceChildren(...reports.map(report => {
+    const entry = element("li");
+    entry.append(element("span", "report-name", report.name),
+      element("span", "report-count", `${readSarif(report.sarif, report.name).length} results`));
+    return entry;
+  }));
+  const current = byId("tool").value;
+  const all = element("option", "", "All tools");
+  all.value = "";
+  const tools = [...new Set(findings.map(item => item.tool))].sort().map(tool => {
+    const option = element("option", "", tool);
+    option.value = tool;
+    return option;
+  });
+  byId("tool").replaceChildren(all, ...tools);
+  byId("tool").value = current;
+  renderFindings();
+}
+
+async function importFiles(event) {
+  const input = event.target;
+  const files = [...input.files];
+  byId("import").disabled = true;
+  byId("status").className = "";
+  try {
+    const incoming = [];
+    for (const file of files) {
+      try {
+        const sarif = JSON.parse(await file.text());
+        readSarif(sarif, file.name);
+        incoming.push({ name: file.name, sarif });
+      } catch (error) { throw new Error(`${file.name}: ${error.message}`); }
+    }
+    const combined = [...reports, ...incoming];
+    const merged = mergeReports(combined);
+    reports = combined;
+    findings = merged;
+    page = 0;
+    renderCollection();
+    byId("status").textContent = `Imported ${incoming.length} report(s). ${findings.length} unique findings in total.`;
+  } catch (error) {
+    byId("status").className = "error";
+    byId("status").textContent = `Import failed. ${error.message} Your existing reports are unchanged.`;
+  } finally {
+    input.value = "";
+    byId("import").disabled = false;
+  }
+}
+
+function saveDashboard() {
+  const copy = document.documentElement.cloneNode(true);
+  copy.querySelector("#report-data").textContent = serializeReports(reports);
+  const blob = new Blob(["<!doctype html>\n", copy.outerHTML], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = element("a");
+  link.href = url;
+  link.download = "rspot-dashboard.html";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  byId("status").className = "";
+  byId("status").textContent = "Dashboard saved with all imported reports.";
+}
+
+function toggleTheme() {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  byId("theme").setAttribute("aria-label", `Switch to ${dark ? "light" : "dark"} theme`);
+}
+
+for (const id of ["query", "level", "tool"]) {
+  byId(id).addEventListener("input", () => { page = 0; renderFindings(); });
+}
+byId("clear").addEventListener("click", () => {
+  for (const id of ["query", "level", "tool"]) byId(id).value = "";
+  page = 0;
+  renderFindings();
+});
+byId("previous").addEventListener("click", () => { page--; renderFindings(); });
+byId("next").addEventListener("click", () => { page++; renderFindings(); });
+byId("import").addEventListener("click", () => byId("sarif-files").click());
+byId("sarif-files").addEventListener("change", importFiles);
+byId("save").addEventListener("click", saveDashboard);
+byId("theme").addEventListener("click", toggleTheme);
+if (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches) toggleTheme();
+renderCollection();

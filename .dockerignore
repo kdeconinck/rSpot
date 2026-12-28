@@ -4,6 +4,8 @@
 !app/Cargo.lock
 !app/crates/
 !app/crates/**
+!app/playground/
+!app/playground/favicon.svg
 !examples/
 !examples/**
 !LICENSE

@@ -15,7 +15,7 @@ See [Start with Docker](installation.md#start-with-docker) to mount your files a
 ## Analyze a directory
 
 ```sh
-rspot analyze <def> <dir> [--format text|json|sarif] [--group-by file|diagnostic]
+rspot analyze <def> <dir> [--format text|json|sarif|html] [--group-by file|diagnostic]
 ```
 
 `<def>` is the entry `.rspot` file. `<dir>` is the analysis root. Source globs and report paths are relative to that
@@ -23,7 +23,7 @@ root. Directory traversal skips symlinked files and directories and excludes `.s
 
 | Option | Default | Behavior |
 | --- | --- | --- |
-| `--format` | `text` | Text findings, versioned JSON, or SARIF 2.1.0. |
+| `--format` | `text` | Text findings, versioned JSON, SARIF 2.1.0, or an offline HTML dashboard. |
 | `-g`, `--group-by` | `file` | Organize text findings by file or diagnostic. |
 | `--show-snippets` | Off | Add numbered input lines, caret underlines, and interpolated `why` text. |
 | `--no-cache` | Off | Bypass per-file cache reads and writes. |
@@ -31,13 +31,18 @@ root. Directory traversal skips symlinked files and directories and excludes `.s
 | `-h`, `--help` | — | Show command usage. |
 
 Snippets underline every affected line of a multiline match; tabs expand to four-column stops. Snippets and grouping
-affect text output only. Machine-readable output contains no banner, color, or elapsed-time decoration.
+affect text output only. JSON, SARIF, and HTML output contain no terminal banner, color, or elapsed-time decoration.
 
 ```sh
 rspot analyze rules.rspot src --show-snippets --group-by diagnostic
 rspot analyze rules.rspot src --format json > findings.json
 rspot analyze rules.rspot src --format sarif --no-cache > findings.sarif
+rspot analyze rules.rspot src --format html --no-cache > findings.html
 ```
+
+Open `findings.html` directly in your browser. The [HTML dashboard guide](ci.md#explore-an-html-dashboard) explains
+filters, local SARIF imports, merging, and saving the combined dashboard. Error findings still cause exit `1`,
+even though the report is written successfully.
 
 ## Run inline tests
 

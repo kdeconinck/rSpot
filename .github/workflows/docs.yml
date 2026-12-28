@@ -46,6 +46,7 @@ jobs:
       - name: Verify browser engine and playground
         working-directory: app
         run: |
+          node crates/rspot-cli/tests/html-model.mjs
           node --test crates/rspot-wasm/tests/browser.mjs crates/rspot-wasm/tests/project-browser.mjs
           node --test playground/tests/workspace.mjs playground/tests/editor.mjs \
             playground/tests/editor-controller.mjs playground/tests/overview.mjs playground/tests/ui.mjs

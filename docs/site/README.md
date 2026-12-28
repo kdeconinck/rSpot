@@ -50,6 +50,7 @@ cargo build --release -p rspot-cli --manifest-path app/Cargo.toml
 python3 docs/site/build.py
 python3 -m unittest discover -s docs/site/tests -p 'test_*.py'
 node docs/site/tests/search.mjs
+node app/crates/rspot-cli/tests/html-model.mjs
 ```
 
 The checks validate every generated internal link and anchor, page metadata, safe rendering, heading collisions,
@@ -58,6 +59,7 @@ use optional external Playwright tooling:
 
 ```sh
 node docs/site/tests/browser.mjs /path/to/playwright/index.mjs
+node app/crates/rspot-cli/tests/html-browser.mjs /path/to/playwright/index.mjs
 ```
 
 They open the generated site, check navigation/search/keyboard flow, code copying, theme persistence, responsive

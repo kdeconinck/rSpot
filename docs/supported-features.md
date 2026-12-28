@@ -17,8 +17,10 @@ Color output is enabled automatically when stdout is a terminal, disabled when p
 always disabled with `-n` / `--no-color`.
 
 `analyze --show-snippets` adds source lines, caret underlines, and rule explanations to text findings.
-`analyze --format text|json|sarif` selects text (default), versioned JSON, or SARIF 2.1.0 output. JSON and SARIF emit
-one report without the banner or terminal formatting. See the [README](../README.md) for report fields and positions.
+`analyze --format text|json|sarif|html` selects text (default), versioned JSON, SARIF 2.1.0, or an offline dashboard.
+JSON, SARIF, and HTML emit one report without the banner or terminal formatting. The HTML dashboard supports local
+SARIF import, duplicate merging, filters, and saving the combined file. See the
+[CLI reference](site/content/cli.md) and [dashboard guide](site/content/ci.md#explore-an-html-dashboard).
 
 ## Composing Suites (`import`)
 

@@ -5,7 +5,7 @@
 //! Public report API coverage, including schema snapshots and string escaping.
 use rspot_core::{Diagnostic, Interner, Severity, SourceTable, Span};
 
-use super::{OutputFormat, format_json, format_sarif};
+use super::{OutputFormat, format_html, format_json, format_sarif};
 
 fn reports() -> (Vec<Diagnostic>, SourceTable, Interner) {
     let mut sources = SourceTable::new();
@@ -39,7 +39,7 @@ fn reports() -> (Vec<Diagnostic>, SourceTable, Interner) {
 #[test]
 fn parse_supported_formats_returns_selected_mode() {
     // Arrange.
-    let values = [None, Some("text"), Some("json"), Some("sarif")];
+    let values = [None, Some("text"), Some("json"), Some("sarif"), Some("html")];
 
     // Act.
     let formats = values.map(|value| OutputFormat::parse(value).unwrap());
@@ -51,7 +51,8 @@ fn parse_supported_formats_returns_selected_mode() {
             OutputFormat::Text,
             OutputFormat::Text,
             OutputFormat::Json,
-            OutputFormat::Sarif
+            OutputFormat::Sarif,
+            OutputFormat::Html
         ]
     );
 }
@@ -67,7 +68,7 @@ fn parse_unknown_format_returns_actionable_error() {
     // Assert.
     assert_eq!(
         error,
-        "Invalid value for '--format': 'xml'. Expected 'text', 'json', or 'sarif'."
+        "Invalid value for '--format': 'xml'. Expected 'text', 'json', 'sarif', or 'html'."
     );
 }
 
@@ -140,4 +141,52 @@ fn format_sarif_no_findings_matches_empty_snapshot() {
             .replace("{{version}}", rspot_core::version())
             .trim_end()
     );
+}
+
+#[test]
+fn format_html_findings_embeds_report_and_offline_assets() {
+    // Arrange.
+    let (diagnostics, sources, interner) = reports();
+
+    // Act.
+    let output = format_html(&diagnostics, &sources, &interner);
+
+    // Assert.
+    assert!(
+        output.contains("<!doctype html>")
+            && output.contains("Import SARIF")
+            && output.contains(r#"<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3C"#)
+            && output.contains(&format_sarif(&diagnostics, &sources, &interner))
+            && !output.contains("{{style}}")
+            && !output.contains("<script src=")
+            && !output.contains("<link rel=\"stylesheet\"")
+    );
+}
+
+#[test]
+fn format_html_hostile_message_escapes_script_delimiters() {
+    // Arrange.
+    let (mut diagnostics, sources, interner) = reports();
+    diagnostics[0].message = "</script><img src=x onerror=alert(1)> & {{style}}".into();
+
+    // Act.
+    let output = format_html(&diagnostics[..1], &sources, &interner);
+
+    // Assert.
+    assert!(
+        output.contains(r"\u003c/script\u003e\u003cimg src=x onerror=alert(1)\u003e \u0026 {{style}}")
+            && !output.contains("<img src=x")
+    );
+}
+
+#[test]
+fn format_html_no_findings_embeds_empty_results() {
+    // Arrange.
+    let (_, sources, interner) = reports();
+
+    // Act.
+    let output = format_html(&[], &sources, &interner);
+
+    // Assert.
+    assert!(output.contains(&format_sarif(&[], &sources, &interner)));
 }

@@ -48,9 +48,10 @@ scanning UI are separate integrations; generating SARIF alone does not publish i
 
 | Format | Best for | Details |
 | --- | --- | --- |
-| `text` | Local development | Grouping, colors, optional source snippets and explanations. |
+| `text` | Terminal use | Grouping, colors, optional source snippets and explanations. |
 | `json` | Scripts and custom dashboards | Versioned schema with a diagnostic array and summary counts. |
 | `sarif` | Tools accepting SARIF | SARIF 2.1.0, encoded relative artifact URIs, and standard severity levels. |
+| `html` | Exploring and sharing findings | A single offline dashboard with local SARIF import and merging. |
 
 ```sh
 rspot analyze policies/rules.rspot . --format sarif --no-cache > findings.sarif
@@ -61,6 +62,36 @@ JSON has `version: 1`, `diagnostics`, and `summary`. Diagnostics contain `ruleId
 `startLine`, `startColumn`, `endLine`, `endColumn`, `message`, and nullable `why`. Spans are zero-based UTF-8 byte
 ranges with exclusive ends. Lines and columns are one-based; columns count Unicode characters. SARIF uses the same
 positions and maps `info` to `note`. Text grouping and snippet flags do not change JSON or SARIF.
+
+## Explore an HTML dashboard
+
+Generate a dashboard and open the file in your browser:
+
+```sh
+rspot analyze policies/rules.rspot . --format html --no-cache > findings.html
+```
+
+The file includes its styles, scripts, and findings. It works offline, including when opened directly from disk,
+and follows the documentation and playground's light/dark appearance. Error findings still produce the report
+and exit `1`; configure your CI artifact upload to run after failed analysis if you want to retain it.
+
+Use the search field and severity/tool filters to explore findings. Expand a finding to read its full message,
+rule explanation, physical locations, and source report names. Totals describe the full collection; filters only
+change the visible results. Affected files counts distinct reported paths, rather than all scanned files.
+
+Choose **Import SARIF** to select one or more local SARIF 2.1.0 files, including reports from other tools. All runs
+are merged with the current collection. Rule indices, artifact indices, and direct URI bases are resolved;
+project-level results without physical locations are retained. Plain-text messages are preferred, and Markdown
+messages are shown as literal text. The dashboard does not render fixes, code flows, or source snippets.
+
+Matching tool names, rule IDs, severity, messages, explanations, and physical locations identify duplicates.
+Duplicates retain their report names and count once. Paths are not rebased across different checkout roots,
+so reports should use consistent paths to combine matching locations. Invalid import batches leave the existing
+collection unchanged. Imports stay in memory; no files are uploaded or modified.
+
+Choose **Save dashboard** to download a single HTML file containing the full merged collection, including findings
+hidden by filters. Reopen that file later to continue exploring or importing. Reloading the original dashboard
+discards unsaved imports. Reports can include file paths and diagnostic text; share the saved file accordingly.
 
 ## Make caching an explicit choice
 

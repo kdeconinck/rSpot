@@ -38,7 +38,7 @@ fn main() -> ExitCode {
     let router = build_router();
     let machine_output = args.first().is_some_and(|command| command == "analyze")
         && parse_args(&router.spec(), &args)
-            .is_ok_and(|parsed| matches!(parsed.option("format"), Some("json" | "sarif")));
+            .is_ok_and(|parsed| matches!(parsed.option("format"), Some("json" | "sarif" | "html")));
     if !machine_output {
         let _ = writeln!(io.stdout, "{}\n", banner::format_banner(rspot_core::version(), color));
     }

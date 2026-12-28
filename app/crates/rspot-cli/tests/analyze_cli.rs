@@ -569,6 +569,26 @@ fn analyze_sarif_findings_matches_report_snapshot() {
 }
 
 #[test]
+fn analyze_html_findings_emits_dashboard_without_terminal_banner() {
+    // Arrange.
+    let ws = report_workspace("html_report", "TODO");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "html", "--show-snippets"]);
+    let report = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        report.starts_with("<!--")
+            && report.contains("<!doctype html>")
+            && report.contains("Import SARIF")
+            && report.contains(r#""ruleId": "WARN""#)
+            && !report.contains("Version:    ")
+            && !report.contains('\u{1b}')
+    );
+}
+
+#[test]
 fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
     // Arrange.
     let ws = report_workspace("clean_report", "clean");
@@ -594,7 +614,7 @@ fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
 fn analyze_machine_formats_error_findings_exits_with_failure() {
     // Arrange.
     let ws = report_workspace("report_error_exit", "TODO FIXME");
-    let formats = ["json", "sarif"];
+    let formats = ["json", "sarif", "html"];
 
     // Act.
     let codes = formats.map(|format| {
@@ -604,14 +624,14 @@ fn analyze_machine_formats_error_findings_exits_with_failure() {
     });
 
     // Assert.
-    assert_eq!(codes, [Some(1), Some(1)]);
+    assert_eq!(codes, [Some(1), Some(1), Some(1)]);
 }
 
 #[test]
 fn analyze_machine_formats_warning_findings_exits_with_success() {
     // Arrange.
     let ws = report_workspace("report_warn_exit", "TODO");
-    let formats = ["json", "sarif"];
+    let formats = ["json", "sarif", "html"];
 
     // Act.
     let codes = formats.map(|format| {
@@ -621,7 +641,7 @@ fn analyze_machine_formats_warning_findings_exits_with_success() {
     });
 
     // Assert.
-    assert_eq!(codes, [Some(0), Some(0)]);
+    assert_eq!(codes, [Some(0), Some(0), Some(0)]);
 }
 
 #[test]
@@ -636,7 +656,7 @@ fn analyze_invalid_format_reports_expected_values() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("Invalid value for '--format': 'xml'. Expected 'text', 'json', or 'sarif'.")
+            .contains("Invalid value for '--format': 'xml'. Expected 'text', 'json', 'sarif', or 'html'.")
     );
 }
 
@@ -645,13 +665,13 @@ fn analyze_machine_formats_invalid_definition_keeps_stdout_empty() {
     // Arrange.
     let ws = TempWorkspace::new("report_invalid_definition");
     ws.write("rules.rspot", "invalid");
-    let formats = ["json", "sarif"];
+    let formats = ["json", "sarif", "html"];
 
     // Act.
     let outputs = formats.map(|format| ws.run_analyze_with_flags("rules.rspot", &["--format", format]).stdout);
 
     // Assert.
-    assert_eq!(outputs, [Vec::<u8>::new(), Vec::<u8>::new()]);
+    assert_eq!(outputs, [Vec::<u8>::new(), Vec::<u8>::new(), Vec::<u8>::new()]);
 }
 
 #[test]
