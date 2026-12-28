@@ -227,7 +227,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 50: Cross-file `unique Fact by (a, b)`**
   Detect duplicate composite keys across all files in a source and report each duplicate location. Unit-test same
   file, cross file, and distinct partial keys.
-- [ ] **Phase 51: Cross-file & cross-source joins**
+- [x] **Phase 51: Cross-file & cross-source joins**
   Support `require` and `forbid matching` across one or more `source` blocks; automatically schedule join evaluation
   after all referenced sources finish parsing. Unit-test missing companion files and cross-source matches.
 - [ ] **Phase 52: Multi-file `test` blocks**

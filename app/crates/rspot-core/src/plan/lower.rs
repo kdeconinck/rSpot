@@ -6,12 +6,13 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    CommentSpec, ComputedField, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate,
-    RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule, WhereExpr,
+    CommentSpec, ComputedField, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, JoinRule, LowerError,
+    MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule,
+    WhereExpr,
 };
 use crate::{
-    BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRuleAst, Interner, InterpSpecAst, PatternDeclAst,
-    PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
+    BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRuleAst, Interner, InterpSpecAst, JoinRuleAst,
+    PatternDeclAst, PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
 };
 
 struct LowerCtx<'a> {
@@ -121,6 +122,113 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         fact_rules,
         unique_rules,
     })
+}
+
+/// Lowers top-level cross-file and cross-source join rules against all compiled source plans.
+pub fn lower_join_rules(
+    join_asts: &[JoinRuleAst],
+    plans: &[SourcePlan],
+    interner: &mut Interner,
+) -> Result<Vec<JoinRule>, LowerError> {
+    let mut lowered = Vec::with_capacity(join_asts.len());
+
+    for rule in join_asts {
+        let left_def = find_fact_def(
+            plans,
+            interner,
+            &rule.left.source_name,
+            &rule.left.fact_name,
+            rule.left.span,
+        )?;
+        let right_def = find_fact_def(
+            plans,
+            interner,
+            &rule.right.source_name,
+            &rule.right.fact_name,
+            rule.right.span,
+        )?;
+        let left_fields = fact_field_set(left_def);
+        let right_fields = fact_field_set(right_def);
+        let mut on = Vec::with_capacity(rule.on.len());
+        let mut allowed: BTreeSet<String> = ["file.path", "file.dir", "file.name", "file.ext", "line", "span"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+
+        for key in &rule.on {
+            if !left_fields.contains(&key.value) {
+                return Err(LowerError::new(
+                    format!(
+                        "unknown join key '{}' on '{}.{}'",
+                        key.value, rule.left.source_name, rule.left.fact_name
+                    ),
+                    key.span,
+                ));
+            }
+
+            if !right_fields.contains(&key.value) {
+                return Err(LowerError::new(
+                    format!(
+                        "unknown join key '{}' on '{}.{}'",
+                        key.value, rule.right.source_name, rule.right.fact_name
+                    ),
+                    key.span,
+                ));
+            }
+
+            allowed.insert(key.value.clone());
+            on.push(key.value.clone());
+        }
+
+        let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
+        let why = match &rule.why {
+            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
+            None => None,
+        };
+
+        lowered.push(JoinRule {
+            id: interner.intern(&rule.id),
+            severity: rule.severity,
+            kind: rule.kind,
+            left_source: rule.left.source_name.clone(),
+            left_fact: rule.left.fact_name.clone(),
+            right_source: rule.right.source_name.clone(),
+            right_fact: rule.right.fact_name.clone(),
+            on,
+            message,
+            why,
+        });
+    }
+
+    Ok(lowered)
+}
+
+fn find_fact_def<'a>(
+    plans: &'a [SourcePlan],
+    interner: &Interner,
+    source_name: &str,
+    fact_name: &str,
+    span: crate::Span,
+) -> Result<&'a FactDef, LowerError> {
+    let Some(plan) = plans.iter().find(|plan| interner.resolve(plan.name) == source_name) else {
+        return Err(LowerError::new(format!("unknown source '{source_name}'"), span));
+    };
+
+    plan.facts
+        .iter()
+        .find(|fact| fact.name == fact_name)
+        .ok_or_else(|| LowerError::new(format!("unknown fact '{source_name}.{fact_name}'"), span))
+}
+
+fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
+    let mut fields: BTreeSet<String> = ["file.path", "file.dir", "file.name", "file.ext", "line", "span"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    fields.extend(def.fields.iter().cloned());
+    fields.extend(def.computed.iter().map(|field| field.name.clone()));
+
+    fields
 }
 
 fn lower_unique_rule(

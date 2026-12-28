@@ -6,8 +6,8 @@
 use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    FactRuleAst, InterpSpecAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod,
-    StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
+    FactRefAst, FactRuleAst, InterpSpecAst, JoinKind, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst,
+    SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -16,21 +16,34 @@ pub fn parse_definition(source: &str) -> Result<SourceAst, DefParseError> {
     parse_definition_file(source).map(|file| file.source)
 }
 
-/// Parses a complete `.rspot` file containing a `source` block and optional `test` blocks.
+/// Parses a complete `.rspot` file containing `source` blocks, top-level join rules, and `test` blocks.
 pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseError> {
     let tokens = lex_definition(source)?;
     let mut parser = Parser::new(source, &tokens);
     let source_ast = parser.parse_source()?;
+    let mut extra_sources = Vec::new();
+    let mut join_rules = Vec::new();
     let mut tests = Vec::new();
 
-    while parser.peek_is_keyword("test") {
-        tests.push(parser.parse_test()?);
+    while let Some(token) = parser.peek() {
+        if token.kind != DefTokenKind::Ident {
+            break;
+        }
+
+        match token.span.slice(source) {
+            "source" => extra_sources.push(parser.parse_source()?),
+            "error" | "warn" | "info" => join_rules.push(parser.parse_join_rule()?),
+            "test" => tests.push(parser.parse_test()?),
+            _ => break,
+        }
     }
 
     parser.expect_eof()?;
 
     Ok(DefinitionAst {
         source: source_ast,
+        extra_sources,
+        join_rules,
         tests,
     })
 }
@@ -419,6 +432,84 @@ impl<'a> Parser<'a> {
         }
 
         Ok(items)
+    }
+
+    fn parse_join_rule(&mut self) -> Result<JoinRuleAst, DefParseError> {
+        let severity = self.parse_severity()?;
+        let id_token = self.expect_kind(DefTokenKind::Ident, "a join rule identifier")?;
+        let kind = if self.peek_is_keyword("require") {
+            self.expect_keyword("require")?;
+            JoinKind::Require
+        } else if self.peek_is_keyword("forbid") {
+            self.expect_keyword("forbid")?;
+            JoinKind::Forbid
+        } else {
+            return Err(DefParseError::new(
+                "expected 'require' or 'forbid' in join rule",
+                self.peek().map_or_else(|| self.eof_span(), |tok| tok.span),
+            ));
+        };
+
+        let left = self.parse_fact_ref()?;
+        self.expect_keyword("matching")?;
+        let right = self.parse_fact_ref()?;
+        self.expect_keyword("on")?;
+        let on = self.parse_dotted_key_list()?;
+        let (message, why) = self.parse_message_and_why()?;
+
+        Ok(JoinRuleAst {
+            severity,
+            id: id_token.span.slice(self.source).to_string(),
+            id_span: id_token.span,
+            kind,
+            left,
+            right,
+            on,
+            message,
+            why,
+        })
+    }
+
+    fn parse_fact_ref(&mut self) -> Result<FactRefAst, DefParseError> {
+        let source_tok = self.expect_kind(DefTokenKind::Ident, "a source name")?;
+        self.expect_kind(DefTokenKind::Dot, "'.'")?;
+        let fact_tok = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
+
+        Ok(FactRefAst {
+            source_name: source_tok.span.slice(self.source).to_string(),
+            fact_name: fact_tok.span.slice(self.source).to_string(),
+            span: source_tok.span.merge(fact_tok.span),
+        })
+    }
+
+    fn parse_dotted_key_list(&mut self) -> Result<Vec<LiteralAst>, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let mut keys = vec![self.parse_dotted_key()?];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            keys.push(self.parse_dotted_key()?);
+        }
+
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(keys)
+    }
+
+    fn parse_dotted_key(&mut self) -> Result<LiteralAst, DefParseError> {
+        let first = self.expect_kind(DefTokenKind::Ident, "a key field name")?;
+        let mut value = first.span.slice(self.source).to_string();
+        let mut span = first.span;
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Dot) {
+            self.cursor += 1;
+            let next = self.expect_kind(DefTokenKind::Ident, "a field name")?;
+            value.push('.');
+            value.push_str(next.span.slice(self.source));
+            span = span.merge(next.span);
+        }
+
+        Ok(LiteralAst { value, span })
     }
 
     fn parse_rule(&mut self) -> Result<ParsedRule, DefParseError> {

@@ -4,14 +4,27 @@
 // =====================================================================================================================
 //! Top-level AST for a complete `.rspot` definition file.
 
-use super::{SourceAst, TestAst};
+use super::{JoinRuleAst, SourceAst, TestAst};
 
-/// Parsed representation of a `.rspot` file containing a `source` block and optional `test` blocks.
+/// Parsed representation of a `.rspot` file containing one or more `source` blocks, joins, and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinitionAst {
-    /// Parsed `source` block.
+    /// First declared `source` block.
     pub source: SourceAst,
 
-    /// Inline single-file `test` blocks declared after the source.
+    /// Additional `source` blocks declared in the same definition file.
+    pub extra_sources: Vec<SourceAst>,
+
+    /// Top-level cross-file and cross-source join rules.
+    pub join_rules: Vec<JoinRuleAst>,
+
+    /// Inline single-file `test` blocks declared after the sources.
     pub tests: Vec<TestAst>,
+}
+
+impl DefinitionAst {
+    /// Iterates over every declared `source` block in source order.
+    pub fn all_sources(&self) -> impl Iterator<Item = &SourceAst> {
+        std::iter::once(&self.source).chain(self.extra_sources.iter())
+    }
 }

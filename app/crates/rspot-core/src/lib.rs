@@ -20,14 +20,14 @@ mod token;
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    FactRuleAst, InterpSpecAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod,
-    StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, UniqueRuleAst, parse_definition,
-    parse_definition_file,
+    FactRefAst, FactRuleAst, InterpSpecAst, JoinKind, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst,
+    SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
+    parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
-    FactInstance, MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_source, evaluate_unique,
-    extract_facts, parse_source,
+    FactInstance, MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_joins, evaluate_source,
+    evaluate_unique, extract_facts, parse_source,
 };
 pub use glob::glob_match;
 pub use interner::{Interner, Symbol};
@@ -35,8 +35,8 @@ pub use lexer::{IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, l
 pub use line_map::{LineCol, LineMap};
 pub use plan::{
     CommentSpec, CompiledDefinition, ComputedField, EvalCtx, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec,
-    LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef,
-    TokenExpr, TokenPattern, UniqueRule, Value, WhereExpr, lower_source,
+    JoinRule, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart,
+    TokenDef, TokenExpr, TokenPattern, UniqueRule, Value, WhereExpr, lower_join_rules, lower_source,
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;

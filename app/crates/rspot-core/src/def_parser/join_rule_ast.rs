@@ -1,0 +1,61 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Parsed AST node for cross-file and cross-source join rules.
+use super::LiteralAst;
+use crate::{Severity, Span};
+
+/// Polarity of a join rule between left and right fact sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinKind {
+    /// Emits a diagnostic when a left fact has NO matching right fact (`require ... matching`).
+    Require,
+
+    /// Emits a diagnostic when a left fact HAS a matching right fact (`forbid ... matching`).
+    Forbid,
+}
+
+/// Qualified reference to a fact inside a source block (`Source.Fact`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactRefAst {
+    /// Declared source block name.
+    pub source_name: String,
+
+    /// Declared fact name within that source block.
+    pub fact_name: String,
+
+    /// Span covering the qualified reference.
+    pub span: Span,
+}
+
+/// Cross-file or cross-source join rule declared at the top level of a `.rspot` file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinRuleAst {
+    /// Severity level emitted for each violation.
+    pub severity: Severity,
+
+    /// Rule identifier text.
+    pub id: String,
+
+    /// Span covering the rule identifier.
+    pub id_span: Span,
+
+    /// Whether matching right facts are required or forbidden.
+    pub kind: JoinKind,
+
+    /// Left-hand fact reference iterated by the join.
+    pub left: FactRefAst,
+
+    /// Right-hand fact reference matched by key.
+    pub right: FactRefAst,
+
+    /// Composite join key field names and spans.
+    pub on: Vec<LiteralAst>,
+
+    /// Unescaped diagnostic message template and span.
+    pub message: LiteralAst,
+
+    /// Optional unescaped explanation (`why`) template and span.
+    pub why: Option<LiteralAst>,
+}
