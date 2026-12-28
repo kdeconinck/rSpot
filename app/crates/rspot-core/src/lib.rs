@@ -7,6 +7,7 @@ mod def_lexer;
 mod def_parser;
 mod diagnostic;
 mod eval;
+mod glob;
 mod interner;
 mod lexer;
 mod line_map;
@@ -23,6 +24,7 @@ pub use def_parser::{
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{evaluate_forbid, evaluate_source};
+pub use glob::glob_match;
 pub use interner::{Interner, Symbol};
 pub use lexer::{lex_literal, lex_literals};
 pub use line_map::{LineCol, LineMap};

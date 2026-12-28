@@ -144,7 +144,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 25: Multi-token sequence patterns**
   Support `forbid "console" "." "log"` emitting a single `Diagnostic` spanning first-to-last token. Unit-test
   exact matches, partial matches, and intervening whitespace.
-- [ ] **Phase 26: Glob matcher**
+- [x] **Phase 26: Glob matcher**
   Implement normalized `/` glob matching supporting `**`, `*`, and `?`. Unit-test root, nested, extension, and
   double-star edge cases.
 - [ ] **Phase 27: `from` / `excluding` lists at `source` level**
