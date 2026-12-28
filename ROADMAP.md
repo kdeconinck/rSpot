@@ -186,7 +186,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 
 ## Group G — Captures, Expressions & Templates
 
-- [ ] **Phase 38: Alternation (`|`) & quantifiers (`?`, `*`, `+`)**
+- [x] **Phase 38: Alternation (`|`) & quantifiers (`?`, `*`, `+`)**
   Support `("A" | "B")`, optional items, and repetitions inside patterns with clean backtracking. Unit-test each
   combinator separately.
 - [ ] **Phase 39: Reusable `pattern` declarations**

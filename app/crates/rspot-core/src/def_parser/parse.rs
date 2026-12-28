@@ -369,9 +369,43 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_forbid_pattern(&mut self) -> Result<Vec<PatternItemAst>, DefParseError> {
+        let first = self.parse_pattern_seq()?;
+
+        if !self.peek().is_some_and(|token| token.kind == DefTokenKind::Pipe) {
+            return Ok(first);
+        }
+
+        let mut branches = vec![collapse_seq(first)];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Pipe) {
+            self.expect_kind(DefTokenKind::Pipe, "'|'")?;
+            branches.push(collapse_seq(self.parse_pattern_seq()?));
+        }
+
+        Ok(vec![PatternItemAst::Alt(branches)])
+    }
+
+    fn parse_pattern_alt(&mut self) -> Result<PatternItemAst, DefParseError> {
+        let first = self.parse_pattern_seq()?;
+        let mut branches = vec![collapse_seq(first)];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Pipe) {
+            self.expect_kind(DefTokenKind::Pipe, "'|'")?;
+            let next = self.parse_pattern_seq()?;
+            branches.push(collapse_seq(next));
+        }
+
+        if branches.len() == 1 {
+            Ok(branches.pop().expect("len == 1"))
+        } else {
+            Ok(PatternItemAst::Alt(branches))
+        }
+    }
+
+    fn parse_pattern_seq(&mut self) -> Result<Vec<PatternItemAst>, DefParseError> {
         let mut items = Vec::new();
 
-        while let Some(item) = self.try_parse_pattern_item()? {
+        while let Some(item) = self.try_parse_pattern_rep()? {
             items.push(item);
         }
 
@@ -385,10 +419,42 @@ impl<'a> Parser<'a> {
         Ok(items)
     }
 
+    fn try_parse_pattern_rep(&mut self) -> Result<Option<PatternItemAst>, DefParseError> {
+        let Some(item) = self.try_parse_pattern_item()? else {
+            return Ok(None);
+        };
+
+        let wrapped = match self.peek().map(|token| token.kind) {
+            Some(DefTokenKind::Question) => {
+                self.cursor += 1;
+                PatternItemAst::Optional(Box::new(item))
+            }
+            Some(DefTokenKind::Star) => {
+                self.cursor += 1;
+                PatternItemAst::ZeroOrMore(Box::new(item))
+            }
+            Some(DefTokenKind::Plus) => {
+                self.cursor += 1;
+                PatternItemAst::OneOrMore(Box::new(item))
+            }
+            _ => item,
+        };
+
+        Ok(Some(wrapped))
+    }
+
     fn try_parse_pattern_item(&mut self) -> Result<Option<PatternItemAst>, DefParseError> {
         let Some(token) = self.peek().copied() else {
             return Ok(None);
         };
+
+        if token.kind == DefTokenKind::OpenParen {
+            self.cursor += 1;
+            let inner = self.parse_pattern_alt()?;
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+            return Ok(Some(inner));
+        }
 
         if token.kind == DefTokenKind::Ellipsis {
             self.cursor += 1;
@@ -584,6 +650,14 @@ impl<'a> Parser<'a> {
         let eof = u32::try_from(self.source.len()).expect("definition file exceeds 4 GiB");
 
         Span::new(eof, eof)
+    }
+}
+
+fn collapse_seq(mut items: Vec<PatternItemAst>) -> PatternItemAst {
+    if items.len() == 1 {
+        items.pop().expect("len == 1")
+    } else {
+        PatternItemAst::Seq(items)
     }
 }
 
@@ -841,9 +915,7 @@ source txt from "**/*.txt" {
             .iter()
             .filter_map(|item| match item {
                 crate::PatternItemAst::Literal(lit) => Some(lit.value.as_str()),
-                crate::PatternItemAst::Builtin { .. }
-                | crate::PatternItemAst::Named { .. }
-                | crate::PatternItemAst::Ellipsis { .. } => None,
+                _ => None,
             })
             .collect();
 
@@ -864,9 +936,7 @@ source txt from "**/*.txt" {
             .iter()
             .filter_map(|item| match item {
                 crate::PatternItemAst::Builtin { kind, .. } => Some(*kind),
-                crate::PatternItemAst::Literal(_)
-                | crate::PatternItemAst::Named { .. }
-                | crate::PatternItemAst::Ellipsis { .. } => None,
+                _ => None,
             })
             .collect();
 
@@ -892,6 +962,25 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(ast.rules[0].excludes, vec!["**/gen/**", "*.tmp"]);
+    }
+
+    #[test]
+    fn parse_definition_alternation_and_quantifiers_parse_combinators() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid ("A" | "B") "c"? "d"* "e"+ message "m" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        let pattern = &ast.rules[0].pattern;
+
+        assert!(
+            matches!(&pattern[0], crate::PatternItemAst::Alt(_))
+                && matches!(&pattern[1], crate::PatternItemAst::Optional(_))
+                && matches!(&pattern[2], crate::PatternItemAst::ZeroOrMore(_))
+                && matches!(&pattern[3], crate::PatternItemAst::OneOrMore(_))
+        );
     }
 
     #[test]
@@ -923,9 +1012,7 @@ source txt from "**/*.txt" {
             .iter()
             .filter_map(|item| match item {
                 crate::PatternItemAst::Builtin { kind, .. } => Some(*kind),
-                crate::PatternItemAst::Literal(_)
-                | crate::PatternItemAst::Named { .. }
-                | crate::PatternItemAst::Ellipsis { .. } => None,
+                _ => None,
             })
             .collect();
 

@@ -75,37 +75,83 @@ fn lower_rule_steps(
             continue;
         }
 
-        let pattern = match item {
-            PatternItemAst::Literal(literal) => {
-                if literal.value.is_empty() {
-                    return Err(LowerError::new("forbidden literal must not be empty", literal.span));
-                }
-
-                TokenPattern::Literal(literal.value.clone())
-            }
-            PatternItemAst::Builtin { kind, .. } => match kind {
-                BuiltinToken::Ident => TokenPattern::Ident,
-                BuiltinToken::Int => TokenPattern::Int,
-                BuiltinToken::Str => TokenPattern::Str,
-                BuiltinToken::Newline => TokenPattern::Newline,
-                BuiltinToken::Parens => TokenPattern::Parens,
-                BuiltinToken::Braces => TokenPattern::Braces,
-                BuiltinToken::Brackets => TokenPattern::Brackets,
-            },
-            PatternItemAst::Named { name, span } => {
-                let Some(expr) = custom_tokens.get(name) else {
-                    return Err(LowerError::new(format!("unknown token '{name}'"), *span));
-                };
-
-                TokenPattern::Custom(expr.clone())
-            }
-            PatternItemAst::Ellipsis { .. } => unreachable!("handled above"),
-        };
-
-        steps.push(RuleStep::Token(intern_token(tokens, pattern)));
+        steps.push(lower_pattern_item(item, custom_tokens, tokens)?);
     }
 
     Ok(steps)
+}
+
+fn lower_pattern_item(
+    item: &PatternItemAst,
+    custom_tokens: &HashMap<String, TokenExpr>,
+    tokens: &mut Vec<TokenDef>,
+) -> Result<RuleStep, LowerError> {
+    let pattern = match item {
+        PatternItemAst::Literal(literal) => {
+            if literal.value.is_empty() {
+                return Err(LowerError::new("forbidden literal must not be empty", literal.span));
+            }
+
+            TokenPattern::Literal(literal.value.clone())
+        }
+        PatternItemAst::Builtin { kind, .. } => match kind {
+            BuiltinToken::Ident => TokenPattern::Ident,
+            BuiltinToken::Int => TokenPattern::Int,
+            BuiltinToken::Str => TokenPattern::Str,
+            BuiltinToken::Newline => TokenPattern::Newline,
+            BuiltinToken::Parens => TokenPattern::Parens,
+            BuiltinToken::Braces => TokenPattern::Braces,
+            BuiltinToken::Brackets => TokenPattern::Brackets,
+        },
+        PatternItemAst::Named { name, span } => {
+            let Some(expr) = custom_tokens.get(name) else {
+                return Err(LowerError::new(format!("unknown token '{name}'"), *span));
+            };
+
+            TokenPattern::Custom(expr.clone())
+        }
+        PatternItemAst::Ellipsis { span } => {
+            return Err(LowerError::new(
+                "'...' must appear directly between anchor tokens",
+                *span,
+            ));
+        }
+        PatternItemAst::Seq(items) => {
+            return Ok(RuleStep::Seq(lower_rule_steps(items, custom_tokens, tokens)?));
+        }
+        PatternItemAst::Alt(branches) => {
+            let mut lowered = Vec::with_capacity(branches.len());
+
+            for branch in branches {
+                lowered.push(lower_pattern_item(branch, custom_tokens, tokens)?);
+            }
+
+            return Ok(RuleStep::Alt(lowered));
+        }
+        PatternItemAst::Optional(inner) => {
+            return Ok(RuleStep::Optional(Box::new(lower_pattern_item(
+                inner,
+                custom_tokens,
+                tokens,
+            )?)));
+        }
+        PatternItemAst::ZeroOrMore(inner) => {
+            return Ok(RuleStep::ZeroOrMore(Box::new(lower_pattern_item(
+                inner,
+                custom_tokens,
+                tokens,
+            )?)));
+        }
+        PatternItemAst::OneOrMore(inner) => {
+            return Ok(RuleStep::OneOrMore(Box::new(lower_pattern_item(
+                inner,
+                custom_tokens,
+                tokens,
+            )?)));
+        }
+    };
+
+    Ok(RuleStep::Token(intern_token(tokens, pattern)))
 }
 
 fn lower_interpolations(specs: &[InterpSpecAst]) -> Result<Vec<InterpSpec>, LowerError> {

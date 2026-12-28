@@ -93,16 +93,18 @@ fn collect_matches(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -
     let mut index = 0;
 
     while index < tokens.len() {
-        if let Some((end_index, matched_steps)) = match_steps_detailed(tokens, index, steps, file.text()) {
-            let span = Span::new(tokens[index].span.start, tokens[end_index - 1].span.end);
+        if let Some(state) = match_from(tokens, index, steps, file.text())
+            && state.tok_idx > index
+        {
+            let span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
             matches.push(RuleMatch {
                 rule_id: rule.id,
                 severity: rule.severity,
                 span,
-                steps: matched_steps,
+                steps: state.matched,
             });
 
-            index = end_index;
+            index = state.tok_idx;
             continue;
         }
 
@@ -112,72 +114,164 @@ fn collect_matches(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -
     matches
 }
 
-fn match_steps_detailed(
-    tokens: &[Token],
-    start: usize,
-    steps: &[RuleStep],
-    source: &str,
-) -> Option<(usize, Vec<MatchedStep>)> {
-    let RuleStep::Token(first_id) = steps[0] else {
-        return None;
+#[derive(Clone)]
+struct MatchState {
+    tok_idx: usize,
+    require_ws: bool,
+    matched: Vec<MatchedStep>,
+}
+
+#[derive(Clone, Copy)]
+enum Cont<'a> {
+    Step(&'a RuleStep),
+    Repeat { inner: &'a RuleStep, min_tok: usize },
+}
+
+fn match_from(tokens: &[Token], start: usize, steps: &[RuleStep], source: &str) -> Option<MatchState> {
+    let cont: Vec<Cont<'_>> = steps.iter().map(Cont::Step).collect();
+    let state = MatchState {
+        tok_idx: start,
+        require_ws: false,
+        matched: Vec::new(),
     };
 
-    if tokens[start].id != first_id {
-        return None;
-    }
+    match_cont(tokens, source, &cont, state)
+}
 
-    let mut matched = vec![MatchedStep::Token {
-        token_id: first_id,
-        span: tokens[start].span,
-    }];
-    let mut tok_idx = start + 1;
-    let mut step_idx = 1;
+fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: MatchState) -> Option<MatchState> {
+    let Some((&first, rest)) = cont.split_first() else {
+        return Some(state);
+    };
 
-    while step_idx < steps.len() {
-        match steps[step_idx] {
-            RuleStep::Token(expected_id) => {
-                if tok_idx >= tokens.len() || tokens[tok_idx].id != expected_id {
+    match first {
+        Cont::Step(RuleStep::Token(expected_id)) => {
+            if state.tok_idx >= tokens.len() || tokens[state.tok_idx].id != *expected_id {
+                return None;
+            }
+
+            // Adjacent token steps may only be separated by whitespace.
+            if state.require_ws {
+                let prev_end = tokens[state.tok_idx - 1].span.end as usize;
+                let next_start = tokens[state.tok_idx].span.start as usize;
+
+                if !source[prev_end..next_start].chars().all(char::is_whitespace) {
                     return None;
                 }
+            }
 
-                // Adjacent token steps may only be separated by whitespace.
-                let gap = &source[tokens[tok_idx - 1].span.end as usize..tokens[tok_idx].span.start as usize];
+            state.matched.push(MatchedStep::Token {
+                token_id: *expected_id,
+                span: tokens[state.tok_idx].span,
+            });
+            state.tok_idx += 1;
+            state.require_ws = true;
 
-                if !gap.chars().all(char::is_whitespace) {
-                    return None;
+            match_cont(tokens, source, rest, state)
+        }
+        Cont::Step(RuleStep::Skip) => {
+            let Some((&Cont::Step(RuleStep::Token(anchor_id)), after_anchor)) = rest.split_first() else {
+                return None;
+            };
+
+            // Flatly advance to the first matching anchor without inferring delimiter nesting.
+            let anchor_idx = (state.tok_idx..tokens.len()).find(|&idx| tokens[idx].id == *anchor_id)?;
+            let skip_start = if state.tok_idx > 0 {
+                tokens[state.tok_idx - 1].span.end
+            } else {
+                tokens[anchor_idx].span.start
+            };
+            let skip_span = Span::new(skip_start, tokens[anchor_idx].span.start);
+
+            state.matched.push(MatchedStep::Skipped {
+                token_count: anchor_idx - state.tok_idx,
+                span: skip_span,
+            });
+            state.matched.push(MatchedStep::Token {
+                token_id: *anchor_id,
+                span: tokens[anchor_idx].span,
+            });
+            state.tok_idx = anchor_idx + 1;
+            state.require_ws = true;
+
+            match_cont(tokens, source, after_anchor, state)
+        }
+        Cont::Step(RuleStep::Seq(items)) => {
+            let mut next = Vec::with_capacity(items.len() + rest.len());
+            next.extend(items.iter().map(Cont::Step));
+            next.extend_from_slice(rest);
+
+            match_cont(tokens, source, &next, state)
+        }
+        Cont::Step(RuleStep::Alt(branches)) => {
+            let mut next = Vec::with_capacity(rest.len() + 1);
+
+            for branch in branches {
+                next.clear();
+                next.push(Cont::Step(branch));
+                next.extend_from_slice(rest);
+
+                if let Some(found) = match_cont(tokens, source, &next, state.clone()) {
+                    return Some(found);
                 }
-
-                matched.push(MatchedStep::Token {
-                    token_id: expected_id,
-                    span: tokens[tok_idx].span,
-                });
-                tok_idx += 1;
-                step_idx += 1;
             }
-            RuleStep::Skip => {
-                let RuleStep::Token(anchor_id) = *steps.get(step_idx + 1)? else {
-                    return None;
-                };
 
-                // Flatly advance to the first matching anchor without inferring delimiter nesting.
-                let anchor_idx = (tok_idx..tokens.len()).find(|&idx| tokens[idx].id == anchor_id)?;
-                let skip_span = Span::new(tokens[tok_idx - 1].span.end, tokens[anchor_idx].span.start);
+            None
+        }
+        Cont::Step(RuleStep::Optional(inner)) => {
+            let mut next = Vec::with_capacity(rest.len() + 1);
+            next.push(Cont::Step(inner));
+            next.extend_from_slice(rest);
 
-                matched.push(MatchedStep::Skipped {
-                    token_count: anchor_idx - tok_idx,
-                    span: skip_span,
-                });
-                matched.push(MatchedStep::Token {
-                    token_id: anchor_id,
-                    span: tokens[anchor_idx].span,
-                });
-                tok_idx = anchor_idx + 1;
-                step_idx += 2;
+            if let Some(found) = match_cont(tokens, source, &next, state.clone()) {
+                return Some(found);
             }
+
+            match_cont(tokens, source, rest, state)
+        }
+        Cont::Step(RuleStep::ZeroOrMore(inner)) => {
+            let mut next = Vec::with_capacity(rest.len() + 2);
+            next.push(Cont::Step(inner));
+            next.push(Cont::Repeat {
+                inner,
+                min_tok: state.tok_idx + 1,
+            });
+            next.extend_from_slice(rest);
+
+            if let Some(found) = match_cont(tokens, source, &next, state.clone()) {
+                return Some(found);
+            }
+
+            match_cont(tokens, source, rest, state)
+        }
+        Cont::Step(RuleStep::OneOrMore(inner)) => {
+            let mut next = Vec::with_capacity(rest.len() + 2);
+            next.push(Cont::Step(inner));
+            next.push(Cont::Repeat {
+                inner,
+                min_tok: state.tok_idx + 1,
+            });
+            next.extend_from_slice(rest);
+
+            match_cont(tokens, source, &next, state)
+        }
+        Cont::Repeat { inner, min_tok } => {
+            if state.tok_idx >= min_tok {
+                let mut next = Vec::with_capacity(rest.len() + 2);
+                next.push(Cont::Step(inner));
+                next.push(Cont::Repeat {
+                    inner,
+                    min_tok: state.tok_idx + 1,
+                });
+                next.extend_from_slice(rest);
+
+                if let Some(found) = match_cont(tokens, source, &next, state.clone()) {
+                    return Some(found);
+                }
+            }
+
+            match_cont(tokens, source, rest, state)
         }
     }
-
-    Some((tok_idx, matched))
 }
 
 #[cfg(test)]
@@ -518,6 +612,78 @@ source x from "*.x" {
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(1, 9));
+    }
+
+    #[test]
+    fn evaluate_source_alternation_matches_second_branch_on_backtrack() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid ("a" | "a" "b") "c" message "m" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "a b c");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 5));
+    }
+
+    #[test]
+    fn evaluate_source_optional_matches_when_present_and_absent() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid "async"? "fn" message "m" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "async fn; fn");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.span).collect();
+
+        assert_eq!(spans, vec![Span::new(0, 8), Span::new(10, 12)]);
+    }
+
+    #[test]
+    fn evaluate_source_zero_or_more_matches_repeated_dotted_segments() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid ident ("." ident)* message "m" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "a.b.c");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 5));
+    }
+
+    #[test]
+    fn evaluate_source_one_or_more_backtracks_for_trailing_anchor() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid "a"+ "a" message "m" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "a a a");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 5));
+    }
+
+    #[test]
+    fn evaluate_source_one_or_more_zero_progress_inner_terminates() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid ("a"?)+ "b" message "m" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "b");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 1));
     }
 
     #[test]

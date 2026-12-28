@@ -6,11 +6,26 @@
 use crate::TokenId;
 
 /// Single step in a lowered [`ForbidRule`](super::ForbidRule) pattern.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleStep {
     /// Matches a specific registered token identifier.
     Token(TokenId),
 
     /// Flatly skips zero or more tokens and unknown text up to the next anchor token.
     Skip,
+
+    /// Matches a sequence of steps in order.
+    Seq(Vec<RuleStep>),
+
+    /// Matches one of several alternative branches (`a | b`), backtracking on failure.
+    Alt(Vec<RuleStep>),
+
+    /// Matches `inner` zero or one time (`?`).
+    Optional(Box<RuleStep>),
+
+    /// Matches `inner` zero or more times (`*`).
+    ZeroOrMore(Box<RuleStep>),
+
+    /// Matches `inner` one or more times (`+`).
+    OneOrMore(Box<RuleStep>),
 }

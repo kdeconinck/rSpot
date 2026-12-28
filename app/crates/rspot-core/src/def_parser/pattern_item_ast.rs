@@ -60,4 +60,19 @@ pub enum PatternItemAst {
         /// Span covering `...` in the definition file.
         span: Span,
     },
+
+    /// Sequence of pattern items matched in order.
+    Seq(Vec<PatternItemAst>),
+
+    /// Alternation between pattern branches (`a | b`).
+    Alt(Vec<PatternItemAst>),
+
+    /// Optional pattern item matching zero or one time (`?`).
+    Optional(Box<PatternItemAst>),
+
+    /// Repeated pattern item matching zero or more times (`*`).
+    ZeroOrMore(Box<PatternItemAst>),
+
+    /// Repeated pattern item matching one or more times (`+`).
+    OneOrMore(Box<PatternItemAst>),
 }
