@@ -5,7 +5,8 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    CommentSpecAst, DefParseError, DefinitionAst, LiteralAst, RuleAst, SourceAst, StringSpecAst, TestAst, TestExpectAst,
+    CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, RuleAst, SourceAst, StringSpecAst,
+    TestAst, TestExpectAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -63,6 +64,7 @@ impl<'a> Parser<'a> {
 
         let mut comments = Vec::new();
         let mut strings = Vec::new();
+        let mut interpolations = Vec::new();
         let mut rules = Vec::new();
 
         while let Some(token) = self.peek() {
@@ -71,7 +73,7 @@ impl<'a> Parser<'a> {
             }
 
             if self.peek_is_keyword("ignore") {
-                self.parse_ignore(&mut comments, &mut strings)?;
+                self.parse_ignore(&mut comments, &mut strings, &mut interpolations)?;
                 continue;
             }
 
@@ -87,6 +89,7 @@ impl<'a> Parser<'a> {
             excludes,
             comments,
             strings,
+            interpolations,
             rules,
         })
     }
@@ -95,6 +98,7 @@ impl<'a> Parser<'a> {
         &mut self,
         comments: &mut Vec<CommentSpecAst>,
         strings: &mut Vec<StringSpecAst>,
+        interpolations: &mut Vec<InterpSpecAst>,
     ) -> Result<(), DefParseError> {
         self.expect_keyword("ignore")?;
         let target = self.expect_kind(DefTokenKind::Ident, "'comments' or 'strings'")?;
@@ -118,6 +122,16 @@ impl<'a> Parser<'a> {
                     strings.push(self.parse_string_spec()?);
                 }
 
+                if self.peek_is_keyword("except") {
+                    self.expect_keyword("except")?;
+                    interpolations.push(self.parse_interp_spec()?);
+
+                    while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+                        self.expect_kind(DefTokenKind::Comma, "','")?;
+                        interpolations.push(self.parse_interp_spec()?);
+                    }
+                }
+
                 Ok(())
             }
             other => Err(DefParseError::new(
@@ -125,6 +139,14 @@ impl<'a> Parser<'a> {
                 target.span,
             )),
         }
+    }
+
+    fn parse_interp_spec(&mut self) -> Result<InterpSpecAst, DefParseError> {
+        let prefix = self.expect_literal("an interpolated string prefix")?;
+        self.expect_kind(DefTokenKind::DotDot, "'..'")?;
+        let expr_open = self.expect_literal("an interpolation opening delimiter")?;
+
+        Ok(InterpSpecAst { prefix, expr_open })
     }
 
     fn parse_comment_spec(&mut self) -> Result<CommentSpecAst, DefParseError> {
@@ -497,6 +519,24 @@ source txt from "**/*.txt" {
                 ast.strings[0].end.as_ref().map(|lit| lit.value.as_str())
             ),
             ("@\"", Some("\""))
+        );
+    }
+
+    #[test]
+    fn parse_definition_ignore_strings_except_parses_interpolation() {
+        // Arrange.
+        let source = r#"source cs from "**/*.cs" { ignore strings "\"" except "$\"".."{" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(
+            (
+                ast.interpolations[0].prefix.value.as_str(),
+                ast.interpolations[0].expr_open.value.as_str()
+            ),
+            ("$\"", "{")
         );
     }
 

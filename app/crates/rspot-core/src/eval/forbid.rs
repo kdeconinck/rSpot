@@ -66,6 +66,7 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
         IgnoreRules {
             comments: &plan.comments,
             strings: &plan.strings,
+            interpolations: &plan.interpolations,
         },
     );
     let mut diagnostics = Vec::new();
@@ -349,6 +350,30 @@ source cs from "**/*.cs" {
         let pos = file.position(diagnostics[0].span.start);
 
         assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 3, column: 1 }));
+    }
+
+    #[test]
+    fn evaluate_source_ignore_strings_except_analyzes_interpolation_expr() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore strings "\"" except "$\"".."{"
+  warn NO_DATETIME_NOW forbid "DateTime" "." "Now" message "Use UtcNow."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "var a = \"DateTime.Now\";\nvar b = $\"{DateTime.Now}\";");
+        let file = sources.get(id);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, file);
+
+        // Assert.
+        let pos = file.position(diagnostics[0].span.start);
+
+        assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 2, column: 12 }));
     }
 
     #[test]

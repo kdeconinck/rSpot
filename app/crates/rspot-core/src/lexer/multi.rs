@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Single-pass multi-literal target lexer with longest-match priority.
 
-use crate::{CommentSpec, IgnoreRules, Span, StringEscape, StringSpec, Token, TokenDef, TokenStream};
+use crate::{CommentSpec, IgnoreRules, InterpSpec, Span, StringEscape, StringSpec, Token, TokenDef, TokenStream};
 
 /// Scans `source` once against `tokens`, preferring the longest matching literal at each position.
 pub fn lex_literals(source: &str, tokens: &[TokenDef]) -> TokenStream {
@@ -13,21 +13,53 @@ pub fn lex_literals(source: &str, tokens: &[TokenDef]) -> TokenStream {
 
 /// Scans `source` once against `tokens`, skipping ranges matched by `comments` with no emitted tokens.
 pub fn lex_literals_with_comments(source: &str, tokens: &[TokenDef], comments: &[CommentSpec]) -> TokenStream {
-    lex_literals_ignoring(source, tokens, IgnoreRules { comments, strings: &[] })
+    lex_literals_ignoring(
+        source,
+        tokens,
+        IgnoreRules {
+            comments,
+            ..IgnoreRules::default()
+        },
+    )
 }
 
 /// Scans `source` once against `tokens`, skipping comment and string ranges defined in `ignore`.
 pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRules<'_>) -> TokenStream {
     let mut stream = TokenStream::new();
+    let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
     let mut cursor = 0;
     let mut unknown_start = 0;
 
     while cursor < source.len() {
         if let Some(skip) = find_longest_skip(source, cursor, ignore) {
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-            cursor = apply_skip(source, cursor, skip);
+            cursor = apply_skip(source, cursor, skip, &mut interp_stack);
             unknown_start = cursor;
             continue;
+        }
+
+        if let Some(frame) = interp_stack.last_mut() {
+            let ch = source[cursor..].chars().next().expect("cursor < source.len()");
+
+            if ch == frame.spec.expr_close {
+                if frame.depth > 0 {
+                    frame.depth -= 1;
+                } else {
+                    let spec = frame.spec;
+                    push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
+                    let (next_cursor, entered_hole) = scan_interp_segment(source, cursor + ch.len_utf8(), spec);
+
+                    if !entered_hole {
+                        let _ = interp_stack.pop();
+                    }
+
+                    cursor = next_cursor;
+                    unknown_start = cursor;
+                    continue;
+                }
+            } else if ch == frame.spec.nest_open {
+                frame.depth += 1;
+            }
         }
 
         if let Some(matched) = find_longest_match(source, cursor, tokens) {
@@ -48,9 +80,15 @@ pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRu
     stream
 }
 
+struct InterpFrame<'a> {
+    spec: &'a InterpSpec,
+    depth: usize,
+}
+
 enum SkipMatch<'a> {
     Comment(&'a CommentSpec),
     String(&'a StringSpec),
+    Interp(&'a InterpSpec),
 }
 
 impl SkipMatch<'_> {
@@ -58,6 +96,7 @@ impl SkipMatch<'_> {
         match self {
             Self::Comment(spec) => spec.start_marker(),
             Self::String(spec) => &spec.start,
+            Self::Interp(spec) => &spec.prefix,
         }
     }
 }
@@ -82,6 +121,15 @@ fn find_longest_skip<'a>(source: &str, cursor: usize, ignore: IgnoreRules<'a>) -
         }
     }
 
+    // Check interpolations with `>=` so `except "`".."${"` beats a plain ``"`"`` string rule.
+    for spec in ignore.interpolations {
+        let marker = spec.prefix.as_str();
+
+        if !marker.is_empty() && rest.starts_with(marker) && is_longer_or_equal(&best, marker.len()) {
+            best = Some(SkipMatch::Interp(spec));
+        }
+    }
+
     best
 }
 
@@ -90,11 +138,62 @@ fn is_longer(best: &Option<SkipMatch<'_>>, candidate_len: usize) -> bool {
         .is_none_or(|current| candidate_len > current.start_marker().len())
 }
 
-fn apply_skip(source: &str, cursor: usize, skip: SkipMatch<'_>) -> usize {
+fn is_longer_or_equal(best: &Option<SkipMatch<'_>>, candidate_len: usize) -> bool {
+    best.as_ref()
+        .is_none_or(|current| candidate_len >= current.start_marker().len())
+}
+
+fn apply_skip<'a>(source: &str, cursor: usize, skip: SkipMatch<'a>, stack: &mut Vec<InterpFrame<'a>>) -> usize {
     match skip {
         SkipMatch::Comment(spec) => skip_comment(source, cursor, spec),
         SkipMatch::String(spec) => skip_string(source, cursor, spec),
+        SkipMatch::Interp(spec) => {
+            let (next_cursor, entered_hole) = scan_interp_segment(source, cursor + spec.prefix.len(), spec);
+
+            if entered_hole {
+                stack.push(InterpFrame { spec, depth: 0 });
+            }
+
+            next_cursor
+        }
     }
+}
+
+fn scan_interp_segment(source: &str, start: usize, spec: &InterpSpec) -> (usize, bool) {
+    let mut pos = start;
+
+    while pos < source.len() {
+        let rest = &source[pos..];
+
+        if spec.escape == StringEscape::Backslash && rest.starts_with('\\') {
+            pos += '\\'.len_utf8();
+
+            if let Some(escaped) = source[pos..].chars().next() {
+                pos += escaped.len_utf8();
+            }
+
+            continue;
+        }
+
+        // In `{`-interpolated strings (e.g. C# `$"..."`), `{{` escapes a literal brace.
+        if spec.expr_open == "{" && rest.starts_with("{{") {
+            pos += 2;
+            continue;
+        }
+
+        if rest.starts_with(&spec.expr_open) {
+            return (pos + spec.expr_open.len(), true);
+        }
+
+        if rest.starts_with(&spec.end) {
+            return (pos + spec.end.len(), false);
+        }
+
+        let ch = rest.chars().next().expect("pos < source.len()");
+        pos += ch.len_utf8();
+    }
+
+    (source.len(), false)
 }
 
 fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> usize {
@@ -515,6 +614,7 @@ mod tests {
         let ignore = crate::IgnoreRules {
             comments: &[],
             strings: &strings,
+            interpolations: &[],
         };
 
         // Act.
@@ -536,6 +636,7 @@ mod tests {
         let ignore = crate::IgnoreRules {
             comments: &[],
             strings: &strings,
+            interpolations: &[],
         };
 
         // Act.
@@ -557,6 +658,7 @@ mod tests {
         let ignore = crate::IgnoreRules {
             comments: &[],
             strings: &strings,
+            interpolations: &[],
         };
 
         // Act.
@@ -578,6 +680,7 @@ mod tests {
         let ignore = crate::IgnoreRules {
             comments: &[],
             strings: &strings,
+            interpolations: &[],
         };
 
         // Act.
@@ -599,6 +702,7 @@ mod tests {
         let ignore = crate::IgnoreRules {
             comments: &[],
             strings: &strings,
+            interpolations: &[],
         };
 
         // Act.
@@ -623,6 +727,7 @@ mod tests {
         let ignore = crate::IgnoreRules {
             comments: &comments,
             strings: &strings,
+            interpolations: &[],
         };
 
         // Act.
@@ -647,6 +752,7 @@ mod tests {
         let ignore = crate::IgnoreRules {
             comments: &comments,
             strings: &strings,
+            interpolations: &[],
         };
 
         // Act.
@@ -654,5 +760,137 @@ mod tests {
 
         // Assert.
         assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(14, 18))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_interpolated_string_exposes_expression_hole() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let strings = [crate::StringSpec {
+            start: "\"".to_string(),
+            end: "\"".to_string(),
+            escape: crate::StringEscape::Backslash,
+        }];
+        let interpolations = [crate::InterpSpec {
+            prefix: "$\"".to_string(),
+            end: "\"".to_string(),
+            expr_open: "{".to_string(),
+            nest_open: '{',
+            expr_close: '}',
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &[],
+            strings: &strings,
+            interpolations: &interpolations,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("$\"TODO {TODO} TODO\"", &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(8, 12))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_escaped_braces_in_interpolated_string_are_skipped() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let interpolations = [crate::InterpSpec {
+            prefix: "$\"".to_string(),
+            end: "\"".to_string(),
+            expr_open: "{".to_string(),
+            nest_open: '{',
+            expr_close: '}',
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            interpolations: &interpolations,
+            ..crate::IgnoreRules::default()
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("$\"{{TODO}}\"", &tokens, ignore);
+
+        // Assert.
+        assert!(stream.is_empty());
+    }
+
+    #[test]
+    fn lex_literals_ignoring_template_literal_overrides_plain_backtick_rule() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let strings = [crate::StringSpec {
+            start: "`".to_string(),
+            end: "`".to_string(),
+            escape: crate::StringEscape::None,
+        }];
+        let interpolations = [crate::InterpSpec {
+            prefix: "`".to_string(),
+            end: "`".to_string(),
+            expr_open: "${".to_string(),
+            nest_open: '{',
+            expr_close: '}',
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &[],
+            strings: &strings,
+            interpolations: &interpolations,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("`TODO ${TODO} TODO`", &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(8, 12))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_nested_braces_inside_hole_keep_tail_ignored() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let interpolations = [crate::InterpSpec {
+            prefix: "$\"".to_string(),
+            end: "\"".to_string(),
+            expr_open: "{".to_string(),
+            nest_open: '{',
+            expr_close: '}',
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            interpolations: &interpolations,
+            ..crate::IgnoreRules::default()
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("$\"{new { x = 1 }} TODO\"", &tokens, ignore);
+
+        // Assert.
+        assert!(stream.is_empty());
+    }
+
+    #[test]
+    fn lex_literals_ignoring_nested_interpolated_string_tracks_both_levels() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let interpolations = [crate::InterpSpec {
+            prefix: "$\"".to_string(),
+            end: "\"".to_string(),
+            expr_open: "{".to_string(),
+            nest_open: '{',
+            expr_close: '}',
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            interpolations: &interpolations,
+            ..crate::IgnoreRules::default()
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("$\"a {$\"TODO {TODO} TODO\"} TODO\"", &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(13, 17))]);
     }
 }

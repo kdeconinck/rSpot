@@ -7,6 +7,7 @@ mod comment_spec;
 mod compiled;
 mod error;
 mod forbid_rule;
+mod interp_spec;
 mod lower;
 mod source_plan;
 mod string_spec;
@@ -17,6 +18,7 @@ pub use compiled::CompiledDefinition;
 
 pub use error::LowerError;
 pub use forbid_rule::ForbidRule;
+pub use interp_spec::InterpSpec;
 pub use lower::lower_source;
 pub use source_plan::SourcePlan;
 pub use string_spec::{StringEscape, StringSpec};

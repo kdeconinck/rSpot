@@ -3,14 +3,15 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
-use super::{CommentSpec, ForbidRule, LowerError, SourcePlan, StringEscape, StringSpec, TokenDef};
-use crate::{CommentSpecAst, Interner, SourceAst, StringSpecAst, TokenId};
+use super::{CommentSpec, ForbidRule, InterpSpec, LowerError, SourcePlan, StringEscape, StringSpec, TokenDef};
+use crate::{CommentSpecAst, Interner, InterpSpecAst, SourceAst, StringSpecAst, TokenId};
 
 /// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
 pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePlan, LowerError> {
     let name = interner.intern(&ast.name);
     let comments = lower_comments(&ast.comments)?;
     let strings = lower_strings(&ast.strings)?;
+    let interpolations = lower_interpolations(&ast.interpolations)?;
     let mut tokens: Vec<TokenDef> = Vec::new();
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
@@ -42,9 +43,53 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         excludes: ast.excludes.clone(),
         comments,
         strings,
+        interpolations,
         tokens,
         rules,
     })
+}
+
+fn lower_interpolations(specs: &[InterpSpecAst]) -> Result<Vec<InterpSpec>, LowerError> {
+    let mut lowered = Vec::with_capacity(specs.len());
+
+    for spec in specs {
+        let Some(end_char) = spec.prefix.value.chars().next_back() else {
+            return Err(LowerError::new(
+                "interpolated string prefix must not be empty",
+                spec.prefix.span,
+            ));
+        };
+
+        let Some(open_char) = spec.expr_open.value.chars().next_back() else {
+            return Err(LowerError::new(
+                "interpolation opening delimiter must not be empty",
+                spec.expr_open.span,
+            ));
+        };
+
+        let expr_close = match open_char {
+            '{' => '}',
+            '(' => ')',
+            '[' => ']',
+            other => {
+                return Err(LowerError::new(
+                    format!("unsupported interpolation delimiter '{other}'; expected '{{', '(', or '['"),
+                    spec.expr_open.span,
+                ));
+            }
+        };
+
+        lowered.push(InterpSpec {
+            prefix: spec.prefix.value.clone(),
+            end: end_char.to_string(),
+            expr_open: spec.expr_open.value.clone(),
+            nest_open: open_char,
+            expr_close,
+            escape: StringEscape::Backslash,
+        });
+    }
+
+    Ok(lowered)
 }
 
 fn lower_strings(specs: &[StringSpecAst]) -> Result<Vec<StringSpec>, LowerError> {
@@ -347,6 +392,39 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(err.message, "string delimiter must not be empty");
+    }
+
+    #[test]
+    fn lower_source_derives_interpolation_closing_delimiters() {
+        // Arrange.
+        let source = r#"source js from "**/*.js" { ignore strings "`" except "`".."${" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        let interp = &plan.interpolations[0];
+
+        assert_eq!((interp.end.as_str(), interp.expr_close), ("`", '}'));
+    }
+
+    #[test]
+    fn lower_source_unsupported_interpolation_delimiter_returns_error() {
+        // Arrange.
+        let source = r#"source cs from "**/*.cs" { ignore strings "\"" except "$\"".."<" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(
+            err.message,
+            "unsupported interpolation delimiter '<'; expected '{', '(', or '['"
+        );
     }
 
     #[test]

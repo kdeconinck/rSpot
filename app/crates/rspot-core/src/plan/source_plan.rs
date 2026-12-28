@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowered execution plan for a single `source` block.
-use super::{CommentSpec, ForbidRule, StringSpec, TokenDef};
+use super::{CommentSpec, ForbidRule, InterpSpec, StringSpec, TokenDef};
 use crate::{Symbol, glob_match};
 
 /// Inspectable execution plan produced by lowering a [`SourceAst`](crate::SourceAst).
@@ -23,6 +23,9 @@ pub struct SourcePlan {
 
     /// String literal syntax skipped during target lexing.
     pub strings: Vec<StringSpec>,
+
+    /// Interpolated string exceptions whose expression holes remain visible to rules.
+    pub interpolations: Vec<InterpSpec>,
 
     /// Deduplicated token definitions to scan in target files.
     pub tokens: Vec<TokenDef>,

@@ -162,7 +162,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 30: `ignore strings` with escapes**
   Support `ignore strings "\"", "@\"".."\""` and backtick strings with `\"` / `""` escapes so patterns inside
   literals never fire. Unit-test escaped quotes and multiline verbatim strings.
-- [ ] **Phase 31: `ignore strings ... except` (interpolated strings)**
+- [x] **Phase 31: `ignore strings ... except` (interpolated strings)**
   Support `except "$\"".."{"` so expressions inside interpolated strings (e.g. `` `${expr}` `` or `$"...{expr}"`)
   are still analyzed. Unit-test plain vs interpolated strings.
 - [ ] **Phase 32: Built-in token classes**
