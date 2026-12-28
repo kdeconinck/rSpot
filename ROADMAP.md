@@ -150,7 +150,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 27: `from` / `excluding` lists at `source` level**
   Parse multiple `from` and `excluding` globs and replace the Phase 19 suffix filter in `rspot analyze`.
   Add end-to-end directory filtering test.
-- [ ] **Phase 28: Per-rule `excluding` filter**
+- [x] **Phase 28: Per-rule `excluding` filter**
   Allow `excluding "<glob>"` on individual rules (e.g. skip `**/generated/**` only for one rule) without parsing
   files twice. Unit-test rule-level exclusion.
 

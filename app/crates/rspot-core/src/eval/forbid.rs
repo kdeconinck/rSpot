@@ -8,6 +8,10 @@ use crate::{Diagnostic, ForbidRule, SourceFile, SourcePlan, Span, Token, TokenSt
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
 pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<Diagnostic> {
+    if rule.is_excluded(file.path()) {
+        return Vec::new();
+    }
+
     let pattern = &rule.token_ids;
     let tokens = stream.tokens();
 
@@ -44,10 +48,20 @@ pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStrea
 
 /// Lexes `file` once into a shared [`TokenStream`] and evaluates all lowered rules in source order.
 pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> {
+    let active_rules: Vec<&ForbidRule> = plan
+        .rules
+        .iter()
+        .filter(|rule| !rule.is_excluded(file.path()))
+        .collect();
+
+    if active_rules.is_empty() {
+        return Vec::new();
+    }
+
     let stream = lex_literals(file.text(), &plan.tokens);
     let mut diagnostics = Vec::new();
 
-    for rule in &plan.rules {
+    for rule in active_rules {
         diagnostics.extend(evaluate_forbid(rule, file, &stream));
     }
 
@@ -91,6 +105,7 @@ mod tests {
             id,
             severity: Severity::Warn,
             token_ids,
+            excludes: Vec::new(),
             message: "Remove TODO.".to_string(),
         }
     }
@@ -254,5 +269,48 @@ source txt from "*.txt" {
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_rule_excluding_skips_only_matching_rule() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "**/*.txt" {
+  warn NO_TODO  forbid "TODO"  excluding "**/generated/**" message "todo"
+  error NO_FIXME forbid "FIXME" message "fixme"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("src/generated/notes.txt", "TODO FIXME");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["fixme"]);
+    }
+
+    #[test]
+    fn evaluate_source_rule_excluding_still_reports_on_non_excluded_file() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "**/*.txt" {
+  warn NO_TODO forbid "TODO" excluding "**/generated/**" message "todo"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("src/notes.txt", "TODO");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
     }
 }

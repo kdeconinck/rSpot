@@ -29,6 +29,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             id,
             severity: rule.severity,
             token_ids,
+            excludes: rule.excludes.clone(),
             message: rule.message.clone(),
         });
     }
@@ -187,6 +188,20 @@ source txt from "**/*.txt" {
             ),
             ("NO_TODO", Severity::Warn, [TokenId(0)].as_slice(), "Remove TODO.")
         );
+    }
+
+    #[test]
+    fn lower_source_preserves_rule_excludes() {
+        // Arrange.
+        let source = r#"source txt from "**/*.txt" { warn NO_TODO forbid "TODO" excluding "**/gen/**" message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.rules[0].excludes, vec!["**/gen/**"]);
     }
 
     #[test]

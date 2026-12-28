@@ -56,12 +56,7 @@ impl<'a> Parser<'a> {
         let name_token = self.expect_kind(DefTokenKind::Ident, "a source name")?;
         self.expect_keyword("from")?;
         let includes = self.parse_string_list("a file glob string")?;
-        let excludes = if self.peek_is_keyword("excluding") {
-            self.expect_keyword("excluding")?;
-            self.parse_string_list("an exclude glob string")?
-        } else {
-            Vec::new()
-        };
+        let excludes = self.parse_optional_excludes()?;
         self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
 
         let mut rules = Vec::new();
@@ -101,6 +96,7 @@ impl<'a> Parser<'a> {
         let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
         self.expect_keyword("forbid")?;
         let literals = self.parse_forbid_literals()?;
+        let excludes = self.parse_optional_excludes()?;
         self.expect_keyword("message")?;
         let message = self.expect_string("a message string")?;
 
@@ -109,8 +105,18 @@ impl<'a> Parser<'a> {
             id: id_token.span.slice(self.source).to_string(),
             id_span: id_token.span,
             literals,
+            excludes,
             message: message.value,
         })
+    }
+
+    fn parse_optional_excludes(&mut self) -> Result<Vec<String>, DefParseError> {
+        if !self.peek_is_keyword("excluding") {
+            return Ok(Vec::new());
+        }
+
+        self.expect_keyword("excluding")?;
+        self.parse_string_list("an exclude glob string")
     }
 
     fn parse_forbid_literals(&mut self) -> Result<Vec<LiteralAst>, DefParseError> {
@@ -415,6 +421,19 @@ source txt from "**/*.txt" {
         let values: Vec<&str> = ast.rules[0].literals.iter().map(|lit| lit.value.as_str()).collect();
 
         assert_eq!(values, vec!["console", ".", "log"]);
+    }
+
+    #[test]
+    fn parse_definition_rule_excluding_sets_rule_excludes() {
+        // Arrange.
+        let source =
+            r#"source txt from "**/*.txt" { warn NO_TODO forbid "TODO" excluding "**/gen/**", "*.tmp" message "m" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(ast.rules[0].excludes, vec!["**/gen/**", "*.tmp"]);
     }
 
     #[test]
