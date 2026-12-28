@@ -300,7 +300,9 @@ the dedented snippet.
 
 `rspot-wasm` exposes tokenize, parse, inspect, inline tests, and multi-file analysis through an in-memory browser API.
 It includes cross-source joins, cross-file uniqueness, and bundled presets, with no CLI or terminal dependencies.
-Definitions must be self-contained; browser-side filesystem imports are not resolved.
+Definitions can be self-contained strings or virtual multi-file projects with an explicit entry path. Imports in
+projects resolve relative to the containing file, with cycle detection and original file-local error spans.
+Browser operations read only the supplied virtual files; they do not fetch imports or read the filesystem.
 See [Browser Engine](browser-engine.md) for build instructions, JavaScript usage, and result models.
 
 The [offline playground](../app/playground/README.md) provides editable definitions and multiple virtual files,

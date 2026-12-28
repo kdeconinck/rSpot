@@ -4,7 +4,9 @@
 // =====================================================================================================================
 /** Browser transport for the rSpot WebAssembly engine. No server or package dependencies are required. */
 
-/** Instantiates wasm bytes or a compiled WebAssembly.Module and returns the five browser operations. */
+/** Instantiates wasm bytes or a compiled WebAssembly.Module and returns the five browser operations.
+ * Operations accept a definition string or a virtual project { entry, files: [{ path, text }] } with imports.
+ */
 export async function createEngine(bytes) {
   const loaded = await WebAssembly.instantiate(bytes, {});
   const instance = loaded.instance ?? loaded;
@@ -43,7 +45,13 @@ class BrowserEngine {
 
   execute(operation, definition, files) {
     const encoder = new TextEncoder();
-    const parts = [operation, definition, ...files.flatMap(file => [file.path, file.text])];
+    let prefix;
+    if (typeof definition === "string") prefix = [operation, definition];
+    else if (definition && typeof definition.entry === "string" && Array.isArray(definition.files)) {
+      prefix = [`project/${definition.files.length}/${operation}`, definition.entry,
+        ...definition.files.flatMap(file => [file.path, file.text])];
+    } else throw new TypeError("Use a definition string or a project with an entry path and definition files.");
+    const parts = [...prefix, ...files.flatMap(file => [file.path, file.text])];
     if (parts.some(part => typeof part !== "string")) {
       throw new TypeError("Definitions, file paths, and file contents must be strings.");
     }

@@ -5,7 +5,7 @@
 //! Length-prefixed UTF-8 transport with instance-owned input and output buffers.
 use std::cell::RefCell;
 
-use crate::{execute, json, report};
+use crate::{DefinitionProject, execute, execute_project, json, report};
 
 #[derive(Default)]
 struct Buffers {
@@ -57,7 +57,21 @@ fn request(input: &[u8]) -> String {
         .iter()
         .map(|pair| (pair[0], pair[1]))
         .collect();
-    execute(parts[0], parts[1], &files)
+    if let Some(project) = parts[0].strip_prefix("project/") {
+        let Some((count, operation)) = project.split_once('/') else {
+            return invalid_request();
+        };
+        let Some(count) = count.parse::<usize>().ok().filter(|&count| count <= files.len()) else {
+            return invalid_request();
+        };
+        let project = DefinitionProject {
+            entry: parts[1],
+            files: &files[..count],
+        };
+        execute_project(operation, &project, &files[count..])
+    } else {
+        execute(parts[0], parts[1], &files)
+    }
 }
 
 fn decode(mut input: &[u8]) -> Option<Vec<&str>> {

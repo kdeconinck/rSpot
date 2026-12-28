@@ -1,0 +1,264 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Virtual definition projects through the public browser-engine API.
+use rspot_wasm::{DefinitionProject, execute_project};
+
+const RULES: &str = r#"source txt from "*.txt" { warn A forbid "a" message "found" }"#;
+
+fn analyze(definitions: &[(&str, &str)]) -> String {
+    let project = DefinitionProject {
+        entry: "rules.rspot",
+        files: definitions,
+    };
+    execute_project("analyze", &project, &[("a.txt", "a")])
+}
+
+#[test]
+fn analyze_imported_rule_evaluates_source() {
+    // Arrange.
+    let definitions = [("rules.rspot", r#"import "checks.rspot""#), ("checks.rspot", RULES)];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""ruleId":"A""#));
+}
+
+#[test]
+fn analyze_nested_relative_import_resolves_parent_directory() {
+    // Arrange.
+    let definitions = [
+        ("rules.rspot", r#"import "rules/one.rspot""#),
+        ("rules/one.rspot", r#"import "../shared/two.rspot""#),
+        ("shared/two.rspot", RULES),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""ruleId":"A""#));
+}
+
+#[test]
+fn analyze_shared_import_loads_definition_once() {
+    // Arrange.
+    let definitions = [
+        ("rules.rspot", "import \"a.rspot\"\nimport \"b.rspot\""),
+        ("a.rspot", r#"import "shared.rspot""#),
+        ("b.rspot", r#"import "shared.rspot""#),
+        ("shared.rspot", RULES),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert_eq!(response.matches(r#""ruleId":"A""#).count(), 1);
+}
+
+#[test]
+fn analyze_unreferenced_definition_does_not_evaluate_it() {
+    // Arrange.
+    let definitions = [("rules.rspot", RULES), ("unused.rspot", "@")];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""ruleId":"A""#));
+}
+
+#[test]
+fn analyze_missing_import_returns_importer_path_and_span() {
+    // Arrange.
+    let definitions = [("rules.rspot", r#"import "missing.rspot""#)];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(concat!(
+        r#""path":"rules.rspot","message":"Cannot read definition 'missing.rspot'","#,
+        r#""span":{"start":7,"end":22}"#,
+    )));
+}
+
+#[test]
+fn analyze_import_cycle_returns_closing_import_location() {
+    // Arrange.
+    let definitions = [
+        ("rules.rspot", r#"import "a.rspot""#),
+        ("a.rspot", r#"import "rules.rspot""#),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(concat!(
+        r#""path":"a.rspot","message":"Import cycle: rules.rspot -> a.rspot -> rules.rspot","#,
+        r#""span":{"start":7,"end":20}"#,
+    )));
+}
+
+#[test]
+fn analyze_invalid_imported_definition_retains_local_span() {
+    // Arrange.
+    let definitions = [("rules.rspot", r#"import "bad.rspot""#), ("bad.rspot", "@")];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"bad.rspot""#) && response.contains(r#""span":{"start":0,"end":1}"#));
+}
+
+#[test]
+fn analyze_duplicate_source_names_locates_later_definition() {
+    // Arrange.
+    let definitions = [
+        ("rules.rspot", "import \"a.rspot\"\nimport \"b.rspot\""),
+        ("a.rspot", RULES),
+        ("b.rspot", RULES),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"b.rspot","message":"Duplicate source name""#));
+}
+
+#[test]
+fn analyze_normalized_duplicate_paths_rejects_ambiguous_workspace() {
+    // Arrange.
+    let definitions = [("rules.rspot", RULES), ("folder/../rules.rspot", RULES)];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains("Duplicate definition path"));
+}
+
+#[test]
+fn analyze_import_outside_workspace_rejects_parent_escape() {
+    // Arrange.
+    let definitions = [("rules.rspot", r#"import "../outside.rspot""#)];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"rules.rspot","message":"Invalid definition path""#));
+}
+
+#[test]
+fn analyze_nested_absolute_import_rejects_absolute_path() {
+    // Arrange.
+    let definitions = [
+        ("rules.rspot", r#"import "rules/a.rspot""#),
+        ("rules/a.rspot", r#"import "/outside.rspot""#),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"rules/a.rspot","message":"Imports require relative paths""#));
+}
+
+#[test]
+fn analyze_missing_entry_returns_definition_error() {
+    // Arrange.
+    let definitions = [];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"rules.rspot","message":"Cannot read definition 'rules.rspot'""#));
+}
+
+#[test]
+fn analyze_excessive_import_depth_returns_diagnostic() {
+    // Arrange.
+    let definitions: Vec<_> = (0..129)
+        .map(|index| (format!("{index}.rspot"), format!("import \"{}.rspot\"", index + 1)))
+        .collect();
+    let files: Vec<_> = definitions
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let project = DefinitionProject {
+        entry: "0.rspot",
+        files: &files,
+    };
+
+    // Act.
+    let response = execute_project("analyze", &project, &[]);
+
+    // Assert.
+    assert!(response.contains("Definition import nesting exceeds 128 files"));
+}
+
+#[test]
+fn analyze_join_resolves_sources_from_separate_definitions() {
+    // Arrange.
+    let definitions = [
+        (
+            "rules.rspot",
+            concat!(
+                "import \"left.rspot\"\nimport \"right.rspot\"\n",
+                "warn MISSING require Left.Item matching Right.Item on (file.dir) message \"missing\"",
+            ),
+        ),
+        (
+            "left.rspot",
+            r#"source Left from "**/main.txt" { fact Item match "a" }"#,
+        ),
+        (
+            "right.rspot",
+            r#"source Right from "**/other.txt" { fact Item match "a" }"#,
+        ),
+    ];
+    let project = DefinitionProject {
+        entry: "rules.rspot",
+        files: &definitions,
+    };
+
+    // Act.
+    let response = execute_project("analyze", &project, &[("service/main.txt", "a")]);
+
+    // Assert.
+    assert!(response.contains(r#""ruleId":"MISSING""#));
+}
+
+#[test]
+fn execute_tests_imported_source_runs_entry_expectation() {
+    // Arrange.
+    let definitions = [
+        (
+            "rules.rspot",
+            "import \"checks.rspot\"\ntest \"imported\" on txt \"\"\"a\"\"\" expect A at 1",
+        ),
+        ("checks.rspot", RULES),
+    ];
+    let project = DefinitionProject {
+        entry: "rules.rspot",
+        files: &definitions,
+    };
+
+    // Act.
+    let response = execute_project("test", &project, &[]);
+
+    // Assert.
+    assert_eq!(
+        response,
+        r#"{"ok":true,"result":[{"name":"imported","passed":true,"failure":null}]}"#
+    );
+}

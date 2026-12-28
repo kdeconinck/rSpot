@@ -4,56 +4,227 @@
   ================================================================================================================== -->
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<title>rSpot Playground</title>
-<link rel="stylesheet" href="style.css">
-<header>
-  <div><h1>rSpot <span>Playground</span></h1><p>Any language. Your rules. Entirely in your browser.</p></div>
-  <div class="actions">
-    <button id="import" type="button">Import ZIP</button>
-    <button id="export" type="button">Export ZIP</button>
-    <input id="archive" type="file" accept=".zip,application/zip" hidden>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="An interactive workbench for rules that understand your codebase.">
+  <title>rSpot · Playground</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+</head>
+<body data-theme="light">
+  <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-run" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-8z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24">
+      <path d="M12 5v15M3 4c4-1 6-1 9 1 3-2 5-2 9-1v15c-4-1-6-1-9 1-3-2-5-2-9-1z"/>
+    </symbol>
+    <symbol id="i-theme" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 3v-3m0 7v5l3 2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-findings" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/>
+      <circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-tokens" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/>
+      <path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/>
+      <path d="M16 8V4H4v12h4"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
+  </svg>
+  <div class="application">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="rSpot playground home">
+        <span class="brand-mark" aria-hidden="true"><img src="favicon.svg" width="39" height="39" alt=""></span>
+        <span><span class="brand-title">rSpot <span class="product-label">PLAYGROUND</span></span>
+          <span class="brand-subtitle"><i></i> WebAssembly engine · on your device</span></span>
+      </a>
+      <div class="example-picker">
+        <label for="example" class="sr-only">Choose an example</label>
+        <select id="example" aria-describedby="example-description">
+          <option value="routes">API route guardrails</option>
+          <option value="modular">Multi-file rule suite</option>
+          <option value="config">Cross-file configuration</option>
+          <option value="todo">Your first rule</option>
+        </select>
+        <button id="load-example" class="quiet" title="Load selected example">Load</button>
+        <span id="example-description" class="sr-only"></span>
+      </div>
+      <div class="top-actions">
+        <button id="run" class="primary" title="Run active view · Ctrl / ⌘ + Enter">
+          <svg class="icon"><use href="#i-run"/></svg><span id="run-label">Run analysis</span></button>
+        <button id="export" class="secondary" title="Save rules and source files as a ZIP">
+          <svg class="icon"><use href="#i-download"/></svg><span>Export ZIP</span></button>
+        <button id="import" class="secondary" title="Replace workspace from a ZIP">
+          <svg class="icon"><use href="#i-upload"/></svg><span>Import</span></button>
+        <button id="help" class="secondary" title="Documentation and keyboard shortcuts">
+          <svg class="icon"><use href="#i-book"/></svg><span>Docs</span></button>
+        <button id="theme" class="secondary icon-button" title="Switch to dark theme"
+          aria-label="Switch to dark theme" aria-pressed="false"><svg class="icon"><use href="#i-theme"/></svg></button>
+        <input id="archive" type="file" accept=".zip,application/zip" hidden>
+      </div>
+    </header>
+    <section class="overview" aria-label="Workspace overview">
+      <div class="context-control"><label for="context-file">Target</label><select id="context-file"></select></div>
+      <p class="workspace-caption">Write a rule. See what it knows.</p>
+      <div class="metrics">
+        <div class="metric"><svg class="icon"><use href="#i-clock"/></svg>
+          <div><strong id="elapsed">—</strong><span>execution time</span></div></div>
+        <button id="metric-tests" class="metric" title="Open inline tests"><svg class="icon success">
+          <use href="#i-check"/>
+            </svg><span><strong id="metric-test-count">—</strong><span>tests passed</span></span></button>
+        <button id="metric-findings" class="metric" title="Open diagnostics"><svg class="icon">
+          <use href="#i-findings"/>
+            </svg><span><strong id="metric-finding-count">—</strong><span>findings</span></span></button>
+        <button id="metric-tokens" class="metric" title="Open tokens for target file"><svg class="icon">
+          <use href="#i-tokens"/>
+            </svg><span><strong id="metric-token-count">—</strong><span>target tokens</span></span></button>
+        <label class="auto-control"><svg class="icon success"><use href="#i-run"/></svg> Auto-run
+          <input id="auto-run" type="checkbox" checked><span class="switch" aria-hidden="true"></span></label>
+      </div>
+    </section>
+    <main class="workspace-grid">
+      <aside class="explorer" aria-label="Workspace explorer">
+        <div class="explorer-heading"><h1>Workspace</h1><span class="local-label">LOCAL</span></div>
+        <div class="source-heading"><h2>RULE DEFINITIONS <span id="definition-count" class="count">1</span></h2>
+          <button id="new-definition" class="icon-button" title="Add a definition file"
+            aria-label="Add definition file">+</button></div>
+        <button id="rules-file" class="explorer-file rules-file" title="Focus the rule definition">
+          <span class="file-icon rule-icon">r</span>
+            <span>rules.rspot</span><span class="entry-badge">ENTRY</span></button>
+        <div id="additional-definitions"></div>
+        <button id="import-definitions" class="explorer-file muted">Import .rspot files…</button>
+        <input id="definition-upload" type="file" accept=".rspot" multiple hidden>
+        <div class="source-heading"><h2>INPUT FILES <span id="file-count" class="count">0</span></h2>
+          <button id="new-file" class="icon-button" title="Add a source file" aria-label="Add source file">+</button>
+            </div>
+        <div id="file-tree" class="file-tree" aria-label="Source files"></div>
+        <form id="add-file" class="add-file" hidden>
+          <label id="path-label" for="path">Relative file path</label>
+          <div><input id="path" placeholder="src/example.cs" required>
+            <button type="submit" class="icon-button" aria-label="Create file">↵</button></div>
+        </form>
+        <div class="workspace-tip"><span class="tip-icon">{ }</span><b>Any language. Your rules.</b>
+          <p>Match patterns, extract facts, and connect the dots across files.</p>
+          <span class="tip-local"><i></i> No server. No uploads.</span></div>
+      </aside>
+      <section id="workbench" class="workbench" aria-label="Code and analysis">
+        <section id="editors" class="editors" aria-label="Code editor">
+          <nav class="editor-tabs" aria-label="Open files">
+            <button id="definition-tab" aria-pressed="true">
+              <span class="file-icon rule-icon">r</span> rules.rspot</button>
+            <div id="definition-tabs"></div>
+            <button id="new-definition-tab" title="Add definition file" aria-label="Add definition file">+</button>
+            <div id="source-tabs"></div>
+          </nav>
+          <div class="editor-toolbar"><span id="editor-breadcrumb">rules.rspot</span>
+            <div><button id="rename-file" class="text-action">Rename</button>
+              <button id="remove" class="text-action danger" title="Remove active file">Delete</button></div></div>
+          <section id="definition-panel" class="editor-panel" aria-labelledby="rules-heading">
+            <h2 id="rules-heading" class="sr-only">Rule definition</h2>
+            <div class="code-area" id="definition-editor">
+              <div class="gutter" aria-hidden="true"><div id="definition-lines"></div></div>
+              <div class="code-stage"><div id="definition-viewport" class="highlight-viewport" aria-hidden="true">
+                <pre id="definition-highlight"></pre></div>
+                <textarea id="definition" class="code-input" aria-label="Rule definition"
+                  spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div>
+            </div>
+            <div class="editor-footer"><span id="definition-cursor">Ln 1, Col 1</span>
+              <span>rSpot <span class="footer-dot">·</span> UTF-8</span></div>
+          </section>
+          <section id="source-panel" class="editor-panel" aria-labelledby="source-heading" hidden>
+            <h2 id="source-heading" class="sr-only"><span id="file-label">Source file</span></h2>
+            <div class="code-area" id="source-editor">
+              <div class="gutter" aria-hidden="true"><div id="source-lines"></div></div>
+              <div class="code-stage"><div id="source-viewport" class="highlight-viewport" aria-hidden="true">
+                <pre id="source-highlight"></pre></div>
+                <textarea id="source" class="code-input" aria-label="Active source file"
+                  spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div>
+            </div>
+            <div class="editor-footer"><span id="source-cursor">Ln 1, Col 1</span>
+              <span><span id="source-language">Text</span> · <span id="source-size">UTF-8</span></span></div>
+          </section>
+        </section>
+        <div id="editor-divider" class="editor-divider" role="separator" aria-label="Resize editor and results"
+          aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" tabindex="0"></div>
+        <section class="results" aria-labelledby="results-heading">
+          <div class="results-toolbar"><h2 id="results-heading" class="sr-only">Analysis results</h2>
+            <nav id="views" aria-label="Result view">
+              <button data-operation="analyze" aria-pressed="true">Findings <span id="diagnostic-count">0</span>
+                </button>
+              <button data-operation="tokenize" aria-pressed="false">Tokens <span id="token-count"></span></button>
+              <button data-operation="parse" aria-pressed="false">Parse tree <span id="parse-count"></span></button>
+              <button data-operation="inspect" aria-pressed="false">Facts <span id="fact-count"></span></button>
+              <button data-operation="test" aria-pressed="false">Tests <span id="test-count"></span></button>
+            </nav>
+            <div class="result-actions">
+              <button id="copy-results" class="icon-button" title="Copy current JSON results"
+                aria-label="Copy current JSON results"><svg class="icon"><use href="#i-copy"/></svg></button>
+              <button id="expand-results" class="icon-button" title="Expand results" aria-label="Expand results"
+                aria-pressed="false"><svg class="icon"><use href="#i-expand"/></svg></button>
+            </div>
+          </div>
+          <div class="result-filterbar">
+            <div id="representation" class="segmented" hidden>
+              <button id="view-visual" aria-pressed="true">Visual</button>
+              <button id="view-raw" aria-pressed="false">JSON</button></div>
+            <div class="result-scope"><span id="result-scope">Entire workspace</span></div>
+            <div class="filter-controls"><select id="severity" aria-label="Filter severity">
+              <option value="all">All severities</option><option value="error">Errors</option>
+              <option value="warn">Warnings</option><option value="info">Info</option></select>
+              <input id="search" type="search" placeholder="Filter…" aria-label="Filter results"></div>
+          </div>
+          <div class="result-summarybar"><span id="result-summary"></span>
+            <span id="view-hint">Click a finding to jump to its source.</span></div>
+          <div id="output" class="result-output" aria-label="Results"></div>
+        </section>
+      </section>
+    </main>
+    <footer class="statusbar"><div><span class="engine-dot" id="engine-dot"></span><b>rSpot</b>
+      <span class="status-divider">/</span>
+        <span id="status" role="status" aria-live="polite">Starting engine…</span></div>
+      <div><span>Local engine</span><span class="status-divider">/</span><span>UTF-8</span>
+        <span class="status-divider">/</span><span>Ctrl / ⌘ + Enter to run</span></div></footer>
   </div>
-</header>
-<main>
-  <section class="editor" aria-labelledby="rules-heading">
-    <h2 id="rules-heading">01 / Rules</h2>
-    <label for="definition">rules.rspot</label>
-    <textarea id="definition" spellcheck="false" autocapitalize="off" aria-describedby="rules-help"></textarea>
-    <p id="rules-help">Self-contained definitions, presets, and inline tests. Imports require combining files first.</p>
-  </section>
-  <section class="editor" aria-labelledby="files-heading">
-    <h2 id="files-heading">02 / Files</h2>
-    <div class="actions">
-      <label for="files">Active file</label><select id="files"></select>
-      <button id="remove" type="button">Remove</button>
-    </div>
-    <form id="add-file" class="actions">
-      <input id="path" aria-label="New file path" placeholder="folder/example.txt" required>
-      <button type="submit">Add file</button>
-    </form>
-    <label id="file-label" for="source">File contents</label>
-    <textarea id="source" spellcheck="false" autocapitalize="off"></textarea>
-    <p>Diagnostics analyze every file. Tokens, Parse Tree, and Facts use the active file.</p>
-  </section>
-  <section class="results" aria-labelledby="results-heading">
-    <div class="result-heading">
-      <h2 id="results-heading">03 / Explore</h2><button id="run" type="button">Run</button>
-    </div>
-    <nav id="views" aria-label="Result view">
-      <button type="button" data-operation="analyze" aria-pressed="true">Diagnostics</button>
-      <button type="button" data-operation="tokenize" aria-pressed="false">Tokens</button>
-      <button type="button" data-operation="parse" aria-pressed="false">Parse Tree</button>
-      <button type="button" data-operation="inspect" aria-pressed="false">Facts</button>
-      <button type="button" data-operation="test" aria-pressed="false">Tests</button>
-    </nav>
-    <p id="status" role="status" aria-live="polite">Loading engine…</p>
-    <div id="output" aria-label="Results"></div>
-  </section>
-</main>
-<footer>No uploads, accounts, or backend. Export a ZIP to save your work before closing this page.</footer>
-<noscript>Enable JavaScript to run the local WebAssembly engine.</noscript>
-<script src="playground.js" defer></script>
+  <dialog id="guide" aria-labelledby="guide-heading">
+    <div class="dialog-heading"><span class="eyebrow">THE RSPOT WORKFLOW</span>
+      <button id="close-guide" class="icon-button" aria-label="Close guide">×</button></div>
+    <h2 id="guide-heading">From convention to confidence.</h2>
+    <p>Describe a pattern once. Check it across your codebase, in any language.</p>
+    <ol class="guide-steps">
+      <li>
+        <b>Define</b>
+        <span>Select rules.rspot to edit your rules. Source globs choose which files each rule analyzes.</span>
+      </li>
+      <li>
+        <b>Experiment</b>
+        <span>Open an input file from the explorer or a tab. Auto-run updates results as you type.</span>
+      </li>
+      <li>
+        <b>Understand</b><span>Click a diagnostic to jump to its code. Inspect tokens, matches, facts, and tests.</span>
+      </li>
+    </ol>
+    <div class="shortcut-row"><kbd>Ctrl / ⌘ + Enter</kbd><span>Run the active view</span></div>
+    <div class="shortcut-row"><kbd>Tab / Shift + Tab</kbd><span>Indent / outdent code</span></div>
+    <div class="shortcut-row"><kbd>Escape</kbd><span>Leave the editor</span></div>
+    <p class="dialog-note">Everything runs locally. Export a ZIP before closing; the workspace lives in memory.
+      Add .rspot files with the + control. rules.rspot is the entry point; imports resolve inside this workspace.</p>
+  </dialog>
+  <dialog id="confirm-example" aria-labelledby="confirm-heading">
+    <span class="eyebrow">LOAD EXAMPLE</span><h2 id="confirm-heading">Replace this workspace?</h2>
+    <p>Your current edits will be replaced. Export a ZIP first if you want to keep them.</p>
+    <div class="dialog-actions"><button id="cancel-example" class="secondary">Keep editing</button>
+      <button id="confirm-load" class="primary">Load example</button></div>
+  </dialog>
+  <dialog id="rename-dialog" aria-labelledby="rename-heading">
+    <span class="eyebrow">WORKSPACE</span><h2 id="rename-heading">Rename file</h2>
+    <form id="rename-form"><label for="rename-path">Relative path</label>
+      <input id="rename-path" required autocomplete="off"><p id="rename-error" role="alert"></p>
+      <div class="dialog-actions"><button id="cancel-rename" type="button" class="secondary">Cancel</button>
+        <button class="primary" type="submit">Rename file</button></div></form>
+  </dialog>
+  <noscript>Enable JavaScript to run the local WebAssembly engine.</noscript>
+  <script src="playground.js" defer></script>
+</body>
 </html>

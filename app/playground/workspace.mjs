@@ -32,12 +32,52 @@ export function addFile(workspace, path, text = "") {
   return workspace.files.length - 1;
 }
 
+/** Returns the fixed entry file followed by the workspace's additional definition files. */
+export function definitionFiles(workspace) {
+  return [{ path: "rules.rspot", text: workspace.definition }, ...(workspace.definitions ?? [])];
+}
+
+/** Builds the browser engine's virtual definition project with an explicit entry point. */
+export function definitionRequest(workspace) {
+  return { entry: "rules.rspot", files: definitionFiles(workspace) };
+}
+
+/** Updates the visible definition buffer without changing the other rule files. */
+export function writeDefinition(workspace, path, text) {
+  if (path === "rules.rspot") workspace.definition = text;
+  else {
+    const file = workspace.definitions?.find(file => file.path === path);
+    if (!file) throw new Error(`Unknown definition: ${path}`);
+    file.text = text;
+  }
+}
+
+/** Adds a definition and, by default, imports it explicitly from the entry file. */
+export function addDefinition(workspace, file, link = true) {
+  const path = normalizePath(file.path);
+  if (!path.endsWith(".rspot")) throw new Error("Definition files must use the .rspot extension.");
+  if (path.startsWith("files/")) throw new Error("The files/ directory is reserved for ZIP source files.");
+  if (definitionFiles(workspace).some(existing => existing.path === path)) {
+    throw new Error(`Definition already exists: ${path}`);
+  }
+  const base = `Rules_${path.slice(0, -6).replace(/[^a-zA-Z0-9_]/gu, "_")}`;
+  const existingText = definitionFiles(workspace).map(file => file.text ?? "").join("\n");
+  let name = base;
+  let suffix = 2;
+  while (new RegExp(`\\bsource\\s+${name}\\b`, "u").test(existingText)) name = `${base}_${suffix++}`;
+  const text = file.text ?? `source ${name} from "**/*.txt" {\n  // Add your rules here.\n}\n`;
+  (workspace.definitions ??= []).push({ path, text });
+  if (link) workspace.definition = `import ${JSON.stringify(path)}\n${workspace.definition}`;
+  return path;
+}
+
 /** Runs project operations on all files and debugging operations on the selected file. */
 export function runOperation(engine, operation, workspace, selected) {
-  if (operation === "analyze") return engine.analyze(workspace.definition, workspace.files);
-  if (operation === "test") return engine.test(workspace.definition);
+  const definition = definitionRequest(workspace);
+  if (operation === "analyze") return engine.analyze(definition, workspace.files);
+  if (operation === "test") return engine.test(definition);
   if (!["tokenize", "parse", "inspect"].includes(operation)) throw new Error("Unknown operation.");
   const file = workspace.files[selected];
   if (!file) throw new Error("Add or select a file to debug.");
-  return engine[operation](workspace.definition, file);
+  return engine[operation](definition, file);
 }

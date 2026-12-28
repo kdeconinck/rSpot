@@ -2,19 +2,20 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-//! Compiles self-contained suites and schedules browser operations entirely in memory.
+//! Compiles virtual definition suites and schedules browser operations entirely in memory.
 use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
-    DefinitionAst, EvalError, FactInstance, Interner, JoinRule, SourcePlan, SourceTable, Span, evaluate_joins,
+    EvalError, FactInstance, Interner, JoinRule, MultiTestAst, SourcePlan, SourceTable, Span, TestAst, evaluate_joins,
     evaluate_source_with_facts, evaluate_unique, lower_join_rules, lower_source, parse_definition_file,
     run_multi_tests, run_tests_on_plans,
 };
 
-use crate::{json, report};
+use crate::{DefinitionProject, definitions, json, report};
 
 pub(crate) struct Engine {
-    ast: DefinitionAst,
+    tests: Vec<TestAst>,
+    multi_tests: Vec<MultiTestAst>,
     plans: Vec<SourcePlan>,
     joins: Vec<JoinRule>,
     interner: Interner,
@@ -29,19 +30,45 @@ impl Engine {
                 import.span,
             ));
         }
+        Self::compile_files(vec![definitions::DefinitionFile { path: None, ast }])
+    }
+
+    pub(crate) fn compile_project(project: &DefinitionProject<'_>) -> Result<Self, Vec<String>> {
+        Self::compile_files(definitions::load(project)?)
+    }
+
+    fn compile_files(files: Vec<definitions::DefinitionFile>) -> Result<Self, Vec<String>> {
         let mut interner = Interner::new();
         let mut plans = Vec::new();
         let mut names = BTreeSet::new();
-        for source in ast.all_sources() {
-            if !names.insert(&source.name) {
-                return Err(definition_error("Duplicate source name", source.name_span));
+        for file in &files {
+            for source in file.ast.all_sources() {
+                if !names.insert(source.name.clone()) {
+                    return Err(definitions::error(
+                        file.path.as_deref(),
+                        "Duplicate source name",
+                        Some(source.name_span),
+                    ));
+                }
+                let plan = lower_source(source, &mut interner)
+                    .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?;
+                plans.push(plan);
             }
-            plans.push(lower_source(source, &mut interner).map_err(|err| definition_error(&err.message, err.span))?);
         }
-        let joins = lower_join_rules(&ast.join_rules, &plans, &mut interner)
-            .map_err(|err| definition_error(&err.message, err.span))?;
+        let mut joins = Vec::new();
+        let mut tests = Vec::new();
+        let mut multi_tests = Vec::new();
+        for file in files {
+            joins.extend(
+                lower_join_rules(&file.ast.join_rules, &plans, &mut interner)
+                    .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?,
+            );
+            tests.extend(file.ast.tests);
+            multi_tests.extend(file.ast.multi_tests);
+        }
         Ok(Self {
-            ast,
+            tests,
+            multi_tests,
             plans,
             joins,
             interner,
@@ -87,11 +114,11 @@ impl Engine {
     }
 
     fn tests(&self) -> String {
-        let mut results = run_tests_on_plans(&self.plans, &self.ast.tests, &self.interner);
+        let mut results = run_tests_on_plans(&self.plans, &self.tests, &self.interner);
         results.extend(run_multi_tests(
             &self.plans,
             &self.joins,
-            &self.ast.multi_tests,
+            &self.multi_tests,
             &self.interner,
         ));
         json::array(results.iter().map(report::test))

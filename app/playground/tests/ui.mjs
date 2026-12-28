@@ -12,6 +12,17 @@ import { exportWorkspace, importWorkspace } from "../archive.mjs";
 class Node {
   constructor(tag = "div") {
     this.tag = tag;
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+    this.scrollTop = 0;
+    this.scrollLeft = 0;
+    this.style = { setProperty(name, value) { this[name] = value; } };
+    const classes = new Set();
+    this.classList = {
+      toggle(name) { if (classes.has(name)) { classes.delete(name); return false; } classes.add(name); return true; },
+      remove(name) { classes.delete(name); },
+    };
     this.children = [];
     this.dataset = {};
     this.attributes = {};
@@ -27,18 +38,30 @@ class Node {
   querySelector() { return this.children.find(node => node.attributes["aria-pressed"] === "true"); }
   async fire(name) { await this.listeners[name]?.({ preventDefault() {} }); }
   click() { return this.fire("click"); }
+  focus() {}
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  getAttribute(name) { return this.attributes[name]; }
 }
 
 const bundle = await readFile("playground/dist/playground.js", "utf8");
 
-async function loadUI() {
+async function loadUI(overrides = {}) {
   const nodes = new Map();
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, new Node());
     return nodes.get(id);
   };
   const downloads = [];
-  const document = { getElementById: get, createElement: tag => new Node(tag) };
+  const document = {
+    getElementById: get, createElement: tag => new Node(tag), body: new Node("body"),
+    createTextNode(value) { const node = new Node("#text"); node.textContent = value; return node; },
+    addEventListener() {},
+  };
+  get("auto-run").checked = false;
+  get("example").value = "routes";
+  get("severity").value = "all";
   for (const [operation, label] of [
     ["analyze", "Diagnostics"], ["tokenize", "Tokens"], ["parse", "Parse Tree"],
     ["inspect", "Facts"], ["test", "Tests"],
@@ -52,7 +75,10 @@ async function loadUI() {
   const URL = { createObjectURL(blob) { downloads.push(blob); return "blob:workspace"; }, revokeObjectURL() {} };
   await runInNewContext(bundle, {
     document, URL, WebAssembly, TextEncoder, TextDecoder, Uint8Array, DataView, Blob, DecompressionStream,
-    atob, setTimeout: callback => callback(),
+    atob, setTimeout, clearTimeout, performance,
+    navigator: { clipboard: { async writeText(value) { downloads.push(value); } } },
+    getComputedStyle: () => ({ lineHeight: "18px" }),
+    ...overrides,
   });
   return { get, downloads };
 }
@@ -67,12 +93,12 @@ test("load_bundle_offline_starter_renders_diagnostic", async () => {
   // Act.
   const output = text(get("output"));
   // Assert.
-  assert.match(output, /NO_TODO.*notes.txt:2:1.*Remove TODO.*Finish the work/);
+  assert.match(output, /registered twice.*DUPLICATE_ROUTE.*routes\/users.api:6:1/);
 });
 
 for (const [operation, expected] of [
-  ["tokenize", /Literal.*TODO/], ["parse", /Parse tree.*matches.*NO_TODO/],
-  ["inspect", /Facts.*Item.*name.*TODO/], ["test", /PASS.*finds TODO/],
+  ["tokenize", /Ident.*GET/], ["parse", /ROUTE_MISSING_TAG.*capture|ROUTE_MISSING_TAG.*match/],
+  ["inspect", /Route.*verb: "GET"/], ["test", /PASS.*untagged endpoint is reported/],
 ]) {
   test(`click_${operation}_renders_engine_result`, async () => {
     // Arrange.
@@ -92,18 +118,79 @@ test("edit_definition_invalid_syntax_renders_located_error", async () => {
   // Act.
   await get("run").click();
   // Assert.
-  assert.match(text(get("output")), /definition.*rules.rspot.*0\.\.1/);
+  assert.match(text(get("output")), /definition error.*rules.rspot:0\.\.1/);
 });
 
 test("edit_source_markup_is_rendered_as_text", async () => {
   // Arrange.
   const { get } = await loadUI();
-  get("definition").value = 'source txt from "*.txt" { warn A forbid "TODO" message "<img src=x onerror=alert(1)>" }';
+  get("definition").value = 'source api from "**/*.api" { warn A forbid "GET" message "<img src=x onerror=alert(1)>" }';
   await get("definition").fire("input");
   // Act.
   await get("run").click();
   // Assert.
   assert.match(text(get("output")), /<img src=x onerror=alert\(1\)>/);
+});
+
+for (const operation of ["tokenize", "parse", "inspect", "test"]) {
+  test(`edit_source_${operation}_active_refreshes_all_view_counts`, async () => {
+    // Arrange.
+    const { get } = await loadUI();
+    await get("views").children.find(node => node.dataset.operation === operation).click();
+    get("source").value = "";
+    await get("source").fire("input");
+    // Act.
+    await get("run").click();
+    // Assert.
+    assert.deepEqual(["diagnostic-count", "token-count", "parse-count", "fact-count", "test-count"]
+      .map(id => get(id).textContent), ["1", "0", "0", "0", "3"]);
+  });
+}
+
+test("edit_definition_tokens_active_refreshes_all_view_counts", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  await get("views").children.find(node => node.dataset.operation === "tokenize").click();
+  get("definition").value = 'source api from "**/*.api" { warn A forbid "POST" message "post" }';
+  await get("definition").fire("input");
+  // Act.
+  await get("run").click();
+  // Assert.
+  assert.deepEqual(["diagnostic-count", "token-count", "parse-count", "fact-count", "test-count"]
+    .map(id => get(id).textContent), ["1", "1", "1", "0", "0"]);
+});
+
+test("edit_source_auto_run_tokens_active_refreshes_findings", async () => {
+  // Arrange.
+  let scheduled;
+  const { get } = await loadUI({ setTimeout: callback => { scheduled = callback; return 1; }, clearTimeout() {} });
+  await get("views").children.find(node => node.dataset.operation === "tokenize").click();
+  get("auto-run").checked = true;
+  get("source").value = "";
+  // Act.
+  await get("source").fire("input");
+  await scheduled();
+  // Assert.
+  assert.equal(get("diagnostic-count").textContent, "1");
+});
+
+test("edit_imported_definition_tokens_active_refreshes_workspace_views", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  const workspace = { definition: 'import "check.rspot"',
+    definitions: [{ path: "check.rspot", text: 'source txt from "*.txt" { warn A forbid "a" message "a" }' }],
+    files: [{ path: "a.txt", text: "a" }] };
+  get("archive").files = [new Blob([exportWorkspace(workspace)])];
+  await get("archive").fire("change");
+  await get("views").children.find(node => node.dataset.operation === "tokenize").click();
+  await get("additional-definitions").children[0].click();
+  get("definition").value = 'source txt from "*.txt" { fact Item match ident warn A forbid "b" message "b" }';
+  // Act.
+  await get("definition").fire("input");
+  await get("run").click();
+  // Assert.
+  assert.deepEqual(["diagnostic-count", "token-count", "parse-count", "fact-count", "test-count"]
+    .map(id => get(id).textContent), ["0", "1", "0", "1", "0"]);
 });
 
 test("add_file_edit_and_switch_preserves_both_buffers", async () => {
@@ -113,11 +200,9 @@ test("add_file_edit_and_switch_preserves_both_buffers", async () => {
   await get("add-file").fire("submit");
   get("source").value = "New contents";
   await get("source").fire("input");
-  get("files").value = "0";
-  await get("files").fire("change");
+  await get("file-tree").children.find(node => node.title === "routes/users.api").click();
   // Act.
-  get("files").value = "1";
-  await get("files").fire("change");
+  await get("file-tree").children.find(node => node.title === "new.txt").click();
   // Assert.
   assert.equal(get("source").value, "New contents");
 });
@@ -125,10 +210,37 @@ test("add_file_edit_and_switch_preserves_both_buffers", async () => {
 test("remove_last_file_disables_editor", async () => {
   // Arrange.
   const { get } = await loadUI();
+  await get("file-tree").children.find(node => node.title === "routes/users.api").click();
+  await get("remove").click();
+  await get("remove").click();
   // Act.
   await get("remove").click();
   // Assert.
   assert.equal(get("source").disabled, true);
+});
+
+test("remove_last_file_disables_rename", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  await get("file-tree").children.find(node => node.title === "routes/users.api").click();
+  await get("remove").click();
+  await get("remove").click();
+  // Act.
+  await get("remove").click();
+  // Assert.
+  assert.equal(get("rename-file").disabled, true);
+});
+
+test("add_file_empty_workspace_enables_rename", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  await get("file-tree").children.find(node => node.title === "routes/users.api").click();
+  for (let count = 0; count < 3; count++) await get("remove").click();
+  get("path").value = "new.txt";
+  // Act.
+  await get("add-file").fire("submit");
+  // Assert.
+  assert.equal(get("rename-file").disabled, false);
 });
 
 test("export_edited_workspace_downloads_restorable_zip", async () => {
@@ -140,7 +252,7 @@ test("export_edited_workspace_downloads_restorable_zip", async () => {
   await get("export").click();
   const workspace = await importWorkspace(new Uint8Array(await downloads[0].arrayBuffer()));
   // Assert.
-  assert.deepEqual(workspace.files, [{ path: "notes.txt", text: "Saved é" }]);
+  assert.deepEqual(workspace.files[0], { path: "routes/users.api", text: "Saved é" });
 });
 
 test("import_workspace_zip_replaces_editors_and_runs_analysis", async () => {
@@ -152,7 +264,7 @@ test("import_workspace_zip_replaces_editors_and_runs_analysis", async () => {
   // Act.
   await get("archive").fire("change");
   // Assert.
-  assert.match(text(get("output")), /imported.txt:1:1.*Found a/);
+  assert.match(text(get("output")), /Found a.*imported.txt:1:1/);
 });
 
 test("import_invalid_zip_preserves_current_workspace", async () => {
@@ -162,5 +274,71 @@ test("import_invalid_zip_preserves_current_workspace", async () => {
   // Act.
   await get("archive").fire("change");
   // Assert.
-  assert.equal(get("source").value, "Hello\nTODO\n");
+  assert.match(get("source").value, /User endpoints/);
+});
+
+test("filter_diagnostics_severity_hides_other_levels", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  get("severity").value = "error";
+  // Act.
+  await get("severity").fire("change");
+  // Assert.
+  assert.equal(get("output").children.length, 1);
+});
+
+test("filter_diagnostics_unmatched_query_renders_clear_empty_state", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  get("search").value = "no-such-rule";
+  // Act.
+  await get("search").fire("input");
+  // Assert.
+  assert.match(text(get("output")), /No matching diagnostics/);
+});
+
+test("copy_results_filtered_view_copies_complete_engine_model", async () => {
+  // Arrange.
+  const { get, downloads } = await loadUI();
+  get("severity").value = "error";
+  await get("severity").fire("change");
+  // Act.
+  await get("copy-results").click();
+  // Assert.
+  assert.equal(JSON.parse(downloads[0]).result.length, 3);
+});
+
+test("load_example_dirty_workspace_opens_confirmation", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  get("source").value = "unsaved";
+  await get("source").fire("input");
+  // Act.
+  await get("load-example").click();
+  // Assert.
+  assert.equal(get("confirm-example").open, true);
+});
+
+test("load_engine_worker_unavailable_falls_back_to_direct_analysis", async () => {
+  // Arrange.
+  class UnavailableWorker { constructor() { throw new Error("Workers unavailable."); } }
+  // Act.
+  const { get } = await loadUI({ Worker: UnavailableWorker });
+  // Assert.
+  assert.match(text(get("output")), /DUPLICATE_ROUTE/);
+});
+
+test("run_engine_worker_failure_later_requests_report_failure", async () => {
+  // Arrange.
+  class FailingWorker {
+    postMessage(data) {
+      queueMicrotask(() => data.bytes ? this.onmessage({ data: { id: data.id, result: true } })
+        : this.onerror({ message: "Worker stopped.", preventDefault() {} }));
+    }
+  }
+  const { get } = await loadUI({ Worker: FailingWorker });
+  // Act.
+  await get("run").click();
+  // Assert.
+  assert.equal(get("status").textContent, "Worker stopped.");
 });

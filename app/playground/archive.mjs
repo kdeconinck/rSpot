@@ -2,8 +2,8 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-/** Dependency-free ZIP transport: rules.rspot plus source files beneath files/. */
-import { addFile, normalizePath } from "./workspace.mjs";
+/** Dependency-free ZIP transport for an entry suite, imported definitions, and source files beneath files/. */
+import { addDefinition, addFile, definitionFiles, normalizePath } from "./workspace.mjs";
 
 const archiveLimit = 16 * 1024 * 1024;
 const entryLimit = 100;
@@ -40,9 +40,11 @@ function join(parts) {
 export function exportWorkspace(workspace) {
   const checked = { files: [] };
   for (const file of workspace.files) addFile(checked, file.path, file.text);
-  const entries = [["rules.rspot", workspace.definition],
+  for (const file of workspace.definitions ?? []) addDefinition(checked, file, false);
+  checked.definition = workspace.definition;
+  const entries = [...definitionFiles(checked).map(file => [file.path, file.text]),
     ...checked.files.map(file => [`files/${file.path}`, file.text])];
-  if (entries.length > entryLimit) throw new Error("ZIP supports at most 99 source files.");
+  if (entries.length > entryLimit) throw new Error("ZIP supports at most 99 additional definition or source files.");
   const local = [];
   const central = [];
   let offset = 0;
@@ -156,7 +158,8 @@ async function readData(archive, entry) {
 function restoreFile(workspace, path, text) {
   if (path === "rules.rspot") workspace.definition = text;
   else if (path.startsWith("files/")) addFile(workspace, path.slice(6), text);
-  else throw new Error("ZIP must contain rules.rspot and source files under files/.");
+  else if (path.endsWith(".rspot")) addDefinition(workspace, { path, text }, false);
+  else throw new Error("ZIP must contain .rspot definitions and source files under files/.");
 }
 
 async function readArchive(bytes) {

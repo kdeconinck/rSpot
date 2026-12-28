@@ -2,140 +2,288 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-/** Browser event wiring for the bundled, file://-compatible playground. */
-import { createEngine } from "../crates/rspot-wasm/browser.mjs";
-import { starterWorkspace, addFile, runOperation } from "./workspace.mjs";
-import { exportWorkspace, importWorkspace } from "./archive.mjs";
-import { renderResponse } from "./render.mjs";
+/** Workbench state, debounced analysis, result filtering, and editor navigation. */
+import { definitionFiles, runOperation, writeDefinition } from "./workspace.mjs";
+import { exampleWorkspace } from "./examples.mjs";
+import { createEditor } from "./editor.mjs";
+import { createPlaygroundEngine } from "./transport.mjs";
+import { emptyResults, renderResponse } from "./render.mjs";
+import { fileLanguage, wireProject } from "./project.mjs";
+import { wireLayout } from "./layout.mjs";
+import { showEditor } from "./tabs.mjs";
+import { createOverview } from "./overview.mjs";
 
 const get = id => document.getElementById(id);
-let workspace = starterWorkspace();
-let selected = 0;
+const app = { workspace: exampleWorkspace("routes"), selected: 0, dirty: false, activeEditor: "definition" };
+app.definitionPath = "rules.rspot";
 let operation = "analyze";
+let representation = "visual";
 let engine;
+let lastResponse = null;
+let revision = 0;
+let debounce;
+const overview = createOverview(app, () => engine);
 
 function status(message, error = false) {
   get("status").textContent = message;
   get("status").dataset.error = String(error);
 }
 
-function invalidate() {
-  get("output").replaceChildren();
-  status("Workspace changed. Run to refresh results.");
+function renderCurrent() {
+  if (!lastResponse) return;
+  renderResponse(get("output"), operation, lastResponse, {
+    definition: app.workspace.definition, definitions: definitionFiles(app.workspace),
+    files: app.workspace.files, file: app.workspace.files[app.selected],
+    severity: get("severity").value, query: get("search").value.trim(), mode: representation, navigate,
+  });
 }
 
-function showFile() {
-  const file = workspace.files[selected];
-  get("source").value = file?.text ?? "";
+function resultSummary(response) {
+  if (!response.ok) return `${response.errors.length} engine error(s)`;
+  const items = response.result;
+  if (operation === "analyze") {
+    const counts = ["error", "warn", "info"].map(level => items.filter(item => item.severity === level).length);
+    get("diagnostic-count").textContent = String(items.length);
+    const errors = `${counts[0]} error${counts[0] === 1 ? "" : "s"}`;
+    const warnings = `${counts[1]} warning${counts[1] === 1 ? "" : "s"}`;
+    return `${errors} · ${warnings} · ${counts[2]} info`;
+  }
+  if (operation === "test") {
+    const passed = items.filter(item => item.passed).length;
+    return `${passed} passed · ${items.length - passed} failed`;
+  }
+  if (operation === "tokenize") {
+    const recognized = items.reduce((sum, item) => sum + item.data.tokens.length, 0);
+    const unknown = items.reduce((sum, item) => sum + item.data.unknown.length, 0);
+    return `${recognized} tokens · ${unknown} unknown spans`;
+  }
+  const count = items.reduce((sum, item) => sum
+    + (operation === "parse" ? item.data.matches.length : item.data.length), 0);
+  get(operation === "parse" ? "parse-count" : "fact-count").textContent = String(count);
+  return `${count} ${operation === "parse" ? "pattern matches" : "facts"}`;
+}
+
+function scope() {
+  const debug = ["tokenize", "parse", "inspect"].includes(operation);
+  get("run-label").textContent = { analyze: "Run analysis", tokenize: "Tokenize file", parse: "Parse file",
+    inspect: "Extract facts", test: "Run tests" }[operation];
+  get("result-scope").textContent = debug ? app.workspace.files[app.selected]?.path ?? "No active file"
+    : operation === "test" ? "Inline rule tests" : `Entire workspace · ${app.workspace.files.length} files`;
+  get("severity").hidden = operation !== "analyze";
+  get("representation").hidden = !["parse", "inspect"].includes(operation);
+  get("search").disabled = representation === "raw" && ["parse", "inspect"].includes(operation);
+  get("view-hint").textContent = { analyze: "Click a finding to jump to its source.",
+    tokenize: "Click a byte span to select the token.", parse: "Captures and tokens link to source.",
+    inspect: "Select a record to inspect its fields.", test: "Tests run against in-memory fixtures." }[operation];
+}
+
+function present(response, elapsed) {
+  lastResponse = response;
+  scope();
+  get("elapsed").textContent = `${elapsed.toFixed(1)} ms`;
+  get("result-summary").textContent = resultSummary(response);
+  overview.capture(operation, response, elapsed);
+  renderCurrent();
+  const failedTests = operation === "test" && response.ok && response.result.some(item => !item.passed);
+  const completed = failedTests ? "Inline tests completed with failures"
+    : "Analysis complete · ready for your next edit";
+  status(response.ok ? completed : "Fix the reported errors to continue", !response.ok || failedTests);
+}
+
+function openView() {
+  const cached = overview.get(operation);
+  if (!cached) return run();
+  revision++;
+  clearTimeout(debounce);
+  present(cached.response, cached.elapsed);
+}
+
+async function run() {
+  clearTimeout(debounce);
+  if (!engine) return;
+  const current = ++revision;
+  const started = performance.now();
+  status("Running locally…");
+  scope();
+  try {
+    const response = await runOperation(engine, operation, app.workspace, app.selected);
+    if (current !== revision) return;
+    present(response, performance.now() - started);
+    overview.refresh();
+  } catch (error) {
+    if (current !== revision) return;
+    lastResponse = null;
+    get("output").replaceChildren();
+    emptyResults(get("output"), "Couldn't run this view", error.message, "!");
+    status(error.message, true);
+  }
+}
+
+function changed() {
+  revision++;
+  app.dirty = true;
+  lastResponse = null;
+  overview.invalidate();
+  get("diagnostic-count").textContent = "·";
+  get("result-summary").textContent = "";
+  get("output").replaceChildren();
+  emptyResults(get("output"), get("auto-run").checked ? "Updating analysis…" : "Changes ready to analyze",
+    get("auto-run").checked ? "Results refresh after you finish typing."
+      : "Run analysis or press Ctrl / ⌘ + Enter.", "↻");
+  status("Workspace edited · results pending");
+  clearTimeout(debounce);
+  if (get("auto-run").checked) debounce = setTimeout(run, 350);
+}
+
+const ruleEditor = createEditor("definition", text => {
+  writeDefinition(app.workspace, app.definitionPath, text);
+  changed();
+});
+const sourceEditor = createEditor("source", text => {
+  if (app.workspace.files[app.selected]) app.workspace.files[app.selected].text = text;
+  get("source-size").textContent = `${new TextEncoder().encode(text).length} bytes · UTF-8`;
+  changed();
+});
+
+function select(index) {
+  const previous = app.selected;
+  app.selected = index;
+  if (previous !== index) overview.targetChanged();
+  const file = app.workspace.files[index];
+  if (file?.path.includes("/")) app.collapsedFolders?.delete(file.path.slice(0, file.path.lastIndexOf("/")));
+  if (previous !== index || get("source").value !== (file?.text ?? "")) sourceEditor.set(file?.text ?? "");
   get("source").disabled = !file;
   get("remove").disabled = !file;
-  get("file-label").textContent = file?.path ?? "No files — add one to start";
+  get("file-label").textContent = file?.path ?? "Add a source file to start";
+  get("source-language").textContent = file ? fileLanguage(file.path) : "No file";
+  get("source-size").textContent = `${new TextEncoder().encode(file?.text ?? "").length} bytes · UTF-8`;
+  showEditor(app, "source");
+  overview.refresh();
+  scope();
+  if (["tokenize", "parse", "inspect"].includes(operation)) {
+    lastResponse = null;
+    get("output").replaceChildren();
+    openView();
+  }
 }
 
-function showWorkspace() {
-  get("definition").value = workspace.definition;
-  get("files").replaceChildren();
-  workspace.files.forEach((file, index) => {
-    const option = document.createElement("option");
-    option.value = String(index);
-    option.textContent = file.path;
-    get("files").append(option);
+function selectDefinition(path) {
+  const file = definitionFiles(app.workspace).find(file => file.path === path);
+  if (!file) return;
+  const previous = app.definitionPath;
+  app.definitionPath = path;
+  if (previous !== path || get("definition").value !== file.text) ruleEditor.set(file.text);
+  showEditor(app, "definition");
+}
+
+function navigate(target) {
+  if (!target.span) return;
+  document.body.classList.remove("results-expanded");
+  get("expand-results").setAttribute("aria-pressed", "false");
+  get("expand-results").setAttribute("aria-label", "Expand results");
+  get("expand-results").title = "Expand results";
+  if (target.kind === "definition") { selectDefinition(target.path ?? "rules.rspot"); ruleEditor.jump(target.span); }
+  else {
+    const index = app.workspace.files.findIndex(file => file.path === target.path);
+    if (index < 0) return;
+    if (index !== app.selected) select(index);
+    else showEditor(app, "source");
+    sourceEditor.jump(target.span);
+  }
+}
+
+function replace(workspace) {
+  revision++;
+  clearTimeout(debounce);
+  app.workspace = workspace;
+  app.definitionPath = "rules.rspot";
+  app.dirty = false;
+  lastResponse = null;
+  overview.invalidate();
+  get("search").value = "";
+  get("severity").value = "all";
+  ruleEditor.set(workspace.definition);
+  select(0);
+  showEditor(app, "definition");
+  run();
+}
+
+async function copyResults() {
+  if (!lastResponse) return status("Run a view before copying its results.");
+  const text = JSON.stringify(lastResponse, null, 2);
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const buffer = document.createElement("textarea");
+      buffer.value = text;
+      buffer.style.position = "fixed";
+      buffer.style.opacity = "0";
+      document.body.append(buffer);
+      buffer.select();
+      const copied = document.execCommand("copy");
+      buffer.remove();
+      if (!copied) throw new Error("Clipboard unavailable in this browser.");
+    }
+    status("Full engine response copied as JSON");
+  } catch (error) { status(error.message, true); }
+}
+
+Object.assign(app, { status, select, selectDefinition, replace, changed });
+wireProject(app);
+wireLayout();
+for (const id of ["rules-file", "definition-tab"]) get(id).addEventListener("click", () => {
+  selectDefinition("rules.rspot");
+  ruleEditor.focus();
+});
+get("context-file").addEventListener("change", () => select(Number(get("context-file").value)));
+for (const [id, mode] of [["view-visual", "visual"], ["view-raw", "raw"]]) {
+  get(id).addEventListener("click", () => {
+    representation = mode;
+    get("view-visual").setAttribute("aria-pressed", String(mode === "visual"));
+    get("view-raw").setAttribute("aria-pressed", String(mode === "raw"));
+    get("search").value = "";
+    scope();
+    renderCurrent();
   });
-  get("files").value = String(selected);
-  showFile();
-  invalidate();
 }
-
-function run() {
-  if (!engine) return;
-  try {
-    const response = runOperation(engine, operation, workspace, selected);
-    renderResponse(get("output"), operation, response);
-    const failures = operation === "test" && response.ok ? response.result.filter(item => !item.passed).length : 0;
-    status(response.ok ? `${get("views").querySelector('[aria-pressed="true"]').textContent} complete`
-      + (operation === "test" ? `: ${failures} failed.` : ".") : "Fix the reported errors and run again.",
-    !response.ok || failures > 0);
-  } catch (error) {
-    status(error.message, true);
-  }
+for (const [id, view] of [["metric-findings", "analyze"], ["metric-tokens", "tokenize"], ["metric-tests", "test"]]) {
+  get(id).addEventListener("click", () => {
+    for (const button of get("views").querySelectorAll("button")) if (button.dataset.operation === view) button.click();
+  });
 }
-
-get("definition").addEventListener("input", () => {
-  workspace.definition = get("definition").value;
-  invalidate();
+get("run").addEventListener("click", run);
+get("auto-run").addEventListener("change", () => {
+  clearTimeout(debounce);
+  if (get("auto-run").checked) run();
 });
-get("source").addEventListener("input", () => {
-  if (workspace.files[selected]) workspace.files[selected].text = get("source").value;
-  invalidate();
-});
-get("files").addEventListener("change", () => {
-  selected = Number(get("files").value);
-  showFile();
-  invalidate();
-});
-get("add-file").addEventListener("submit", event => {
-  event.preventDefault();
-  try {
-    selected = addFile(workspace, get("path").value);
-    get("path").value = "";
-    showWorkspace();
-  } catch (error) {
-    status(error.message, true);
-  }
-});
-get("remove").addEventListener("click", () => {
-  workspace.files.splice(selected, 1);
-  selected = Math.max(0, Math.min(selected, workspace.files.length - 1));
-  showWorkspace();
-});
+for (const event of ["input", "change"]) {
+  get("search").addEventListener(event, renderCurrent);
+  get("severity").addEventListener(event, renderCurrent);
+}
+get("copy-results").addEventListener("click", copyResults);
 get("views").querySelectorAll("button").forEach(button => button.addEventListener("click", () => {
+  revision++;
   operation = button.dataset.operation;
   get("views").querySelectorAll("button").forEach(tab => tab.setAttribute("aria-pressed", String(tab === button)));
-  run();
+  get("search").value = "";
+  lastResponse = null;
+  return openView();
 }));
-get("run").addEventListener("click", run);
-get("export").addEventListener("click", () => {
-  try {
-    const url = URL.createObjectURL(new Blob([exportWorkspace(workspace)], { type: "application/zip" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "rspot-workspace.zip";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    status("Workspace exported.");
-  } catch (error) {
-    status(error.message, true);
-  }
-});
-get("import").addEventListener("click", () => get("archive").click());
-get("archive").addEventListener("change", async () => {
-  const file = get("archive").files[0];
-  if (!file) return;
-  get("import").disabled = true;
-  try {
-    if (file.size > 16 * 1024 * 1024) throw new Error("ZIP exceeds 16 MiB.");
-    const imported = await importWorkspace(new Uint8Array(await file.arrayBuffer()));
-    workspace = imported;
-    selected = 0;
-    showWorkspace();
-    run();
-  } catch (error) {
-    status(error.message, true);
-  } finally {
-    get("archive").value = "";
-    get("import").disabled = false;
-  }
+document.addEventListener("keydown", event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); run(); }
 });
 
-showWorkspace();
+ruleEditor.set(app.workspace.definition);
+select(0);
+showEditor(app, "definition");
 get("run").disabled = true;
-status("Loading engine…");
+status("Starting local WebAssembly engine…");
 try {
-  // The build embeds wasm so opening index.html from disk needs no fetch or module loader.
   const bytes = Uint8Array.from(atob(globalThis.RSPOT_WASM), char => char.charCodeAt(0));
-  engine = await createEngine(bytes);
+  engine = await createPlaygroundEngine(bytes);
   get("run").disabled = false;
-  run();
+  await run();
+  await overview.refresh();
 } catch (error) {
   status(`Cannot load WebAssembly: ${error.message}`, true);
 }

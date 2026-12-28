@@ -14,6 +14,7 @@ rustup target add wasm32-unknown-unknown
 cargo build -p rspot-wasm --target wasm32-unknown-unknown --release
 cargo test -p rspot-wasm
 node crates/rspot-wasm/tests/browser.mjs
+node crates/rspot-wasm/tests/project-browser.mjs
 ```
 
 The Node tests instantiate the actual compiled module through the same wrapper used in browsers. To use a
@@ -59,9 +60,27 @@ separators normalize to `/`; duplicate normalized paths are rejected. Source glo
 all operations. Debug operations require exactly one file and report every matching source block. Analyze includes
 cross-file uniqueness and cross-source joins after per-file evaluation. No files are read, written, cached, or fetched.
 
-Definitions must be self-contained. Multiple source blocks, joins, inline tests, and bundled language presets work;
-filesystem `import` directives return a definition error at the import string. Combine definitions before calling
-the browser engine if needed.
+Each operation accepts either a self-contained definition string or a virtual project:
+
+```js
+const project = {
+  entry: "rules.rspot",
+  files: [
+    { path: "rules.rspot", text: 'import "checks/todo.rspot"' },
+    { path: "checks/todo.rspot", text: `source txt from "**/*.txt" {
+      warn NO_TODO forbid "TODO" message "Remove TODO."
+    }` },
+  ],
+};
+console.log(engine.analyze(project, [{ path: "notes.txt", text: "TODO" }]));
+```
+
+Projects resolve imports relative to their containing definitions. Dependencies load depth-first in import order,
+once per canonical virtual path; only files reachable from the entry participate. Joins compile after all sources,
+and inline tests from imported files run together. Missing files, cycles, syntax errors, and lowering failures
+retain the original definition path and local byte span. Paths use normalized slashes and `.` / `..` segments;
+absolute paths and escapes outside the virtual workspace are rejected. Import depth is limited to 128 files.
+No imports are fetched or loaded from the host filesystem. Legacy string requests still reject imports.
 
 Spans contain zero-based UTF-8 byte offsets with exclusive ends. Diagnostic positions are one-based lines and
 Unicode character columns. Severities are `error`, `warn`, and `info`. Diagnostics include rule ID, file path,
@@ -70,7 +89,8 @@ steps. Facts retain typed fields and file metadata. Token definitions include ID
 lowered patterns; treat these labels as display text rather than a stable machine-readable grammar.
 
 Errors include `kind` (`request`, `definition`, or `evaluation`), `message`, and nullable `span`. Evaluation errors
-also include `path` and `subject`. Definition spans refer to the supplied definition string.
+also include `path` and `subject`. Project definition errors include their originating `path`; spans refer to that
+file's supplied text. Legacy string definition errors retain their existing schema without a path.
 
 ## Raw ABI
 
@@ -78,6 +98,10 @@ The wrapper encodes a request as consecutive little-endian `u32` byte lengths fo
 operation, definition, then zero or more path/text pairs. Call `rspot_input(length)`, fill the returned memory range,
 then call `rspot_run()`. Its return value is the response pointer; `rspot_output_len()` gives the byte length.
 Decode that range as UTF-8 JSON. Truncated frames, invalid UTF-8, and missing or unpaired fields return request errors.
+
+Project requests use `project/<count>/<operation>` as their operation field and the entry path as the second field.
+The first `<count>` path/text pairs are definition files; remaining pairs are target inputs. Invalid or out-of-range
+definition counts return request errors. The frame encoding and memory ownership are unchanged.
 
 The input pointer expires on the next `rspot_input` or `rspot_run`; the output pointer expires on the next
 `rspot_run`. Reacquire memory views after calls because the module can grow memory. Buffers belong to the instance

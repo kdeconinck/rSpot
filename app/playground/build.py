@@ -4,10 +4,32 @@
 # =====================================================================================================================
 """Bundle the static playground and wasm without a package manager or runtime server."""
 import base64
+import json
 from pathlib import Path
 import re
 import shutil
 import sys
+
+
+def module_source(path):
+    """Remove static module declarations from our ordered, dependency-free bundle inputs."""
+    source = re.sub(r"^import .+;\n", "", path.read_text(), flags=re.MULTILINE)
+    return re.sub(r"^export ", "", source, flags=re.MULTILINE)
+
+
+def embedded_string(name, value):
+    """Encode a string in chunks that keep generated source within 120 columns."""
+    # Split the original string so an escape sequence is never cut between JavaScript literals.
+    chunks = []
+    chunk = ""
+    for char in value:
+        if len(json.dumps(chunk + char)) > 115:
+            chunks.append(json.dumps(chunk))
+            chunk = ""
+        chunk += char
+    if chunk:
+        chunks.append(json.dumps(chunk))
+    return f"globalThis.{name} = [\n" + ",\n".join(chunks) + '\n].join("");\n'
 
 
 def build(wasm_path):
@@ -17,19 +39,22 @@ def build(wasm_path):
     if not wasm.startswith(b"\0asm\x01\0\0\0"):
         raise ValueError("Expected a WebAssembly 1.0 binary")
     modules = [root.parent / "crates/rspot-wasm/browser.mjs"]
-    modules.extend(root / name for name in ["workspace.mjs", "archive.mjs", "render.mjs", "main.mjs"])
-    scripts = []
-    for module in modules:
-        source = module.read_text()
-        source = re.sub(r"^import .+;\n", "", source, flags=re.MULTILINE)
-        scripts.append(re.sub(r"^export ", "", source, flags=re.MULTILINE))
+    modules.extend(root / name for name in [
+        "workspace.mjs", "archive.mjs", "examples.mjs", "editor.mjs", "transport.mjs", "render.mjs",
+        "diagnostics.mjs", "results.mjs", "facts.mjs", "layout.mjs", "rule-import.mjs", "project.mjs",
+        "tabs.mjs", "overview.mjs",
+        "main.mjs",
+    ])
+    scripts = [module_source(module) for module in modules]
     # Keep generated lines within the repository's 120-column limit.
     encoded = base64.b64encode(wasm).decode("ascii")
     chunks = [encoded[index:index + 100] for index in range(0, len(encoded), 100)]
     data = "globalThis.RSPOT_WASM = [\n" + "\n".join(f'"{chunk}",' for chunk in chunks) + '\n].join("");\n'
+    worker = scripts[0] + "\n" + module_source(root / "worker.mjs")
+    data += embedded_string("RSPOT_WORKER", worker)
     output = root / "dist"
     output.mkdir(exist_ok=True)
-    for name in ["index.html", "style.css"]:
+    for name in ["index.html", "style.css", "favicon.svg"]:
         shutil.copyfile(root / name, output / name)
     license_header = "\n".join(scripts[0].splitlines()[:4]) + "\n"
     (output / "playground.js").write_text(license_header + data + "(async () => {\n" + "\n".join(scripts) + "\n})();\n")
