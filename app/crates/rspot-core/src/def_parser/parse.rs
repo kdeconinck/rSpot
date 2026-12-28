@@ -5,8 +5,8 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, RuleAst, SourceAst, StringSpecAst,
-    TestAst, TestExpectAst,
+    BuiltinToken, CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, PatternItemAst, RuleAst,
+    SourceAst, StringSpecAst, TestAst, TestExpectAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -199,7 +199,7 @@ impl<'a> Parser<'a> {
         let severity = self.parse_severity()?;
         let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
         self.expect_keyword("forbid")?;
-        let literals = self.parse_forbid_literals()?;
+        let pattern = self.parse_forbid_pattern()?;
         let excludes = self.parse_optional_excludes()?;
         self.expect_keyword("message")?;
         let message = self.expect_string("a message string")?;
@@ -208,7 +208,7 @@ impl<'a> Parser<'a> {
             severity,
             id: id_token.span.slice(self.source).to_string(),
             id_span: id_token.span,
-            literals,
+            pattern,
             excludes,
             message: message.value,
         })
@@ -223,22 +223,49 @@ impl<'a> Parser<'a> {
         self.parse_string_list("an exclude glob string")
     }
 
-    fn parse_forbid_literals(&mut self) -> Result<Vec<LiteralAst>, DefParseError> {
-        let first = self.expect_string("a literal string to forbid")?;
-        let mut literals = vec![LiteralAst {
-            value: first.value,
-            span: first.span,
-        }];
+    fn parse_forbid_pattern(&mut self) -> Result<Vec<PatternItemAst>, DefParseError> {
+        let mut items = Vec::new();
 
-        while self.peek().is_some_and(|token| token.kind == DefTokenKind::String) {
-            let next = self.expect_string("a literal string to forbid")?;
-            literals.push(LiteralAst {
-                value: next.value,
-                span: next.span,
-            });
+        while let Some(item) = self.try_parse_pattern_item()? {
+            items.push(item);
         }
 
-        Ok(literals)
+        if items.is_empty() {
+            return Err(DefParseError::new(
+                "expected a literal string or built-in token class",
+                self.peek().map_or_else(|| self.eof_span(), |token| token.span),
+            ));
+        }
+
+        Ok(items)
+    }
+
+    fn try_parse_pattern_item(&mut self) -> Result<Option<PatternItemAst>, DefParseError> {
+        let Some(token) = self.peek().copied() else {
+            return Ok(None);
+        };
+
+        if token.kind == DefTokenKind::String {
+            let literal = self.expect_literal("a literal string to forbid")?;
+
+            return Ok(Some(PatternItemAst::Literal(literal)));
+        }
+
+        if token.kind == DefTokenKind::Ident {
+            let kind = match token.span.slice(self.source) {
+                "ident" => BuiltinToken::Ident,
+                "int" => BuiltinToken::Int,
+                "str" => BuiltinToken::Str,
+                "newline" => BuiltinToken::Newline,
+                _ => return Ok(None),
+            };
+
+            self.cursor += 1;
+
+            return Ok(Some(PatternItemAst::Builtin { kind, span: token.span }));
+        }
+
+        Ok(None)
     }
 
     fn parse_severity(&mut self) -> Result<Severity, DefParseError> {
@@ -597,7 +624,10 @@ source txt from "**/*.txt" {
         let ast = parse_definition(source).unwrap();
 
         // Assert.
-        assert_eq!(ast.rules[0].literals[0].value, "TODO");
+        assert!(matches!(
+            &ast.rules[0].pattern[0],
+            crate::PatternItemAst::Literal(lit) if lit.value == "TODO"
+        ));
     }
 
     #[test]
@@ -609,9 +639,45 @@ source txt from "**/*.txt" {
         let ast = parse_definition(source).unwrap();
 
         // Assert.
-        let values: Vec<&str> = ast.rules[0].literals.iter().map(|lit| lit.value.as_str()).collect();
+        let values: Vec<&str> = ast.rules[0]
+            .pattern
+            .iter()
+            .filter_map(|item| match item {
+                crate::PatternItemAst::Literal(lit) => Some(lit.value.as_str()),
+                crate::PatternItemAst::Builtin { .. } => None,
+            })
+            .collect();
 
         assert_eq!(values, vec!["console", ".", "log"]);
+    }
+
+    #[test]
+    fn parse_definition_builtin_tokens_parse_all_classes() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid ident int str newline message "m" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        let kinds: Vec<crate::BuiltinToken> = ast.rules[0]
+            .pattern
+            .iter()
+            .filter_map(|item| match item {
+                crate::PatternItemAst::Builtin { kind, .. } => Some(*kind),
+                crate::PatternItemAst::Literal(_) => None,
+            })
+            .collect();
+
+        assert_eq!(
+            kinds,
+            vec![
+                crate::BuiltinToken::Ident,
+                crate::BuiltinToken::Int,
+                crate::BuiltinToken::Str,
+                crate::BuiltinToken::Newline,
+            ]
+        );
     }
 
     #[test]

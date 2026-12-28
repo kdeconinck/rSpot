@@ -4,7 +4,9 @@
 // =====================================================================================================================
 //! Single-pass multi-literal target lexer with longest-match priority.
 
-use crate::{CommentSpec, IgnoreRules, InterpSpec, Span, StringEscape, StringSpec, Token, TokenDef, TokenStream};
+use crate::{
+    CommentSpec, IgnoreRules, InterpSpec, Span, StringEscape, StringSpec, Token, TokenDef, TokenPattern, TokenStream,
+};
 
 /// Scans `source` once against `tokens`, preferring the longest matching literal at each position.
 pub fn lex_literals(source: &str, tokens: &[TokenDef]) -> TokenStream {
@@ -27,15 +29,24 @@ pub fn lex_literals_with_comments(source: &str, tokens: &[TokenDef], comments: &
 pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRules<'_>) -> TokenStream {
     let mut stream = TokenStream::new();
     let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
+    let has_str_token = tokens.iter().any(|def| def.pattern == TokenPattern::Str);
     let mut cursor = 0;
     let mut unknown_start = 0;
 
     while cursor < source.len() {
         if let Some(skip) = find_longest_skip(source, cursor, ignore) {
-            push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-            cursor = apply_skip(source, cursor, skip, &mut interp_stack);
-            unknown_start = cursor;
-            continue;
+            let allow_str_token = has_str_token
+                && matches!(
+                    skip,
+                    SkipMatch::String(spec) if spec.start == "\"" && spec.end == "\""
+                );
+
+            if !allow_str_token {
+                push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
+                cursor = apply_skip(source, cursor, skip, &mut interp_stack);
+                unknown_start = cursor;
+                continue;
+            }
         }
 
         if let Some(frame) = interp_stack.last_mut() {
@@ -62,8 +73,8 @@ pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRu
             }
         }
 
-        if let Some(matched) = find_longest_match(source, cursor, tokens) {
-            let match_end = cursor + matched.literal.len();
+        if let Some((matched, match_len)) = find_longest_match(source, cursor, tokens) {
+            let match_end = cursor + match_len;
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
             stream.push_token(Token::new(matched.id, span_from_usize(cursor, match_end)));
             cursor = match_end;
@@ -264,20 +275,138 @@ fn skip_string(source: &str, cursor: usize, spec: &StringSpec) -> usize {
     source.len()
 }
 
-fn find_longest_match<'a>(source: &str, cursor: usize, tokens: &'a [TokenDef]) -> Option<&'a TokenDef> {
-    let mut best: Option<&TokenDef> = None;
+fn find_longest_match<'a>(source: &str, cursor: usize, tokens: &'a [TokenDef]) -> Option<(&'a TokenDef, usize)> {
+    let mut best: Option<(&TokenDef, usize)> = None;
 
     for def in tokens {
-        if !matches_literal(source, cursor, &def.literal) {
+        let Some(len) = match_pattern_len(source, cursor, &def.pattern) else {
             continue;
-        }
+        };
 
-        if best.is_none_or(|current| def.literal.len() > current.literal.len()) {
-            best = Some(def);
+        // On equal length, exact literals beat built-in token classes (e.g. `"if"` beats `ident`).
+        let is_better = match best {
+            None => true,
+            Some((_, best_len)) if len > best_len => true,
+            Some((prev, best_len)) if len == best_len => def.pattern.is_literal() && !prev.pattern.is_literal(),
+            _ => false,
+        };
+
+        if is_better {
+            best = Some((def, len));
         }
     }
 
     best
+}
+
+fn match_pattern_len(source: &str, cursor: usize, pattern: &TokenPattern) -> Option<usize> {
+    match pattern {
+        TokenPattern::Literal(lit) => matches_literal(source, cursor, lit).then_some(lit.len()),
+        TokenPattern::Ident => match_ident_len(source, cursor),
+        TokenPattern::Int => match_int_len(source, cursor),
+        TokenPattern::Str => match_str_len(source, cursor),
+        TokenPattern::Newline => match_newline_len(source, cursor),
+    }
+}
+
+fn match_ident_len(source: &str, cursor: usize) -> Option<usize> {
+    if source[..cursor].chars().next_back().is_some_and(is_ident_char) {
+        return None;
+    }
+
+    let rest = &source[cursor..];
+    let first = rest.chars().next()?;
+
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return None;
+    }
+
+    let mut len = first.len_utf8();
+
+    for ch in rest[len..].chars() {
+        if !is_ident_char(ch) {
+            break;
+        }
+
+        len += ch.len_utf8();
+    }
+
+    Some(len)
+}
+
+fn match_int_len(source: &str, cursor: usize) -> Option<usize> {
+    if source[..cursor]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_ascii_digit())
+    {
+        return None;
+    }
+
+    let rest = &source[cursor..];
+    let mut len = 0;
+
+    for ch in rest.chars() {
+        if !ch.is_ascii_digit() {
+            break;
+        }
+
+        len += ch.len_utf8();
+    }
+
+    (len > 0).then_some(len)
+}
+
+fn match_str_len(source: &str, cursor: usize) -> Option<usize> {
+    let rest = &source[cursor..];
+
+    if !rest.starts_with('"') {
+        return None;
+    }
+
+    let mut pos = 1;
+
+    while pos < rest.len() {
+        let ch = rest[pos..].chars().next().expect("pos < rest.len()");
+
+        if ch == '\\' {
+            pos += 1;
+
+            if let Some(escaped) = rest[pos..].chars().next() {
+                if escaped == '\n' {
+                    return None;
+                }
+
+                pos += escaped.len_utf8();
+            }
+
+            continue;
+        }
+
+        if ch == '"' {
+            return Some(pos + 1);
+        }
+
+        if ch == '\n' {
+            return None;
+        }
+
+        pos += ch.len_utf8();
+    }
+
+    None
+}
+
+fn match_newline_len(source: &str, cursor: usize) -> Option<usize> {
+    let rest = &source[cursor..];
+
+    if rest.starts_with("\r\n") {
+        Some(2)
+    } else if rest.starts_with('\n') {
+        Some(1)
+    } else {
+        None
+    }
 }
 
 // Alphanumeric literals must start and end on non-identifier boundaries so keywords never split identifiers.
@@ -321,10 +450,7 @@ mod tests {
     use crate::{Span, Token, TokenDef, TokenId};
 
     fn def(id: u32, literal: &str) -> TokenDef {
-        TokenDef {
-            id: TokenId(id),
-            literal: literal.to_string(),
-        }
+        TokenDef::literal(TokenId(id), literal)
     }
 
     #[test]
@@ -892,5 +1018,134 @@ mod tests {
 
         // Assert.
         assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(13, 17))]);
+    }
+
+    #[test]
+    fn lex_literals_builtin_ident_matches_identifier_span() {
+        // Arrange.
+        let tokens = [TokenDef {
+            id: TokenId(0),
+            pattern: crate::TokenPattern::Ident,
+        }];
+
+        // Act.
+        let stream = lex_literals("  _foo123 ", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(2, 9))]);
+    }
+
+    #[test]
+    fn lex_literals_builtin_ident_loses_tie_to_keyword_literal() {
+        // Arrange.
+        let tokens = [
+            TokenDef {
+                id: TokenId(0),
+                pattern: crate::TokenPattern::Ident,
+            },
+            def(1, "if"),
+        ];
+
+        // Act.
+        let stream = lex_literals("if", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(1), Span::new(0, 2))]);
+    }
+
+    #[test]
+    fn lex_literals_builtin_ident_beats_shorter_keyword_prefix() {
+        // Arrange.
+        let tokens = [
+            TokenDef {
+                id: TokenId(0),
+                pattern: crate::TokenPattern::Ident,
+            },
+            def(1, "if"),
+        ];
+
+        // Act.
+        let stream = lex_literals("iff", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(0, 3))]);
+    }
+
+    #[test]
+    fn lex_literals_builtin_int_matches_digit_run() {
+        // Arrange.
+        let tokens = [TokenDef {
+            id: TokenId(0),
+            pattern: crate::TokenPattern::Int,
+        }];
+
+        // Act.
+        let stream = lex_literals("x = 420;", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(4, 7))]);
+    }
+
+    #[test]
+    fn lex_literals_builtin_str_matches_quoted_string_with_escapes() {
+        // Arrange.
+        let tokens = [TokenDef {
+            id: TokenId(0),
+            pattern: crate::TokenPattern::Str,
+        }];
+
+        // Act.
+        let stream = lex_literals(r#"msg = "hi \"there\"""#, &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(6, 20))]);
+    }
+
+    #[test]
+    fn lex_literals_builtin_newline_matches_crlf_and_lf() {
+        // Arrange.
+        let tokens = [TokenDef {
+            id: TokenId(0),
+            pattern: crate::TokenPattern::Newline,
+        }];
+
+        // Act.
+        let stream = lex_literals("a\r\nb\nc", &tokens);
+
+        // Assert.
+        assert_eq!(
+            stream.tokens(),
+            &[
+                Token::new(TokenId(0), Span::new(1, 3)),
+                Token::new(TokenId(0), Span::new(4, 5)),
+            ]
+        );
+    }
+
+    #[test]
+    fn lex_literals_ignoring_str_token_still_matches_when_strings_ignored() {
+        // Arrange.
+        let tokens = [
+            def(0, "TODO"),
+            TokenDef {
+                id: TokenId(1),
+                pattern: crate::TokenPattern::Str,
+            },
+        ];
+        let strings = [crate::StringSpec {
+            start: "\"".to_string(),
+            end: "\"".to_string(),
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            strings: &strings,
+            ..crate::IgnoreRules::default()
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("\"TODO\"", &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(1), Span::new(0, 6))]);
     }
 }

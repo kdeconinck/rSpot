@@ -3,8 +3,10 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
-use super::{CommentSpec, ForbidRule, InterpSpec, LowerError, SourcePlan, StringEscape, StringSpec, TokenDef};
-use crate::{CommentSpecAst, Interner, InterpSpecAst, SourceAst, StringSpecAst, TokenId};
+use super::{
+    CommentSpec, ForbidRule, InterpSpec, LowerError, SourcePlan, StringEscape, StringSpec, TokenDef, TokenPattern,
+};
+use crate::{BuiltinToken, CommentSpecAst, Interner, InterpSpecAst, PatternItemAst, SourceAst, StringSpecAst, TokenId};
 
 /// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
 pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePlan, LowerError> {
@@ -16,14 +18,26 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
     for rule in &ast.rules {
-        let mut token_ids = Vec::with_capacity(rule.literals.len());
+        let mut token_ids = Vec::with_capacity(rule.pattern.len());
 
-        for literal in &rule.literals {
-            if literal.value.is_empty() {
-                return Err(LowerError::new("forbidden literal must not be empty", literal.span));
-            }
+        for item in &rule.pattern {
+            let pattern = match item {
+                PatternItemAst::Literal(literal) => {
+                    if literal.value.is_empty() {
+                        return Err(LowerError::new("forbidden literal must not be empty", literal.span));
+                    }
 
-            token_ids.push(intern_token(&mut tokens, &literal.value));
+                    TokenPattern::Literal(literal.value.clone())
+                }
+                PatternItemAst::Builtin { kind, .. } => match kind {
+                    BuiltinToken::Ident => TokenPattern::Ident,
+                    BuiltinToken::Int => TokenPattern::Int,
+                    BuiltinToken::Str => TokenPattern::Str,
+                    BuiltinToken::Newline => TokenPattern::Newline,
+                },
+            };
+
+            token_ids.push(intern_token(&mut tokens, pattern));
         }
 
         let id = interner.intern(&rule.id);
@@ -163,16 +177,13 @@ fn lower_comments(specs: &[CommentSpecAst]) -> Result<Vec<CommentSpec>, LowerErr
     Ok(lowered)
 }
 
-fn intern_token(tokens: &mut Vec<TokenDef>, literal: &str) -> TokenId {
-    if let Some(existing) = tokens.iter().find(|def| def.literal == literal) {
+fn intern_token(tokens: &mut Vec<TokenDef>, pattern: TokenPattern) -> TokenId {
+    if let Some(existing) = tokens.iter().find(|def| def.pattern == pattern) {
         return existing.id;
     }
 
     let id = TokenId(u32::try_from(tokens.len()).expect("token table exceeds u32::MAX"));
-    tokens.push(TokenDef {
-        id,
-        literal: literal.to_string(),
-    });
+    tokens.push(TokenDef { id, pattern });
 
     id
 }
@@ -444,6 +455,20 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(plan.tokens.len(), 1);
+    }
+
+    #[test]
+    fn lower_source_builtin_token_registers_builtin_pattern() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid ident message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.tokens[0].pattern, crate::TokenPattern::Ident);
     }
 
     #[test]

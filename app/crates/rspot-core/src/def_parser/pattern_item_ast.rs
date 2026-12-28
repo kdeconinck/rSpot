@@ -1,0 +1,39 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Parsed AST nodes for inline pattern items inside `forbid` rules.
+use super::LiteralAst;
+use crate::Span;
+
+/// Built-in token class usable inline inside a `forbid` pattern without declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinToken {
+    /// Identifier (`[A-Za-z_][A-Za-z0-9_]*`).
+    Ident,
+
+    /// Unsigned integer (`[0-9]+`).
+    Int,
+
+    /// Double-quoted string literal with backslash escapes.
+    Str,
+
+    /// Line terminator (`\r\n` or `\n`).
+    Newline,
+}
+
+/// Single item parsed inside a `forbid` sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatternItemAst {
+    /// Exact quoted literal text.
+    Literal(LiteralAst),
+
+    /// Built-in token class referenced by keyword (`ident`, `int`, `str`, `newline`).
+    Builtin {
+        /// Matched built-in token class.
+        kind: BuiltinToken,
+
+        /// Span covering the keyword in the definition file.
+        span: Span,
+    },
+}

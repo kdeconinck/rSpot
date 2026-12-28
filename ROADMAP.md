@@ -165,7 +165,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 31: `ignore strings ... except` (interpolated strings)**
   Support `except "$\"".."{"` so expressions inside interpolated strings (e.g. `` `${expr}` `` or `$"...{expr}"`)
   are still analyzed. Unit-test plain vs interpolated strings.
-- [ ] **Phase 32: Built-in token classes**
+- [x] **Phase 32: Built-in token classes**
   Add built-in `ident`, `int`, `str`, and `newline` usable inline inside patterns without declarations. Unit-test
   each class and longest-match interaction with keyword literals.
 - [ ] **Phase 33: Custom `token` char classes**

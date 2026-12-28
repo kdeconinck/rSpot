@@ -19,8 +19,8 @@ mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
-    CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, RuleAst, SourceAst, StringSpecAst,
-    TestAst, TestExpectAst, parse_definition, parse_definition_file,
+    BuiltinToken, CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, PatternItemAst, RuleAst,
+    SourceAst, StringSpecAst, TestAst, TestExpectAst, parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{evaluate_forbid, evaluate_source};
@@ -30,7 +30,7 @@ pub use lexer::{IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, l
 pub use line_map::{LineCol, LineMap};
 pub use plan::{
     CommentSpec, CompiledDefinition, ForbidRule, InterpSpec, LowerError, SourcePlan, StringEscape, StringSpec,
-    TokenDef, lower_source,
+    TokenDef, TokenPattern, lower_source,
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;

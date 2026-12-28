@@ -3,6 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Parsed AST node for a single rule inside a `source` block.
+use super::PatternItemAst;
 use crate::{Severity, Span};
 
 /// Single literal pattern token parsed inside a `forbid` sequence.
@@ -15,7 +16,7 @@ pub struct LiteralAst {
     pub span: Span,
 }
 
-/// Parsed representation of a `warn|error|info <ID> forbid "<lit>"... [excluding "<glob>", ...] message "<text>"` rule.
+/// Parsed representation of a `warn|error|info <ID> forbid <item>... [excluding "<glob>", ...] message "<text>"` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleAst {
     /// Severity level declared for the rule.
@@ -27,8 +28,8 @@ pub struct RuleAst {
     /// Span covering the rule identifier.
     pub id_span: Span,
 
-    /// One or more unescaped literals forming the forbidden token sequence.
-    pub literals: Vec<LiteralAst>,
+    /// One or more pattern items forming the forbidden token sequence.
+    pub pattern: Vec<PatternItemAst>,
 
     /// Unescaped glob patterns excluding this rule from matching files.
     pub excludes: Vec<String>,
