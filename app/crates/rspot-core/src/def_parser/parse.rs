@@ -1296,6 +1296,10 @@ impl<'a> Parser<'a> {
         }
 
         if token.kind == DefTokenKind::Ident {
+            if let Some(assertion) = self.try_parse_assertion(token)? {
+                return Ok(Some(assertion));
+            }
+
             let text = token.span.slice(self.source);
 
             if matches!(
@@ -1380,6 +1384,51 @@ impl<'a> Parser<'a> {
         }
 
         Ok(None)
+    }
+
+    /// Parses `[not] followed by <item>` and `[not] preceded by <item>` pattern assertions.
+    fn try_parse_assertion(&mut self, token: DefToken) -> Result<Option<PatternItemAst>, DefParseError> {
+        let (negated, dir_word, is_lookbehind) = if self.peek_is_keyword("not") {
+            if self.peek_at_is_keyword(1, "followed") && self.peek_at_is_keyword(2, "by") {
+                (true, "not followed by", false)
+            } else if self.peek_at_is_keyword(1, "preceded") && self.peek_at_is_keyword(2, "by") {
+                (true, "not preceded by", true)
+            } else {
+                return Ok(None);
+            }
+        } else if self.peek_is_keyword("followed") && self.peek_at_is_keyword(1, "by") {
+            (false, "followed by", false)
+        } else if self.peek_is_keyword("preceded") && self.peek_at_is_keyword(1, "by") {
+            (false, "preceded by", true)
+        } else {
+            return Ok(None);
+        };
+
+        self.cursor += if negated { 3 } else { 2 };
+
+        let Some(inner) = self.try_parse_pattern_rep()? else {
+            return Err(DefParseError::new(
+                format!("expected a pattern item after '{dir_word}'"),
+                self.peek().map_or_else(|| self.eof_span(), |tok| tok.span),
+            ));
+        };
+
+        let inner = Box::new(inner);
+        let item = if is_lookbehind {
+            PatternItemAst::Lookbehind {
+                negated,
+                inner,
+                span: token.span,
+            }
+        } else {
+            PatternItemAst::Lookahead {
+                negated,
+                inner,
+                span: token.span,
+            }
+        };
+
+        Ok(Some(item))
     }
 
     fn parse_severity(&mut self) -> Result<Severity, DefParseError> {
@@ -2264,5 +2313,90 @@ test "Empty" {
             err.message,
             "expected at least one 'file' entry in multi-file test block"
         );
+    }
+
+    #[test]
+    fn parse_definition_lookahead_and_lookbehind_parse_assertions() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R
+    forbid not preceded by "unsafe" "allow" not followed by ("if" | "else")
+    message "m"
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+        let pattern = &parsed.rules[0].pattern;
+
+        // Assert.
+        assert!(
+            matches!(pattern[0], crate::PatternItemAst::Lookbehind { negated: true, .. })
+                && matches!(pattern[1], crate::PatternItemAst::Literal(_))
+                && matches!(pattern[2], crate::PatternItemAst::Lookahead { negated: true, .. })
+        );
+    }
+
+    #[test]
+    fn parse_definition_positive_lookahead_and_lookbehind_parse_unnegated() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R
+    forbid preceded by "pub" "fn" followed by ident
+    message "m"
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+        let pattern = &parsed.rules[0].pattern;
+
+        // Assert.
+        assert!(
+            matches!(pattern[0], crate::PatternItemAst::Lookbehind { negated: false, .. })
+                && matches!(pattern[2], crate::PatternItemAst::Lookahead { negated: false, .. })
+        );
+    }
+
+    #[test]
+    fn parse_definition_assertion_without_inner_item_returns_error() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R forbid "allow" not followed by message "m"
+}
+"#;
+
+        // Act.
+        let err = parse_definition(source).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "expected a pattern item after 'not followed by'");
+    }
+
+    #[test]
+    fn parse_definition_assertion_words_remain_valid_capture_names() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R forbid not:ident followed:ident by:ident message "m"
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+        let names: Vec<&str> = parsed.rules[0]
+            .pattern
+            .iter()
+            .filter_map(|item| match item {
+                crate::PatternItemAst::Capture { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+
+        // Assert.
+        assert_eq!(names, vec!["not", "followed", "by"]);
     }
 }

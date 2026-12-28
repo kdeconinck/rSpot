@@ -65,5 +65,9 @@ fn relocate_pattern(item: &mut PatternItemAst, location: Span) {
             *name_span = location;
             relocate_pattern(inner, location);
         }
+        PatternItemAst::Lookahead { inner, span, .. } | PatternItemAst::Lookbehind { inner, span, .. } => {
+            *span = location;
+            relocate_pattern(inner, location);
+        }
     }
 }

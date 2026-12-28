@@ -49,4 +49,22 @@ pub enum RuleStep {
         /// Inner step whose matched span is recorded.
         inner: Box<RuleStep>,
     },
+
+    /// Zero-width forward assertion (`[not] followed by inner`).
+    Lookahead {
+        /// `true` for negative lookahead (`not followed by`), `false` for positive.
+        negated: bool,
+
+        /// Step checked starting at the current token position without consuming tokens.
+        inner: Box<RuleStep>,
+    },
+
+    /// Zero-width backward assertion (`[not] preceded by inner`).
+    Lookbehind {
+        /// `true` for negative lookbehind (`not preceded by`), `false` for positive.
+        negated: bool,
+
+        /// Step checked ending immediately before the current token position without consuming tokens.
+        inner: Box<RuleStep>,
+    },
 }

@@ -87,4 +87,28 @@ pub enum PatternItemAst {
         /// Inner pattern item whose matched span is captured.
         inner: Box<PatternItemAst>,
     },
+
+    /// Zero-width forward assertion (`[not] followed by item`).
+    Lookahead {
+        /// `true` for `not followed by`, `false` for `followed by`.
+        negated: bool,
+
+        /// Pattern checked starting at the current token position.
+        inner: Box<PatternItemAst>,
+
+        /// Span covering the assertion keyword in the definition file.
+        span: Span,
+    },
+
+    /// Zero-width backward assertion (`[not] preceded by item`).
+    Lookbehind {
+        /// `true` for `not preceded by`, `false` for `preceded by`.
+        negated: bool,
+
+        /// Pattern checked ending immediately before the current token position.
+        inner: Box<PatternItemAst>,
+
+        /// Span covering the assertion keyword in the definition file.
+        span: Span,
+    },
 }

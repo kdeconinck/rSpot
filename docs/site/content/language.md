@@ -100,6 +100,8 @@ parenthesized grouping, and quantifiers (`?`, `*`, `+`).
 | Zero or more | `("." ident parens)*` | Repeats with backtracking |
 | One or more | `ident+` | One or more repetitions |
 | Flat skip | `"(" ... ")"` | Skips tokens flatly up to the next anchor (not balanced) |
+| Lookahead | `[not] followed by "if"` | Zero-width forward check; no tokens consumed, no captures inside |
+| Lookbehind | `[not] preceded by "unsafe"` | Zero-width backward check; no tokens consumed, no captures inside |
 | Named capture | `name:ident`, `args:parens` | Captures span for `where`, `message`, `why`, or `fact` |
 | Reusable pattern | `pattern verb = "GET" \| "POST"` | Reusable across rules/facts in the same source; cycle-safe |
 

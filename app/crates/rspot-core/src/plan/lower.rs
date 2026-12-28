@@ -676,6 +676,14 @@ fn lower_inline_pattern_item(
             name: name.clone(),
             inner: Box::new(lower_inline_pattern_item(inner, ctx, tokens, visiting)?),
         }),
+        PatternItemAst::Lookahead { negated, inner, .. } => Ok(RuleStep::Lookahead {
+            negated: *negated,
+            inner: Box::new(lower_inline_pattern_item(inner, ctx, tokens, visiting)?),
+        }),
+        PatternItemAst::Lookbehind { negated, inner, .. } => Ok(RuleStep::Lookbehind {
+            negated: *negated,
+            inner: Box::new(lower_inline_pattern_item(inner, ctx, tokens, visiting)?),
+        }),
         other => lower_pattern_item(other, ctx, tokens),
     }
 }
@@ -739,6 +747,18 @@ fn collect_item_captures(item: &PatternItemAst, fallback_span: crate::Span) -> R
             }
 
             Ok(common)
+        }
+        PatternItemAst::Lookahead { inner, span, .. } | PatternItemAst::Lookbehind { inner, span, .. } => {
+            let inner_caps = collect_item_captures(inner, *span)?;
+
+            if let Some(first) = inner_caps.first() {
+                return Err(LowerError::new(
+                    format!("capture '{first}' is not allowed inside a lookahead/lookbehind assertion"),
+                    *span,
+                ));
+            }
+
+            Ok(BTreeSet::new())
         }
         PatternItemAst::Literal(_)
         | PatternItemAst::Builtin { .. }
@@ -985,6 +1005,18 @@ fn lower_pattern_item(
         PatternItemAst::Capture { name, inner, .. } => {
             return Ok(RuleStep::Capture {
                 name: name.clone(),
+                inner: Box::new(lower_pattern_item(inner, ctx, tokens)?),
+            });
+        }
+        PatternItemAst::Lookahead { negated, inner, .. } => {
+            return Ok(RuleStep::Lookahead {
+                negated: *negated,
+                inner: Box::new(lower_pattern_item(inner, ctx, tokens)?),
+            });
+        }
+        PatternItemAst::Lookbehind { negated, inner, .. } => {
+            return Ok(RuleStep::Lookbehind {
+                negated: *negated,
                 inner: Box::new(lower_pattern_item(inner, ctx, tokens)?),
             });
         }
@@ -1772,5 +1804,81 @@ source x from "*.x" {
 
         // Assert.
         assert!(err.message.contains("recursive pattern 'p'"));
+    }
+
+    #[test]
+    fn lower_source_lookahead_and_lookbehind_produce_assertion_steps() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"source x from "*.x" { warn R forbid not preceded by "a" "b" followed by "c" message "m" }"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+        let steps = &plan.rules[0].steps;
+
+        // Assert.
+        assert!(
+            matches!(steps[0], crate::RuleStep::Lookbehind { negated: true, .. })
+                && matches!(steps[1], crate::RuleStep::Token(_))
+                && matches!(steps[2], crate::RuleStep::Lookahead { negated: false, .. })
+        );
+    }
+
+    #[test]
+    fn lower_source_capture_inside_lookahead_returns_error() {
+        // Arrange.
+        let ast = parse_definition(r#"source x from "*.x" { warn R forbid "a" not followed by x:ident message "m" }"#)
+            .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(
+            err.message,
+            "capture 'x' is not allowed inside a lookahead/lookbehind assertion"
+        );
+    }
+
+    #[test]
+    fn lower_source_capture_inside_lookbehind_returns_error() {
+        // Arrange.
+        let ast = parse_definition(r#"source x from "*.x" { warn R forbid preceded by prev:ident "b" message "m" }"#)
+            .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(
+            err.message,
+            "capture 'prev' is not allowed inside a lookahead/lookbehind assertion"
+        );
+    }
+
+    #[test]
+    fn lower_source_count_expands_named_pattern_inside_lookahead() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"
+source x from "*.x" {
+  pattern guard = "if"
+  warn R forbid body:braces where count(body, "allow" not followed by guard) > 0 message "m"
+}
+"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert!(matches!(plan.rules[0].filter, Some(crate::WhereExpr::Compare { .. })));
     }
 }

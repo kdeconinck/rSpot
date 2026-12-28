@@ -351,7 +351,9 @@ fn collect_isolated_tokens(
         RuleStep::Optional(inner)
         | RuleStep::ZeroOrMore(inner)
         | RuleStep::OneOrMore(inner)
-        | RuleStep::Capture { inner, .. } => {
+        | RuleStep::Capture { inner, .. }
+        | RuleStep::Lookahead { inner, .. }
+        | RuleStep::Lookbehind { inner, .. } => {
             collect_isolated_tokens(inner, token_defs, patterns, visited_patterns, out);
         }
         RuleStep::Pattern(idx) => {
@@ -610,6 +612,7 @@ enum Cont<'a> {
     Repeat { inner: &'a RuleStep, min_tok: usize },
     ExitPattern,
     ExitCapture { name: &'a str, start_tok: usize },
+    EndAt(usize),
 }
 
 pub(crate) fn match_from(ctx: MatchCtx<'_>, start: usize, steps: &[RuleStep]) -> Option<MatchState> {
@@ -907,6 +910,105 @@ fn match_cont(ctx: MatchCtx<'_>, cont: &[Cont<'_>], mut state: MatchState) -> Op
 
             match_cont(ctx, rest, state)
         }
+        Cont::EndAt(end_idx) => {
+            if state.tok_idx == end_idx {
+                match_cont(ctx, rest, state)
+            } else {
+                None
+            }
+        }
+        Cont::Step(RuleStep::Lookahead { negated, inner }) => {
+            let probe = MatchState {
+                tok_idx: state.tok_idx,
+                require_ws: state.require_ws,
+                matched: Vec::new(),
+                captures: BTreeMap::new(),
+                active_patterns: state.active_patterns.clone(),
+            };
+            let matched = match_cont(ctx, &[Cont::Step(inner)], probe).is_some();
+
+            if matched == *negated {
+                return None;
+            }
+
+            match_cont(ctx, rest, state)
+        }
+        Cont::Step(RuleStep::Lookbehind { negated, inner }) => {
+            let matched = matches_lookbehind(ctx, inner, state.tok_idx, !state.require_ws, &state.active_patterns);
+
+            if matched == *negated {
+                return None;
+            }
+
+            match_cont(ctx, rest, state)
+        }
+    }
+}
+
+/// Checks whether `inner` matches ending immediately before token index `end_idx`.
+fn matches_lookbehind(
+    ctx: MatchCtx<'_>,
+    inner: &RuleStep,
+    end_idx: usize,
+    check_gap: bool,
+    active_patterns: &[(usize, usize)],
+) -> bool {
+    let check_boundary = check_gap && end_idx > 0 && end_idx < ctx.tokens.len();
+    let boundary_is_trivia = !check_boundary
+        || is_trivia_gap(
+            ctx.source,
+            ctx.tokens[end_idx - 1].span.end as usize,
+            ctx.tokens[end_idx].span.start as usize,
+            ctx.ignore,
+        );
+
+    let probe_from = |start_idx: usize| {
+        if start_idx < end_idx && !boundary_is_trivia {
+            return false;
+        }
+
+        let probe = MatchState {
+            tok_idx: start_idx,
+            require_ws: false,
+            matched: Vec::new(),
+            captures: BTreeMap::new(),
+            active_patterns: active_patterns.to_vec(),
+        };
+
+        match_cont(ctx, &[Cont::Step(inner), Cont::EndAt(end_idx)], probe).is_some()
+    };
+
+    if let Some(len) = fixed_token_len(inner) {
+        return end_idx >= len && probe_from(end_idx - len);
+    }
+
+    (0..=end_idx).rev().any(probe_from)
+}
+
+fn fixed_token_len(step: &RuleStep) -> Option<usize> {
+    match step {
+        RuleStep::Token(_) => Some(1),
+        RuleStep::Lookahead { .. } | RuleStep::Lookbehind { .. } => Some(0),
+        RuleStep::Seq(items) => items.iter().try_fold(0usize, |sum, item| {
+            fixed_token_len(item).and_then(|len| sum.checked_add(len))
+        }),
+        RuleStep::Alt(branches) => {
+            let mut iter = branches.iter();
+            let first = fixed_token_len(iter.next()?)?;
+
+            if iter.all(|branch| fixed_token_len(branch) == Some(first)) {
+                Some(first)
+            } else {
+                None
+            }
+        }
+        RuleStep::Delim { .. }
+        | RuleStep::Skip
+        | RuleStep::Optional(_)
+        | RuleStep::ZeroOrMore(_)
+        | RuleStep::OneOrMore(_)
+        | RuleStep::Pattern(_)
+        | RuleStep::Capture { .. } => None,
     }
 }
 
@@ -2967,5 +3069,316 @@ source Rego from "*.rego" {
 
         // Assert.
         assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_negative_lookahead_flags_token_unless_followed() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source Rego from "*.rego" {
+  warn ALLOW_WITHOUT_IF
+    forbid "allow" not followed by "if"
+    message "missing if"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.rego", "allow if { x }\nallow { y }\nallow");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![2, 3]);
+    }
+
+    #[test]
+    fn evaluate_source_negative_lookahead_alternation_skips_all_branches() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn BAD
+    forbid "allow" not followed by ("if" | "else")
+    message "bad"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "allow if allow else allow other");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let spans: Vec<Span> = diagnostics.iter().map(|d| d.span).collect();
+
+        // Assert.
+        assert_eq!(spans, vec![Span::new(20, 25)]);
+    }
+
+    #[test]
+    fn evaluate_source_positive_lookahead_keeps_span_and_allows_overlap() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn DOUBLE_A
+    forbid "a" followed by "a"
+    message "pair"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "a a a");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let spans: Vec<Span> = diagnostics.iter().map(|d| d.span).collect();
+
+        // Assert.
+        assert_eq!(spans, vec![Span::new(0, 1), Span::new(2, 3)]);
+    }
+
+    #[test]
+    fn evaluate_source_negative_lookahead_respects_comments_and_unknown_gaps() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  ignore comments "/*".."*/"
+  warn BAD
+    forbid "allow" not followed by "if"
+    message "bad"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "allow /* ok */ if\nallow ??? if");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![2]);
+    }
+
+    #[test]
+    fn evaluate_source_negative_lookahead_sees_isolated_str_token() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn NO_MSG
+    forbid "log" not followed by str
+    message "missing message"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "log \"ok\"\nlog x");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![2]);
+    }
+
+    #[test]
+    fn evaluate_source_negative_lookahead_in_sequence_filters_next_token() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn BAD
+    forbid "allow" not followed by "if" next:ident
+    message "bad {next}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "allow if x\nallow rule");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
+        // Assert.
+        assert_eq!(messages, vec!["bad rule"]);
+    }
+
+    #[test]
+    fn evaluate_source_negative_lookbehind_flags_unless_preceded() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn BARE_EVAL
+    forbid not preceded by "unsafe" "eval"
+    message "bare eval"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "eval\nunsafe eval\nsafe eval");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![1, 3]);
+    }
+
+    #[test]
+    fn evaluate_source_positive_lookbehind_reports_only_target_span() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn PUB_CLASS
+    forbid preceded by "public" "class"
+    message "public class"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "class A\npublic class B");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let slices: Vec<&str> = diagnostics
+            .iter()
+            .map(|d| d.span.slice(sources.get(id).text()))
+            .collect();
+
+        // Assert.
+        assert_eq!(slices, vec!["class"]);
+    }
+
+    #[test]
+    fn evaluate_source_lookbehind_multi_token_and_variable_length_match() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn VAR_EQ
+    forbid preceded by ("var" ident+) "="
+    message "eq"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "x = 1\nvar a b = 2");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![2]);
+    }
+
+    #[test]
+    fn evaluate_source_lookbehind_respects_comments_and_unknown_gaps() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  ignore comments "/*".."*/"
+  warn BARE_EVAL
+    forbid not preceded by "unsafe" "eval"
+    message "bare eval"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "unsafe /* ok */ eval\nunsafe ??? eval");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![2]);
+    }
+
+    #[test]
+    fn evaluate_source_lookbehind_fixed_multi_token_sequence() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn BAD_FN
+    forbid not preceded by ("public" "static") "fn"
+    message "bad fn"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "public static fn a\nstatic fn b\npublic fn c");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![2, 3]);
+    }
+
+    #[test]
+    fn evaluate_source_assertions_work_inside_count_and_contains() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  pattern guard = "if"
+  warn BAD
+    forbid body:braces
+    where count(body, "allow" not followed by guard) == 1
+      && body contains (not preceded by "safe" "eval")
+    message "bad"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add(
+            "a.s",
+            "{ allow if x; eval }\n{ allow { y }; safe eval }\n{ allow { y }; eval }",
+        );
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![3]);
     }
 }
