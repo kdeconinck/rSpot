@@ -1,0 +1,6 @@
+package access
+import "core/roles" as roles
+import "core/audit" as audit
+rule allow_admin {
+  permit roles.Admin
+}

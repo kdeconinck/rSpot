@@ -11,3 +11,7 @@ app/playground/dist/
 
 # Per-file analysis cache.
 .spot-cache/
+
+# Generated documentation and Python bytecode.
+docs/dist/
+__pycache__/

@@ -1,0 +1,33 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+source Code from "**/*.cs" excluding "**/obj/**", "**/bin/**" {
+  preset csharp
+
+  warn USE_UTC
+    forbid "DateTime" "." "Now"
+    excluding "**/Tests/**"
+    message "Use DateTime.UtcNow."
+    why "Store timestamps with an explicit UTC convention."
+}
+
+test "Reports application code." on Code """
+  var created = DateTime.Now;
+""" expect USE_UTC at 1
+
+test "Skips comments and strings." on Code """
+  // DateTime.Now
+  var note = "DateTime.Now";
+""" expect none
+
+test "Checks interpolation expressions." on Code """
+  var note = $"Created at {DateTime.Now}";
+""" expect USE_UTC at 1
+
+test "Excludes test helpers." {
+  file "src/Tests/ClockTests.cs" = """
+    var created = DateTime.Now;
+  """;
+  expect none
+}

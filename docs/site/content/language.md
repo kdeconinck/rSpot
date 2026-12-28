@@ -1,0 +1,311 @@
+# Policy language reference
+
+A `.rspot` definition describes file selection, lexical conventions, structural patterns, extracted records, and
+rules. Use this page for exact syntax after following the [debugger lab](debugger.md).
+
+## Imports
+
+```rspot
+import "rules/config.rspot"
+import "rules/application.rspot";
+```
+
+- Imports are top-level declarations; paths are relative to the file declaring the import, with optional `;`.
+- Files can contain just imports or mix imports with local sources, joins, and tests.
+- Dependencies load depth-first in import order before local declarations. Each canonical file loads once, so
+  repeated imports and shared dependencies do not duplicate rules or tests. Cycles are errors.
+- Source names must be unique across the complete suite; joins resolve after every source has been loaded.
+- Imported single-file and multi-file tests run with `rspot test`; every CLI command supports composed suites.
+- Source globs remain relative to the analyzed directory, independent of the definition file's directory.
+- Missing imports and cycles point to the import string. Syntax and lowering errors point to their original file.
+- Changing any imported file invalidates cached analysis results.
+
+## Sources and file selection
+
+A `.rspot` file can contain one or more `source` blocks. Each `source` scans matching files in a single pass:
+
+```rspot
+source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/**" {
+  // rules, tokens, patterns, facts, ignores...
+}
+```
+
+- You can list multiple comma-separated globs in both `from` and `excluding`.
+- Individual rules can also exclude files with `excluding "<glob>"` placed **after** `forbid` (or `unique` /
+  `for each`).
+- Supported glob syntax (paths normalized to `/`):
+  - `**` — matches zero or more directories
+  - `*` — matches any characters within one path segment
+  - `?` — matches any single character
+- Symlinked files and directories are skipped during directory walks.
+
+## Comments and strings
+
+Inside a `source` block:
+
+```rspot
+ignore comments "//", "#", "/*".."*/"
+ignore strings "\"", "@\"".."\"" except "$\"".."{"
+```
+
+- Single-string markers (`"//"`, `"#"`) skip until the end of the line (or end of file).
+- Paired markers (`"/*".."*/"`) skip until the closing marker (or end of file).
+- String rules handle escaped quotes (`\"`) and doubled quotes (`""`).
+- `except "<prefix>".."<open>"` pauses skipping inside interpolated expressions (such as C# `$"...{expr}"` or
+  JavaScript `` `...${expr}` ``) so code inside the holes is still analyzed.
+- When a pattern in the same `source` uses the built-in `str` token, plain `"..."` strings are still emitted as
+  `str` tokens instead of being skipped — so rules can capture string values while comments and verbatim strings
+  remain skipped.
+
+## Tokens and patterns
+
+Inside a `source` block, you can mix inline literals with built-in classes, custom tokens, and reusable patterns.
+
+### Inline Literals & Word Boundaries
+
+- Exact text in double quotes: `"TODO"`, `"console"`, `"."`, `"=="`.
+- Longest match always wins (`"=="` beats `"="`).
+- Alphanumeric literals obey word boundaries automatically (`"if"` never matches inside `iff`).
+
+### Built-In Token Classes
+
+| Token | Matches |
+| --- | --- |
+| `ident` | Identifiers (letters, digits, `_`) |
+| `int` | Integer literals |
+| `str` | Quoted string literals |
+| `newline` | Line break |
+| `parens` | Balanced `(...)` group (ignoring comments/strings inside) |
+| `braces` | Balanced `{...}` group (ignoring comments/strings inside) |
+| `brackets` | Balanced `[...]` group (ignoring comments/strings inside) |
+
+### Custom `token` Declarations
+
+```rspot
+token hex = '0' 'x' ('0'..'9' | 'a'..'f' | 'A'..'F')+
+token line_text = (~'\n')*
+```
+
+Supports single characters (`'a'`), character ranges (`'a'..'z'`), negation (`~'\n'`), alternation (`|`),
+parenthesized grouping, and quantifiers (`?`, `*`, `+`).
+
+### Pattern Combinators & Captures
+
+| Feature | Example | Notes |
+| --- | --- | --- |
+| Sequence | `"console" "." "log"` | Matches tokens in order, ignoring whitespace between them |
+| Alternation | `"MapGet" \| "MapPost"` | Matches the first succeeding branch |
+| Grouping | `("A" \| "B")` | Groups items for alternation or quantifiers |
+| Optional | `str?` | Zero or one |
+| Zero or more | `("." ident parens)*` | Repeats with backtracking |
+| One or more | `ident+` | One or more repetitions |
+| Flat skip | `"(" ... ")"` | Skips tokens flatly up to the next anchor (not balanced) |
+| Named capture | `name:ident`, `args:parens` | Captures span for `where`, `message`, `why`, or `fact` |
+| Reusable pattern | `pattern verb = "GET" \| "POST"` | Reusable across rules/facts in the same source; cycle-safe |
+
+If a named capture appears in only *some* branches of an alternation (`(a:ident | "none")`), rSpot reports a
+compile-time error so messages and conditions can never read an unbound variable.
+
+## Rules and severities
+
+Every rule begins with a severity level:
+
+- `error` — causes `rspot analyze` to exit with code `1`
+- `warn` — reported, exits `0` (unless an error also occurs)
+- `info` — informational finding, exits `0`
+
+Supported rule forms:
+
+### 1. `forbid` (pattern match inside one file)
+
+```rspot
+warn NO_CONSOLE_LOG
+  forbid "console" "." "log" "(" ... ")"
+  excluding "**/tests/**"
+  message "Remove console.log call."
+  why "Use the structured logger instead."
+```
+
+Supports an optional nested `match` on a trailing balanced delimiter, keeping the diagnostic span on the inner
+match:
+
+```rspot
+info SUPPRESS_EMPTY_REASON
+  forbid "SuppressMessage" parens match ("Justification" "=" reason:str)
+  where reason.unquote().trim() == ""
+  message "SuppressMessage has an empty justification ({reason})."
+```
+
+### 2. `fact` & `for each` (structured extraction + rules)
+
+```rspot
+fact Route match verb:ident path:str chain:("." ident "(" str ")")* {
+  has_tag = chain contains ".WithTags("
+}
+
+warn ROUTE_MISSING_TAG
+  for each r in Route
+  where !r.has_tag
+  message "Route '{r.verb} {r.path.unquote()}' in '{r.file.name}' is missing '.WithTags(...)'."
+```
+
+Every extracted fact automatically carries these implicit metadata fields:
+
+| Field | Meaning |
+| --- | --- |
+| `file.path` | File path relative to the analyzed folder (normalized with `/`) |
+| `file.dir` | Directory containing the file |
+| `file.name` | File name including extension |
+| `file.ext` | File extension without the leading dot |
+| `line` | 1-based line number where the fact starts |
+| `span` | Byte range (`start..end`) |
+
+### 3. `unique` (duplicate detection across files in a source)
+
+```rspot
+error DUPLICATE_RULE
+  unique Rule by (file.dir, name)
+  message "Duplicate rule '{name}' in package '{file.dir}'."
+```
+
+Keys can be captured fields, computed fields, or dotted metadata fields like `file.dir`.
+
+### 4. Top-level Joins (`require` / `forbid matching`)
+
+Placed **outside** `source` blocks so they run after all referenced sources finish parsing:
+
+```rspot
+warn MISSING_DEV_SETTINGS
+  require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir)
+  message "Directory '{file.dir}' is missing 'appsettings.Development.json'."
+
+warn UNUSED_IMPORT
+  require Policy.Import matching Policy.Usage on (file.path, alias)
+  message "Import alias '{alias}' in '{file.path}' is never used."
+```
+
+`require` flags any left-hand fact with no matching right-hand fact on the given key(s). `forbid matching` flags
+any left-hand fact that *does* match a right-hand fact on the given key(s).
+
+## Expressions and templates
+
+### Operators
+
+- Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`
+- Booleans (with short-circuiting): `!`, `&&`, `||`
+- Scoped pattern checks: `target contains <pattern>` and `target does not contain <pattern>`
+
+### String Helper Methods
+
+| Method | Behavior |
+| --- | --- |
+| `.unquote()` | Strips matching surrounding `"`, `'`, or `` ` `` quotes |
+| `.trim()` | Trims leading and trailing whitespace |
+| `.lower()` | Converts text to lowercase |
+| `.startsWith("prefix")` | Returns `true` if text starts with `"prefix"` |
+| `.endsWith("suffix")` | Returns `true` if text ends with `"suffix"` |
+| `.compact()` | Removes whitespace from the text. |
+| `.first("sep")` | Returns text before the first separator, or the whole text if absent. |
+| `.last("sep")` | Returns text after the last separator, or the whole text if absent. |
+| `.parts("sep")` | Counts separator-delimited segments as an integer. |
+
+For a capture such as `ref:(ident ("." ident)*)`, `ref.compact()` removes spacing around dots before comparisons.
+`ref.first(".")`, `ref.last(".")`, and `ref.parts(".")` expose its segments. Separators must not be empty.
+
+
+### `message` & `why` Templates
+
+- Use `{name}`, `{r.field}`, or `{path.unquote()}` to insert captured values or expressions.
+- Escape literal braces with `{{` and `}}`.
+- Square brackets `[` and `]` are plain literal text.
+- Unknown placeholders fail at compile time with an exact source location.
+
+## Inline tests
+
+Single-file test:
+
+```rspot
+test "Flags a TODO marker." on txt """
+  // TODO: clean up
+""" expect NO_TODO at 1
+```
+
+Clean test (no diagnostics allowed):
+
+```rspot
+test "Allows clean text." on txt """
+  All good here.
+""" expect none
+```
+
+Multi-file test (for `unique` and top-level joins):
+
+```rspot
+test "Flags missing companion file." {
+  file "services/auth/appsettings.json" = """
+    {}
+  """;
+  file "services/auth/appsettings.Development.json" = """
+    {}
+  """;
+  file "services/billing/appsettings.json" = """
+    {}
+  """;
+  expect MISSING_DEV_SETTINGS at 1
+}
+```
+
+Triple-quoted snippets are automatically dedented. Line numbers in `expect ... at <line>` are 1-based relative to
+the dedented snippet.
+
+## Matching boundaries
+
+- **Rule isolation & token priority:** Balanced groups (`parens`, `braces`, `brackets`) match structurally over
+  flat delimiter tokens, so they coexist safely with literal `"("` / `"{"` / `"["` patterns in the same `source`.
+  Exact literals (like `"foo"`) also satisfy built-in classes (like `ident`), unreferenced custom tokens, `newline`,
+  and `str` are excluded when lexing a rule or fact so one rule cannot hide or split another's match, and intentional
+  longer-match operator priority (`"=="` over `"="`) still applies.
+- **Overlapping custom `token` definitions fail at compile time.** Two custom tokens with overlapping starting
+  characters — or a custom token that can swallow a registered symbol literal (such as `:` or `.`) — are rejected
+  with a compile error so rules cannot silently interfere.
+- **Ignored comments are allowed between adjacent tokens.** For example, `foo /* comment */ ()` matches
+  `"foo" "(" ")"`. Unknown text and ignored strings between adjacent tokens still prevent a match.
+- **Evaluation errors fail loudly.** Invalid `where` predicates, failed computed fields, and missing key fields
+  report explicit errors (to stderr with exit code `1` in `analyze`/`parse`/`inspect`, or as a failed test in
+  `test`) instead of silently passing.
+- **Flat `...` does not balance delimiters.** In `"(" ... "Justification" ... ")"`, `...` can skip right over `)`
+  into the next call or attribute. Prefer balanced groups (`parens`, `braces`, `brackets`) or an explicit repeating
+  pattern when adjacent constructs appear on neighboring lines.
+- **Rule `excluding` goes after `forbid`**, not before it.
+- **One `expect` per inline `test` block.** Write separate tests if you want to assert different rules or lines.
+- **`rspot parse` shows `forbid` rules only.** Use `rspot inspect` to inspect `fact` records.
+- **Duplicate order is deterministic.** `unique` sorts facts by file path and byte offset, keeping the first
+  occurrence and flagging subsequent duplicates.
+
+- **Analysis cache:** `analyze` stores per-file diagnostics and facts in `<dir>/.spot-cache/`. Definition, path,
+  or content changes invalidate entries. Uniqueness and joins run on every invocation. Use `--no-cache` to bypass
+  cache reads and writes; corrupt or unavailable cache entries fall back to analysis. Every run still discovers and
+  reads matching files to check for changes.
+
+## Lexical presets
+
+Use one optional preset inside a source to reuse bundled declarations:
+
+```rspot
+source Code from "**/*.cs" {
+  preset csharp
+  warn USE_UTC forbid "DateTime" "." "Now" message "Use UTC."
+}
+```
+
+| Preset | Included lexical conventions |
+| --- | --- |
+| `json` | Reusable `json_member = str ":"` pattern; strings remain visible. |
+| `csharp` | Line/block comments, character literals, regular/verbatim strings, and interpolation expression holes. |
+| `python` | `#` comments and single/triple-quoted strings. Formatted strings are skipped in full. |
+
+Presets expand before lowering into inspectable declarations. They preserve the source name, globs, and rules;
+additional declarations are additive. Unknown or repeated preset names report the directive location.
+These are lexical conventions rather than full grammars. C# raw strings and Python raw-string escape semantics are
+not modeled. Adapt the [bundled sources](https://github.com/kdeconinck/rSpot/tree/main/app/crates/rspot-core/presets)
+when your input needs a different boundary.

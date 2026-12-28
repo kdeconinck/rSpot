@@ -1,0 +1,48 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+source Routes from "**/*.conf" {
+  ignore comments "#"
+  ignore strings "\""
+
+  fact Route match "route" verb:ident path:str body:braces {
+    is_public = body contains ("public" "=" "true")
+  }
+
+  warn PUBLIC_ROUTE
+    for each r in Route
+    where r.is_public
+    message "Route '{r.verb} {r.path.unquote()}' is public."
+    why "Review whether anonymous access is intentional."
+
+  error DUPLICATE_ROUTE
+    unique Route by (verb, path)
+    message "Duplicate route '{verb} {path.unquote()}'."
+}
+
+test "Reports a public route." on Routes """
+  route GET "/orders" { public = true; }
+""" expect PUBLIC_ROUTE at 1
+
+test "Allows a private route with a misleading comment." on Routes """
+  route GET "/orders" {
+    # public = true;
+    public = false;
+  }
+""" expect none
+
+test "Allows nested private routes without crossing into the next body." on Routes """
+  route GET "/a" { retry { count = 3; } public = false; }
+  route GET "/b" { public = false; }
+""" expect none
+
+test "Reports a duplicate route across files." {
+  file "a.conf" = """
+    route GET "/orders" { public = false; }
+  """;
+  file "b.conf" = """
+    route GET "/orders" { public = false; }
+  """;
+  expect DUPLICATE_ROUTE at 1
+}

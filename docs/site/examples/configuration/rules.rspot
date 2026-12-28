@@ -1,0 +1,45 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+source AppSettings from "**/appsettings.json" {
+  preset json
+
+  error BANNED_NESTED_KEY
+    forbid "\"Security\"" ":" braces match (key:str ":")
+    where key.unquote() == "AllowPlainText"
+    message "Banned key '{key.unquote()}' under Security."
+    why "Keep plaintext authentication disabled in service configuration."
+
+  fact Settings match "{"
+}
+
+test "Reports a deeply nested security key." on AppSettings """
+  { "Security": { "Tls": { "AllowPlainText": true } } }
+""" expect BANNED_NESTED_KEY at 1
+
+test "Allows the same key outside Security." on AppSettings """
+  { "Examples": { "AllowPlainText": false } }
+""" expect none
+
+source DevAppSettings from "**/appsettings.Development.json" {
+  fact DevSettings match "{"
+}
+
+warn MISSING_DEV_SETTINGS
+  require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir)
+  message "Directory '{file.dir}' needs appsettings.Development.json."
+  why "Each service must document its development configuration."
+
+test "Reports a service without development settings." {
+  file "services/auth/appsettings.json" = """
+    {}
+  """;
+  file "services/auth/appsettings.Development.json" = """
+    {}
+  """;
+  file "services/billing/appsettings.json" = """
+    {}
+  """;
+  expect MISSING_DEV_SETTINGS at 1
+}

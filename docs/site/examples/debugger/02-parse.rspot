@@ -1,0 +1,13 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+source Routes from "**/*.conf" {
+  ignore comments "#"
+  ignore strings "\""
+
+  warn PUBLIC_ROUTE
+    forbid "route" verb:ident path:str body:braces
+    where body contains ("public" "=" "true")
+    message "Route '{verb} {path.unquote()}' is public."
+}

@@ -1,0 +1,78 @@
+<!-- ==================================================================================================================
+  == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+  == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+  =============================================================================================================== -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{description}}">
+  <meta name="theme-color" content="#5146e5">
+  <meta property="og:title" content="{{title}} · rSpot">
+  <meta property="og:description" content="{{description}}">
+  <meta property="og:image" content="{{social_image}}">
+  <meta property="og:type" content="website">
+  <title>{{title}} · rSpot documentation</title>
+  <link rel="canonical" href="{{canonical}}">
+  <link rel="icon" type="image/svg+xml" href="{{prefix}}assets/favicon.svg">
+  <link rel="stylesheet" href="{{prefix}}assets/site.css">
+  <script src="{{prefix}}assets/theme.js"></script>
+  <script defer src="{{prefix}}assets/search-index.js"></script>
+  <script defer src="{{prefix}}assets/site.js" data-root="{{prefix}}"></script>
+</head>
+<body class="{{home}}">
+  <a class="skip-link" href="#content">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="{{prefix}}" aria-label="rSpot documentation home">
+      <img src="{{prefix}}assets/favicon.svg" alt="" width="36" height="36">
+      <strong>rSpot</strong><span class="brand-label">docs</span>
+    </a>
+    <span class="header-caption">One engine. Any language.</span>
+    <button class="search-trigger" type="button" aria-haspopup="dialog">
+      <span>Search documentation</span><kbd>Ctrl K</kbd>
+    </button>
+    <nav class="header-links" aria-label="Product">
+      <a href="https://github.com/kdeconinck/rSpot">GitHub ↗</a>
+      <a class="button primary" href="{{prefix}}playground/">Open playground <span aria-hidden="true">↗</span></a>
+    </nav>
+    <button id="theme-toggle" class="icon-button" type="button" aria-label="Switch to dark theme">◐</button>
+    <button id="menu-toggle" class="icon-button" type="button" aria-expanded="false"
+      aria-controls="sidebar" aria-label="Toggle documentation menu">☰</button>
+  </header>
+  <div class="layout">
+    <aside id="sidebar" class="sidebar">
+      <div class="version"><span class="status-dot"></span> v0.1.0 <span>In development</span></div>
+      <nav aria-label="Documentation">{{navigation}}</nav>
+      <a class="sidebar-lab" href="{{prefix}}debugger/">
+        <span class="lab-icon" aria-hidden="true">⌘</span>
+        <strong>Learn by inspecting</strong><span>From source text to a tested policy.</span>
+        <span class="lab-link">Enter the debugger lab →</span>
+      </a>
+    </aside>
+    <main id="content" class="article{{home}}">
+      <div class="article-meta"><span>{{group}}</span><span>{{reading}} min read</span></div>
+      <article>{{content}}</article>
+      <nav class="pagination" aria-label="Continue reading">{{pagination}}</nav>
+      <footer class="article-footer">
+        <a href="{{edit}}">Improve this page ↗</a><a href="#content">Back to top ↑</a>
+        <span>© 2026 Kevin De Coninck ·
+          <a href="https://github.com/kdeconinck/rSpot/blob/main/LICENSE">License</a></span>
+      </footer>
+    </main>
+    <aside class="outline" aria-label="On this page">
+      <p class="nav-label">On this page</p><nav>{{toc}}</nav>
+      <div class="outline-note"><span class="status-dot"></span> Runs locally. Rules stay yours.</div>
+    </aside>
+  </div>
+  <dialog id="search-dialog" aria-labelledby="search-title">
+    <div class="search-heading"><label id="search-title" for="docs-search">Find your next step</label>
+      <button type="button" id="search-close" aria-label="Close search">Esc</button></div>
+    <input id="docs-search" type="search" placeholder="Try ‘captures’, ‘unused imports’, or ‘CI’…" autocomplete="off">
+    <p id="search-status" class="search-status" role="status" aria-live="polite"></p>
+    <nav id="search-results" aria-label="Search results"></nav>
+    <p class="search-help">↑ ↓ navigate · Enter open · Esc close</p>
+  </dialog>
+  <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+</body>
+</html>

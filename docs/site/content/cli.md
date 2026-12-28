@@ -1,0 +1,89 @@
+# CLI reference
+
+The CLI has five commands. Debug a single input file with `tokenize`, `parse`, or `inspect`; verify inline fixtures
+with `test`; enforce the policy across a directory with `analyze`.
+
+## Analyze a directory
+
+```sh
+rspot analyze <def> <dir> [--format text|json|sarif] [--group-by file|diagnostic]
+```
+
+`<def>` is the entry `.rspot` file. `<dir>` is the analysis root. Source globs and report paths are relative to that
+root. Directory traversal skips symlinked files and directories and excludes `.spot-cache`.
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `--format` | `text` | Text findings, versioned JSON, or SARIF 2.1.0. |
+| `-g`, `--group-by` | `file` | Organize text findings by file or diagnostic. |
+| `--show-snippets` | Off | Add numbered input lines, caret underlines, and interpolated `why` text. |
+| `--no-cache` | Off | Bypass per-file cache reads and writes. |
+| `-n`, `--no-color` | Automatic | Disable terminal escape colors. |
+| `-h`, `--help` | — | Show command usage. |
+
+Snippets underline every affected line of a multiline match; tabs expand to four-column stops. Snippets and grouping
+affect text output only. Machine-readable output contains no banner, color, or elapsed-time decoration.
+
+```sh
+rspot analyze rules.rspot src --show-snippets --group-by diagnostic
+rspot analyze rules.rspot src --format json > findings.json
+rspot analyze rules.rspot src --format sarif --no-cache > findings.sarif
+```
+
+## Run inline tests
+
+```sh
+rspot test <def> [-n|--no-color]
+```
+
+Runs imported and local single-source and multi-file test blocks. The result names each passing or failing test.
+See [testing policies](testing.md) for expectations and fixture selection.
+
+## Inspect tokens
+
+```sh
+rspot tokenize <def> <file> [-n|--no-color]
+```
+
+Shows the recognized token stream and unknown spans for each source selecting that input path. It exposes lexical
+recognition, including ignored comments, relevant literal priority, and token registration. Unknown whitespace is
+normal; unexpected non-whitespace gaps are worth investigating.
+
+## Inspect forbidden matches
+
+```sh
+rspot parse <def> <file> [-n|--no-color]
+```
+
+Shows matching `forbid` rules with token steps, captures, spans, and flat wildcard skipped-token counts. It does not
+show fact records. Use `inspect` for those. See [the debugger lab](debugger.md) for a complete sequence.
+
+## Inspect facts
+
+```sh
+rspot inspect <def> <file> [-n|--no-color]
+```
+
+Shows extracted fact records and their captured/computed fields. It is the first place to verify missing records,
+wrong booleans, and unexpected key values before debugging a `for each`, `unique`, or join rule.
+
+## Exit codes and errors
+
+| Command | Exit `0` | Exit `1` |
+| --- | --- | --- |
+| `analyze` | Clean or warning/info-only findings. | Error finding, load/I/O failure, or evaluation error. |
+| `test` | All expectations pass. | Failed test or definition/load failure. |
+| `tokenize` | Input processed. | Definition/load/read failure. |
+| `parse`, `inspect` | Input processed. | Definition/load/read failure or evaluation error. |
+
+Bad command arguments also fail. All commands support `--help`. Color is automatically disabled when stdout is not
+a terminal or `NO_COLOR` is set. Use `--no-color` explicitly for predictable logs.
+
+Definition errors point to the policy source. Findings point to analyzed input. Byte spans have exclusive ends;
+user-facing line/column positions are one-based. See [CI and reports](ci.md#choose-a-report-format) for JSON fields.
+
+## Cache behavior
+
+`analyze` caches per-file findings and facts under `<dir>/.spot-cache/`. It still discovers and reads matching files
+to check content changes. Cross-file uniqueness and joins are reevaluated every run. Entries may contain source
+text and extracted values. Delete the directory or pass `--no-cache` whenever a cold scan is preferable.
