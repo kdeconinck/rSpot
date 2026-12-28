@@ -27,11 +27,11 @@ pub enum ParseError {
 impl fmt::Display for ParseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnknownFlag(flag) => write!(formatter, "unknown flag '{flag}'"),
-            Self::MissingValue(flag) => write!(formatter, "flag '--{flag}' requires a value"),
-            Self::UnexpectedFlagValue(flag) => write!(formatter, "flag '--{flag}' does not take a value"),
-            Self::MissingArg(arg) => write!(formatter, "missing required argument '<{arg}>'"),
-            Self::UnexpectedArg(arg) => write!(formatter, "unexpected argument '{arg}'"),
+            Self::UnknownFlag(flag) => write!(formatter, "Unknown flag '{flag}'."),
+            Self::MissingValue(flag) => write!(formatter, "Flag '--{flag}' requires a value."),
+            Self::UnexpectedFlagValue(flag) => write!(formatter, "Flag '--{flag}' does not take a value."),
+            Self::MissingArg(arg) => write!(formatter, "Missing required argument '<{arg}>'."),
+            Self::UnexpectedArg(arg) => write!(formatter, "Unexpected argument '{arg}'."),
         }
     }
 }

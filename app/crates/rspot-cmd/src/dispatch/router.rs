@@ -54,7 +54,7 @@ impl Router {
         }
 
         let Some(handler) = self.find_command(&raw_args[0]) else {
-            let _ = writeln!(io.stderr, "{}: unknown command '{}'", self.name, raw_args[0]);
+            io.write_error(&format!("Unknown command '{}'.", raw_args[0]));
 
             return ExitCode::FAILURE;
         };
@@ -75,7 +75,7 @@ impl Router {
         let parsed = match parse_args(&root_spec, raw_args) {
             Ok(parsed) => parsed,
             Err(err) => {
-                let _ = writeln!(io.stderr, "{}: {err}", self.name);
+                io.write_error(&err.to_string());
 
                 return ExitCode::FAILURE;
             }
@@ -249,7 +249,7 @@ mod tests {
         let (_, _, stderr) = run_router(&args);
 
         // Assert.
-        assert!(stderr.contains("unknown command 'bogus'"));
+        assert_eq!(stderr, "[Error]: Unknown command 'bogus'.\n");
     }
 
     #[test]
@@ -261,6 +261,31 @@ mod tests {
         let (_, _, stderr) = run_router(&args);
 
         // Assert.
-        assert!(stderr.contains("missing required argument '<text>'"));
+        assert_eq!(stderr, "[Error]: Missing required argument '<text>'.\n");
+    }
+
+    #[test]
+    fn dispatch_parse_error_with_color_styles_error_badge_red() {
+        // Arrange.
+        let owned = vec!["echo".to_string()];
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+
+        // Act.
+        {
+            let mut io = CommandIo {
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+                color: true,
+            };
+            let _ = router().dispatch(&owned, &mut io);
+        }
+
+        // Assert.
+        let output = String::from_utf8(stderr).unwrap();
+        assert_eq!(
+            output,
+            "\x1b[1;31m[Error]\x1b[0m: Missing required argument '<text>'.\n"
+        );
     }
 }

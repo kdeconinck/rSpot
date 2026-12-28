@@ -29,6 +29,7 @@ impl Command for AnalyzeCommand {
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
         let color = io.color && !args.has_flag("no-color");
+        io.color = color;
         let def_path = Path::new(&args.positionals()[0]);
         let target_dir = Path::new(&args.positionals()[1]);
 
@@ -36,7 +37,7 @@ impl Command for AnalyzeCommand {
         let plan = match load_plan(def_path, &mut interner) {
             Ok(plan) => plan,
             Err(message) => {
-                let _ = writeln!(io.stderr, "rspot: {message}");
+                io.write_error(&message);
 
                 return ExitCode::FAILURE;
             }
@@ -45,7 +46,7 @@ impl Command for AnalyzeCommand {
         let files = match load_sources(&plan, target_dir) {
             Ok(table) => table,
             Err(message) => {
-                let _ = writeln!(io.stderr, "rspot: {message}");
+                io.write_error(&message);
 
                 return ExitCode::FAILURE;
             }
@@ -71,21 +72,21 @@ struct SeverityCounts {
 }
 
 fn load_plan(path: &Path, interner: &mut Interner) -> Result<SourcePlan, String> {
-    let text = fs::read_to_string(path).map_err(|err| format!("cannot read '{}': {err}", path.display()))?;
-    let ast = parse_definition(&text).map_err(|err| format!("{}: {err}", path.display()))?;
+    let text = fs::read_to_string(path).map_err(|err| format!("Cannot read '{}': {err}.", path.display()))?;
+    let ast = parse_definition(&text).map_err(|err| format!("{}: {err}.", path.display()))?;
 
-    lower_source(&ast, interner).map_err(|err| format!("{}: {err}", path.display()))
+    lower_source(&ast, interner).map_err(|err| format!("{}: {err}.", path.display()))
 }
 
 fn load_sources(plan: &SourcePlan, root: &Path) -> Result<SourceTable, String> {
     let suffix = suffix_from_glob(&plan.glob);
     let paths =
-        collect_files_by_suffix(root, suffix).map_err(|err| format!("cannot scan '{}': {err}", root.display()))?;
+        collect_files_by_suffix(root, suffix).map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
     let mut table = SourceTable::new();
 
     for path in paths {
         let relative = relative_display(root, &path);
-        let content = fs::read_to_string(&path).map_err(|err| format!("cannot read '{}': {err}", path.display()))?;
+        let content = fs::read_to_string(&path).map_err(|err| format!("Cannot read '{}': {err}.", path.display()))?;
         table.add(relative, content);
     }
 
@@ -140,8 +141,8 @@ fn render_output(
         for diagnostic in diagnostics {
             let file = sources.get(diagnostic.source);
             let pos = file.position(diagnostic.span.start);
-            let badge = format!("[{}]:", diagnostic.severity);
-            let styled_badge = severity_style(diagnostic.severity).paint(&badge, color);
+            let badge = format!("[{}]", diagnostic.severity);
+            let styled_badge = format!("{}:", severity_style(diagnostic.severity).paint(&badge, color));
             let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
 
             table.row([styled_badge, location, "-".to_string(), diagnostic.message.clone()]);
