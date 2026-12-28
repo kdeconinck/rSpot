@@ -8,35 +8,63 @@ use std::collections::BTreeMap;
 use super::run::check_expect;
 use super::{TestOutcome, TestResult};
 use crate::{
-    FactInstance, Interner, JoinRule, MultiTestAst, SourcePlan, SourceTable, evaluate_joins, evaluate_source,
-    evaluate_unique, extract_facts,
+    DerivedRule, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule, SourcePlan, SourceTable,
+    evaluate_derives, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source, evaluate_unique,
+    extract_facts,
 };
 
-/// Executes each multi-file test in `tests` against all `plans` and `joins` in memory.
+/// Cross-source rules evaluated after all sources finish extracting facts in a multi-file test.
+#[derive(Clone, Copy)]
+pub struct CrossSourceRules<'a> {
+    /// Lowered `derive` join rules evaluated in topological order.
+    pub derives: &'a [DerivedRule],
+
+    /// Lowered `require` / `forbid` join rules.
+    pub joins: &'a [JoinRule],
+
+    /// Lowered `group ... by (...)` rules.
+    pub groups: &'a [GroupRule],
+
+    /// Lowered top-level `for each` query rules.
+    pub queries: &'a [QueryRule],
+}
+
+/// Executes each multi-file test in `tests` against all `plans`, `joins`, and `groups` in memory.
 pub fn run_multi_tests(
     plans: &[SourcePlan],
     joins: &[JoinRule],
+    groups: &[GroupRule],
+    tests: &[MultiTestAst],
+    interner: &Interner,
+) -> Vec<TestResult> {
+    let rules = CrossSourceRules {
+        derives: &[],
+        joins,
+        groups,
+        queries: &[],
+    };
+    run_multi_tests_with_rules(plans, rules, tests, interner)
+}
+
+/// Executes each multi-file test in `tests` against all `plans` and cross-source `rules` in memory.
+pub fn run_multi_tests_with_rules(
+    plans: &[SourcePlan],
+    rules: CrossSourceRules<'_>,
     tests: &[MultiTestAst],
     interner: &Interner,
 ) -> Vec<TestResult> {
     tests
         .iter()
-        .map(|test| run_multi_single(plans, joins, test, interner))
+        .map(|test| TestResult {
+            name: test.name.clone(),
+            outcome: evaluate_multi_outcome(plans, rules, test, interner),
+        })
         .collect()
-}
-
-fn run_multi_single(plans: &[SourcePlan], joins: &[JoinRule], test: &MultiTestAst, interner: &Interner) -> TestResult {
-    let outcome = evaluate_multi_outcome(plans, joins, test, interner);
-
-    TestResult {
-        name: test.name.clone(),
-        outcome,
-    }
 }
 
 fn evaluate_multi_outcome(
     plans: &[SourcePlan],
-    joins: &[JoinRule],
+    rules: CrossSourceRules<'_>,
     test: &MultiTestAst,
     interner: &Interner,
 ) -> TestOutcome {
@@ -50,10 +78,12 @@ fn evaluate_multi_outcome(
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
+    let has_cross_source =
+        !rules.derives.is_empty() || !rules.joins.is_empty() || !rules.groups.is_empty() || !rules.queries.is_empty();
 
     for plan in plans {
         let source_name = interner.resolve(plan.name).to_string();
-        let need_facts = !plan.unique_rules.is_empty() || !joins.is_empty();
+        let need_facts = !plan.unique_rules.is_empty() || has_cross_source;
         let mut plan_facts = Vec::new();
 
         for &source_id in &file_ids {
@@ -86,8 +116,28 @@ fn evaluate_multi_outcome(
         facts_by_source.insert(source_name, plan_facts);
     }
 
-    if !joins.is_empty() {
-        match evaluate_joins(joins, &facts_by_source) {
+    if !rules.derives.is_empty()
+        && let Err(found) = evaluate_derives(rules.derives, &mut facts_by_source)
+    {
+        errors.extend(found);
+    }
+
+    if !rules.joins.is_empty() {
+        match evaluate_joins(rules.joins, &facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if !rules.groups.is_empty() {
+        match evaluate_groups(rules.groups, &facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if !rules.queries.is_empty() {
+        match evaluate_queries(rules.queries, &facts_by_source) {
             Ok(found) => diagnostics.extend(found),
             Err(found) => errors.extend(found),
         }
@@ -117,7 +167,9 @@ fn evaluate_multi_outcome(
 #[cfg(test)]
 mod tests {
     use super::run_multi_tests;
-    use crate::{Interner, TestFailure, TestOutcome, lower_join_rules, lower_source, parse_definition_file};
+    use crate::{
+        Interner, TestFailure, TestOutcome, lower_group_rules, lower_join_rules, lower_source, parse_definition_file,
+    };
 
     fn run_multi(definition: &str) -> Vec<crate::TestResult> {
         let parsed = parse_definition_file(definition).unwrap();
@@ -127,8 +179,9 @@ mod tests {
             .map(|source| lower_source(source, &mut interner).unwrap())
             .collect();
         let joins = lower_join_rules(&parsed.join_rules, &plans, &mut interner).unwrap();
+        let groups = lower_group_rules(&parsed.group_rules, &plans, &mut interner).unwrap();
 
-        run_multi_tests(&plans, &joins, &parsed.multi_tests, &interner)
+        run_multi_tests(&plans, &joins, &groups, &parsed.multi_tests, &interner)
     }
 
     #[test]
@@ -266,5 +319,108 @@ test "Expects clean workspace" {
                 actual: vec!["BLOCKED_ENDPOINT@1".to_string()],
             })
         );
+    }
+
+    #[test]
+    fn run_multi_tests_group_rule_flags_package_without_allow_once() {
+        // Arrange.
+        let def = r#"
+source Policy from "**/*.policy" {
+  fact Package match "package" name:ident
+  fact Allow match "allow" "if" braces
+}
+
+warn PACKAGE_NO_ALLOW
+  group Policy.Package by (file.dir)
+  where count(Policy.Allow) == 0
+  message "Package '{file.dir}' has no allow rule."
+
+test "Flags package without allow across files" {
+  file "billing/a.policy" = """
+    package billing
+  """;
+  file "billing/b.policy" = """
+    package billing
+  """;
+  file "auth/c.policy" = """
+    package auth
+    allow if { true }
+  """;
+  expect PACKAGE_NO_ALLOW at 1
+}
+"#;
+
+        // Act.
+        let results = run_multi(def);
+
+        // Assert.
+        assert_eq!(results[0].outcome, TestOutcome::Passed);
+    }
+
+    #[test]
+    fn run_multi_tests_chained_derive_left_join_passes_when_expected() {
+        // Arrange.
+        let def = r#"
+source Routes from "**/*.routes" {
+  fact Route match "route" path:ident handler:ident
+}
+
+source Handlers from "**/*.handlers" {
+  fact Handler match "handler" name:ident service:ident
+}
+
+source Services from "**/*.services" {
+  fact Service match "service" name:ident owner:ident
+}
+
+derive Flow.RouteHandler from Routes.Route
+  join Handlers.Handler as h on (handler == name)
+
+derive Flow.RouteService from Flow.RouteHandler
+  left join Services.Service as s on (h.service == name)
+
+error UNOWNED_ROUTE
+  for each r in Flow.RouteService
+  where !r.s.matched
+  message "Route '{r.path}' has unowned service '{r.h.service}'."
+
+test "Flags route whose handler targets an unknown service" {
+  file "api.routes" = """
+    route users GetUsers
+    route health Ping
+  """;
+  file "api.handlers" = """
+    handler GetUsers UserSvc
+    handler Ping MissingSvc
+  """;
+  file "api.services" = """
+    service UserSvc platform
+  """;
+  expect UNOWNED_ROUTE at 2
+}
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|source| lower_source(source, &mut interner).unwrap())
+            .collect();
+        let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let joins = crate::lower_join_rules_with_derived(&parsed.join_rules, &plans, &derives, &mut interner).unwrap();
+        let groups =
+            crate::lower_group_rules_with_derived(&parsed.group_rules, &plans, &derives, &mut interner).unwrap();
+        let queries = crate::lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap();
+        let rules = super::CrossSourceRules {
+            derives: &derives,
+            joins: &joins,
+            groups: &groups,
+            queries: &queries,
+        };
+
+        // Act.
+        let results = super::run_multi_tests_with_rules(&plans, rules, &parsed.multi_tests, &interner);
+
+        // Assert.
+        assert_eq!(results[0].outcome, TestOutcome::Passed);
     }
 }

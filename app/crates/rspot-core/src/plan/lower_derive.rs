@@ -1,0 +1,367 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Lowers top-level `derive` join rules (in topological order) and cross-source `for each` query rules.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use super::lower::{LowerCtx, fact_field_set, lower_expr};
+use super::{ComputedField, DerivedKeyPair, DerivedRule, LowerError, MessageTemplate, QueryRule, SourcePlan};
+use crate::{DeriveRuleAst, FactRefAst, Interner, QueryRuleAst};
+
+const META_FIELDS: [&str; 7] = [
+    "file.path",
+    "file.dir",
+    "file.name",
+    "file.ext",
+    "line",
+    "end_line",
+    "span",
+];
+
+/// Looks up the exposed field set (including implicit metadata) of an extracted or derived `Source.Fact`.
+pub(super) fn find_fact_fields(
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    interner: &Interner,
+    fact: &FactRefAst,
+) -> Result<BTreeSet<String>, LowerError> {
+    if let Some(plan) = plans
+        .iter()
+        .find(|plan| interner.resolve(plan.name) == fact.source_name)
+    {
+        if let Some(def) = plan.facts.iter().find(|def| def.name == fact.fact_name) {
+            return Ok(fact_field_set(def));
+        }
+
+        if let Some(found) = find_derived_fields(derived, &fact.source_name, &fact.fact_name) {
+            return Ok(found);
+        }
+
+        return Err(LowerError::new(
+            format!("unknown fact '{}.{}'", fact.source_name, fact.fact_name),
+            fact.span,
+        ));
+    }
+
+    if let Some(found) = find_derived_fields(derived, &fact.source_name, &fact.fact_name) {
+        return Ok(found);
+    }
+
+    Err(LowerError::new(
+        format!("unknown source '{}'", fact.source_name),
+        fact.span,
+    ))
+}
+
+fn find_derived_fields(derived: &[DerivedRule], source_name: &str, fact_name: &str) -> Option<BTreeSet<String>> {
+    derived
+        .iter()
+        .find(|rule| rule.output_source == source_name && rule.output_fact == fact_name)
+        .map(|rule| {
+            let mut fields: BTreeSet<String> = META_FIELDS.into_iter().map(str::to_string).collect();
+            fields.extend(rule.fields.iter().cloned());
+            fields
+        })
+}
+
+/// Lowers `derive_asts` into topologically ordered [`DerivedRule`]s, rejecting duplicates and cycles.
+pub fn lower_derived_rules(
+    derive_asts: &[DeriveRuleAst],
+    plans: &[SourcePlan],
+    interner: &Interner,
+) -> Result<Vec<DerivedRule>, LowerError> {
+    let mut output_index: BTreeMap<(String, String), usize> = BTreeMap::new();
+
+    for (idx, rule) in derive_asts.iter().enumerate() {
+        if let Some(plan) = plans
+            .iter()
+            .find(|plan| interner.resolve(plan.name) == rule.output.source_name)
+            && plan.facts.iter().any(|def| def.name == rule.output.fact_name)
+        {
+            return Err(LowerError::new(
+                format!(
+                    "derived fact '{}.{}' conflicts with source fact of the same name",
+                    rule.output.source_name, rule.output.fact_name
+                ),
+                rule.output.span,
+            ));
+        }
+
+        let key = (rule.output.source_name.clone(), rule.output.fact_name.clone());
+        if output_index.insert(key, idx).is_some() {
+            return Err(LowerError::new(
+                format!(
+                    "duplicate derived fact '{}.{}'",
+                    rule.output.source_name, rule.output.fact_name
+                ),
+                rule.output.span,
+            ));
+        }
+    }
+
+    let order = topo_sort_derives(derive_asts, &output_index)?;
+    let mut lowered = Vec::with_capacity(derive_asts.len());
+
+    for idx in order {
+        lowered.push(lower_single_derive(&derive_asts[idx], plans, &lowered, interner)?);
+    }
+
+    Ok(lowered)
+}
+
+fn topo_sort_derives(
+    rules: &[DeriveRuleAst],
+    output_index: &BTreeMap<(String, String), usize>,
+) -> Result<Vec<usize>, LowerError> {
+    // 0 = unvisited, 1 = visiting, 2 = visited.
+    let mut state = vec![0u8; rules.len()];
+    let mut order = Vec::with_capacity(rules.len());
+
+    for idx in 0..rules.len() {
+        if state[idx] == 0 {
+            visit_derive(idx, rules, output_index, &mut state, &mut order)?;
+        }
+    }
+
+    Ok(order)
+}
+
+fn visit_derive(
+    idx: usize,
+    rules: &[DeriveRuleAst],
+    output_index: &BTreeMap<(String, String), usize>,
+    state: &mut [u8],
+    order: &mut Vec<usize>,
+) -> Result<(), LowerError> {
+    state[idx] = 1;
+    let rule = &rules[idx];
+
+    for dep in [&rule.left, &rule.right] {
+        let key = (dep.source_name.clone(), dep.fact_name.clone());
+        if let Some(&dep_idx) = output_index.get(&key) {
+            if state[dep_idx] == 1 {
+                return Err(LowerError::new(
+                    format!(
+                        "cyclic derived fact dependency involving '{}.{}'",
+                        rule.output.source_name, rule.output.fact_name
+                    ),
+                    dep.span,
+                ));
+            }
+            if state[dep_idx] == 0 {
+                visit_derive(dep_idx, rules, output_index, state, order)?;
+            }
+        }
+    }
+
+    state[idx] = 2;
+    order.push(idx);
+
+    Ok(())
+}
+
+fn lower_single_derive(
+    rule: &DeriveRuleAst,
+    plans: &[SourcePlan],
+    lowered: &[DerivedRule],
+    interner: &Interner,
+) -> Result<DerivedRule, LowerError> {
+    let left_fields = find_fact_fields(plans, lowered, interner, &rule.left)?;
+    let right_fields = find_fact_fields(plans, lowered, interner, &rule.right)?;
+
+    if rule.alias == "file" {
+        return Err(LowerError::new(
+            "derive alias 'file' conflicts with implicit 'file.*' metadata",
+            rule.alias_span,
+        ));
+    }
+
+    let matched_key = format!("{}.matched", rule.alias);
+    if left_fields.contains(&matched_key) {
+        return Err(LowerError::new(
+            format!(
+                "derive alias '{}' collides with existing field '{matched_key}'; choose another alias with 'as'",
+                rule.alias
+            ),
+            rule.alias_span,
+        ));
+    }
+
+    let mut on = Vec::with_capacity(rule.on.len());
+    for pair in &rule.on {
+        if !left_fields.contains(&pair.left.value) {
+            return Err(LowerError::new(
+                format!(
+                    "unknown join key '{}' on '{}.{}'",
+                    pair.left.value, rule.left.source_name, rule.left.fact_name
+                ),
+                pair.left.span,
+            ));
+        }
+        if !right_fields.contains(&pair.right.value) {
+            return Err(LowerError::new(
+                format!(
+                    "unknown join key '{}' on '{}.{}'",
+                    pair.right.value, rule.right.source_name, rule.right.fact_name
+                ),
+                pair.right.span,
+            ));
+        }
+        on.push(DerivedKeyPair {
+            left: pair.left.value.clone(),
+            right: pair.right.value.clone(),
+        });
+    }
+
+    let mut row_fields = left_fields.clone();
+    row_fields.insert(matched_key);
+    for field in &right_fields {
+        row_fields.insert(format!("{}.{field}", rule.alias));
+    }
+
+    let (tokens, patterns) = (HashMap::new(), HashMap::new());
+    let ctx = LowerCtx {
+        custom_tokens: &tokens,
+        pattern_indices: &patterns,
+        pattern_decls: &[],
+    };
+
+    let filter = match &rule.filter {
+        Some(expr) => {
+            reject_scoped_pattern_ops(expr)?;
+            Some(lower_expr(expr, &row_fields, &ctx)?)
+        }
+        None => None,
+    };
+
+    let mut computed = Vec::with_capacity(rule.computed.len());
+    let mut output_fields = row_fields.clone();
+    for field in &rule.computed {
+        if output_fields.contains(&field.name) {
+            return Err(LowerError::new(
+                format!(
+                    "duplicate field '{}' on derived fact '{}.{}'",
+                    field.name, rule.output.source_name, rule.output.fact_name
+                ),
+                field.name_span,
+            ));
+        }
+        reject_scoped_pattern_ops(&field.expr)?;
+        let expr = lower_expr(&field.expr, &output_fields, &ctx)?;
+        output_fields.insert(field.name.clone());
+        computed.push(ComputedField {
+            name: field.name.clone(),
+            expr,
+        });
+    }
+
+    for meta in META_FIELDS {
+        output_fields.remove(meta);
+    }
+
+    Ok(DerivedRule {
+        output_source: rule.output.source_name.clone(),
+        output_fact: rule.output.fact_name.clone(),
+        left_source: rule.left.source_name.clone(),
+        left_fact: rule.left.fact_name.clone(),
+        kind: rule.kind,
+        right_source: rule.right.source_name.clone(),
+        right_fact: rule.right.fact_name.clone(),
+        alias: rule.alias.clone(),
+        on,
+        filter,
+        computed,
+        right_fields: right_fields.into_iter().collect(),
+        fields: output_fields.into_iter().collect(),
+    })
+}
+
+/// Lowers top-level `for each <var> in <Source>.<Fact>` rules against extracted and derived facts.
+pub fn lower_query_rules(
+    query_asts: &[QueryRuleAst],
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    interner: &mut Interner,
+) -> Result<Vec<QueryRule>, LowerError> {
+    let mut lowered = Vec::with_capacity(query_asts.len());
+    let (tokens, patterns) = (HashMap::new(), HashMap::new());
+    let ctx = LowerCtx {
+        custom_tokens: &tokens,
+        pattern_indices: &patterns,
+        pattern_decls: &[],
+    };
+
+    for rule in query_asts {
+        let fields = find_fact_fields(plans, derived, interner, &rule.target)?;
+        let allowed: BTreeSet<String> = fields
+            .into_iter()
+            .map(|field| format!("{}.{field}", rule.var))
+            .collect();
+
+        let filter = match &rule.filter {
+            Some(expr) => {
+                reject_scoped_pattern_ops(expr)?;
+                Some(lower_expr(expr, &allowed, &ctx)?)
+            }
+            None => None,
+        };
+        let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
+        let why = match &rule.why {
+            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
+            None => None,
+        };
+
+        lowered.push(QueryRule {
+            id: interner.intern(&rule.id),
+            severity: rule.severity,
+            var: rule.var.clone(),
+            source: rule.target.source_name.clone(),
+            fact: rule.target.fact_name.clone(),
+            filter,
+            message,
+            why,
+        });
+    }
+
+    Ok(lowered)
+}
+
+fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), LowerError> {
+    use crate::ExprAst;
+
+    match expr {
+        ExprAst::Contains { target_span, .. } => Err(LowerError::new(
+            "'contains' cannot be used in a top-level 'derive' or 'for each' rule",
+            *target_span,
+        )),
+        ExprAst::Count { target_span, .. } => Err(LowerError::new(
+            "pattern 'count(target, pattern)' cannot be used in a top-level 'derive' or 'for each' rule",
+            *target_span,
+        )),
+        ExprAst::GroupCount { span, .. } => Err(LowerError::new(
+            "group 'count()' can only be used in a 'group' rule",
+            *span,
+        )),
+        ExprAst::Not(inner) => reject_scoped_pattern_ops(inner),
+        ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
+            reject_scoped_pattern_ops(left)?;
+            reject_scoped_pattern_ops(right)
+        }
+        ExprAst::In { value, items, .. } => {
+            reject_scoped_pattern_ops(value)?;
+            for item in items {
+                reject_scoped_pattern_ops(item)?;
+            }
+            Ok(())
+        }
+        ExprAst::Call { receiver, args, .. } => {
+            reject_scoped_pattern_ops(receiver)?;
+            for arg in args {
+                reject_scoped_pattern_ops(arg)?;
+            }
+            Ok(())
+        }
+        ExprAst::Capture { .. } | ExprAst::String(_) | ExprAst::Int(_) | ExprAst::Bool(_) => Ok(()),
+    }
+}

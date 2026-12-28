@@ -12,8 +12,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use rspot_core::{
-    Diagnostic, FactInstance, Interner, JoinRule, SourcePlan, SourceTable, evaluate_joins, evaluate_source_with_facts,
-    evaluate_unique, lower_join_rules, lower_source, parse_definition_file,
+    Diagnostic, DerivedRule, FactInstance, GroupRule, Interner, JoinRule, QueryRule, SourcePlan, SourceTable,
+    evaluate_derives, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts, evaluate_unique,
+    lower_derived_rules, lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules,
+    lower_source, parse_definition_file,
 };
 use rspot_output::{Column, Table};
 
@@ -41,7 +43,10 @@ struct GeneratedRepo {
 
 struct CompiledSuite {
     plans: Vec<SourcePlan>,
+    derives: Vec<DerivedRule>,
     joins: Vec<JoinRule>,
+    groups: Vec<GroupRule>,
+    queries: Vec<QueryRule>,
     interner: Interner,
 }
 
@@ -289,14 +294,18 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
     let io = io_start.elapsed();
 
     let mut diagnostics = Vec::new();
+    let has_derives = !suite.derives.is_empty();
     let has_joins = !suite.joins.is_empty();
+    let has_groups = !suite.groups.is_empty();
+    let has_queries = !suite.queries.is_empty();
+    let has_cross_source = has_derives || has_joins || has_groups || has_queries;
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
     let mut eval = Duration::ZERO;
     let mut cross = Duration::ZERO;
 
     for plan in &suite.plans {
         let eval_start = Instant::now();
-        let need_facts = has_joins || !plan.unique_rules.is_empty();
+        let need_facts = has_cross_source || !plan.unique_rules.is_empty();
         let mut plan_facts = Vec::new();
 
         for file in sources.iter() {
@@ -318,18 +327,34 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
             diagnostics.extend(found);
         }
 
-        if has_joins {
+        if has_cross_source {
             let name = suite.interner.resolve(plan.name).to_string();
             facts_by_source.insert(name, plan_facts);
         }
         cross += cross_start.elapsed();
     }
 
-    if has_joins {
+    if has_cross_source {
         let cross_start = Instant::now();
-        let found = evaluate_joins(&suite.joins, &facts_by_source)
-            .map_err(|errs| format!("Join eval failed with {} error(s).", errs.len()))?;
-        diagnostics.extend(found);
+        if has_derives {
+            evaluate_derives(&suite.derives, &mut facts_by_source)
+                .map_err(|errs| format!("Derive eval failed with {} error(s).", errs.len()))?;
+        }
+        if has_joins {
+            let found = evaluate_joins(&suite.joins, &facts_by_source)
+                .map_err(|errs| format!("Join eval failed with {} error(s).", errs.len()))?;
+            diagnostics.extend(found);
+        }
+        if has_groups {
+            let found = evaluate_groups(&suite.groups, &facts_by_source)
+                .map_err(|errs| format!("Group eval failed with {} error(s).", errs.len()))?;
+            diagnostics.extend(found);
+        }
+        if has_queries {
+            let found = evaluate_queries(&suite.queries, &facts_by_source)
+                .map_err(|errs| format!("Query eval failed with {} error(s).", errs.len()))?;
+            diagnostics.extend(found);
+        }
         cross += cross_start.elapsed();
     }
 
@@ -356,9 +381,21 @@ fn compile_definition(path: &Path) -> Result<CompiledSuite, String> {
         plans.push(lower_source(source_ast, &mut interner).map_err(|err| err.message)?);
     }
 
-    let joins = lower_join_rules(&ast.join_rules, &plans, &mut interner).map_err(|err| err.message)?;
+    let derives = lower_derived_rules(&ast.derive_rules, &plans, &interner).map_err(|err| err.message)?;
+    let joins =
+        lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
+    let groups =
+        lower_group_rules_with_derived(&ast.group_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
+    let queries = lower_query_rules(&ast.query_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
 
-    Ok(CompiledSuite { plans, joins, interner })
+    Ok(CompiledSuite {
+        plans,
+        derives,
+        joins,
+        groups,
+        queries,
+        interner,
+    })
 }
 
 fn load_sources(suite: &CompiledSuite, root: &Path) -> Result<SourceTable, String> {

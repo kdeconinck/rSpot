@@ -3,10 +3,12 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Evaluates lowered plans and rules over target source token streams.
+mod derive;
 mod error;
 mod fact_instance;
 mod facts;
 mod forbid;
+mod group;
 mod join;
 mod join_exemption;
 mod match_step;
@@ -14,11 +16,13 @@ mod parse_report;
 mod rule_match;
 mod unique;
 
+pub use derive::{evaluate_derives, evaluate_queries};
 pub use error::EvalError;
 pub use fact_instance::FactInstance;
 pub use facts::extract_facts;
 pub(crate) use forbid::{MatchCtx, StreamCache, match_from};
 pub use forbid::{SourceEval, evaluate_forbid, evaluate_source, evaluate_source_with_facts, parse_source};
+pub use group::evaluate_groups;
 pub use join::evaluate_joins;
 pub use match_step::MatchedStep;
 pub use parse_report::ParseReport;

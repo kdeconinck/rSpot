@@ -6,10 +6,12 @@
 mod comment_spec_ast;
 mod dedent;
 mod definition_ast;
+mod derive_rule_ast;
 mod error;
 mod expr_ast;
 mod fact_decl_ast;
 mod fact_rule_ast;
+mod group_rule_ast;
 #[cfg(test)]
 mod import_tests;
 mod interp_spec_ast;
@@ -31,10 +33,12 @@ mod unique_rule_ast;
 
 pub use comment_spec_ast::CommentSpecAst;
 pub use definition_ast::DefinitionAst;
+pub use derive_rule_ast::{DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, QueryRuleAst};
 pub use error::DefParseError;
 pub use expr_ast::{CmpOp, ExprAst, StringMethod};
 pub use fact_decl_ast::{ComputedFieldAst, FactDeclAst};
 pub use fact_rule_ast::FactRuleAst;
+pub use group_rule_ast::GroupRuleAst;
 pub use interp_spec_ast::InterpSpecAst;
 pub use join_rule_ast::{FactRefAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst};
 pub use multi_test_ast::{MultiTestAst, TestFileAst};

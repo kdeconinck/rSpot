@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{TestOutcome, TestResult, run_multi_tests, run_tests_on_plans};
+use rspot_core::{CrossSourceRules, TestOutcome, TestResult, run_multi_tests_with_rules, run_tests_on_plans};
 use rspot_output::Table;
 
 use crate::definition::load_definition;
@@ -42,9 +42,15 @@ impl Command for TestCommand {
         let mut results = run_tests_on_plans(&suite.plans, &loaded.ast.tests, &suite.interner);
 
         if !loaded.ast.multi_tests.is_empty() {
-            results.extend(run_multi_tests(
+            let rules = CrossSourceRules {
+                derives: &suite.derives,
+                joins: &suite.joins,
+                groups: &suite.groups,
+                queries: &suite.queries,
+            };
+            results.extend(run_multi_tests_with_rules(
                 &suite.plans,
-                &suite.joins,
+                rules,
                 &loaded.ast.multi_tests,
                 &suite.interner,
             ));

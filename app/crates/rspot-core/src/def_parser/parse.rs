@@ -5,10 +5,11 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    FactRefAst, FactRuleAst, InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst,
-    MultiTestAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst,
-    TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
+    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, DeriveRuleAst,
+    DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst, InterpSpecAst,
+    JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst, PatternItemAst,
+    QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst,
+    TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -25,7 +26,10 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     let mut parser = Parser::new(source, &tokens);
     let mut imports = Vec::new();
     let mut sources = Vec::new();
+    let mut derive_rules = Vec::new();
     let mut join_rules = Vec::new();
+    let mut group_rules = Vec::new();
+    let mut query_rules = Vec::new();
     let mut tests = Vec::new();
     let mut multi_tests = Vec::new();
 
@@ -37,7 +41,16 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
         match token.span.slice(source) {
             "import" => imports.push(parser.parse_import()?),
             "source" => sources.push(parser.parse_source()?),
-            "error" | "warn" | "info" => join_rules.push(parser.parse_join_rule()?),
+            "derive" => derive_rules.push(parser.parse_derive_rule()?),
+            "error" | "warn" | "info" => {
+                if parser.peek_at_is_keyword(2, "group") {
+                    group_rules.push(parser.parse_group_rule()?);
+                } else if parser.peek_at_is_keyword(2, "for") {
+                    query_rules.push(parser.parse_query_rule()?);
+                } else {
+                    join_rules.push(parser.parse_join_rule()?);
+                }
+            }
             "test" => match parser.parse_test()? {
                 ParsedTest::Single(test) => tests.push(test),
                 ParsedTest::Multi(test) => multi_tests.push(test),
@@ -56,7 +69,10 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
         imports,
         source: sources.next(),
         extra_sources: sources.collect(),
+        derive_rules,
         join_rules,
+        group_rules,
+        query_rules,
         tests,
         multi_tests,
     })
@@ -199,31 +215,7 @@ impl<'a> Parser<'a> {
         self.expect_keyword("match")?;
         let pattern = self.parse_forbid_pattern()?;
         let inner_match = self.parse_optional_inner_match()?;
-        let computed = if self.peek().is_some_and(|token| token.kind == DefTokenKind::OpenBrace) {
-            self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
-            let mut fields = Vec::new();
-
-            while let Some(token) = self.peek() {
-                if token.kind == DefTokenKind::CloseBrace {
-                    break;
-                }
-
-                let field_tok = self.expect_kind(DefTokenKind::Ident, "a computed field name")?;
-                self.expect_kind(DefTokenKind::Equals, "'='")?;
-                let expr = self.parse_expr_or()?;
-                fields.push(ComputedFieldAst {
-                    name: field_tok.span.slice(self.source).to_string(),
-                    name_span: field_tok.span,
-                    expr,
-                });
-            }
-
-            self.expect_kind(DefTokenKind::CloseBrace, "'}'")?;
-
-            fields
-        } else {
-            Vec::new()
-        };
+        let computed = self.parse_optional_computed_fields()?;
 
         Ok(FactDeclAst {
             name: name_token.span.slice(self.source).to_string(),
@@ -232,6 +224,34 @@ impl<'a> Parser<'a> {
             inner_match,
             computed,
         })
+    }
+
+    fn parse_optional_computed_fields(&mut self) -> Result<Vec<ComputedFieldAst>, DefParseError> {
+        if !self.peek().is_some_and(|token| token.kind == DefTokenKind::OpenBrace) {
+            return Ok(Vec::new());
+        }
+
+        self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
+        let mut fields = Vec::new();
+
+        while let Some(token) = self.peek() {
+            if token.kind == DefTokenKind::CloseBrace {
+                break;
+            }
+
+            let field_tok = self.expect_kind(DefTokenKind::Ident, "a computed field name")?;
+            self.expect_kind(DefTokenKind::Equals, "'='")?;
+            let expr = self.parse_expr_or()?;
+            fields.push(ComputedFieldAst {
+                name: field_tok.span.slice(self.source).to_string(),
+                name_span: field_tok.span,
+                expr,
+            });
+        }
+
+        self.expect_kind(DefTokenKind::CloseBrace, "'}'")?;
+
+        Ok(fields)
     }
 
     fn parse_optional_inner_match(&mut self) -> Result<Option<Vec<PatternItemAst>>, DefParseError> {
@@ -500,6 +520,120 @@ impl<'a> Parser<'a> {
         }
 
         Ok(items)
+    }
+
+    fn parse_derive_rule(&mut self) -> Result<DeriveRuleAst, DefParseError> {
+        self.expect_keyword("derive")?;
+        let output = self.parse_fact_ref()?;
+        self.expect_keyword("from")?;
+        let left = self.parse_fact_ref()?;
+
+        let kind = if self.peek_is_keyword("left") {
+            self.expect_keyword("left")?;
+            self.expect_keyword("join")?;
+            DerivedJoinKind::Left
+        } else {
+            self.expect_keyword("join")?;
+            DerivedJoinKind::Inner
+        };
+
+        let right = self.parse_fact_ref()?;
+        let (alias, alias_span) = if self.peek_is_keyword("as") {
+            self.expect_keyword("as")?;
+            let alias_tok = self.expect_kind(DefTokenKind::Ident, "an alias name")?;
+            (alias_tok.span.slice(self.source).to_string(), alias_tok.span)
+        } else {
+            ("right".to_string(), right.span)
+        };
+
+        self.expect_keyword("on")?;
+        let on = self.parse_key_pair_list()?;
+        let filter = self.parse_optional_where()?;
+        let computed = self.parse_optional_computed_fields()?;
+
+        Ok(DeriveRuleAst {
+            output,
+            left,
+            kind,
+            right,
+            alias,
+            alias_span,
+            on,
+            filter,
+            computed,
+        })
+    }
+
+    fn parse_key_pair_list(&mut self) -> Result<Vec<DerivedKeyPairAst>, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let mut pairs = vec![self.parse_key_pair()?];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            pairs.push(self.parse_key_pair()?);
+        }
+
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(pairs)
+    }
+
+    fn parse_key_pair(&mut self) -> Result<DerivedKeyPairAst, DefParseError> {
+        let left = self.parse_dotted_key()?;
+        let right = if self.peek().is_some_and(|token| token.kind == DefTokenKind::EqEq) {
+            self.cursor += 1;
+            self.parse_dotted_key()?
+        } else {
+            left.clone()
+        };
+
+        Ok(DerivedKeyPairAst { left, right })
+    }
+
+    fn parse_query_rule(&mut self) -> Result<QueryRuleAst, DefParseError> {
+        let severity = self.parse_severity()?;
+        let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
+        self.expect_keyword("for")?;
+        self.expect_keyword("each")?;
+        let var_tok = self.expect_kind(DefTokenKind::Ident, "a loop variable name")?;
+        self.expect_keyword("in")?;
+        let target = self.parse_fact_ref()?;
+        let filter = self.parse_optional_where()?;
+        let (message, why) = self.parse_message_and_why()?;
+
+        Ok(QueryRuleAst {
+            severity,
+            id: id_token.span.slice(self.source).to_string(),
+            id_span: id_token.span,
+            var: var_tok.span.slice(self.source).to_string(),
+            target,
+            filter,
+            message,
+            why,
+        })
+    }
+
+    fn parse_group_rule(&mut self) -> Result<GroupRuleAst, DefParseError> {
+        let severity = self.parse_severity()?;
+        let id_token = self.expect_kind(DefTokenKind::Ident, "a group rule identifier")?;
+        self.expect_keyword("group")?;
+        let target = self.parse_fact_ref()?;
+        self.expect_keyword("by")?;
+        let by = self.parse_dotted_key_list()?;
+        self.expect_keyword("where")?;
+        let filter = self.parse_expr_or()?;
+        let (message, why) = self.parse_message_and_why()?;
+
+        Ok(GroupRuleAst {
+            severity,
+            id: id_token.span.slice(self.source).to_string(),
+            id_span: id_token.span,
+            target,
+            by,
+            filter,
+            message,
+            why,
+        })
     }
 
     fn parse_join_rule(&mut self) -> Result<JoinRuleAst, DefParseError> {
@@ -974,27 +1108,11 @@ impl<'a> Parser<'a> {
                 match text {
                     "true" => Ok(ExprAst::Bool(true)),
                     "false" => Ok(ExprAst::Bool(false)),
+                    "count" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
+                        self.parse_count_expr(token.span)
+                    }
                     _ => {
-                        let mut name = text.to_string();
-
-                        // Consume dotted field paths (e.g. `r.has_tag`, `r.file.dir`) while leaving
-                        // `.method(...)` calls for `parse_expr_postfix`.
-                        while self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Dot)
-                            && self
-                                .tokens
-                                .get(self.cursor + 1)
-                                .is_some_and(|tok| tok.kind == DefTokenKind::Ident)
-                            && !self
-                                .tokens
-                                .get(self.cursor + 2)
-                                .is_some_and(|tok| tok.kind == DefTokenKind::OpenParen)
-                        {
-                            self.cursor += 1;
-                            let field_tok = self.tokens[self.cursor];
-                            self.cursor += 1;
-                            name.push('.');
-                            name.push_str(field_tok.span.slice(self.source));
-                        }
+                        let name = self.read_dotted_field_suffix(text.to_string());
 
                         Ok(ExprAst::Capture { name, span: token.span })
                     }
@@ -1005,6 +1123,67 @@ impl<'a> Parser<'a> {
                 token.span,
             )),
         }
+    }
+
+    fn read_dotted_field_suffix(&mut self, mut name: String) -> String {
+        // Consume dotted field paths (e.g. `r.has_tag`, `r.file.dir`) while leaving
+        // `.method(...)` calls for `parse_expr_postfix`.
+        while self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Dot)
+            && self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|tok| tok.kind == DefTokenKind::Ident)
+            && !self
+                .tokens
+                .get(self.cursor + 2)
+                .is_some_and(|tok| tok.kind == DefTokenKind::OpenParen)
+        {
+            self.cursor += 1;
+            let field_tok = self.tokens[self.cursor];
+            self.cursor += 1;
+            name.push('.');
+            name.push_str(field_tok.span.slice(self.source));
+        }
+
+        name
+    }
+
+    fn parse_count_expr(&mut self, span: Span) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
+        if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::CloseParen) {
+            self.cursor += 1;
+
+            return Ok(ExprAst::GroupCount { fact: None, span });
+        }
+
+        if self.peek_at_is_kind(0, DefTokenKind::Ident)
+            && self.peek_at_is_kind(1, DefTokenKind::Dot)
+            && self.peek_at_is_kind(2, DefTokenKind::Ident)
+            && self.peek_at_is_kind(3, DefTokenKind::CloseParen)
+        {
+            let fact = self.parse_fact_ref()?;
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+            return Ok(ExprAst::GroupCount { fact: Some(fact), span });
+        }
+
+        let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
+        let target = self.read_dotted_field_suffix(target_tok.span.slice(self.source).to_string());
+        self.expect_kind(DefTokenKind::Comma, "','")?;
+        let sub = self.parse_pattern_alt()?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        let pattern = match sub {
+            PatternItemAst::Seq(items) => items,
+            other => vec![other],
+        };
+
+        Ok(ExprAst::Count {
+            target,
+            target_span: target_tok.span,
+            pattern,
+        })
     }
 
     fn parse_optional_excludes(&mut self) -> Result<Vec<String>, DefParseError> {

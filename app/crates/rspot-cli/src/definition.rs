@@ -12,7 +12,11 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::Path;
 
-use rspot_core::{DefinitionAst, Interner, JoinRule, LineMap, SourcePlan, Span, lower_join_rules, lower_source};
+use rspot_core::{
+    DefinitionAst, DerivedRule, GroupRule, Interner, JoinRule, LineMap, QueryRule, SourcePlan, Span,
+    lower_derived_rules, lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules,
+    lower_source,
+};
 
 use imports::{DefinitionFile, load_files};
 
@@ -30,8 +34,14 @@ pub struct LoadedDefinition {
 pub struct CompiledSuite {
     /// Lowered plans for every `source` block in declaration order.
     pub plans: Vec<SourcePlan>,
+    /// Lowered top-level `derive` join rules in topological order.
+    pub derives: Vec<DerivedRule>,
     /// Lowered top-level cross-file and cross-source join rules.
     pub joins: Vec<JoinRule>,
+    /// Lowered top-level cross-file and cross-source group aggregation rules.
+    pub groups: Vec<GroupRule>,
+    /// Lowered top-level `for each` query rules over extracted and derived facts.
+    pub queries: Vec<QueryRule>,
     /// Owning symbol interner shared across all plans and joins.
     pub interner: Interner,
 }
@@ -86,13 +96,34 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
             plans.push(plan);
         }
     }
+    let all_derive_asts: Vec<_> = files
+        .iter()
+        .flat_map(|file| file.ast.derive_rules.iter().cloned())
+        .collect();
+    let derives = lower_derived_rules(&all_derive_asts, &plans, &interner)
+        .map_err(|err| format_derive_error(files, &err.message, err.span))?;
     let mut joins = Vec::new();
+    let mut groups = Vec::new();
+    let mut queries = Vec::new();
     for file in files {
-        let rules = lower_join_rules(&file.ast.join_rules, &plans, &mut interner)
+        let rules = lower_join_rules_with_derived(&file.ast.join_rules, &plans, &derives, &mut interner)
             .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
         joins.extend(rules);
+        let group_rules = lower_group_rules_with_derived(&file.ast.group_rules, &plans, &derives, &mut interner)
+            .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+        groups.extend(group_rules);
+        let query_rules = lower_query_rules(&file.ast.query_rules, &plans, &derives, &mut interner)
+            .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+        queries.extend(query_rules);
     }
-    Ok(CompiledSuite { plans, joins, interner })
+    Ok(CompiledSuite {
+        plans,
+        derives,
+        joins,
+        groups,
+        queries,
+        interner,
+    })
 }
 
 fn cache_identity(files: &[DefinitionFile]) -> String {
@@ -109,7 +140,10 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
         imports: Vec::new(),
         source: None,
         extra_sources: Vec::new(),
+        derive_rules: Vec::new(),
         join_rules: Vec::new(),
+        group_rules: Vec::new(),
+        query_rules: Vec::new(),
         tests: Vec::new(),
         multi_tests: Vec::new(),
     };
@@ -122,11 +156,19 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
                 ast.extra_sources.push(source);
             }
         }
+        ast.derive_rules.extend(local.derive_rules);
         ast.join_rules.extend(local.join_rules);
+        ast.group_rules.extend(local.group_rules);
+        ast.query_rules.extend(local.query_rules);
         ast.tests.extend(local.tests);
         ast.multi_tests.extend(local.multi_tests);
     }
     ast
+}
+
+fn format_derive_error(files: &[DefinitionFile], message: &str, span: Span) -> String {
+    let file = files.first().expect("at least one definition file");
+    format_span_error(&file.path, &file.text, message, span)
 }
 
 fn format_span_error(path: &Path, source: &str, message: &str, span: Span) -> String {

@@ -5,10 +5,11 @@
 //! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
 use std::collections::{BTreeSet, HashMap};
 
+use super::lower_derive::find_fact_fields;
 use super::{
-    CommentSpec, ComputedField, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, JoinExemption, JoinRule,
-    LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern,
-    UniqueRule, WhereExpr,
+    CommentSpec, ComputedField, DerivedRule, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, JoinExemption,
+    JoinRule, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr,
+    TokenPattern, UniqueRule, WhereExpr,
 };
 use crate::{
     BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, Interner, InterpSpecAst,
@@ -16,9 +17,10 @@ use crate::{
     StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
 };
 
-struct LowerCtx<'a> {
-    custom_tokens: &'a HashMap<String, TokenExpr>,
-    pattern_indices: &'a HashMap<String, usize>,
+pub(super) struct LowerCtx<'a> {
+    pub(super) custom_tokens: &'a HashMap<String, TokenExpr>,
+    pub(super) pattern_indices: &'a HashMap<String, usize>,
+    pub(super) pattern_decls: &'a [PatternDeclAst],
 }
 
 /// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
@@ -32,6 +34,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let ctx = LowerCtx {
         custom_tokens: &custom_tokens,
         pattern_indices: &pattern_indices,
+        pattern_decls: &ast.pattern_decls,
     };
     let mut tokens: Vec<TokenDef> = Vec::new();
     let mut patterns = Vec::with_capacity(ast.pattern_decls.len());
@@ -135,25 +138,21 @@ pub fn lower_join_rules(
     plans: &[SourcePlan],
     interner: &mut Interner,
 ) -> Result<Vec<JoinRule>, LowerError> {
+    lower_join_rules_with_derived(join_asts, plans, &[], interner)
+}
+
+/// Lowers top-level join rules against both extracted source facts and derived facts.
+pub fn lower_join_rules_with_derived(
+    join_asts: &[JoinRuleAst],
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    interner: &mut Interner,
+) -> Result<Vec<JoinRule>, LowerError> {
     let mut lowered = Vec::with_capacity(join_asts.len());
 
     for rule in join_asts {
-        let left_def = find_fact_def(
-            plans,
-            interner,
-            &rule.left.source_name,
-            &rule.left.fact_name,
-            rule.left.span,
-        )?;
-        let right_def = find_fact_def(
-            plans,
-            interner,
-            &rule.right.source_name,
-            &rule.right.fact_name,
-            rule.right.span,
-        )?;
-        let left_fields = fact_field_set(left_def);
-        let right_fields = fact_field_set(right_def);
+        let left_fields = find_fact_fields(plans, derived, interner, &rule.left)?;
+        let right_fields = find_fact_fields(plans, derived, interner, &rule.right)?;
         let mut on = Vec::with_capacity(rule.on.len());
         let mut allowed: BTreeSet<String> = [
             "file.path",
@@ -185,7 +184,7 @@ pub fn lower_join_rules(
             on.push(key.value.clone());
         }
 
-        let exemptions = lower_join_exemptions(rule, plans, interner, has_parent.then_some(&right_fields))?;
+        let exemptions = lower_join_exemptions(rule, plans, derived, interner, has_parent.then_some(&right_fields))?;
 
         let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
         let why = match &rule.why {
@@ -212,7 +211,7 @@ pub fn lower_join_rules(
     Ok(lowered)
 }
 
-fn check_join_key(key: &LiteralAst, fact: &FactRefAst, fields: &BTreeSet<String>) -> Result<(), LowerError> {
+pub(super) fn check_join_key(key: &LiteralAst, fact: &FactRefAst, fields: &BTreeSet<String>) -> Result<(), LowerError> {
     if fields.contains(&key.value) {
         return Ok(());
     }
@@ -230,17 +229,11 @@ fn check_join_key(key: &LiteralAst, fact: &FactRefAst, fields: &BTreeSet<String>
 fn lower_join_exemptions(
     rule: &JoinRuleAst,
     plans: &[SourcePlan],
+    derived: &[DerivedRule],
     interner: &mut Interner,
     parent_fields: Option<&BTreeSet<String>>,
 ) -> Result<Vec<JoinExemption>, LowerError> {
-    let left_def = find_fact_def(
-        plans,
-        interner,
-        &rule.left.source_name,
-        &rule.left.fact_name,
-        rule.left.span,
-    )?;
-    let left_fields = fact_field_set(left_def);
+    let left_fields = find_fact_fields(plans, derived, interner, &rule.left)?;
     let mut condition_fields = left_fields.clone();
 
     if let Some(fields) = parent_fields {
@@ -251,6 +244,7 @@ fn lower_join_exemptions(
     let ctx = LowerCtx {
         custom_tokens: &tokens,
         pattern_indices: &patterns,
+        pattern_decls: &[],
     };
 
     rule.exemptions
@@ -260,8 +254,7 @@ fn lower_join_exemptions(
                 Ok(JoinExemption::Condition(lower_expr(expr, &condition_fields, &ctx)?))
             }
             JoinExemptionAst::Related { relation, fact, on } => {
-                let def = find_fact_def(plans, interner, &fact.source_name, &fact.fact_name, fact.span)?;
-                let fields = fact_field_set(def);
+                let fields = find_fact_fields(plans, derived, interner, fact)?;
 
                 for key in on {
                     check_join_key(key, &rule.left, &left_fields)?;
@@ -277,23 +270,6 @@ fn lower_join_exemptions(
             }
         })
         .collect()
-}
-
-fn find_fact_def<'a>(
-    plans: &'a [SourcePlan],
-    interner: &Interner,
-    source_name: &str,
-    fact_name: &str,
-    span: crate::Span,
-) -> Result<&'a FactDef, LowerError> {
-    let Some(plan) = plans.iter().find(|plan| interner.resolve(plan.name) == source_name) else {
-        return Err(LowerError::new(format!("unknown source '{source_name}'"), span));
-    };
-
-    plan.facts
-        .iter()
-        .find(|fact| fact.name == fact_name)
-        .ok_or_else(|| LowerError::new(format!("unknown fact '{source_name}.{fact_name}'"), span))
 }
 
 /// Validates `report <capture>`: it must name a guaranteed capture and cannot be combined with a nested `match`.
@@ -319,7 +295,7 @@ fn lower_report(rule: &crate::RuleAst, captures: &BTreeSet<String>) -> Result<Op
     Ok(Some(report.value.clone()))
 }
 
-fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
+pub(super) fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
     let mut fields: BTreeSet<String> = [
         "file.path",
         "file.dir",
@@ -513,7 +489,11 @@ fn collect_pattern_indices(
     Ok(indices)
 }
 
-fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx<'_>) -> Result<WhereExpr, LowerError> {
+pub(super) fn lower_expr(
+    ast: &ExprAst,
+    allowed: &BTreeSet<String>,
+    ctx: &LowerCtx<'_>,
+) -> Result<WhereExpr, LowerError> {
     match ast {
         ExprAst::String(text) => Ok(WhereExpr::String(text.clone())),
         ExprAst::Int(num) => Ok(WhereExpr::Int(*num)),
@@ -587,6 +567,116 @@ fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx<'_>) -> 
                 negated: *negated,
             })
         }
+        ExprAst::Count {
+            target,
+            target_span,
+            pattern,
+        } => {
+            if !allowed.contains(target) {
+                return Err(LowerError::new(
+                    format!("unknown capture '{target}' in where clause"),
+                    *target_span,
+                ));
+            }
+
+            let mut local_tokens = Vec::new();
+            let mut visiting = BTreeSet::new();
+            let steps = lower_inline_rule_steps(pattern, ctx, &mut local_tokens, &mut visiting)?;
+
+            Ok(WhereExpr::Count {
+                target: target.clone(),
+                steps,
+                tokens: local_tokens,
+            })
+        }
+        ExprAst::GroupCount { span, .. } => Err(LowerError::new(
+            "group 'count(...)' can only be used in a 'group' rule",
+            *span,
+        )),
+    }
+}
+
+/// Lowers a sub-pattern into self-contained `tokens`, expanding named patterns inline.
+fn lower_inline_rule_steps(
+    items: &[PatternItemAst],
+    ctx: &LowerCtx<'_>,
+    tokens: &mut Vec<TokenDef>,
+    visiting: &mut BTreeSet<usize>,
+) -> Result<Vec<RuleStep>, LowerError> {
+    let mut steps = Vec::with_capacity(items.len());
+
+    for (index, item) in items.iter().enumerate() {
+        if let PatternItemAst::Ellipsis { span } = item {
+            if index == 0 {
+                return Err(LowerError::new("'...' cannot start a pattern", *span));
+            }
+
+            if index + 1 == items.len() {
+                return Err(LowerError::new("'...' must be followed by an anchor token", *span));
+            }
+
+            if matches!(steps.last(), Some(RuleStep::Skip)) {
+                return Err(LowerError::new("consecutive '...' skips are not allowed", *span));
+            }
+
+            steps.push(RuleStep::Skip);
+            continue;
+        }
+
+        steps.push(lower_inline_pattern_item(item, ctx, tokens, visiting)?);
+    }
+
+    Ok(steps)
+}
+
+fn lower_inline_pattern_item(
+    item: &PatternItemAst,
+    ctx: &LowerCtx<'_>,
+    tokens: &mut Vec<TokenDef>,
+    visiting: &mut BTreeSet<usize>,
+) -> Result<RuleStep, LowerError> {
+    match item {
+        PatternItemAst::Named { name, span } if !ctx.custom_tokens.contains_key(name) => {
+            let Some(&idx) = ctx.pattern_indices.get(name) else {
+                return Err(LowerError::new(format!("unknown token or pattern '{name}'"), *span));
+            };
+
+            if !visiting.insert(idx) {
+                return Err(LowerError::new(
+                    format!("recursive pattern '{name}' cannot be used inside 'count(...)'"),
+                    *span,
+                ));
+            }
+
+            let expanded = lower_inline_pattern_item(&ctx.pattern_decls[idx].body, ctx, tokens, visiting)?;
+            visiting.remove(&idx);
+
+            Ok(expanded)
+        }
+        PatternItemAst::Seq(items) => Ok(RuleStep::Seq(lower_inline_rule_steps(items, ctx, tokens, visiting)?)),
+        PatternItemAst::Alt(branches) => {
+            let mut lowered = Vec::with_capacity(branches.len());
+
+            for branch in branches {
+                lowered.push(lower_inline_pattern_item(branch, ctx, tokens, visiting)?);
+            }
+
+            Ok(RuleStep::Alt(lowered))
+        }
+        PatternItemAst::Optional(inner) => Ok(RuleStep::Optional(Box::new(lower_inline_pattern_item(
+            inner, ctx, tokens, visiting,
+        )?))),
+        PatternItemAst::ZeroOrMore(inner) => Ok(RuleStep::ZeroOrMore(Box::new(lower_inline_pattern_item(
+            inner, ctx, tokens, visiting,
+        )?))),
+        PatternItemAst::OneOrMore(inner) => Ok(RuleStep::OneOrMore(Box::new(lower_inline_pattern_item(
+            inner, ctx, tokens, visiting,
+        )?))),
+        PatternItemAst::Capture { name, inner, .. } => Ok(RuleStep::Capture {
+            name: name.clone(),
+            inner: Box::new(lower_inline_pattern_item(inner, ctx, tokens, visiting)?),
+        }),
+        other => lower_pattern_item(other, ctx, tokens),
     }
 }
 
@@ -1632,5 +1722,55 @@ source cs from "*.cs" {
 
         // Assert.
         assert_eq!(err.message, "'report' cannot be combined with a nested 'match'");
+    }
+
+    #[test]
+    fn lower_source_count_unknown_capture_returns_error() {
+        // Arrange.
+        let ast =
+            parse_definition(r#"source x from "*.x" { warn R forbid a:braces where count(b, "x") > 0 message "m" }"#)
+                .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown capture 'b' in where clause");
+    }
+
+    #[test]
+    fn lower_source_group_count_outside_group_rule_returns_error() {
+        // Arrange.
+        let ast = parse_definition(r#"source x from "*.x" { warn R forbid a:braces where count() > 0 message "m" }"#)
+            .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "group 'count(...)' can only be used in a 'group' rule");
+    }
+
+    #[test]
+    fn lower_source_count_recursive_pattern_returns_error() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"
+source x from "*.x" {
+  pattern p = "(" p ")" | "a"
+  warn R forbid body:braces where count(body, p) > 0 message "m"
+}
+"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("recursive pattern 'p'"));
     }
 }

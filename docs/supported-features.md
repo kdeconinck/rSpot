@@ -275,6 +275,70 @@ error UNDOCUMENTED
   message "{verb} {path} is not documented."
 ```
 
+### 5. Top-level Grouping & Counting (`group ... by (...)`)
+
+Placed **outside** `source` blocks to aggregate facts across files and sources after fact extraction finishes:
+
+```rspot
+warn PACKAGE_NO_ALLOW
+  group Policy.Package by (file.dir)
+  where count(Policy.Allow) == 0
+  message "Package '{file.dir}' has no allow rule."
+
+warn TOO_MANY_ALLOWS
+  group Policy.Allow by (file.dir)
+  where count() > 2
+  message "Directory '{file.dir}' has {count} allow rules."
+```
+
+- Facts are grouped by the composite `by (...)` key tuple; each violating group emits **one** diagnostic anchored on
+  the group's first target fact (ordered by `file.path`, then `span.start`).
+- `count()` returns the number of target facts in the group. `count(Source.Fact)` returns the number of facts from
+  `Source.Fact` whose `by (...)` key fields match the group (returning `0` when none match).
+- Every `by (...)` key field must exist on both the target fact and every counted `Source.Fact`.
+- `where` is required on `group` rules. `count(target, <pattern>)` and `contains` cannot be used inside `group`.
+- `message` and `why` templates can use group key fields, representative fact metadata (`file.*`, `line`, `end_line`,
+  `span`), `{count}` (when no key field is named `count`), `{count()}`, and any `{count(Source.Fact)}` used in
+  `where`.
+
+### 6. Derived Joins & Fact Chaining (`derive`, `left join`, top-level `for each`)
+
+Placed **outside** `source` blocks to materialize new facts from inner (`join`) or left outer (`left join`) joins,
+chain three or more facts together, and query any extracted or derived fact with top-level `for each`:
+
+```rspot
+derive Flow.RouteHandler from Routes.Route
+  join Handlers.Handler as h on (handler == name) {
+    service = h.service
+  }
+
+derive Flow.RouteService from Flow.RouteHandler
+  left join Services.Service as s on (service == name)
+
+error BAD_ROUTE_SERVICE
+  for each r in Flow.RouteService
+  where !r.s.matched || r.s.owner == "legacy"
+  message "Route '{r.path}' targets '{r.service}'."
+```
+
+- `join` emits one derived fact for every matching `(left, right)` pair (supporting one-to-many and many-to-many
+  joins). `left join` also keeps unmatched left facts.
+- `on (...)` accepts shorthand `key` (same field on both sides) or `left_key == right_key` pairs, including dotted
+  field names.
+- `as <alias>` prefixes right-hand fields as `<alias>.<field>` (including `<alias>.file.*`, `<alias>.line`,
+  `<alias>.end_line`, and `<alias>.span`) and sets `<alias>.matched` to `true` when matched or `false` on unmatched
+  `left join` rows. If omitted, the alias defaults to `right`.
+- On unmatched `left join` rows, missing right-hand `line` and `end_line` default to `0` and other right-hand fields
+  default to `""`. Alias `file` is rejected to avoid shadowing implicit `file.*` metadata.
+- Left-hand fields and metadata (`file.*`, `line`, `end_line`, `span`) carry through unchanged, so diagnostics on
+  derived facts point back to the originating left fact.
+- Optional `where <expr>` filters emitted rows before optional `{ field = expr }` computed fields are evaluated.
+  Derived facts cannot use pattern `contains`, pattern `count(target, pattern)`, or group `count()`.
+- `derive` rules are sorted topologically before lowering and evaluation, so declaration order does not matter;
+  cyclic dependencies, duplicate outputs, conflicts with source facts, and colliding aliases fail at compile time.
+- Derived `Source.Fact` records can feed downstream `derive`, `require` / `forbid` joins, `unless`,
+  `group ... by (...)`, and top-level `for each <var> in <Source>.<Fact>` rules.
+
 ## Expressions (`where`, Computed Fields, Templates)
 
 ### Operators
@@ -285,6 +349,11 @@ error UNDOCUMENTED
   may be strings, integers, captures, or helper calls, and the list needs at least one item
 - Scoped pattern checks: `target contains <pattern>` and `target does not contain <pattern>`
   (`target` may be a capture or, in `for each` rules, a fact field such as `r.body`)
+- Scoped pattern counting: `count(target, <pattern>)` counts non-overlapping matches of `<pattern>` inside a capture
+  or fact field as an integer, stripping outer `()`/`{}`/`[]` and honoring `ignore comments` / `ignore strings`.
+  Works in `forbid` and `for each` `where` clauses and computed `fact` fields. Non-recursive named `pattern`
+  declarations are expanded inline; recursive patterns and unknown captures fail at compile time.
+- Group counting (in `group` rule `where` clauses only): `count()` and `count(Source.Fact)`.
 
 ### String Helper Methods
 
@@ -401,7 +470,7 @@ from disk with no server or network access. Workspaces stay in memory; export a 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
-- Derived joins, `left join`, transitive dependency closure, `grouped by`, inline `spot:ignore` suppressions,
+- Transitive dependency closure, numeric aggregations (`min`, `max`, `sum`), inline `spot:ignore` suppressions,
   baselines, and CLI rule/severity filters
 
 For the full list of planned phases, see [ROADMAP.md](../ROADMAP.md).

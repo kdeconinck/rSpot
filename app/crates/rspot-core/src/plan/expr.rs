@@ -123,6 +123,18 @@ pub enum WhereExpr {
         /// `true` for `does not contain`, `false` for `contains`.
         negated: bool,
     },
+
+    /// Count of non-overlapping sub-pattern matches inside a captured value (`count(target, ...)`).
+    Count {
+        /// Capture binding name whose matched text is searched.
+        target: String,
+
+        /// Lowered sub-pattern steps counted inside the captured text.
+        steps: Vec<RuleStep>,
+
+        /// Token definitions local to the sub-pattern (kept separate from `SourcePlan::tokens`).
+        tokens: Vec<TokenDef>,
+    },
 }
 
 impl WhereExpr {
@@ -243,6 +255,34 @@ impl WhereExpr {
                 });
 
                 Ok(Value::Bool(if *negated { !found } else { found }))
+            }
+            Self::Count { target, steps, tokens } => {
+                let text = contains_target_text(&ctx, target)?;
+                let inner = strip_outer_delimiters(&text);
+                let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
+                let match_ctx = crate::eval::MatchCtx {
+                    tokens: stream.tokens(),
+                    token_defs: tokens,
+                    patterns: ctx.patterns,
+                    ignore: ctx.ignore,
+                    source: inner,
+                };
+                let mut count = 0i64;
+                let mut idx = 0;
+
+                while idx < stream.len() {
+                    if let Some(state) = crate::eval::match_from(match_ctx, idx, steps)
+                        && state.tok_idx > idx
+                    {
+                        count += 1;
+                        idx = state.tok_idx;
+                        continue;
+                    }
+
+                    idx += 1;
+                }
+
+                Ok(Value::Int(count))
             }
         }
     }

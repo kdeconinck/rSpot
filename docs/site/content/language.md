@@ -223,6 +223,65 @@ error UNDOCUMENTED
   message "{verb} {path} is not documented."
 ```
 
+### 5. Top-level Grouping & Counting (`group ... by (...)`)
+
+Placed **outside** `source` blocks to aggregate facts across files and sources after fact extraction finishes:
+
+```rspot
+warn PACKAGE_NO_ALLOW
+  group Policy.Package by (file.dir)
+  where count(Policy.Allow) == 0
+  message "Package '{file.dir}' has no allow rule."
+
+warn TOO_MANY_ALLOWS
+  group Policy.Allow by (file.dir)
+  where count() > 2
+  message "Directory '{file.dir}' has {count} allow rules."
+```
+
+- Facts are grouped by the composite `by (...)` key tuple; each violating group emits **one** diagnostic anchored on
+  the group's first target fact (ordered by `file.path`, then `span.start`).
+- `count()` returns the number of target facts in the group. `count(Source.Fact)` returns the number of facts from
+  `Source.Fact` whose `by (...)` key fields match the group (returning `0` when none match).
+- Every `by (...)` key field must exist on both the target fact and every counted `Source.Fact`.
+- `where` is required on `group` rules. `count(target, <pattern>)` and `contains` cannot be used inside `group`.
+- `message` and `why` templates can use group key fields, representative fact metadata (`file.*`, `line`, `end_line`,
+  `span`), `{count}` (when no key field is named `count`), `{count()}`, and any `{count(Source.Fact)}` used in
+  `where`.
+
+### 6. Derived Joins & Fact Chaining (`derive`, `left join`, top-level `for each`)
+
+Placed **outside** `source` blocks to materialize new facts from inner (`join`) or left outer (`left join`) joins,
+chain three or more facts together, and query any extracted or derived fact with top-level `for each`:
+
+```rspot
+derive Flow.RouteHandler from Routes.Route
+  join Handlers.Handler as h on (handler == name) {
+    service = h.service
+  }
+
+derive Flow.RouteService from Flow.RouteHandler
+  left join Services.Service as s on (service == name)
+
+error BAD_ROUTE_SERVICE
+  for each r in Flow.RouteService
+  where !r.s.matched || r.s.owner == "legacy"
+  message "Route '{r.path}' targets '{r.service}'."
+```
+
+- `join` emits one derived fact for every matching `(left, right)` pair (supporting one-to-many and many-to-many
+  joins). `left join` also keeps unmatched left facts.
+- `on (...)` accepts shorthand `key` or `left_key == right_key` pairs, including dotted field names.
+- `as <alias>` prefixes right-hand fields as `<alias>.<field>` (plus metadata) and sets `<alias>.matched` to `true`
+  or `false`; omitting `as` defaults the alias to `right`. Unmatched `left join` rows default missing right-hand
+  `line`/`end_line` to `0` and other fields to `""`.
+- Left-hand fields and metadata carry through unchanged, so diagnostics anchor on the originating left fact.
+- Optional `where <expr>` filters rows before optional `{ field = expr }` computed fields are evaluated.
+- `derive` rules run in topological order regardless of declaration order; cycles, duplicate outputs, conflicts with
+  source facts, and colliding aliases fail at compile time.
+- Derived facts work in downstream `derive`, `require` / `forbid` joins, `unless`, `group ... by (...)`, and
+  top-level `for each <var> in <Source>.<Fact>` rules.
+
 ## Expressions and templates
 
 ### Operators
@@ -230,6 +289,11 @@ error UNDOCUMENTED
 - Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`
 - Booleans (with short-circuiting): `!`, `&&`, `||`
 - Scoped pattern checks: `target contains <pattern>` and `target does not contain <pattern>`
+- Scoped pattern counting: `count(target, <pattern>)` counts non-overlapping matches of `<pattern>` inside a capture
+  or fact field as an integer, stripping outer `()`/`{}`/`[]` and honoring `ignore comments` / `ignore strings`.
+  Works in `forbid` and `for each` `where` clauses and computed `fact` fields. Non-recursive named `pattern`
+  declarations are expanded inline; recursive patterns and unknown captures fail at compile time.
+- Group counting (in `group` rule `where` clauses only): `count()` and `count(Source.Fact)`.
 
 ### String Helper Methods
 

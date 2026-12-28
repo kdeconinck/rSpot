@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Top-level AST for a complete `.rspot` definition file.
 
-use super::{JoinRuleAst, LiteralAst, MultiTestAst, SourceAst, TestAst};
+use super::{DeriveRuleAst, GroupRuleAst, JoinRuleAst, LiteralAst, MultiTestAst, QueryRuleAst, SourceAst, TestAst};
 
 /// Parsed representation of a `.rspot` file containing imports, `source` blocks, joins, and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,8 +18,17 @@ pub struct DefinitionAst {
     /// Additional `source` blocks declared in the same definition file.
     pub extra_sources: Vec<SourceAst>,
 
+    /// Top-level `derive` join rules producing derived facts.
+    pub derive_rules: Vec<DeriveRuleAst>,
+
     /// Top-level cross-file and cross-source join rules.
     pub join_rules: Vec<JoinRuleAst>,
+
+    /// Top-level cross-file and cross-source `group ... by (...)` aggregation rules.
+    pub group_rules: Vec<GroupRuleAst>,
+
+    /// Top-level `for each <var> in <Source>.<Fact>` rules over extracted or derived facts.
+    pub query_rules: Vec<QueryRuleAst>,
 
     /// Inline single-file `test` blocks declared after the sources.
     pub tests: Vec<TestAst>,

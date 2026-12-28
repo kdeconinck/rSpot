@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Parsed AST types for `where` filter expressions.
-use super::PatternItemAst;
+use super::{FactRefAst, PatternItemAst};
 use crate::Span;
 
 /// Comparison operator supported inside `where` expressions.
@@ -179,5 +179,26 @@ pub enum ExprAst {
 
         /// `true` for `does not contain`, `false` for `contains`.
         negated: bool,
+    },
+
+    /// Count of non-overlapping sub-pattern matches inside a capture (`count(capture, pattern)`).
+    Count {
+        /// Capture binding name whose matched text is searched.
+        target: String,
+
+        /// Span covering the capture identifier in the definition file.
+        target_span: Span,
+
+        /// Sub-pattern counted inside the captured text.
+        pattern: Vec<PatternItemAst>,
+    },
+
+    /// Count of facts in the current group (`count()` or `count(Source.Fact)`).
+    GroupCount {
+        /// Target fact reference matched on group keys, or `None` for the grouped fact itself.
+        fact: Option<FactRefAst>,
+
+        /// Span covering `count` in the definition file.
+        span: Span,
     },
 }

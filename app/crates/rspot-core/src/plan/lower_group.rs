@@ -1,0 +1,183 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Lowers top-level `group ... by (...)` rules against compiled source plans.
+use std::collections::{BTreeSet, HashMap};
+
+use super::lower::{LowerCtx, check_join_key, lower_expr};
+use super::lower_derive::find_fact_fields;
+use super::{DerivedRule, GroupCountRef, GroupRule, LowerError, MessageTemplate, SourcePlan, WhereExpr};
+use crate::{ExprAst, GroupRuleAst, Interner, LiteralAst};
+
+const META_FIELDS: [&str; 7] = [
+    "file.path",
+    "file.dir",
+    "file.name",
+    "file.ext",
+    "line",
+    "end_line",
+    "span",
+];
+
+/// Lowers top-level `group ... by (...)` aggregation rules against all compiled source plans.
+pub fn lower_group_rules(
+    group_asts: &[GroupRuleAst],
+    plans: &[SourcePlan],
+    interner: &mut Interner,
+) -> Result<Vec<GroupRule>, LowerError> {
+    lower_group_rules_with_derived(group_asts, plans, &[], interner)
+}
+
+/// Lowers top-level `group ... by (...)` rules against both extracted source facts and derived facts.
+pub fn lower_group_rules_with_derived(
+    group_asts: &[GroupRuleAst],
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    interner: &mut Interner,
+) -> Result<Vec<GroupRule>, LowerError> {
+    let mut lowered = Vec::with_capacity(group_asts.len());
+
+    for rule in group_asts {
+        let target_fields = find_fact_fields(plans, derived, interner, &rule.target)?;
+        let mut by = Vec::with_capacity(rule.by.len());
+        let mut allowed: BTreeSet<String> = META_FIELDS.into_iter().map(str::to_string).collect();
+
+        for key in &rule.by {
+            check_join_key(key, &rule.target, &target_fields)?;
+            allowed.insert(key.value.clone());
+            by.push(key.value.clone());
+        }
+
+        let mut counts = Vec::new();
+        let filter = lower_group_expr(
+            &rule.filter,
+            &GroupLowerCtx {
+                plans,
+                derived,
+                interner,
+                by: &rule.by,
+                allowed: &allowed,
+            },
+            &mut counts,
+        )?;
+
+        allowed.insert("count()".to_string());
+        if !by.iter().any(|key| key == "count") {
+            allowed.insert("count".to_string());
+        }
+        for count_ref in &counts {
+            allowed.insert(count_ref.key.clone());
+        }
+
+        let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
+        let why = match &rule.why {
+            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
+            None => None,
+        };
+
+        lowered.push(GroupRule {
+            id: interner.intern(&rule.id),
+            severity: rule.severity,
+            target_source: rule.target.source_name.clone(),
+            target_fact: rule.target.fact_name.clone(),
+            by,
+            counts,
+            filter,
+            message,
+            why,
+        });
+    }
+
+    Ok(lowered)
+}
+
+struct GroupLowerCtx<'a> {
+    plans: &'a [SourcePlan],
+    derived: &'a [DerivedRule],
+    interner: &'a Interner,
+    by: &'a [LiteralAst],
+    allowed: &'a BTreeSet<String>,
+}
+
+fn lower_group_expr(
+    ast: &ExprAst,
+    ctx: &GroupLowerCtx<'_>,
+    counts: &mut Vec<GroupCountRef>,
+) -> Result<WhereExpr, LowerError> {
+    match ast {
+        ExprAst::GroupCount { fact: None, .. } => Ok(WhereExpr::Capture("count()".to_string())),
+        ExprAst::GroupCount { fact: Some(fact), .. } => {
+            let fields = find_fact_fields(ctx.plans, ctx.derived, ctx.interner, fact)?;
+
+            for key in ctx.by {
+                check_join_key(key, fact, &fields)?;
+            }
+
+            let key = format!("count({}.{})", fact.source_name, fact.fact_name);
+            if !counts.iter().any(|entry| entry.key == key) {
+                counts.push(GroupCountRef {
+                    source: fact.source_name.clone(),
+                    fact: fact.fact_name.clone(),
+                    key: key.clone(),
+                });
+            }
+
+            Ok(WhereExpr::Capture(key))
+        }
+        ExprAst::Count { target_span, .. } => Err(LowerError::new(
+            "pattern 'count(target, pattern)' cannot be used in a 'group' rule",
+            *target_span,
+        )),
+        ExprAst::Contains { target_span, .. } => Err(LowerError::new(
+            "'contains' cannot be used in a 'group' rule",
+            *target_span,
+        )),
+        ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_group_expr(inner, ctx, counts)?))),
+        ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
+            op: *op,
+            left: Box::new(lower_group_expr(left, ctx, counts)?),
+            right: Box::new(lower_group_expr(right, ctx, counts)?),
+        }),
+        ExprAst::In { value, items, negated } => Ok(WhereExpr::In {
+            value: Box::new(lower_group_expr(value, ctx, counts)?),
+            items: items
+                .iter()
+                .map(|item| lower_group_expr(item, ctx, counts))
+                .collect::<Result<Vec<_>, _>>()?,
+            negated: *negated,
+        }),
+        ExprAst::And(left, right) => Ok(WhereExpr::And(
+            Box::new(lower_group_expr(left, ctx, counts)?),
+            Box::new(lower_group_expr(right, ctx, counts)?),
+        )),
+        ExprAst::Or(left, right) => Ok(WhereExpr::Or(
+            Box::new(lower_group_expr(left, ctx, counts)?),
+            Box::new(lower_group_expr(right, ctx, counts)?),
+        )),
+        ExprAst::Call {
+            receiver, method, args, ..
+        } => {
+            let lowered_args = args
+                .iter()
+                .map(|arg| lower_group_expr(arg, ctx, counts))
+                .collect::<Result<Vec<_>, _>>()?;
+
+            Ok(WhereExpr::Call {
+                receiver: Box::new(lower_group_expr(receiver, ctx, counts)?),
+                method: *method,
+                args: lowered_args,
+            })
+        }
+        other => {
+            let (tokens, patterns) = (HashMap::new(), HashMap::new());
+            let expr_ctx = LowerCtx {
+                custom_tokens: &tokens,
+                pattern_indices: &patterns,
+                pattern_decls: &[],
+            };
+
+            lower_expr(other, ctx.allowed, &expr_ctx)
+        }
+    }
+}

@@ -725,3 +725,102 @@ fn analyze_explicit_text_format_preserves_summary() {
             .contains("Analyzed 1 file(s): 0 error(s), 0 warning(s), 0 info")
     );
 }
+
+#[test]
+fn analyze_count_and_group_rules_report_both_violations() {
+    // Arrange.
+    let ws = TempWorkspace::new("count_and_group");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Policy from "**/*.rego" {
+  fact Package match "package" name:ident
+  fact Allow match "allow" "if" body:braces {
+    conditions = count(body, ident "==" (ident | int))
+  }
+
+  warn TOO_MANY_CONDITIONS
+    for each a in Allow
+    where a.conditions > 2
+    message "Allow body has {a.conditions} conditions."
+}
+
+warn PACKAGE_NO_ALLOW
+  group Policy.Package by (file.dir)
+  where count(Policy.Allow) == 0
+  message "Package '{file.dir}' has no allow rule."
+"#,
+    );
+    ws.write("empty/a.rego", "package empty\n");
+    ws.write("empty/b.rego", "package empty\n");
+    ws.write("busy/a.rego", "package busy\nallow if { a == 1; b == 2; c == 3 }\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "text"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        stdout.contains("TOO_MANY_CONDITIONS")
+            && stdout.contains("Allow body has 3 conditions.")
+            && stdout.contains("PACKAGE_NO_ALLOW")
+            && stdout.contains("Package 'empty' has no allow rule.")
+            && stdout.contains("0 error(s), 2 warning(s), 0 info")
+    );
+}
+
+#[test]
+fn analyze_chained_derive_left_join_reports_missing_and_legacy_services() {
+    // Arrange.
+    let ws = TempWorkspace::new("chained_derive");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Routes from "**/*.routes" {
+  fact Route match "route" path:ident handler:ident
+}
+
+source Handlers from "**/*.handlers" {
+  fact Handler match "handler" name:ident service:ident
+}
+
+source Services from "**/*.services" {
+  fact Service match "service" name:ident owner:ident
+}
+
+derive Flow.RouteHandler from Routes.Route
+  join Handlers.Handler as h on (handler == name) {
+    service = h.service
+  }
+
+derive Flow.RouteService from Flow.RouteHandler
+  left join Services.Service as s on (service == name)
+
+error BAD_ROUTE_SERVICE
+  for each r in Flow.RouteService
+  where !r.s.matched || r.s.owner == "legacy"
+  message "Route '{r.path}' targets '{r.service}'."
+"#,
+    );
+    ws.write(
+        "api.routes",
+        "route users GetUsers\nroute billing Charge\nroute health Ping\n",
+    );
+    ws.write(
+        "api.handlers",
+        "handler GetUsers UserSvc\nhandler Charge BillingSvc\nhandler Ping MissingSvc\n",
+    );
+    ws.write("api.services", "service UserSvc platform\nservice BillingSvc legacy\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "text"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        !output.status.success()
+            && stdout.contains("Route 'billing' targets 'BillingSvc'.")
+            && stdout.contains("Route 'health' targets 'MissingSvc'.")
+            && stdout.contains("2 error(s), 0 warning(s), 0 info")
+    );
+}

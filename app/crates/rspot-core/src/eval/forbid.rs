@@ -2861,4 +2861,111 @@ source txt from "*.txt" {
         // Assert.
         assert_eq!((eval.diagnostics.len(), eval.facts.len()), (1, 2));
     }
+
+    #[test]
+    fn evaluate_source_count_flags_allow_body_with_more_than_two_conditions() {
+        // Arrange.
+        let plan = plan_for(
+            r##"
+source Rego from "*.rego" {
+  ignore comments "#"
+  ignore strings "\""
+  warn TOO_MANY
+    forbid "allow" "if" body:braces
+    where count(body, ident ("==" | "!=") (ident | str | int)) > 2
+    message "too many conditions"
+}
+"##,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add(
+            "a.rego",
+            "allow if { a == 1; b == 2 }\nallow if { a == 1; b == \"x\"; c != d # e == 5\n}",
+        );
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_count_ignores_comments_and_strings_inside_body() {
+        // Arrange.
+        let plan = plan_for(
+            r##"
+source Rego from "*.rego" {
+  ignore comments "#"
+  ignore strings "\""
+  warn TOO_MANY
+    forbid "allow" "if" body:braces
+    where count(body, ident "==" int) > 2
+    message "too many"
+}
+"##,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.rego", "allow if { a == 1; b == 2; \"c == 3\" # d == 4\n}");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_count_with_named_pattern_in_fact_computed_field() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source Rego from "*.rego" {
+  pattern cond = ident "==" (int | str)
+  fact Allow match "allow" "if" body:braces {
+    conditions = count(body, cond)
+  }
+  warn TOO_MANY
+    for each a in Allow
+    where a.conditions > 2
+    message "found {a.conditions}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.rego", "allow if { a == 1; b == 2; c == 3 }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["found 3"]
+        );
+    }
+
+    #[test]
+    fn evaluate_source_count_for_each_field_directly_counts_matches() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source Rego from "*.rego" {
+  fact Allow match "allow" "if" body:braces
+  warn TOO_MANY
+    for each a in Allow
+    where count(a.body, "==" ) > 1
+    message "too many"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.rego", "allow if { a == 1 }\nallow if { a == 1; b == 2 }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
 }

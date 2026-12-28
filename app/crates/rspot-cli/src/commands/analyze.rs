@@ -15,7 +15,7 @@ use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
     Diagnostic, EvalError, FactInstance, Interner, Severity, SourceEval, SourceFile, SourcePlan, SourceTable,
-    evaluate_joins, evaluate_source_with_facts, evaluate_unique,
+    evaluate_derives, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts, evaluate_unique,
 };
 use rspot_output::Table;
 
@@ -219,11 +219,15 @@ fn run_suite_with_workers(
 ) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
+    let has_derives = !suite.derives.is_empty();
     let has_joins = !suite.joins.is_empty();
+    let has_groups = !suite.groups.is_empty();
+    let has_queries = !suite.queries.is_empty();
+    let has_cross_source = has_derives || has_joins || has_groups || has_queries;
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
 
     for (plan_index, plan) in suite.plans.iter().enumerate() {
-        let need_facts = has_joins || !plan.unique_rules.is_empty();
+        let need_facts = has_cross_source || !plan.unique_rules.is_empty();
         let matching: Vec<&SourceFile> = sources.iter().filter(|file| plan.matches_path(file.path())).collect();
         let workers = worker_override
             .map(|count| count.clamp(1, matching.len().max(1)))
@@ -256,14 +260,34 @@ fn run_suite_with_workers(
             }
         }
 
-        if has_joins {
+        if has_cross_source {
             let source_name = suite.interner.resolve(plan.name).to_string();
             facts_by_source.insert(source_name, plan_facts);
         }
     }
 
+    if has_derives
+        && let Err(found) = evaluate_derives(&suite.derives, &mut facts_by_source)
+    {
+        errors.extend(found);
+    }
+
     if has_joins {
         match evaluate_joins(&suite.joins, &facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if has_groups {
+        match evaluate_groups(&suite.groups, &facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if has_queries {
+        match evaluate_queries(&suite.queries, &facts_by_source) {
             Ok(found) => diagnostics.extend(found),
             Err(found) => errors.extend(found),
         }
@@ -573,7 +597,8 @@ mod tests {
     use std::time::Duration;
 
     use rspot_core::{
-        Diagnostic, Interner, Severity, SourceTable, Span, lower_join_rules, lower_source, parse_definition_file,
+        Diagnostic, Interner, Severity, SourceTable, Span, lower_derived_rules, lower_group_rules_with_derived,
+        lower_join_rules_with_derived, lower_query_rules, lower_source, parse_definition_file,
     };
 
     use super::{
@@ -591,9 +616,19 @@ mod tests {
             plans.push(lower_source(source_ast, &mut interner).unwrap());
         }
 
-        let joins = lower_join_rules(&ast.join_rules, &plans, &mut interner).unwrap();
+        let derives = lower_derived_rules(&ast.derive_rules, &plans, &interner).unwrap();
+        let joins = lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).unwrap();
+        let groups = lower_group_rules_with_derived(&ast.group_rules, &plans, &derives, &mut interner).unwrap();
+        let queries = lower_query_rules(&ast.query_rules, &plans, &derives, &mut interner).unwrap();
 
-        CompiledSuite { plans, joins, interner }
+        CompiledSuite {
+            plans,
+            derives,
+            joins,
+            groups,
+            queries,
+            interner,
+        }
     }
 
     fn diagnostic_keys(diagnostics: &[Diagnostic], sources: &SourceTable, interner: &Interner) -> Vec<String> {

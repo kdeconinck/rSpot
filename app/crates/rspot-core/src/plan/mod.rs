@@ -5,15 +5,19 @@
 //! Lowered execution plan types and AST-to-IR lowering.
 mod comment_spec;
 mod compiled;
+mod derive_rule;
 mod error;
 mod expr;
 mod fact_def;
 mod fact_rule;
 mod forbid_rule;
+mod group_rule;
 mod inner_match;
 mod interp_spec;
 mod join_rule;
 mod lower;
+mod lower_derive;
+mod lower_group;
 mod rule_step;
 mod source_plan;
 mod string_spec;
@@ -25,16 +29,20 @@ mod unique_rule;
 
 pub use comment_spec::CommentSpec;
 pub use compiled::CompiledDefinition;
+pub use derive_rule::{DerivedKeyPair, DerivedRule, QueryRule};
 
 pub use error::LowerError;
 pub use expr::{EvalCtx, Value, WhereExpr, apply_string_method};
 pub use fact_def::{ComputedField, FactDef};
 pub use fact_rule::FactRule;
 pub use forbid_rule::ForbidRule;
+pub use group_rule::{GroupCountRef, GroupRule};
 pub use inner_match::InnerMatch;
 pub use interp_spec::InterpSpec;
 pub use join_rule::{JoinExemption, JoinRule};
-pub use lower::{lower_join_rules, lower_source};
+pub use lower::{lower_join_rules, lower_join_rules_with_derived, lower_source};
+pub use lower_derive::{lower_derived_rules, lower_query_rules};
+pub use lower_group::{lower_group_rules, lower_group_rules_with_derived};
 pub use rule_step::RuleStep;
 pub use source_plan::SourcePlan;
 pub use string_spec::{StringEscape, StringSpec};

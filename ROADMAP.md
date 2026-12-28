@@ -252,6 +252,10 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 51c: Positional relations, `unless <relation>`, `end_line`, and `parent.*`**
   Add `before`, `after`, `same line as`, and `adjacent to` join relations, allow every positional relation inside
   `unless`, expose `end_line` on facts, and expose innermost `parent.*` fields for `forbid ... within`.
+- [x] **Phase 51d: Derived joins, `left join`, fact chaining, and top-level `for each`**
+  Add top-level `derive <Out> from <Left> [left] join <Right> [as <alias>] on (...)` with topological ordering,
+  cycle detection, `where`, and computed fields so chains of 3+ facts feed joins, `group ... by (...)`, and
+  top-level `for each <var> in <Source>.<Fact>` rules.
 - [x] **Phase 52: Multi-file `test` blocks**
   Support `test "name" { file "a.ext" = """..."""; file "b.ext" = """..."""; expect ... }` for testing uniqueness
   and joins directly in `.rspot` files. Unit-test passing and failing cross-file tests.
@@ -315,7 +319,7 @@ same **one small reviewable PR per phase** rule.
 - Add `rspot-output` box/panel rendering and line-wrapping helpers for rich diagnostic snippets.
 
 ### Additional Query Operators
-- Aggregations & scoping: `count(...)`, `group by (...)`, `within <EnclosingFact>`, `min`, `max`, `sum`.
+- Aggregations & scoping: `count(...)` and `group ... by (...)` implemented; `min`, `max`, `sum` remain backlog.
 - Extra predicates: `in [...]`, `exists` / `all` / `any`, `matches <regex>`, collection `contains`.
 - Positional rules: `before`, `after`, `within`, `same line as`, `adjacent to` (implemented in Phases 51a and 51c).
 - `let` bindings inside rules and `fact` blocks to keep complex predicates readable.

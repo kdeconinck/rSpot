@@ -6,9 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
-    EvalError, FactInstance, Interner, JoinRule, MultiTestAst, SourcePlan, SourceTable, Span, TestAst, evaluate_joins,
-    evaluate_source_with_facts, evaluate_unique, lower_join_rules, lower_source, parse_definition_file,
-    run_multi_tests, run_tests_on_plans,
+    CrossSourceRules, DerivedRule, EvalError, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule,
+    SourcePlan, SourceTable, Span, TestAst, evaluate_derives, evaluate_groups, evaluate_joins, evaluate_queries,
+    evaluate_source_with_facts, evaluate_unique, lower_derived_rules, lower_group_rules_with_derived,
+    lower_join_rules_with_derived, lower_query_rules, lower_source, parse_definition_file, run_multi_tests_with_rules,
+    run_tests_on_plans,
 };
 
 use crate::{DefinitionProject, definitions, json, report};
@@ -17,7 +19,10 @@ pub(crate) struct Engine {
     tests: Vec<TestAst>,
     multi_tests: Vec<MultiTestAst>,
     plans: Vec<SourcePlan>,
+    derives: Vec<DerivedRule>,
     joins: Vec<JoinRule>,
+    groups: Vec<GroupRule>,
+    queries: Vec<QueryRule>,
     interner: Interner,
 }
 
@@ -55,12 +60,28 @@ impl Engine {
                 plans.push(plan);
             }
         }
+        let all_derives: Vec<_> = files
+            .iter()
+            .flat_map(|file| file.ast.derive_rules.iter().cloned())
+            .collect();
+        let derives = lower_derived_rules(&all_derives, &plans, &interner)
+            .map_err(|err| definitions::error(files[0].path.as_deref(), &err.message, Some(err.span)))?;
         let mut joins = Vec::new();
+        let mut groups = Vec::new();
+        let mut queries = Vec::new();
         let mut tests = Vec::new();
         let mut multi_tests = Vec::new();
         for file in files {
             joins.extend(
-                lower_join_rules(&file.ast.join_rules, &plans, &mut interner)
+                lower_join_rules_with_derived(&file.ast.join_rules, &plans, &derives, &mut interner)
+                    .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?,
+            );
+            groups.extend(
+                lower_group_rules_with_derived(&file.ast.group_rules, &plans, &derives, &mut interner)
+                    .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?,
+            );
+            queries.extend(
+                lower_query_rules(&file.ast.query_rules, &plans, &derives, &mut interner)
                     .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?,
             );
             tests.extend(file.ast.tests);
@@ -70,7 +91,10 @@ impl Engine {
             tests,
             multi_tests,
             plans,
+            derives,
             joins,
+            groups,
+            queries,
             interner,
         })
     }
@@ -115,9 +139,15 @@ impl Engine {
 
     fn tests(&self) -> String {
         let mut results = run_tests_on_plans(&self.plans, &self.tests, &self.interner);
-        results.extend(run_multi_tests(
+        let rules = CrossSourceRules {
+            derives: &self.derives,
+            joins: &self.joins,
+            groups: &self.groups,
+            queries: &self.queries,
+        };
+        results.extend(run_multi_tests_with_rules(
             &self.plans,
-            &self.joins,
+            rules,
             &self.multi_tests,
             &self.interner,
         ));
@@ -128,10 +158,14 @@ impl Engine {
         let mut diagnostics = Vec::new();
         let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
         let mut errors = Vec::new();
+        let has_cross_source = !self.derives.is_empty()
+            || !self.joins.is_empty()
+            || !self.groups.is_empty()
+            || !self.queries.is_empty();
         for plan in &self.plans {
             let mut facts = Vec::new();
             for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
-                match evaluate_source_with_facts(plan, file, !plan.unique_rules.is_empty() || !self.joins.is_empty()) {
+                match evaluate_source_with_facts(plan, file, !plan.unique_rules.is_empty() || has_cross_source) {
                     Ok(result) => {
                         diagnostics.extend(result.diagnostics);
                         facts.extend(result.facts);
@@ -142,8 +176,23 @@ impl Engine {
             collect(evaluate_unique(plan, &facts), &mut diagnostics, &mut errors);
             facts_by_source.insert(self.interner.resolve(plan.name).to_string(), facts);
         }
+        if !self.derives.is_empty()
+            && let Err(found) = evaluate_derives(&self.derives, &mut facts_by_source)
+        {
+            errors.extend(found);
+        }
         collect(
             evaluate_joins(&self.joins, &facts_by_source),
+            &mut diagnostics,
+            &mut errors,
+        );
+        collect(
+            evaluate_groups(&self.groups, &facts_by_source),
+            &mut diagnostics,
+            &mut errors,
+        );
+        collect(
+            evaluate_queries(&self.queries, &facts_by_source),
             &mut diagnostics,
             &mut errors,
         );

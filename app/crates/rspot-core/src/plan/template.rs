@@ -73,6 +73,16 @@ impl MessageTemplate {
                 '{' => {
                     flush_literal(&mut parts, &mut literal);
                     let expr_text = read_placeholder(&mut chars, span)?;
+                    let trimmed = expr_text.trim();
+
+                    if allowed.contains(trimmed) {
+                        parts.push(TemplatePart::Placeholder {
+                            name: trimmed.to_string(),
+                            calls: Vec::new(),
+                        });
+                        continue;
+                    }
+
                     let (name, calls) = parse_placeholder_expr(&expr_text, span)?;
 
                     if !allowed.contains(&name) {
