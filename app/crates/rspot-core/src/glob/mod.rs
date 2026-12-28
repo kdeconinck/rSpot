@@ -5,4 +5,4 @@
 //! Normalized forward-slash glob pattern matching.
 mod matcher;
 
-pub use matcher::glob_match;
+pub use matcher::{glob_match, wildcard_match};

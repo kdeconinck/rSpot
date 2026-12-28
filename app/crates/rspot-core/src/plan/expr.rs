@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::{RuleStep, TokenDef};
-use crate::{CmpOp, IgnoreRules, Span, StringMethod, lex_literals_ignoring};
+use crate::{CmpOp, IgnoreRules, Span, StringMethod, lex_literals_ignoring, wildcard_match};
 
 /// Context passed when evaluating [`WhereExpr`] predicates against a rule match.
 #[derive(Clone, Copy)]
@@ -286,8 +286,20 @@ pub fn apply_string_method(method: StringMethod, text: &str, args: &[Value]) -> 
             ))
         }
         StringMethod::Parts => Ok(Value::Int(text.split(separator(args, "parts")?).count() as i64)),
+        StringMethod::Includes => Ok(Value::Bool(text.contains(str_arg(args, 0, "includes")?))),
+        StringMethod::Length => Ok(Value::Int(text.chars().count() as i64)),
+        StringMethod::Replace => replace_all(text, str_arg(args, 0, "replace")?, str_arg(args, 1, "replace")?),
+        StringMethod::Matches => Ok(Value::Bool(wildcard_match(str_arg(args, 0, "matches")?, text))),
         StringMethod::Part => part_at(text, separator(args, "part")?, int_arg(args, 1, "part")?),
     }
+}
+
+fn replace_all(text: &str, from: &str, to: &str) -> Result<Value, String> {
+    if from.is_empty() {
+        return Err("replace requires a non-empty text to replace".to_string());
+    }
+
+    Ok(Value::Str(text.replace(from, to)))
 }
 
 fn part_at(text: &str, sep: &str, index: i64) -> Result<Value, String> {

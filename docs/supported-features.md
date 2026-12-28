@@ -228,6 +228,10 @@ any left-hand fact that *does* match a right-hand fact on the given key(s).
 | `.last("sep")` | Text after the last `"sep"` (whole text if absent) |
 | `.parts("sep")` | Number of `"sep"`-separated parts, as an integer |
 | `.part("sep", n)` | The `n`-th part (0-based; negative counts from the end; empty text if out of range) |
+| `.includes("text")` | Returns `true` if the text contains `"text"` anywhere |
+| `.length()` | Number of characters (not bytes), as an integer |
+| `.replace("from", "to")` | Replaces every `"from"` with `"to"`; `"from"` must not be empty |
+| `.matches("pattern")` | Returns `true` if the whole text matches; `*` is any characters (including `/`), `?` one |
 
 For a dotted reference captured as `ref:(ident ("." ident)*)`, `ref.first(".")` is the root, `ref.last(".")` the
 final segment, `ref.part(".", 1)` the second, and `ref.parts(".") == 3` tests its depth. Integer literals may

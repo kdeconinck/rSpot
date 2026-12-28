@@ -29,7 +29,7 @@ pub use eval::{
     EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, SourceEval, evaluate_forbid, evaluate_joins,
     evaluate_source, evaluate_source_with_facts, evaluate_unique, extract_facts, parse_source,
 };
-pub use glob::glob_match;
+pub use glob::{glob_match, wildcard_match};
 pub use interner::{Interner, Symbol};
 pub use lexer::{IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, lex_literals_with_comments};
 pub use line_map::{LineCol, LineMap};

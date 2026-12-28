@@ -58,6 +58,18 @@ pub enum StringMethod {
     /// Returns the number of separator-delimited parts as an integer.
     Parts,
 
+    /// Returns `true` when the text contains the given substring.
+    Includes,
+
+    /// Returns the number of characters as an integer.
+    Length,
+
+    /// Replaces every occurrence of the first argument with the second.
+    Replace,
+
+    /// Returns `true` when the whole text matches a wildcard pattern (`*` any characters, `?` one character).
+    Matches,
+
     /// Returns the separator-delimited part at an index (negative counts from the end, empty if out of range).
     Part,
 }
@@ -76,6 +88,10 @@ impl StringMethod {
             "last" => Some((Self::Last, 1)),
             "parts" => Some((Self::Parts, 1)),
             "part" => Some((Self::Part, 2)),
+            "includes" => Some((Self::Includes, 1)),
+            "length" => Some((Self::Length, 0)),
+            "replace" => Some((Self::Replace, 2)),
+            "matches" => Some((Self::Matches, 1)),
             _ => None,
         }
     }

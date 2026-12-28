@@ -14,6 +14,12 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
     match_segments(&pat_segments, &path_segments)
 }
 
+/// Returns `true` if the whole of `text` matches `pattern`, where `*` matches any characters (including `/`) and
+/// `?` matches exactly one character.
+pub fn wildcard_match(pattern: &str, text: &str) -> bool {
+    match_segment(pattern, text)
+}
+
 fn normalize(value: &str) -> String {
     let slashes = value.replace('\\', "/");
 
@@ -114,7 +120,7 @@ fn match_segment(pattern: &str, text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::glob_match;
+    use super::{glob_match, wildcard_match};
 
     #[test]
     fn glob_match_exact_root_file_returns_true() {
@@ -258,5 +264,29 @@ mod tests {
 
         // Assert.
         assert!(matched);
+    }
+
+    #[test]
+    fn wildcard_match_star_spans_path_separators() {
+        // Arrange.
+        let pattern = "/api/*";
+
+        // Act.
+        let matched = wildcard_match(pattern, "/api/a/b");
+
+        // Assert.
+        assert!(matched);
+    }
+
+    #[test]
+    fn wildcard_match_question_mark_rejects_missing_character() {
+        // Arrange.
+        let pattern = "a?c";
+
+        // Act.
+        let matched = wildcard_match(pattern, "ac");
+
+        // Assert.
+        assert!(!matched);
     }
 }

@@ -2110,6 +2110,204 @@ source x from "*.x" {
     }
 
     #[test]
+    fn evaluate_source_where_includes_matches_substring_anywhere() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:str
+    where p.unquote().includes("api")
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", r#""GET /api/x" "GET /web""#);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["\"GET /api/x\""]);
+    }
+
+    #[test]
+    fn evaluate_source_where_length_counts_characters() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p.length() > 3
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "ab abcd");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["abcd"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_length_counts_unicode_characters_not_bytes() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:str
+    where p.unquote().length() == 2
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", r#""éé" "abc""#);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["\"éé\""]);
+    }
+
+    #[test]
+    fn evaluate_source_where_replace_substitutes_every_occurrence() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p.replace("_", "-") == "a-b-c"
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "a_b_c a-b");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["a_b_c"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_matches_star_spans_any_characters() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:str
+    where p.unquote().matches("GET /api/*")
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", r#""GET /api/a/b" "POST /api/a""#);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["\"GET /api/a/b\""]);
+    }
+
+    #[test]
+    fn evaluate_source_where_matches_question_mark_spans_one_character() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p.matches("a?c")
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "abc ac abbc");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["abc"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_matches_requires_whole_text_match() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p.matches("ab")
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "ab abc");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["ab"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_replace_with_empty_search_reports_evaluation_error() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p.replace("", "x") == "y"
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "abc");
+
+        // Act.
+        let result = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn evaluate_source_where_comparison_filters_matches() {
         // Arrange.
         let plan = plan_for(
