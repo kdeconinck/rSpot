@@ -18,8 +18,8 @@ For example, you can check whether:
   modules register the same route twice.
 
 > **Status:** rSpot is in active development. Core analysis, facts, cross-file joins, built-in tests, and debugging
-> commands all work today. Planned features such as caching, parallel scans, JSON/SARIF reports, file imports, and
-> the browser playground are tracked in [ROADMAP.md](ROADMAP.md) — see
+> commands, caching, parallel scans, JSON/SARIF reports, file imports, and the offline browser playground work today.
+> Upcoming distribution work is tracked in [ROADMAP.md](ROADMAP.md) — see
 > [What's Supported](docs/supported-features.md) for the exact current feature list.
 
 ## Quick Start
@@ -182,6 +182,8 @@ same time. Use `cargo run --release -- analyze ...` for performance comparisons.
 
 The [WebAssembly browser engine](docs/browser-engine.md) exposes tokenize, parse, inspect, test, and multi-file
 analyze operations for static applications, using in-memory files and no backend service.
+The [offline playground](app/playground/README.md) provides rule and file editors, all operation views, and ZIP
+import/export. Build it once, then open its `index.html` directly from disk.
 
 Start with **How to Build a Rule** if you want to learn the debugging workflow fast, or walk through the **Complete
 Tutorial** from start to finish:

@@ -1,0 +1,59 @@
+<!-- ===================================================================================================================
+  == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+  == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+  ================================================================================================================== -->
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>rSpot Playground</title>
+<link rel="stylesheet" href="style.css">
+<header>
+  <div><h1>rSpot <span>Playground</span></h1><p>Any language. Your rules. Entirely in your browser.</p></div>
+  <div class="actions">
+    <button id="import" type="button">Import ZIP</button>
+    <button id="export" type="button">Export ZIP</button>
+    <input id="archive" type="file" accept=".zip,application/zip" hidden>
+  </div>
+</header>
+<main>
+  <section class="editor" aria-labelledby="rules-heading">
+    <h2 id="rules-heading">01 / Rules</h2>
+    <label for="definition">rules.rspot</label>
+    <textarea id="definition" spellcheck="false" autocapitalize="off" aria-describedby="rules-help"></textarea>
+    <p id="rules-help">Self-contained definitions, presets, and inline tests. Imports require combining files first.</p>
+  </section>
+  <section class="editor" aria-labelledby="files-heading">
+    <h2 id="files-heading">02 / Files</h2>
+    <div class="actions">
+      <label for="files">Active file</label><select id="files"></select>
+      <button id="remove" type="button">Remove</button>
+    </div>
+    <form id="add-file" class="actions">
+      <input id="path" aria-label="New file path" placeholder="folder/example.txt" required>
+      <button type="submit">Add file</button>
+    </form>
+    <label id="file-label" for="source">File contents</label>
+    <textarea id="source" spellcheck="false" autocapitalize="off"></textarea>
+    <p>Diagnostics analyze every file. Tokens, Parse Tree, and Facts use the active file.</p>
+  </section>
+  <section class="results" aria-labelledby="results-heading">
+    <div class="result-heading">
+      <h2 id="results-heading">03 / Explore</h2><button id="run" type="button">Run</button>
+    </div>
+    <nav id="views" aria-label="Result view">
+      <button type="button" data-operation="analyze" aria-pressed="true">Diagnostics</button>
+      <button type="button" data-operation="tokenize" aria-pressed="false">Tokens</button>
+      <button type="button" data-operation="parse" aria-pressed="false">Parse Tree</button>
+      <button type="button" data-operation="inspect" aria-pressed="false">Facts</button>
+      <button type="button" data-operation="test" aria-pressed="false">Tests</button>
+    </nav>
+    <p id="status" role="status" aria-live="polite">Loading engine…</p>
+    <div id="output" aria-label="Results"></div>
+  </section>
+</main>
+<footer>No uploads, accounts, or backend. Export a ZIP to save your work before closing this page.</footer>
+<noscript>Enable JavaScript to run the local WebAssembly engine.</noscript>
+<script src="playground.js" defer></script>
+</html>

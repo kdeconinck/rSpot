@@ -303,13 +303,16 @@ It includes cross-source joins, cross-file uniqueness, and bundled presets, with
 Definitions must be self-contained; browser-side filesystem imports are not resolved.
 See [Browser Engine](browser-engine.md) for build instructions, JavaScript usage, and result models.
 
+The [offline playground](../app/playground/README.md) provides editable definitions and multiple virtual files,
+Diagnostics, Tokens, Parse Tree, Facts, and Tests views, and ZIP import/export. Its static bundle opens directly
+from disk with no server or network access. Workspaces stay in memory; export a ZIP to save changes.
+
 ## Not Supported Yet
 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
 - HTML report output (`--format html`)
-- Browser playground UI
 - Derived joins, `left join`, transitive dependency closure, `grouped by`, `within` / `parent.*`, lexical scoping,
   inline `spot:ignore` suppressions, baselines, and CLI rule/severity filters
 

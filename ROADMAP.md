@@ -268,7 +268,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
 - [x] **Phase 63: `rspot-wasm` browser engine**
   Compile `rspot-core` to WebAssembly (with zero CLI/ANSI deps) exposing tokenize, parse, inspect, test, and
   analyze APIs.
-- [ ] **Phase 64: Zero-server browser playground**
+- [x] **Phase 64: Zero-server browser playground**
   Build a static playground (Tokens, Parse Tree, Facts, Diagnostics, ZIP export/import) backed by `rspot-wasm`.
 - [ ] **Phase 65: Release pipeline**
   Produce static binaries (Linux, macOS, Windows) and a minimal container image on tagged releases.

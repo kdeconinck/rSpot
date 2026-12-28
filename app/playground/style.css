@@ -1,0 +1,45 @@
+/* ====================================================================================================================
+ * == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+ * == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+ * ================================================================================================================= */
+/** Responsive layout for the static rSpot playground. */
+:root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #10161c; color: #e0e8ee; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 1600px; padding: 2rem; }
+header, .result-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+h1 { margin: 0; font-size: 1.8rem; letter-spacing: -.05em; }
+h1 span { color: #87cfc0; font-weight: 400; }
+h2 { color: #87cfc0; font-size: .85rem; text-transform: uppercase; letter-spacing: .12em; }
+p, footer { color: #a7b6c2; font-size: .85rem; }
+main { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; margin-top: 1.5rem; }
+section { background: #18212a; border: 1px solid #354450; border-radius: .6rem; padding: 1.2rem; min-width: 0; }
+.editor { display: flex; flex-direction: column; gap: .6rem; }
+.editor p { margin: 0; }
+label { font-size: .85rem; color: #c1cfd9; }
+textarea { width: 100%; min-height: 20rem; flex: 1; resize: vertical; tab-size: 2; }
+textarea, input, select { background: #10161c; color: #e0e8ee; border: 1px solid #50616f; border-radius: .3rem; }
+textarea { font: 14px/1.6 ui-monospace, monospace; padding: .8rem; }
+input, select { padding: .5rem; min-width: 0; flex: 1; }
+button { font: inherit; color: #e0e8ee; background: #263745; border: 1px solid #647c8d; }
+button { padding: .45rem .8rem; border-radius: .3rem; cursor: pointer; }
+button:hover { background: #364d5e; }
+button[aria-pressed="true"], #run { background: #87cfc0; color: #10161c; border-color: #87cfc0; }
+button:disabled { opacity: .5; cursor: wait; }
+:focus-visible { outline: 2px solid #e8c589; outline-offset: 3px; }
+.actions, nav { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.results { grid-column: 1 / -1; }
+#output { overflow: auto; max-height: 38rem; }
+#status[data-error="true"] { color: #ffb6ad; }
+table { width: 100%; border-collapse: collapse; font-size: .85rem; text-align: left; }
+th, td { padding: .5rem .7rem; border-bottom: 1px solid #354450; white-space: pre-wrap; overflow-wrap: anywhere; }
+th { color: #87cfc0; }
+td { vertical-align: top; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }
+details { border-left: 1px solid #50616f; margin: .5rem; padding-left: .8rem; }
+summary { cursor: pointer; font-family: ui-monospace, monospace; }
+footer { margin-top: 1rem; }
+@media (max-width: 800px) {
+  body { padding: 1rem; }
+  header { flex-wrap: wrap; }
+  main { grid-template-columns: 1fr; }
+}

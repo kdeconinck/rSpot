@@ -1,8 +1,9 @@
 # WebAssembly Browser Engine
 
 `rspot-wasm` runs the core engine entirely in memory. It depends only on `rspot-core`, uses no host imports,
-and needs no backend service, JavaScript package installation, or binding generator. The browser playground
-UI is a separate roadmap phase.
+and needs no backend service, JavaScript package installation, or binding generator. The
+[offline playground](../app/playground/README.md) provides editable rules and files, all five operation views,
+and ZIP import/export. Its build bundles WASM so it also opens directly from disk without a server.
 
 ## Build and Verify
 
