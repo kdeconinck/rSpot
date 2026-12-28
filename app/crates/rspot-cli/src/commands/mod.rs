@@ -4,5 +4,7 @@
 // =====================================================================================================================
 //! CLI subcommand implementations.
 mod analyze;
+mod test;
 
 pub use analyze::AnalyzeCommand;
+pub use test::TestCommand;

@@ -8,3 +8,16 @@ source txt from "**/*.txt" {
     forbid "FIXME"
     message "Resolve 'FIXME' before merging."
 }
+
+test "Reports a diagnostic on a 'TODO' marker." on txt """
+  Release notes
+    TODO: finalize changelog.
+""" expect NO_TODO at 2
+
+test "Reports a diagnostic on a 'FIXME' marker." on txt """
+  FIXME: update version number.
+""" expect NO_FIXME at 1
+
+test "Reports nothing on a clean file." on txt """
+  Everything in this file is ready.
+""" expect none

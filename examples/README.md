@@ -6,6 +6,12 @@ Run the `no-todo` example from the `app/` directory:
 cargo run -- analyze ../examples/no-todo/rules.rspot ../examples/no-todo/sample
 ```
 
+Run its inline tests:
+
+```sh
+cargo run -- test ../examples/no-todo/rules.rspot
+```
+
 Expected behavior:
 
 - Scans all `.txt` files recursively (`clean.txt`, `nested/checklist.txt`, `notes.txt`).

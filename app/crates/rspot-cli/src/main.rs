@@ -11,7 +11,7 @@ mod files;
 use std::io;
 use std::process::ExitCode;
 
-use commands::AnalyzeCommand;
+use commands::{AnalyzeCommand, TestCommand};
 use rspot_ansi::AnsiMode;
 use rspot_cmd::{CommandIo, Router};
 
@@ -36,5 +36,7 @@ fn main() -> ExitCode {
 }
 
 fn build_router() -> Router {
-    Router::new("rspot", "Fast, declarative, multi-language static analysis.").register(AnalyzeCommand)
+    Router::new("rspot", "Fast, declarative, multi-language static analysis.")
+        .register(AnalyzeCommand)
+        .register(TestCommand)
 }

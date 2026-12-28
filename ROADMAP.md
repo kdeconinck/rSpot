@@ -129,7 +129,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 21: Execute `test` blocks**
   Run each test snippet in-memory via `SourceTable` and return structured pass/fail results with expected vs actual
   line diffs. Unit-test passing, missing, unexpected, and wrong-line cases.
-- [ ] **Phase 22: CLI `rspot test <def.rspot>`**
+- [x] **Phase 22: CLI `rspot test <def.rspot>`**
   Register `test` via `rspot-cmd`, render aligned/colored `[PASS]`/`[FAIL]` output using `rspot-output` and
   `rspot-ansi`, print summary counts and elapsed time, and exit `1` on failure. Add CLI integration test.
 
