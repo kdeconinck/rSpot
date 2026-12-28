@@ -5,7 +5,7 @@
 //! Extracts [`FactInstance`] records from a target source file.
 use std::collections::BTreeMap;
 
-use super::{EvalError, FactInstance, MatchCtx, match_from};
+use super::{EvalError, FactInstance, MatchCtx, match_from, stream_for_steps};
 use crate::{EvalCtx, IgnoreRules, SourceFile, SourcePlan, Span, Value, lex_literals_ignoring};
 
 /// Lexes `file` once and extracts all facts declared in `plan` in source order.
@@ -19,12 +19,13 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactIns
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
-    let stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
-    let tokens = stream.tokens();
+    let shared_stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
     let mut facts = Vec::new();
     let mut errors = Vec::new();
 
     for def in &plan.facts {
+        let stream = stream_for_steps(&def.steps, plan, file, ignore, &shared_stream);
+        let tokens = stream.tokens();
         let mut index = 0;
 
         while index < tokens.len() {
@@ -243,5 +244,27 @@ source cs from "**/*.cs" {
         let errors = result.unwrap_err();
 
         assert!(errors.len() == 1 && errors[0].subject == "Call.bad");
+    }
+
+    #[test]
+    fn extract_facts_longer_custom_token_does_not_hide_literal_fact() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "*.txt" {
+  token slug = ('a'..'z')+ '-' ('a'..'z')+
+  fact Foo match name:"foo"
+  warn SLUG_RULE forbid slug message "slug"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "foo-bar");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(facts.len(), 1);
     }
 }

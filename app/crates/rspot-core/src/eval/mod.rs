@@ -16,7 +16,7 @@ mod unique;
 pub use error::EvalError;
 pub use fact_instance::FactInstance;
 pub use facts::extract_facts;
-pub(crate) use forbid::{MatchCtx, match_from};
+pub(crate) use forbid::{MatchCtx, match_from, stream_for_steps};
 pub use forbid::{evaluate_forbid, evaluate_source, parse_source};
 pub use join::evaluate_joins;
 pub use match_step::MatchedStep;

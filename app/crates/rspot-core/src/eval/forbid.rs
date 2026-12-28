@@ -4,19 +4,29 @@
 // =====================================================================================================================
 //! Token-sequence `forbid` rule evaluator and source runner.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::EvalError;
 use crate::{
     Diagnostic, EvalCtx, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep, SourceFile,
-    SourcePlan, Span, Token, TokenDef, TokenId, TokenStream, lex_literals_ignoring,
+    SourcePlan, Span, Token, TokenDef, TokenId, TokenPattern, TokenStream, lex_literals_ignoring,
 };
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
-pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<Diagnostic> {
+pub fn evaluate_forbid(
+    rule: &ForbidRule,
+    file: &SourceFile,
+    stream: &TokenStream,
+) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let mut errors = Vec::new();
+    let diagnostics = evaluate_forbid_with_context(rule, &[], &[], IgnoreRules::default(), file, stream, &mut errors);
 
-    evaluate_forbid_with_context(rule, &[], &[], IgnoreRules::default(), file, stream, &mut errors)
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    Ok(diagnostics)
 }
 
 fn evaluate_forbid_with_context(
@@ -63,11 +73,12 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<Diagn
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
-    let stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
+    let shared_stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
 
     for rule in active_rules {
+        let stream = stream_for_steps(&rule.steps, plan, file, ignore, &shared_stream);
         diagnostics.extend(evaluate_forbid_with_context(
             rule,
             &plan.tokens,
@@ -172,11 +183,12 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
-    let stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
+    let shared_stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
     let mut matches = Vec::new();
     let mut errors = Vec::new();
 
     for rule in &plan.rules {
+        let stream = stream_for_steps(&rule.steps, plan, file, ignore, &shared_stream);
         matches.extend(collect_matches(
             rule,
             &plan.tokens,
@@ -194,7 +206,94 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport,
 
     matches.sort_by_key(|matched| matched.span.start);
 
-    Ok(ParseReport { stream, matches })
+    Ok(ParseReport {
+        stream: shared_stream,
+        matches,
+    })
+}
+
+/// Returns `shared` unless `plan` contains custom tokens not referenced by `steps`, in which case
+/// it re-lexes without those unrelated custom tokens so they cannot hide matches.
+pub(crate) fn stream_for_steps<'a>(
+    steps: &[RuleStep],
+    plan: &SourcePlan,
+    file: &SourceFile,
+    ignore: IgnoreRules<'_>,
+    shared: &'a TokenStream,
+) -> Cow<'a, TokenStream> {
+    let custom_count = plan
+        .tokens
+        .iter()
+        .filter(|def| matches!(def.pattern, TokenPattern::Custom(_)))
+        .count();
+
+    if custom_count == 0 {
+        return Cow::Borrowed(shared);
+    }
+
+    let mut referenced = BTreeSet::new();
+    let mut visited_patterns = BTreeSet::new();
+
+    for step in steps {
+        collect_custom_tokens(
+            step,
+            &plan.tokens,
+            &plan.patterns,
+            &mut visited_patterns,
+            &mut referenced,
+        );
+    }
+
+    if referenced.len() == custom_count {
+        return Cow::Borrowed(shared);
+    }
+
+    let filtered: Vec<TokenDef> = plan
+        .tokens
+        .iter()
+        .filter(|def| !matches!(def.pattern, TokenPattern::Custom(_)) || referenced.contains(&def.id))
+        .cloned()
+        .collect();
+
+    Cow::Owned(lex_literals_ignoring(file.text(), &filtered, ignore))
+}
+
+fn collect_custom_tokens(
+    step: &RuleStep,
+    token_defs: &[TokenDef],
+    patterns: &[RuleStep],
+    visited_patterns: &mut BTreeSet<usize>,
+    out: &mut BTreeSet<TokenId>,
+) {
+    match step {
+        RuleStep::Token(id) => {
+            if token_defs
+                .iter()
+                .any(|def| def.id == *id && matches!(def.pattern, TokenPattern::Custom(_)))
+            {
+                out.insert(*id);
+            }
+        }
+        RuleStep::Delim { .. } | RuleStep::Skip => {}
+        RuleStep::Seq(items) | RuleStep::Alt(items) => {
+            for item in items {
+                collect_custom_tokens(item, token_defs, patterns, visited_patterns, out);
+            }
+        }
+        RuleStep::Optional(inner)
+        | RuleStep::ZeroOrMore(inner)
+        | RuleStep::OneOrMore(inner)
+        | RuleStep::Capture { inner, .. } => {
+            collect_custom_tokens(inner, token_defs, patterns, visited_patterns, out);
+        }
+        RuleStep::Pattern(idx) => {
+            if visited_patterns.insert(*idx)
+                && let Some(body) = patterns.get(*idx)
+            {
+                collect_custom_tokens(body, token_defs, patterns, visited_patterns, out);
+            }
+        }
+    }
 }
 
 fn collect_matches(
@@ -777,7 +876,7 @@ mod tests {
         stream.push_token(Token::new(TokenId(1), Span::new(0, 1)));
 
         // Act.
-        let diagnostics = evaluate_forbid(&rule, sources.get(id), &stream);
+        let diagnostics = evaluate_forbid(&rule, sources.get(id), &stream).unwrap();
 
         // Assert.
         assert!(diagnostics.is_empty());
@@ -792,12 +891,35 @@ mod tests {
         let stream = lex_literal("TODO ok TODO", TokenId(0), "TODO");
 
         // Act.
-        let diagnostics = evaluate_forbid(&rule, sources.get(id), &stream);
+        let diagnostics = evaluate_forbid(&rule, sources.get(id), &stream).unwrap();
 
         // Assert.
         let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.span).collect();
 
         assert_eq!(spans, vec![Span::new(0, 4), Span::new(8, 12)]);
+    }
+
+    #[test]
+    fn evaluate_forbid_invalid_where_predicate_returns_eval_error() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  warn BAD_WHERE forbid "var" name:ident where name > 5 message "bad"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "var x");
+        let stream = crate::lex_literals("var x", &plan.tokens);
+
+        // Act.
+        let result = evaluate_forbid(&plan.rules[0], sources.get(id), &stream);
+
+        // Assert.
+        let errors = result.unwrap_err();
+
+        assert!(errors.len() == 1 && errors[0].file_path == "app.cs");
     }
 
     #[test]
@@ -1766,5 +1888,78 @@ source cs from "**/*.cs" {
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
 
         assert_eq!(messages, vec!["call:foo", "bar"]);
+    }
+
+    #[test]
+    fn evaluate_source_longer_custom_token_does_not_hide_literal_rule() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "*.txt" {
+  token slug = ('a'..'z')+ '-' ('a'..'z')+
+  warn FOO_RULE  forbid "foo" message "foo"
+  warn SLUG_RULE forbid slug  message "slug"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "foo-bar");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["foo", "slug"]);
+    }
+
+    #[test]
+    fn evaluate_source_custom_token_referenced_via_pattern_still_matches() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "*.txt" {
+  token slug = ('a'..'z')+ '-' ('a'..'z')+
+  pattern slug_pat = slug
+  warn FOO_RULE  forbid "foo"    message "foo"
+  warn SLUG_RULE forbid slug_pat message "slug"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "foo-bar");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["foo", "slug"]);
+    }
+
+    #[test]
+    fn parse_source_longer_custom_token_does_not_hide_literal_rule() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "*.txt" {
+  token slug = ('a'..'z')+ '-' ('a'..'z')+
+  warn FOO_RULE  forbid "foo" message "foo"
+  warn SLUG_RULE forbid slug  message "slug"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "foo-bar");
+
+        // Act.
+        let report = super::parse_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let spans: Vec<Span> = report.matches.iter().map(|matched| matched.span).collect();
+
+        assert_eq!(spans, vec![Span::new(0, 3), Span::new(0, 7)]);
     }
 }

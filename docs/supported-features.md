@@ -250,7 +250,8 @@ the dedented snippet.
 
 - **Rule isolation & token priority:** Balanced groups (`parens`, `braces`, `brackets`) match structurally over
   flat delimiter tokens, so they coexist safely with literal `"("` / `"{"` / `"["` patterns in the same `source`.
-  Exact literals (like `"foo"`) also satisfy built-in classes (like `ident`), while intentional longer-match
+  Exact literals (like `"foo"`) also satisfy built-in classes (like `ident`), unreferenced custom tokens are excluded
+  when lexing a rule or fact so a longer custom token cannot hide another rule's match, and intentional longer-match
   operator priority (`"=="` over `"="`) still applies.
 - **Overlapping custom `token` definitions fail at compile time.** Two custom tokens with overlapping starting
   characters — or a custom token that can swallow a registered symbol literal (such as `:` or `.`) — are rejected
