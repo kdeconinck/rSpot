@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{CompiledDefinition, MatchedStep, ParseReport, RuleMatch, SourceFile, SourceTable};
+use rspot_core::{Interner, MatchedStep, ParseReport, RuleMatch, SourceFile, SourcePlan, SourceTable, parse_source};
 use rspot_output::TreeNode;
 
 use crate::definition::load_definition;
@@ -41,6 +41,8 @@ impl Command for ParseCommand {
             }
         };
 
+        let suite = loaded.suite;
+
         let content = match fs::read_to_string(target_path) {
             Ok(text) => text,
             Err(err) => {
@@ -52,25 +54,45 @@ impl Command for ParseCommand {
 
         let display_path = target_path.to_string_lossy().replace('\\', "/");
         let mut sources = SourceTable::new();
-        let source_id = sources.add(display_path, content);
+        let source_id = sources.add(display_path.clone(), content);
         let file = sources.get(source_id);
-        let report = match loaded.compiled.parse(file) {
-            Ok(report) => report,
-            Err(errors) => {
-                for err in errors {
-                    let pos = file.position(err.span.start);
-                    let subject = err.display_subject(loaded.compiled.interner());
-                    io.write_error(&format!(
-                        "{}@{}:{}: {subject}: {}",
-                        err.file_path, pos.line, pos.column, err.message
-                    ));
+        let plans = suite.matching_plans(&display_path);
+
+        if plans.is_empty() {
+            io.write_error(&format!("No source block matches '{display_path}'."));
+
+            return ExitCode::FAILURE;
+        }
+
+        let show_header = plans.len() > 1;
+
+        for (index, plan) in plans.into_iter().enumerate() {
+            let report = match parse_source(plan, file) {
+                Ok(report) => report,
+                Err(errors) => {
+                    for err in errors {
+                        let pos = file.position(err.span.start);
+                        let subject = err.display_subject(&suite.interner);
+                        io.write_error(&format!(
+                            "{}@{}:{}: {subject}: {}",
+                            err.file_path, pos.line, pos.column, err.message
+                        ));
+                    }
+
+                    return ExitCode::FAILURE;
+                }
+            };
+
+            if show_header {
+                if index > 0 {
+                    let _ = writeln!(io.stdout);
                 }
 
-                return ExitCode::FAILURE;
+                let _ = writeln!(io.stdout, "Source {}:", suite.interner.resolve(plan.name));
             }
-        };
 
-        render_report(file, &report, &loaded.compiled, color, io);
+            render_report(file, &report, plan, &suite.interner, color, io);
+        }
 
         ExitCode::SUCCESS
     }
@@ -79,7 +101,8 @@ impl Command for ParseCommand {
 fn render_report(
     file: &SourceFile,
     report: &ParseReport,
-    compiled: &CompiledDefinition,
+    plan: &SourcePlan,
+    interner: &Interner,
     color: bool,
     io: &mut CommandIo<'_>,
 ) {
@@ -87,7 +110,7 @@ fn render_report(
 
     for matched in &report.matches {
         skipped_tokens += count_skipped_tokens(matched);
-        let tree = build_match_tree(file, matched, compiled, color);
+        let tree = build_match_tree(file, matched, plan, interner, color);
         let _ = writeln!(io.stdout, "{}\n", tree.render());
     }
 
@@ -112,12 +135,18 @@ fn count_skipped_tokens(matched: &RuleMatch) -> usize {
         .sum()
 }
 
-fn build_match_tree(file: &SourceFile, matched: &RuleMatch, compiled: &CompiledDefinition, color: bool) -> TreeNode {
+fn build_match_tree(
+    file: &SourceFile,
+    matched: &RuleMatch,
+    plan: &SourcePlan,
+    interner: &Interner,
+    color: bool,
+) -> TreeNode {
     let header_style = Style::new().bold();
     let token_style = Style::new().fg(Color::Cyan);
     let skip_style = Style::new().fg(Color::BrightBlack);
     let pos = file.position(matched.span.start);
-    let rule_name = compiled.interner().resolve(matched.rule_id);
+    let rule_name = interner.resolve(matched.rule_id);
     let label = format!(
         "{} ({}) {}@{}:{} [{}..{}]",
         header_style.paint(rule_name, color),
@@ -129,7 +158,7 @@ fn build_match_tree(file: &SourceFile, matched: &RuleMatch, compiled: &CompiledD
         matched.span.end
     );
     let mut root = TreeNode::new(label);
-    let defs = &compiled.plan().tokens;
+    let defs = &plan.tokens;
 
     for step in &matched.steps {
         let child_label = match step {

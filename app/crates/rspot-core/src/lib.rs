@@ -26,8 +26,8 @@ pub use def_parser::{
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
-    EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_joins, evaluate_source,
-    evaluate_unique, extract_facts, parse_source,
+    EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, SourceEval, evaluate_forbid, evaluate_joins,
+    evaluate_source, evaluate_source_with_facts, evaluate_unique, extract_facts, parse_source,
 };
 pub use glob::glob_match;
 pub use interner::{Interner, Symbol};
@@ -40,7 +40,7 @@ pub use plan::{
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
-pub use test_runner::{TestFailure, TestOutcome, TestResult, run_multi_tests, run_tests};
+pub use test_runner::{TestFailure, TestOutcome, TestResult, run_multi_tests, run_tests, run_tests_on_plans};
 pub use token::{Token, TokenId, TokenStream};
 
 /// Returns the crate version string.

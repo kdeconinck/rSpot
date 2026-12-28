@@ -8,18 +8,15 @@ use std::fs;
 use std::path::Path;
 
 use rspot_core::{
-    CompiledDefinition, DefinitionAst, Interner, JoinRule, LineMap, SourcePlan, Span, lower_join_rules, lower_source,
-    parse_definition_file,
+    DefinitionAst, Interner, JoinRule, LineMap, SourcePlan, Span, lower_join_rules, lower_source, parse_definition_file,
 };
 
-/// Parsed definition AST paired with its self-contained [`CompiledDefinition`].
+/// Parsed definition AST paired with its compiled multi-source [`CompiledSuite`].
 pub struct LoadedDefinition {
     /// Full parsed definition AST including inline tests.
     pub ast: DefinitionAst,
-    /// Compiled plan bundled with its owning symbol interner.
-    pub compiled: CompiledDefinition,
-    /// Raw `.rspot` source text retained for `line:col` error reporting.
-    pub source_text: String,
+    /// Compiled plans for every `source` block and top-level join rule.
+    pub suite: CompiledSuite,
 }
 
 /// Multi-source compiled plans and join rules sharing a single [`Interner`].
@@ -32,22 +29,29 @@ pub struct CompiledSuite {
     pub interner: Interner,
 }
 
-impl LoadedDefinition {
-    /// Compiles all declared `source` blocks and top-level join rules with shared symbols.
-    pub fn compile_suite(&self, path: &Path) -> Result<CompiledSuite, String> {
-        let mut interner = Interner::new();
-        let mut plans = Vec::new();
+impl CompiledSuite {
+    /// Returns the compiled plans matching `path`, falling back to filename matching
+    /// and then the sole plan when only one source block is declared.
+    pub fn matching_plans(&self, path: &str) -> Vec<&SourcePlan> {
+        let matched: Vec<&SourcePlan> = self.plans.iter().filter(|plan| plan.matches_path(path)).collect();
 
-        for source_ast in self.ast.all_sources() {
-            let plan = lower_source(source_ast, &mut interner)
-                .map_err(|err| format_span_error(path, &self.source_text, &err.message, err.span))?;
-            plans.push(plan);
+        if !matched.is_empty() {
+            return matched;
         }
 
-        let joins = lower_join_rules(&self.ast.join_rules, &plans, &mut interner)
-            .map_err(|err| format_span_error(path, &self.source_text, &err.message, err.span))?;
+        if let Some(name) = Path::new(path).file_name().and_then(|name| name.to_str()) {
+            let by_name: Vec<&SourcePlan> = self.plans.iter().filter(|plan| plan.matches_path(name)).collect();
 
-        Ok(CompiledSuite { plans, joins, interner })
+            if !by_name.is_empty() {
+                return by_name;
+            }
+        }
+
+        if self.plans.len() == 1 {
+            return vec![&self.plans[0]];
+        }
+
+        Vec::new()
     }
 }
 
@@ -60,13 +64,21 @@ pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
 
 fn load_definition_text(path: &Path, text: &str) -> Result<LoadedDefinition, String> {
     let ast = parse_definition_file(text).map_err(|err| format_span_error(path, text, &err.message, err.span))?;
-    let compiled = CompiledDefinition::compile(&ast.source)
+    let mut interner = Interner::new();
+    let mut plans = Vec::new();
+
+    for source_ast in ast.all_sources() {
+        let plan = lower_source(source_ast, &mut interner)
+            .map_err(|err| format_span_error(path, text, &err.message, err.span))?;
+        plans.push(plan);
+    }
+
+    let joins = lower_join_rules(&ast.join_rules, &plans, &mut interner)
         .map_err(|err| format_span_error(path, text, &err.message, err.span))?;
 
     Ok(LoadedDefinition {
         ast,
-        compiled,
-        source_text: text.to_string(),
+        suite: CompiledSuite { plans, joins, interner },
     })
 }
 

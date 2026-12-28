@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{SourceFile, SourceTable, Span, TokenPattern, TokenStream};
+use rspot_core::{IgnoreRules, SourceFile, SourceTable, Span, TokenPattern, TokenStream, lex_literals_ignoring};
 use rspot_output::Table;
 
 use crate::definition::load_definition;
@@ -41,6 +41,8 @@ impl Command for TokenizeCommand {
             }
         };
 
+        let suite = loaded.suite;
+
         let content = match fs::read_to_string(target_path) {
             Ok(text) => text,
             Err(err) => {
@@ -52,12 +54,39 @@ impl Command for TokenizeCommand {
 
         let display_path = target_path.to_string_lossy().replace('\\', "/");
         let mut sources = SourceTable::new();
-        let source_id = sources.add(display_path, content);
+        let source_id = sources.add(display_path.clone(), content);
         let file = sources.get(source_id);
-        let stream = loaded.compiled.tokenize(file);
-        let patterns = &loaded.compiled.plan().tokens;
+        let plans = suite.matching_plans(&display_path);
 
-        render_stream(file, &stream, patterns, color, io);
+        if plans.is_empty() {
+            io.write_error(&format!("No source block matches '{display_path}'."));
+
+            return ExitCode::FAILURE;
+        }
+
+        let show_header = plans.len() > 1;
+
+        for (index, plan) in plans.into_iter().enumerate() {
+            let stream = lex_literals_ignoring(
+                file.text(),
+                &plan.tokens,
+                IgnoreRules {
+                    comments: &plan.comments,
+                    strings: &plan.strings,
+                    interpolations: &plan.interpolations,
+                },
+            );
+
+            if show_header {
+                if index > 0 {
+                    let _ = writeln!(io.stdout);
+                }
+
+                let _ = writeln!(io.stdout, "Source {}:", suite.interner.resolve(plan.name));
+            }
+
+            render_stream(file, &stream, &plan.tokens, color, io);
+        }
 
         ExitCode::SUCCESS
     }

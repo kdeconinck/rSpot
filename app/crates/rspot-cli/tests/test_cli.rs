@@ -159,3 +159,30 @@ test "Flags missing dev settings" {
     // Assert.
     assert_eq!(output.status.code(), Some(0));
 }
+
+#[test]
+fn test_single_file_on_second_source_block_passes() {
+    // Arrange.
+    let def = r#"
+source First from "*.first" {
+  warn R1 forbid "aaa" message "a"
+}
+
+source Second from "*.second" {
+  warn R2 forbid "bbb" message "b"
+}
+
+test "Matches second source block" on Second """
+  bbb
+""" expect R2 at 1
+"#;
+    let file = TempFile::new("second_source", def);
+
+    // Act.
+    let output = file.run_test();
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(output.status.code() == Some(0) && stdout.contains("[PASS]: Matches second source block"));
+}

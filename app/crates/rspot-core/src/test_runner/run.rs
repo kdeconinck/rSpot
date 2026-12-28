@@ -11,6 +11,27 @@ pub fn run_tests(plan: &SourcePlan, tests: &[TestAst], interner: &Interner) -> V
     tests.iter().map(|test| run_single(plan, test, interner)).collect()
 }
 
+/// Executes each single-file test against the matching [`SourcePlan`] in `plans`.
+pub fn run_tests_on_plans(plans: &[SourcePlan], tests: &[TestAst], interner: &Interner) -> Vec<TestResult> {
+    tests
+        .iter()
+        .map(|test| {
+            match plans
+                .iter()
+                .find(|plan| interner.resolve(plan.name) == test.source_name)
+            {
+                Some(plan) => run_single(plan, test, interner),
+                None => TestResult {
+                    name: test.name.clone(),
+                    outcome: TestOutcome::Failed(TestFailure::UnknownSource {
+                        name: test.source_name.clone(),
+                    }),
+                },
+            }
+        })
+        .collect()
+}
+
 fn run_single(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> TestResult {
     let outcome = evaluate_outcome(plan, test, interner);
 
@@ -344,5 +365,29 @@ test "Looks clean without error propagation" on cs """
             result.outcome,
             TestOutcome::Failed(TestFailure::EvaluationFailed { .. })
         ));
+    }
+
+    #[test]
+    fn run_tests_on_plans_matches_second_source_block() {
+        // Arrange.
+        let def = r#"
+source A from "*.a" { warn RA forbid "aaa" message "a" }
+source B from "*.b" { warn RB forbid "bbb" message "b" }
+test "Matches second source" on B """
+  bbb
+""" expect RB at 1
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let results = super::run_tests_on_plans(&plans, &parsed.tests, &interner);
+
+        // Assert.
+        assert_eq!(results[0].outcome, TestOutcome::Passed);
     }
 }

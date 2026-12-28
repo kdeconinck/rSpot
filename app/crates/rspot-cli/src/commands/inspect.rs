@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{FactDef, FactInstance, SourceFile, SourceTable, Value};
+use rspot_core::{FactDef, FactInstance, SourceFile, SourceTable, Value, extract_facts};
 use rspot_output::TreeNode;
 
 use crate::definition::load_definition;
@@ -42,6 +42,8 @@ impl Command for InspectCommand {
             }
         };
 
+        let suite = loaded.suite;
+
         let content = match fs::read_to_string(target_path) {
             Ok(text) => text,
             Err(err) => {
@@ -53,25 +55,45 @@ impl Command for InspectCommand {
 
         let display_path = target_path.to_string_lossy().replace('\\', "/");
         let mut sources = SourceTable::new();
-        let source_id = sources.add(display_path, content);
+        let source_id = sources.add(display_path.clone(), content);
         let file = sources.get(source_id);
-        let facts = match loaded.compiled.extract_facts(file) {
-            Ok(facts) => facts,
-            Err(errors) => {
-                for err in errors {
-                    let pos = file.position(err.span.start);
-                    let subject = err.display_subject(loaded.compiled.interner());
-                    io.write_error(&format!(
-                        "{}@{}:{}: {subject}: {}",
-                        err.file_path, pos.line, pos.column, err.message
-                    ));
+        let plans = suite.matching_plans(&display_path);
+
+        if plans.is_empty() {
+            io.write_error(&format!("No source block matches '{display_path}'."));
+
+            return ExitCode::FAILURE;
+        }
+
+        let show_header = plans.len() > 1;
+
+        for (index, plan) in plans.into_iter().enumerate() {
+            let facts = match extract_facts(plan, file) {
+                Ok(facts) => facts,
+                Err(errors) => {
+                    for err in errors {
+                        let pos = file.position(err.span.start);
+                        let subject = err.display_subject(&suite.interner);
+                        io.write_error(&format!(
+                            "{}@{}:{}: {subject}: {}",
+                            err.file_path, pos.line, pos.column, err.message
+                        ));
+                    }
+
+                    return ExitCode::FAILURE;
+                }
+            };
+
+            if show_header {
+                if index > 0 {
+                    let _ = writeln!(io.stdout);
                 }
 
-                return ExitCode::FAILURE;
+                let _ = writeln!(io.stdout, "Source {}:", suite.interner.resolve(plan.name));
             }
-        };
 
-        render_facts(file, &facts, &loaded.compiled.plan().facts, color, io);
+            render_facts(file, &facts, &plan.facts, color, io);
+        }
 
         ExitCode::SUCCESS
     }

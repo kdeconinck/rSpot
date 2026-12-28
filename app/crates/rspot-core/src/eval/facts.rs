@@ -5,8 +5,8 @@
 //! Extracts [`FactInstance`] records from a target source file.
 use std::collections::BTreeMap;
 
-use super::{EvalError, FactInstance, MatchCtx, match_from, stream_for_steps};
-use crate::{EvalCtx, IgnoreRules, SourceFile, SourcePlan, Span, Value, lex_literals_ignoring};
+use super::{EvalError, FactInstance, MatchCtx, StreamCache, match_from};
+use crate::{EvalCtx, IgnoreRules, SourceFile, SourcePlan, Span, Value};
 
 /// Lexes `file` once and extracts all facts declared in `plan` in source order.
 pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactInstance>, Vec<EvalError>> {
@@ -19,12 +19,30 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactIns
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
-    let shared_stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
+    let mut cache = StreamCache::new(plan, file, ignore);
+
+    extract_facts_with_cache(plan, file, &mut cache)
+}
+
+pub(crate) fn extract_facts_with_cache(
+    plan: &SourcePlan,
+    file: &SourceFile,
+    cache: &mut StreamCache<'_>,
+) -> Result<Vec<FactInstance>, Vec<EvalError>> {
+    if plan.facts.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let ignore = IgnoreRules {
+        comments: &plan.comments,
+        strings: &plan.strings,
+        interpolations: &plan.interpolations,
+    };
     let mut facts = Vec::new();
     let mut errors = Vec::new();
 
     for def in &plan.facts {
-        let stream = stream_for_steps(&def.steps, plan, file, ignore, &shared_stream);
+        let stream = cache.get_for_steps(&def.steps);
         let tokens = stream.tokens();
         let mut index = 0;
 

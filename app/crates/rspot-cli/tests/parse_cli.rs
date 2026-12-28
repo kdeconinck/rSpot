@@ -108,3 +108,29 @@ fn parse_missing_target_file_exits_with_failure() {
     // Assert.
     assert_eq!(output.status.code(), Some(1));
 }
+
+#[test]
+fn parse_matches_second_source_block_by_file_glob() {
+    // Arrange.
+    let ws = TempWorkspace::new("second_source");
+    ws.write(
+        "rules.rspot",
+        r#"
+source first from "**/*.first" {
+  warn R1 forbid "aaa" message "a"
+}
+source second from "**/*.second" {
+  warn R2 forbid "bbb" message "b"
+}
+"#,
+    );
+    ws.write("item.second", "bbb");
+
+    // Act.
+    let output = ws.run_parse("rules.rspot", "item.second");
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(output.status.code() == Some(0) && stdout.contains("R2") && stdout.contains("1 match(es)"));
+}

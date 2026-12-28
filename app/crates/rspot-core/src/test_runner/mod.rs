@@ -11,4 +11,4 @@ mod run;
 pub use failure::TestFailure;
 pub use multi::run_multi_tests;
 pub use result::{TestOutcome, TestResult};
-pub use run::run_tests;
+pub use run::{run_tests, run_tests_on_plans};

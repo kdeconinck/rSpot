@@ -92,3 +92,29 @@ fn inspect_missing_target_file_exits_with_failure() {
     // Assert.
     assert_eq!(output.status.code(), Some(1));
 }
+
+#[test]
+fn inspect_matches_second_source_block_by_file_glob() {
+    // Arrange.
+    let ws = TempWorkspace::new("second_source");
+    ws.write(
+        "rules.rspot",
+        r#"
+source first from "**/*.first" {
+  fact A match name:ident
+}
+source second from "**/*.second" {
+  fact B match "key" ":" val:ident
+}
+"#,
+    );
+    ws.write("item.second", "key: value");
+
+    // Act.
+    let output = ws.run_inspect("rules.rspot", "item.second");
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(output.status.code() == Some(0) && stdout.contains("B ") && stdout.contains("1 fact(s)."));
+}

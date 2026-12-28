@@ -4,14 +4,23 @@
 // =====================================================================================================================
 //! Token-sequence `forbid` rule evaluator and source runner.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::EvalError;
 use crate::{
-    Diagnostic, EvalCtx, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep, SourceFile,
-    SourcePlan, Span, Token, TokenDef, TokenId, TokenPattern, TokenStream, lex_literals_ignoring,
+    Diagnostic, EvalCtx, FactInstance, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep,
+    SourceFile, SourcePlan, Span, Token, TokenDef, TokenId, TokenPattern, TokenStream, lex_literals_ignoring,
 };
+
+/// Evaluation output from a single pass over one source file.
+#[derive(Debug, Default)]
+pub struct SourceEval {
+    /// Diagnostics emitted by active `forbid` and `for each` rules.
+    pub diagnostics: Vec<Diagnostic>,
+
+    /// Extracted facts from the same pass (populated when `include_facts` is `true`).
+    pub facts: Vec<FactInstance>,
+}
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
 pub fn evaluate_forbid(
@@ -51,8 +60,18 @@ fn evaluate_forbid_with_context(
         .collect()
 }
 
-/// Lexes `file` once into a shared [`TokenStream`] and evaluates all lowered rules in source order.
+/// Evaluates all lowered rules on `file`, reusing cached token streams for a single pass per token set.
 pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
+    evaluate_source_with_facts(plan, file, false).map(|eval| eval.diagnostics)
+}
+
+/// Evaluates all active rules on `file` in a single pass, optionally returning extracted facts
+/// so callers running `unique` or join rules do not re-lex or re-extract.
+pub fn evaluate_source_with_facts(
+    plan: &SourcePlan,
+    file: &SourceFile,
+    include_facts: bool,
+) -> Result<SourceEval, Vec<EvalError>> {
     let active_rules: Vec<&ForbidRule> = plan
         .rules
         .iter()
@@ -63,9 +82,10 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<Diagn
         .iter()
         .filter(|rule| !rule.is_excluded(file.path()))
         .collect();
+    let need_facts = !active_fact_rules.is_empty() || include_facts;
 
-    if active_rules.is_empty() && active_fact_rules.is_empty() {
-        return Ok(Vec::new());
+    if active_rules.is_empty() && !need_facts {
+        return Ok(SourceEval::default());
     }
 
     let ignore = IgnoreRules {
@@ -73,25 +93,27 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<Diagn
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
-    let shared_stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
+    let mut cache = StreamCache::new(plan, file, ignore);
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
 
     for rule in active_rules {
-        let stream = stream_for_steps(&rule.steps, plan, file, ignore, &shared_stream);
+        let stream = cache.get_for_steps(&rule.steps);
         diagnostics.extend(evaluate_forbid_with_context(
             rule,
             &plan.tokens,
             &plan.patterns,
             ignore,
             file,
-            &stream,
+            stream,
             &mut errors,
         ));
     }
 
-    if !active_fact_rules.is_empty() {
-        match crate::extract_facts(plan, file) {
+    let mut extracted_facts = Vec::new();
+
+    if need_facts {
+        match super::facts::extract_facts_with_cache(plan, file, &mut cache) {
             Ok(facts) => {
                 for rule in active_fact_rules {
                     diagnostics.extend(evaluate_fact_rule(
@@ -102,6 +124,10 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<Diagn
                         file,
                         &mut errors,
                     ));
+                }
+
+                if include_facts {
+                    extracted_facts = facts;
                 }
             }
             Err(fact_errors) => errors.extend(fact_errors),
@@ -114,7 +140,10 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<Diagn
 
     diagnostics.sort_by_key(|diag| diag.span.start);
 
-    Ok(diagnostics)
+    Ok(SourceEval {
+        diagnostics,
+        facts: extracted_facts,
+    })
 }
 
 fn evaluate_fact_rule(
@@ -183,19 +212,19 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
-    let shared_stream = lex_literals_ignoring(file.text(), &plan.tokens, ignore);
+    let mut cache = StreamCache::new(plan, file, ignore);
     let mut matches = Vec::new();
     let mut errors = Vec::new();
 
     for rule in &plan.rules {
-        let stream = stream_for_steps(&rule.steps, plan, file, ignore, &shared_stream);
+        let stream = cache.get_for_steps(&rule.steps);
         matches.extend(collect_matches(
             rule,
             &plan.tokens,
             &plan.patterns,
             ignore,
             file,
-            &stream,
+            stream,
             &mut errors,
         ));
     }
@@ -205,60 +234,99 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport,
     }
 
     matches.sort_by_key(|matched| matched.span.start);
+    let stream = cache.full_stream().clone();
 
-    Ok(ParseReport {
-        stream: shared_stream,
-        matches,
-    })
+    Ok(ParseReport { stream, matches })
 }
 
-/// Returns `shared` unless `plan` contains custom tokens not referenced by `steps`, in which case
-/// it re-lexes without those unrelated custom tokens so they cannot hide matches.
-pub(crate) fn stream_for_steps<'a>(
-    steps: &[RuleStep],
-    plan: &SourcePlan,
-    file: &SourceFile,
-    ignore: IgnoreRules<'_>,
-    shared: &'a TokenStream,
-) -> Cow<'a, TokenStream> {
-    let custom_count = plan
-        .tokens
-        .iter()
-        .filter(|def| matches!(def.pattern, TokenPattern::Custom(_)))
-        .count();
-
-    if custom_count == 0 {
-        return Cow::Borrowed(shared);
-    }
-
-    let mut referenced = BTreeSet::new();
-    let mut visited_patterns = BTreeSet::new();
-
-    for step in steps {
-        collect_custom_tokens(
-            step,
-            &plan.tokens,
-            &plan.patterns,
-            &mut visited_patterns,
-            &mut referenced,
-        );
-    }
-
-    if referenced.len() == custom_count {
-        return Cow::Borrowed(shared);
-    }
-
-    let filtered: Vec<TokenDef> = plan
-        .tokens
-        .iter()
-        .filter(|def| !matches!(def.pattern, TokenPattern::Custom(_)) || referenced.contains(&def.id))
-        .cloned()
-        .collect();
-
-    Cow::Owned(lex_literals_ignoring(file.text(), &filtered, ignore))
+/// Lazily lexes and caches token streams for one file keyed by active isolated-token sets.
+pub(crate) struct StreamCache<'a> {
+    plan: &'a SourcePlan,
+    file: &'a SourceFile,
+    ignore: IgnoreRules<'a>,
+    isolated_ids: Vec<TokenId>,
+    streams: BTreeMap<Vec<TokenId>, TokenStream>,
 }
 
-fn collect_custom_tokens(
+impl<'a> StreamCache<'a> {
+    pub(crate) fn new(plan: &'a SourcePlan, file: &'a SourceFile, ignore: IgnoreRules<'a>) -> Self {
+        let isolated_ids = plan
+            .tokens
+            .iter()
+            .filter(|def| is_isolated_token(&def.pattern))
+            .map(|def| def.id)
+            .collect();
+
+        Self {
+            plan,
+            file,
+            ignore,
+            isolated_ids,
+            streams: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn get_for_steps(&mut self, steps: &[RuleStep]) -> &TokenStream {
+        let key = if self.isolated_ids.is_empty() {
+            Vec::new()
+        } else {
+            let mut referenced = BTreeSet::new();
+            let mut visited_patterns = BTreeSet::new();
+
+            for step in steps {
+                collect_isolated_tokens(
+                    step,
+                    &self.plan.tokens,
+                    &self.plan.patterns,
+                    &mut visited_patterns,
+                    &mut referenced,
+                );
+            }
+
+            referenced.into_iter().collect()
+        };
+
+        self.get_or_lex(key)
+    }
+
+    fn full_stream(&mut self) -> &TokenStream {
+        let key = self.isolated_ids.clone();
+
+        self.get_or_lex(key)
+    }
+
+    fn get_or_lex(&mut self, key: Vec<TokenId>) -> &TokenStream {
+        let plan = self.plan;
+        let file = self.file;
+        let ignore = self.ignore;
+        let full_count = self.isolated_ids.len();
+
+        self.streams.entry(key.clone()).or_insert_with(|| {
+            if key.len() == full_count {
+                return lex_literals_ignoring(file.text(), &plan.tokens, ignore);
+            }
+
+            let filtered: Vec<TokenDef> = plan
+                .tokens
+                .iter()
+                .filter(|def| !is_isolated_token(&def.pattern) || key.contains(&def.id))
+                .cloned()
+                .collect();
+
+            lex_literals_ignoring(file.text(), &filtered, ignore)
+        })
+    }
+}
+
+/// Token classes that can hide or split another rule's matches when emitted globally.
+fn is_isolated_token(pattern: &TokenPattern) -> bool {
+    matches!(
+        pattern,
+        TokenPattern::Custom(_) | TokenPattern::Newline | TokenPattern::Str
+    )
+}
+
+fn collect_isolated_tokens(
     step: &RuleStep,
     token_defs: &[TokenDef],
     patterns: &[RuleStep],
@@ -269,7 +337,7 @@ fn collect_custom_tokens(
         RuleStep::Token(id) => {
             if token_defs
                 .iter()
-                .any(|def| def.id == *id && matches!(def.pattern, TokenPattern::Custom(_)))
+                .any(|def| def.id == *id && is_isolated_token(&def.pattern))
             {
                 out.insert(*id);
             }
@@ -277,20 +345,20 @@ fn collect_custom_tokens(
         RuleStep::Delim { .. } | RuleStep::Skip => {}
         RuleStep::Seq(items) | RuleStep::Alt(items) => {
             for item in items {
-                collect_custom_tokens(item, token_defs, patterns, visited_patterns, out);
+                collect_isolated_tokens(item, token_defs, patterns, visited_patterns, out);
             }
         }
         RuleStep::Optional(inner)
         | RuleStep::ZeroOrMore(inner)
         | RuleStep::OneOrMore(inner)
         | RuleStep::Capture { inner, .. } => {
-            collect_custom_tokens(inner, token_defs, patterns, visited_patterns, out);
+            collect_isolated_tokens(inner, token_defs, patterns, visited_patterns, out);
         }
         RuleStep::Pattern(idx) => {
             if visited_patterns.insert(*idx)
                 && let Some(body) = patterns.get(*idx)
             {
-                collect_custom_tokens(body, token_defs, patterns, visited_patterns, out);
+                collect_isolated_tokens(body, token_defs, patterns, visited_patterns, out);
             }
         }
     }
@@ -1961,5 +2029,49 @@ source txt from "*.txt" {
         let spans: Vec<Span> = report.matches.iter().map(|matched| matched.span).collect();
 
         assert_eq!(spans, vec![Span::new(0, 3), Span::new(0, 7)]);
+    }
+
+    #[test]
+    fn evaluate_source_newline_in_other_rule_does_not_break_multiline_match() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "*.txt" {
+  warn PAIR forbid "foo" "bar" message "pair"
+  warn EOL  forbid "baz" newline message "eol"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "foo\nbar baz\n");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["pair", "eol"]);
+    }
+
+    #[test]
+    fn evaluate_source_with_facts_returns_diagnostics_and_facts_together() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "*.txt" {
+  fact Item match name:ident
+  warn NO_TODO forbid "TODO" message "todo"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "TODO ok");
+
+        // Act.
+        let eval = super::evaluate_source_with_facts(&plan, sources.get(id), true).unwrap();
+
+        // Assert.
+        assert_eq!((eval.diagnostics.len(), eval.facts.len()), (1, 2));
     }
 }

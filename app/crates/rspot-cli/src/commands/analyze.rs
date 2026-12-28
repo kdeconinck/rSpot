@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
-    Diagnostic, EvalError, FactInstance, Severity, SourceTable, evaluate_joins, evaluate_source, evaluate_unique,
-    extract_facts,
+    Diagnostic, EvalError, FactInstance, Severity, SourceTable, evaluate_joins, evaluate_source_with_facts,
+    evaluate_unique,
 };
 use rspot_output::Table;
 
@@ -47,14 +47,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let suite = match loaded.compile_suite(def_path) {
-            Ok(suite) => suite,
-            Err(message) => {
-                io.write_error(&message);
-
-                return ExitCode::FAILURE;
-            }
-        };
+        let suite = loaded.suite;
 
         let files = match load_sources(&suite, target_dir) {
             Ok(table) => table,
@@ -140,19 +133,12 @@ fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Result<Vec<Diagnos
                 continue;
             }
 
-            let file_had_fact_rules = plan.fact_rules.iter().any(|rule| !rule.is_excluded(file.path()));
-
-            match evaluate_source(plan, file) {
-                Ok(found) => diagnostics.extend(found),
-                Err(found) => errors.extend(found),
-            }
-
-            if need_facts {
-                match extract_facts(plan, file) {
-                    Ok(found) => plan_facts.extend(found),
-                    Err(found) if !file_had_fact_rules => errors.extend(found),
-                    Err(_) => {}
+            match evaluate_source_with_facts(plan, file, need_facts) {
+                Ok(eval) => {
+                    diagnostics.extend(eval.diagnostics);
+                    plan_facts.extend(eval.facts);
                 }
+                Err(found) => errors.extend(found),
             }
         }
 
