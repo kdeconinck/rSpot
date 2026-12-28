@@ -147,3 +147,21 @@ fn analyze_ignores_non_matching_extension() {
 
     assert!(stdout.contains("Analyzed 0 file(s): 0 error(s), 0 warning(s), 0 info - Analysis took "));
 }
+
+#[test]
+fn analyze_invalid_definition_reports_line_and_column() {
+    // Arrange.
+    let ws = TempWorkspace::new("bad_def");
+    ws.write(
+        "rules.rspot",
+        "source txt from \"*.txt\" {\n  urgent R forbid \"x\" message \"m\"\n}",
+    );
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    let stderr = String::from_utf8(output.stderr).unwrap();
+
+    assert!(stderr.contains("rules.rspot@2:3 - "));
+}

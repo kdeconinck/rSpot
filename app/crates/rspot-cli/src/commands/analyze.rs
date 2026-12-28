@@ -10,11 +10,10 @@ use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{
-    Diagnostic, Interner, Severity, SourcePlan, SourceTable, evaluate_source, lower_source, parse_definition,
-};
+use rspot_core::{Diagnostic, Interner, Severity, SourcePlan, SourceTable, evaluate_source};
 use rspot_output::Table;
 
+use crate::definition::load_definition;
 use crate::files::{collect_files_by_suffix, suffix_from_glob};
 
 /// Runs a `.rspot` definition against every matching file in a directory.
@@ -36,8 +35,8 @@ impl Command for AnalyzeCommand {
 
         let started = Instant::now();
         let mut interner = Interner::new();
-        let plan = match load_plan(def_path, &mut interner) {
-            Ok(plan) => plan,
+        let loaded = match load_definition(def_path, &mut interner) {
+            Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
 
@@ -45,7 +44,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let files = match load_sources(&plan, target_dir) {
+        let files = match load_sources(&loaded.plan, target_dir) {
             Ok(table) => table,
             Err(message) => {
                 io.write_error(&message);
@@ -54,7 +53,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let diagnostics = run_plan(&plan, &files);
+        let diagnostics = run_plan(&loaded.plan, &files);
         let counts = count_severities(&diagnostics);
         let elapsed = started.elapsed();
 
@@ -72,13 +71,6 @@ struct SeverityCounts {
     errors: usize,
     warnings: usize,
     info: usize,
-}
-
-fn load_plan(path: &Path, interner: &mut Interner) -> Result<SourcePlan, String> {
-    let text = fs::read_to_string(path).map_err(|err| format!("Cannot read '{}': {err}.", path.display()))?;
-    let ast = parse_definition(&text).map_err(|err| format!("{}: {err}.", path.display()))?;
-
-    lower_source(&ast, interner).map_err(|err| format!("{}: {err}.", path.display()))
 }
 
 fn load_sources(plan: &SourcePlan, root: &Path) -> Result<SourceTable, String> {

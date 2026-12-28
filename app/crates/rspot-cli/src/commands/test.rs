@@ -3,17 +3,16 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Handler for the `rspot test <def>` subcommand.
-use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{
-    DefinitionAst, Interner, SourcePlan, TestOutcome, TestResult, lower_source, parse_definition_file, run_tests,
-};
+use rspot_core::{Interner, TestOutcome, TestResult, run_tests};
 use rspot_output::Table;
+
+use crate::definition::load_definition;
 
 /// Runs inline `test` blocks declared in a `.rspot` definition file.
 pub struct TestCommand;
@@ -54,22 +53,9 @@ impl Command for TestCommand {
     }
 }
 
-struct LoadedDefinition {
-    ast: DefinitionAst,
-    plan: SourcePlan,
-}
-
 struct TestCounts {
     passed: usize,
     failed: usize,
-}
-
-fn load_definition(path: &Path, interner: &mut Interner) -> Result<LoadedDefinition, String> {
-    let text = fs::read_to_string(path).map_err(|err| format!("Cannot read '{}': {err}.", path.display()))?;
-    let ast = parse_definition_file(&text).map_err(|err| format!("{}: {err}.", path.display()))?;
-    let plan = lower_source(&ast.source, interner).map_err(|err| format!("{}: {err}.", path.display()))?;
-
-    Ok(LoadedDefinition { ast, plan })
 }
 
 fn count_results(results: &[TestResult]) -> TestCounts {

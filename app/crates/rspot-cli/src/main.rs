@@ -3,9 +3,9 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Command-line entry point for rSpot.
-
 mod banner;
 mod commands;
+mod definition;
 mod files;
 
 use std::io;
@@ -23,6 +23,7 @@ fn main() -> ExitCode {
         .iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--no-color");
+
     let color = AnsiMode::Auto.is_enabled() && !no_color;
     let mut io = CommandIo {
         stdout: &mut stdout,
