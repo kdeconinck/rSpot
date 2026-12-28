@@ -234,15 +234,28 @@ fn render_output(
         let _ = writeln!(io.stdout, "{}\n", table.render());
     }
 
-    let _ = writeln!(
-        io.stdout,
-        "Analyzed {} file(s): {} error(s), {} warning(s), {} info - Analysis took {:.3} seconds.",
-        sources.len(),
-        counts.errors,
-        counts.warnings,
-        counts.info,
+    let _ = writeln!(io.stdout, "{}", format_summary(sources.len(), counts, elapsed, color));
+}
+
+fn format_summary(file_count: usize, counts: &SeverityCounts, elapsed: Duration, color: bool) -> String {
+    let errors = format_count(counts.errors, "error(s)", Severity::Error, color);
+    let warnings = format_count(counts.warnings, "warning(s)", Severity::Warn, color);
+    let info = format_count(counts.info, "info", Severity::Info, color);
+
+    format!(
+        "Analyzed {file_count} file(s): {errors}, {warnings}, {info} - Analysis took {:.3} seconds.",
         elapsed.as_secs_f64()
-    );
+    )
+}
+
+fn format_count(count: usize, label: &str, severity: Severity, color: bool) -> String {
+    let text = format!("{count} {label}");
+
+    if count > 0 {
+        severity_style(severity).paint(&text, color)
+    } else {
+        Style::new().fg(Color::BrightBlack).paint(&text, color)
+    }
 }
 
 fn severity_style(severity: Severity) -> Style {
@@ -250,5 +263,81 @@ fn severity_style(severity: Severity) -> Style {
         Severity::Error => Style::new().bold().fg(Color::Red),
         Severity::Warn => Style::new().bold().fg(Color::Yellow),
         Severity::Info => Style::new().fg(Color::Cyan),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{SeverityCounts, format_summary};
+
+    #[test]
+    fn format_summary_without_color_emits_plain_text() {
+        // Arrange.
+        let counts = SeverityCounts {
+            errors: 1,
+            warnings: 2,
+            info: 3,
+        };
+
+        // Act.
+        let line = format_summary(156, &counts, Duration::from_millis(422), false);
+
+        // Assert.
+        assert_eq!(
+            line,
+            "Analyzed 156 file(s): 1 error(s), 2 warning(s), 3 info - Analysis took 0.422 seconds."
+        );
+    }
+
+    #[test]
+    fn format_summary_with_nonzero_counts_styles_each_severity() {
+        // Arrange.
+        let counts = SeverityCounts {
+            errors: 1,
+            warnings: 2,
+            info: 3,
+        };
+
+        // Act.
+        let line = format_summary(156, &counts, Duration::from_millis(422), true);
+
+        // Assert.
+        assert_eq!(
+            line,
+            concat!(
+                "Analyzed 156 file(s): ",
+                "\x1b[1;31m1 error(s)\x1b[0m, ",
+                "\x1b[1;33m2 warning(s)\x1b[0m, ",
+                "\x1b[36m3 info\x1b[0m ",
+                "- Analysis took 0.422 seconds."
+            )
+        );
+    }
+
+    #[test]
+    fn format_summary_with_zero_counts_dims_counts() {
+        // Arrange.
+        let counts = SeverityCounts {
+            errors: 0,
+            warnings: 0,
+            info: 0,
+        };
+
+        // Act.
+        let line = format_summary(10, &counts, Duration::from_millis(12), true);
+
+        // Assert.
+        assert_eq!(
+            line,
+            concat!(
+                "Analyzed 10 file(s): ",
+                "\x1b[90m0 error(s)\x1b[0m, ",
+                "\x1b[90m0 warning(s)\x1b[0m, ",
+                "\x1b[90m0 info\x1b[0m ",
+                "- Analysis took 0.012 seconds."
+            )
+        );
     }
 }
