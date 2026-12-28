@@ -1,0 +1,28 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Parsed AST node for a single rule inside a `source` block.
+use crate::{Severity, Span};
+
+/// Parsed representation of a `warn|error|info <ID> forbid "<lit>" message "<text>"` rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleAst {
+    /// Severity level declared for the rule.
+    pub severity: Severity,
+
+    /// Rule identifier text.
+    pub id: String,
+
+    /// Span covering the rule identifier.
+    pub id_span: Span,
+
+    /// Unescaped literal pattern to forbid.
+    pub literal: String,
+
+    /// Span covering the literal token in the definition file.
+    pub literal_span: Span,
+
+    /// Unescaped diagnostic message template.
+    pub message: String,
+}

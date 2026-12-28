@@ -105,7 +105,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 15: Definition lexer**
   Lex `.rspot` identifiers, string literals, `{`, `}`, whitespace, and `//` comments with accurate `Span`s.
   Unit-test valid tokens and unexpected-character errors.
-- [ ] **Phase 16: Definition parser**
+- [x] **Phase 16: Definition parser**
   Parse `source <name> from "<glob>" { warn|error|info <ID> forbid "<lit>" message "<text>" }`. Unit-test valid
   AST output and syntax diagnostics with exact `Span`.
 - [ ] **Phase 17: Lowering & `SourcePlan`**

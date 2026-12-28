@@ -4,6 +4,7 @@
 // =====================================================================================================================
 //! Core library for the rSpot static analysis engine.
 mod def_lexer;
+mod def_parser;
 mod diagnostic;
 mod interner;
 mod lexer;
@@ -13,6 +14,7 @@ mod span;
 mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
+pub use def_parser::{DefParseError, RuleAst, SourceAst, parse_definition};
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use interner::{Interner, Symbol};
 pub use lexer::lex_literal;
