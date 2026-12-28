@@ -115,6 +115,22 @@ fn collect_matches(
         if let Some(state) = match_from(tokens, patterns, index, steps, file.text())
             && state.tok_idx > index
         {
+            let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
+
+            if let Some(inner) = &rule.inner_match {
+                matches.extend(collect_inner_matches(
+                    rule,
+                    inner,
+                    &state,
+                    outer_span,
+                    patterns,
+                    ignore,
+                    file.text(),
+                ));
+                index = state.tok_idx;
+                continue;
+            }
+
             if let Some(filter) = &rule.filter
                 && !filter.matches_with(EvalCtx {
                     captures: &state.captures,
@@ -127,11 +143,10 @@ fn collect_matches(
                 continue;
             }
 
-            let span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
             matches.push(RuleMatch {
                 rule_id: rule.id,
                 severity: rule.severity,
-                span,
+                span: outer_span,
                 steps: state.matched,
                 captures: state.captures,
             });
@@ -144,6 +159,106 @@ fn collect_matches(
     }
 
     matches
+}
+
+fn collect_inner_matches(
+    rule: &ForbidRule,
+    inner: &crate::InnerMatch,
+    outer_state: &MatchState,
+    outer_span: Span,
+    patterns: &[RuleStep],
+    ignore: IgnoreRules<'_>,
+    source: &str,
+) -> Vec<RuleMatch> {
+    let scope_span = find_inner_scope_span(&outer_state.matched, outer_span, source);
+    let inner_text = scope_span.slice(source);
+    let inner_stream = lex_literals_ignoring(inner_text, &inner.tokens, ignore);
+    let inner_tokens = inner_stream.tokens();
+    let mut results = Vec::new();
+    let mut idx = 0;
+
+    while idx < inner_tokens.len() {
+        if let Some(inner_state) = match_from(inner_tokens, patterns, idx, &inner.steps, inner_text)
+            && inner_state.tok_idx > idx
+        {
+            let offset = scope_span.start;
+            let mut merged_captures = outer_state.captures.clone();
+
+            for (name, cap_span) in inner_state.captures {
+                merged_captures.insert(name, Span::new(offset + cap_span.start, offset + cap_span.end));
+            }
+
+            if let Some(filter) = &rule.filter
+                && !filter.matches_with(EvalCtx {
+                    captures: &merged_captures,
+                    source,
+                    ignore,
+                    patterns,
+                })
+            {
+                idx += 1;
+                continue;
+            }
+
+            let match_span = Span::new(
+                offset + inner_tokens[idx].span.start,
+                offset + inner_tokens[inner_state.tok_idx - 1].span.end,
+            );
+            let shifted_steps = inner_state
+                .matched
+                .into_iter()
+                .map(|step| shift_matched_step(step, offset))
+                .collect();
+
+            results.push(RuleMatch {
+                rule_id: rule.id,
+                severity: rule.severity,
+                span: match_span,
+                steps: shifted_steps,
+                captures: merged_captures,
+            });
+
+            idx = inner_state.tok_idx;
+            continue;
+        }
+
+        idx += 1;
+    }
+
+    results
+}
+
+fn find_inner_scope_span(steps: &[MatchedStep], fallback: Span, source: &str) -> Span {
+    for step in steps.iter().rev() {
+        if let MatchedStep::Token { span, .. } = *step {
+            let text = span.slice(source);
+            let mut chars = text.chars();
+
+            if let (Some(first), Some(last)) = (chars.next(), chars.next_back())
+                && matches!((first, last), ('(', ')') | ('{', '}') | ('[', ']'))
+            {
+                let start = span.start + u32::try_from(first.len_utf8()).expect("delimiter fits in u32");
+                let end = span.end - u32::try_from(last.len_utf8()).expect("delimiter fits in u32");
+
+                return Span::new(start, end);
+            }
+        }
+    }
+
+    fallback
+}
+
+fn shift_matched_step(step: MatchedStep, offset: u32) -> MatchedStep {
+    match step {
+        MatchedStep::Token { token_id, span } => MatchedStep::Token {
+            token_id,
+            span: Span::new(offset + span.start, offset + span.end),
+        },
+        MatchedStep::Skipped { token_count, span } => MatchedStep::Skipped {
+            token_count,
+            span: Span::new(offset + span.start, offset + span.end),
+        },
+    }
 }
 
 #[derive(Clone)]
@@ -386,6 +501,7 @@ mod tests {
             id,
             severity: Severity::Warn,
             steps: token_ids.into_iter().map(RuleStep::Token).collect(),
+            inner_match: None,
             captures: Vec::new(),
             filter: None,
             excludes: Vec::new(),
@@ -850,6 +966,65 @@ source x from "*.x" {
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_nested_match_reports_inner_span_line_and_column() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore comments "//"
+  ignore strings "\""
+  warn EMPTY_REASON
+    forbid "SuppressMessage" parens
+    match ("reason" "=" text:str)
+    where text.unquote().trim() == ""
+    message "Empty reason."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.cs", "SuppressMessage(\n  \"Rule\",\n  reason = \"   \"\n)");
+        let file = sources.get(id);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, file);
+
+        // Assert.
+        let pos = file.position(diagnostics[0].span.start);
+
+        assert_eq!(
+            (diagnostics.len(), pos, diagnostics[0].span.slice(file.text())),
+            (1, LineCol { line: 3, column: 3 }, "reason = \"   \"")
+        );
+    }
+
+    #[test]
+    fn evaluate_source_nested_match_reports_multiple_inner_hits() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  ignore strings "\""
+  warn EMPTY_OPTION
+    forbid "options" braces
+    match (key:ident "=" val:str)
+    where val.unquote().trim() == ""
+    message "Empty '{key}'."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "options { first = \"\"; ok = \"yes\"; second = \"   \"; }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["Empty 'first'.", "Empty 'second'."]);
     }
 
     #[test]

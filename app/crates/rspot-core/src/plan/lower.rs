@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    CommentSpec, ForbidRule, InterpSpec, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec,
-    TokenDef, TokenExpr, TokenPattern, WhereExpr,
+    CommentSpec, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape,
+    StringSpec, TokenDef, TokenExpr, TokenPattern, WhereExpr,
 };
 use crate::{
     BuiltinToken, CommentSpecAst, ExprAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst, SourceAst,
@@ -41,8 +41,21 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
     for rule in &ast.rules {
-        let captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
+        let mut captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
         let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens)?;
+        let inner_match = match &rule.inner_match {
+            Some(inner_items) => {
+                captures.extend(validate_guaranteed_captures(inner_items, rule.id_span)?);
+                let mut local_tokens = Vec::new();
+                let inner_steps = lower_rule_steps(inner_items, &ctx, &mut local_tokens)?;
+
+                Some(InnerMatch {
+                    steps: inner_steps,
+                    tokens: local_tokens,
+                })
+            }
+            None => None,
+        };
         let filter = match &rule.filter {
             Some(expr) => Some(lower_expr(expr, &captures, &ctx)?),
             None => None,
@@ -59,6 +72,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             id,
             severity: rule.severity,
             steps,
+            inner_match,
             captures: captures.into_iter().collect(),
             filter,
             excludes: rule.excludes.clone(),

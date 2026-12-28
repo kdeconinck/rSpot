@@ -366,6 +366,19 @@ impl<'a> Parser<'a> {
         let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
         self.expect_keyword("forbid")?;
         let pattern = self.parse_forbid_pattern()?;
+        let inner_match = if self.peek_is_keyword("match") {
+            self.expect_keyword("match")?;
+            self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+            let sub = self.parse_pattern_alt()?;
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+            Some(match sub {
+                PatternItemAst::Seq(items) => items,
+                other => vec![other],
+            })
+        } else {
+            None
+        };
         let filter = if self.peek_is_keyword("where") {
             self.expect_keyword("where")?;
             Some(self.parse_expr_or()?)
@@ -387,6 +400,7 @@ impl<'a> Parser<'a> {
             id: id_token.span.slice(self.source).to_string(),
             id_span: id_token.span,
             pattern,
+            inner_match,
             filter,
             excludes,
             message,
@@ -693,7 +707,17 @@ impl<'a> Parser<'a> {
 
             if matches!(
                 text,
-                "where" | "excluding" | "message" | "why" | "ignore" | "token" | "pattern" | "warn" | "error" | "info"
+                "match"
+                    | "where"
+                    | "excluding"
+                    | "message"
+                    | "why"
+                    | "ignore"
+                    | "token"
+                    | "pattern"
+                    | "warn"
+                    | "error"
+                    | "info"
             ) {
                 return Ok(None);
             }

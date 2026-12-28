@@ -207,7 +207,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 44: Scoped `contains` / `does not contain`**
   Test whether a captured balanced group contains a sub-pattern (e.g. `args does not contain ("reason" "=" str)`).
   Unit-test present, absent, and nested occurrences.
-- [ ] **Phase 45: Nested `match` inside delimiters**
+- [x] **Phase 45: Nested `match` inside delimiters**
   Match inner patterns inside `parens`/`braces`/`brackets`, keeping the diagnostic span on the inner match (e.g.
   empty `reason = "   "`). Unit-test span accuracy and multiple inner hits.
 

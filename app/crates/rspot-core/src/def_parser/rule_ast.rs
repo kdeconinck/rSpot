@@ -31,6 +31,9 @@ pub struct RuleAst {
     /// One or more pattern items forming the forbidden token sequence.
     pub pattern: Vec<PatternItemAst>,
 
+    /// Optional inner sub-pattern matched inside the outer match's delimiter group.
+    pub inner_match: Option<Vec<PatternItemAst>>,
+
     /// Optional boolean filter expression declared via `where`.
     pub filter: Option<ExprAst>,
 
