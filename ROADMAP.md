@@ -220,6 +220,9 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 45: Nested `match` inside delimiters**
   Match inner patterns inside `parens`/`braces`/`brackets`, keeping the diagnostic span on the inner match (e.g.
   empty `reason = "   "`). Unit-test span accuracy and multiple inner hits.
+- [x] **Phase 45b: `report <capture>`**
+  Let a `forbid` rule point its diagnostic at one capture, so context tokens can be required without being
+  reported. Unit-test span selection, default span, filtering, and the two compile-time errors.
 
 ## Group H — Facts & Cross-File / Cross-Language Joins
 

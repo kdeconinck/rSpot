@@ -30,6 +30,9 @@ pub struct ForbidRule {
     /// Exclude globs skipping this rule on matching file paths.
     pub excludes: Vec<String>,
 
+    /// Capture whose span the diagnostic points to; the whole match when `None`.
+    pub report: Option<String>,
+
     /// Compiled diagnostic message template emitted on each match.
     pub message: MessageTemplate,
 

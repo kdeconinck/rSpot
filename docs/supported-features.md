@@ -156,6 +156,21 @@ info SUPPRESS_EMPTY_REASON
   message "SuppressMessage has an empty justification ({reason})."
 ```
 
+Use `report <capture>` (after `where` / `excluding`, before `message`) to point the diagnostic at one capture
+instead of the whole match. Tokens before or after it still have to match but are not underlined; this acts as a
+lookbehind / lookahead for reporting:
+
+```rspot
+warn NO_GET
+  forbid "app" "." verb:ident
+  where verb == "Get"
+  report verb
+  message "Use MapGet instead of '{verb}'."
+```
+
+`report` must name a capture bound on every match and cannot be combined with a nested `match`. `report` is a
+reserved word inside patterns.
+
 ### 2. `fact` & `for each` (structured extraction + rules)
 
 ```rspot

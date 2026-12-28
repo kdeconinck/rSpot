@@ -438,7 +438,7 @@ fn collect_matches(
             matches.push(RuleMatch {
                 rule_id: rule.id,
                 severity: rule.severity,
-                span: outer_span,
+                span: reported_span(rule, &state.captures, outer_span),
                 steps: state.matched,
                 captures: state.captures,
             });
@@ -454,6 +454,14 @@ fn collect_matches(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Span the diagnostic points to: the `report` capture when declared, otherwise the whole match.
+fn reported_span(rule: &ForbidRule, captures: &BTreeMap<String, Span>, outer_span: Span) -> Span {
+    rule.report
+        .as_ref()
+        .and_then(|name| captures.get(name).copied())
+        .unwrap_or(outer_span)
+}
+
 fn collect_inner_matches(
     rule: &ForbidRule,
     inner: &crate::InnerMatch,
@@ -922,6 +930,7 @@ mod tests {
             captures: Vec::new(),
             filter: None,
             excludes: Vec::new(),
+            report: None,
             message: crate::MessageTemplate::literal("Remove TODO."),
             why: None,
         }
@@ -2357,6 +2366,75 @@ source x from "*.x" {
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
 
         assert_eq!(messages, vec!["b"]);
+    }
+
+    #[test]
+    fn evaluate_source_report_points_diagnostic_at_named_capture() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid "app" "." verb:ident
+    report verb
+    message "{verb}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "app.Get");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(4, 7));
+    }
+
+    #[test]
+    fn evaluate_source_without_report_points_diagnostic_at_whole_match() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid "app" "." verb:ident
+    message "{verb}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "app.Get");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 7));
+    }
+
+    #[test]
+    fn evaluate_source_report_after_where_filters_before_reporting() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid "app" "." verb:ident
+    where verb == "Get"
+    report verb
+    message "{verb}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "app.Get app.Post");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
     }
 
     #[test]

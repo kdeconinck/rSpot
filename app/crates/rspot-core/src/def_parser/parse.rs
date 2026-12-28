@@ -636,6 +636,7 @@ impl<'a> Parser<'a> {
         };
         let filter = self.parse_optional_where()?;
         let excludes = self.parse_optional_excludes()?;
+        let report = self.parse_optional_report()?;
         let (message, why) = self.parse_message_and_why()?;
 
         Ok(ParsedRule::Pattern(RuleAst {
@@ -646,6 +647,7 @@ impl<'a> Parser<'a> {
             inner_match,
             filter,
             excludes,
+            report,
             message,
             why,
         }))
@@ -658,6 +660,20 @@ impl<'a> Parser<'a> {
 
         self.expect_keyword("where")?;
         self.parse_expr_or().map(Some)
+    }
+
+    fn parse_optional_report(&mut self) -> Result<Option<LiteralAst>, DefParseError> {
+        if !self.peek_is_keyword("report") {
+            return Ok(None);
+        }
+
+        self.expect_keyword("report")?;
+        let name = self.expect_kind(DefTokenKind::Ident, "a capture name")?;
+
+        Ok(Some(LiteralAst {
+            value: name.span.slice(self.source).to_string(),
+            span: name.span,
+        }))
     }
 
     fn parse_message_and_why(&mut self) -> Result<(LiteralAst, Option<LiteralAst>), DefParseError> {
@@ -1033,6 +1049,7 @@ impl<'a> Parser<'a> {
                 "match"
                     | "where"
                     | "excluding"
+                    | "report"
                     | "message"
                     | "why"
                     | "ignore"

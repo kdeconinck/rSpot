@@ -75,6 +75,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             Some(expr) => Some(lower_expr(expr, &captures, &ctx)?),
             None => None,
         };
+        let report = lower_report(rule, &captures)?;
         let message = MessageTemplate::compile(&rule.message.value, &captures, rule.message.span)?;
         let why = match &rule.why {
             Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &captures, why_lit.span)?),
@@ -91,6 +92,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             captures: captures.into_iter().collect(),
             filter,
             excludes: rule.excludes.clone(),
+            report,
             message,
             why,
         });
@@ -225,6 +227,29 @@ fn find_fact_def<'a>(
         .iter()
         .find(|fact| fact.name == fact_name)
         .ok_or_else(|| LowerError::new(format!("unknown fact '{source_name}.{fact_name}'"), span))
+}
+
+/// Validates `report <capture>`: it must name a guaranteed capture and cannot be combined with a nested `match`.
+fn lower_report(rule: &crate::RuleAst, captures: &BTreeSet<String>) -> Result<Option<String>, LowerError> {
+    let Some(report) = &rule.report else {
+        return Ok(None);
+    };
+
+    if rule.inner_match.is_some() {
+        return Err(LowerError::new(
+            "'report' cannot be combined with a nested 'match'",
+            report.span,
+        ));
+    }
+
+    if !captures.contains(&report.value) {
+        return Err(LowerError::new(
+            format!("unknown capture '{}' in 'report'", report.value),
+            report.span,
+        ));
+    }
+
+    Ok(Some(report.value.clone()))
 }
 
 fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
@@ -1484,5 +1509,34 @@ source cs from "*.cs" {
 
         // Assert.
         assert!(err.message.contains("can match symbol literal ':'"));
+    }
+
+    #[test]
+    fn lower_source_report_of_unknown_capture_returns_error() {
+        // Arrange.
+        let ast =
+            parse_definition(r#"source x from "*.x" { warn R forbid "a" v:ident report w message "m" }"#).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown capture 'w' in 'report'");
+    }
+
+    #[test]
+    fn lower_source_report_with_nested_match_returns_error() {
+        // Arrange.
+        let ast =
+            parse_definition(r#"source x from "*.x" { warn R forbid "a" v:parens match ("b") report v message "m" }"#)
+                .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "'report' cannot be combined with a nested 'match'");
     }
 }

@@ -40,6 +40,9 @@ pub struct RuleAst {
     /// Unescaped glob patterns excluding this rule from matching files.
     pub excludes: Vec<String>,
 
+    /// Optional capture name (`report name`) whose span becomes the diagnostic span.
+    pub report: Option<LiteralAst>,
+
     /// Unescaped diagnostic message template and span.
     pub message: LiteralAst,
 
