@@ -72,3 +72,30 @@ In-process pipeline breakdown (median ms):
 - **Cross-file join cost warrants watching:** on `policy-suite`, `Cross` grows from `0.57 ms` at 300 files to
   `3.25 ms` at 1,000 files (~5.7× for 3.3× files). Future work can index join keys if large repos become
   cross-file-bound.
+
+## Phase 57 — Parallel Per-File Analysis (`std::thread::scope`)
+
+End-to-end CLI (`rspot analyze --no-color`, `--release`, same environment and methodology as above):
+
+### 300 Files per Suite
+
+| Suite | Files | Excl | KiB | Findings | Min ms | Med ms | Max ms | Files/s | MiB/s | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `json-config-suite` | 300 | 0 | 153.8 | 27 | 5.25 | 5.58 | 6.03 | 53,775 | 26.9 | 1.37× |
+| `policy-suite` | 300 | 0 | 178.7 | 14 | 7.73 | 8.07 | 8.54 | 37,160 | 21.6 | 1.66× |
+| `app-code-suite` | 300 | 15 | 278.4 | 35 | 8.40 | 8.54 | 9.09 | 35,120 | 31.8 | 4.35× |
+
+### 1,000 Files per Suite
+
+| Suite | Files | Excl | KiB | Findings | Min ms | Med ms | Max ms | Files/s | MiB/s | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `json-config-suite` | 1,000 | 0 | 512.7 | 90 | 12.48 | 13.22 | 17.15 | 75,645 | 37.9 | 1.80× |
+| `policy-suite` | 1,000 | 0 | 595.8 | 43 | 21.47 | 24.41 | 27.53 | 40,972 | 23.8 | 1.78× |
+| `app-code-suite` | 1,000 | 50 | 927.9 | 111 | 23.87 | 24.16 | 24.88 | 41,392 | 37.5 | 5.04× |
+
+- **Eval-heavy suites see the largest gains:** `app-code-suite` drops from `37.17 ms` to `8.54 ms` (4.35×) at 300
+  files and from `121.66 ms` to `24.16 ms` (5.04×) at 1,000 files.
+- **IO/startup-bound suites still improve significantly:** `json-config-suite` reaches 75.6k files/s (1.80×) and
+  `policy-suite` reaches 41.0k files/s (1.78×) at 1,000 files.
+- **In-process stage breakdown is unchanged:** `bench_analyze.rs` runs `rspot-core` sequentially to keep the
+  single-threaded pipeline baseline comparable across optimization phases.

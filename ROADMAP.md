@@ -252,7 +252,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
 
 ## Group J — Developer Experience & Distribution
 
-- [ ] **Phase 57: Parallel per-file analysis (`rayon`)**
+- [x] **Phase 57: Parallel per-file analysis (`std::thread::scope`)**
   Parallelize lex/parse/extract while sorting final diagnostics deterministically. Verify identical output order.
 - [ ] **Phase 58: Content-hash analysis cache**
   Cache per-file results keyed by definition hash + file hash, with `--no-cache` bypass. Verify cache hit/miss.

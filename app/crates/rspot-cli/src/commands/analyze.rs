@@ -7,13 +7,15 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
-    Diagnostic, EvalError, FactInstance, Interner, Severity, SourceTable, evaluate_joins, evaluate_source_with_facts,
-    evaluate_unique,
+    Diagnostic, EvalError, FactInstance, Interner, Severity, SourceEval, SourceFile, SourcePlan, SourceTable,
+    evaluate_joins, evaluate_source_with_facts, evaluate_unique,
 };
 use rspot_output::Table;
 
@@ -152,7 +154,30 @@ fn relative_display(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// Minimum matching files before spawning worker threads for a source plan.
+const MIN_PARALLEL_FILES: usize = 16;
+
 fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
+    run_suite_with_workers(suite, sources, None)
+}
+
+fn default_worker_count(file_count: usize) -> usize {
+    if file_count < MIN_PARALLEL_FILES {
+        return 1;
+    }
+
+    thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .min(file_count)
+        .max(1)
+}
+
+fn run_suite_with_workers(
+    suite: &CompiledSuite,
+    sources: &SourceTable,
+    worker_override: Option<usize>,
+) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
     let has_joins = !suite.joins.is_empty();
@@ -160,14 +185,14 @@ fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Result<Vec<Diagnos
 
     for plan in &suite.plans {
         let need_facts = has_joins || !plan.unique_rules.is_empty();
+        let matching: Vec<&SourceFile> = sources.iter().filter(|file| plan.matches_path(file.path())).collect();
+        let workers = worker_override
+            .map(|count| count.clamp(1, matching.len().max(1)))
+            .unwrap_or_else(|| default_worker_count(matching.len()));
         let mut plan_facts = Vec::new();
 
-        for file in sources.iter() {
-            if !plan.matches_path(file.path()) {
-                continue;
-            }
-
-            match evaluate_source_with_facts(plan, file, need_facts) {
+        for outcome in evaluate_plan_files(plan, &matching, need_facts, workers) {
+            match outcome {
                 Ok(eval) => {
                     diagnostics.extend(eval.diagnostics);
                     plan_facts.extend(eval.facts);
@@ -200,16 +225,74 @@ fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Result<Vec<Diagnos
         return Err(errors);
     }
 
+    sort_diagnostics(&mut diagnostics, sources, &suite.interner);
+
+    Ok(diagnostics)
+}
+
+fn evaluate_plan_files(
+    plan: &SourcePlan,
+    files: &[&SourceFile],
+    need_facts: bool,
+    workers: usize,
+) -> Vec<Result<SourceEval, Vec<EvalError>>> {
+    if workers <= 1 || files.len() <= 1 {
+        return files
+            .iter()
+            .map(|file| evaluate_source_with_facts(plan, file, need_facts))
+            .collect();
+    }
+
+    // Pull file indices dynamically across scoped threads, then re-sort by index
+    // so downstream facts, errors, and diagnostics match sequential order exactly.
+    let next_index = AtomicUsize::new(0);
+    let mut indexed: Vec<(usize, Result<SourceEval, Vec<EvalError>>)> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let next_index = &next_index;
+                scope.spawn(move || {
+                    let mut local = Vec::new();
+
+                    loop {
+                        let idx = next_index.fetch_add(1, Ordering::Relaxed);
+                        if idx >= files.len() {
+                            break;
+                        }
+
+                        let outcome = evaluate_source_with_facts(plan, files[idx], need_facts);
+                        local.push((idx, outcome));
+                    }
+
+                    local
+                })
+            })
+            .collect();
+
+        let mut merged = Vec::with_capacity(files.len());
+
+        for handle in handles {
+            merged.extend(handle.join().expect("analysis worker panicked"));
+        }
+
+        merged
+    });
+
+    indexed.sort_by_key(|(idx, _)| *idx);
+
+    indexed.into_iter().map(|(_, outcome)| outcome).collect()
+}
+
+fn sort_diagnostics(diagnostics: &mut [Diagnostic], sources: &SourceTable, interner: &Interner) {
     diagnostics.sort_by(|a, b| {
         sources
             .get(a.source)
             .path()
             .cmp(sources.get(b.source).path())
             .then_with(|| a.span.start.cmp(&b.span.start))
-            .then_with(|| suite.interner.resolve(a.rule_id).cmp(suite.interner.resolve(b.rule_id)))
+            .then_with(|| a.span.end.cmp(&b.span.end))
+            .then_with(|| interner.resolve(a.rule_id).cmp(interner.resolve(b.rule_id)))
+            .then_with(|| a.message.cmp(&b.message))
     });
-
-    Ok(diagnostics)
 }
 
 fn count_severities(diagnostics: &[Diagnostic]) -> SeverityCounts {
@@ -388,11 +471,146 @@ fn severity_style(severity: Severity) -> Style {
 mod tests {
     use std::time::Duration;
 
-    use rspot_core::{Diagnostic, Interner, Severity, SourceTable, Span};
+    use rspot_core::{
+        Diagnostic, Interner, Severity, SourceTable, Span, lower_join_rules, lower_source, parse_definition_file,
+    };
 
     use super::{
-        GroupBy, SeverityCounts, format_grouped_by_diagnostic, format_grouped_by_file, format_summary, parse_group_by,
+        GroupBy, SeverityCounts, default_worker_count, format_grouped_by_diagnostic, format_grouped_by_file,
+        format_summary, parse_group_by, run_suite_with_workers,
     };
+    use crate::definition::CompiledSuite;
+
+    fn compile_suite(definition: &str) -> CompiledSuite {
+        let ast = parse_definition_file(definition).unwrap();
+        let mut interner = Interner::new();
+        let mut plans = Vec::new();
+
+        for source_ast in ast.all_sources() {
+            plans.push(lower_source(source_ast, &mut interner).unwrap());
+        }
+
+        let joins = lower_join_rules(&ast.join_rules, &plans, &mut interner).unwrap();
+
+        CompiledSuite { plans, joins, interner }
+    }
+
+    fn diagnostic_keys(diagnostics: &[Diagnostic], sources: &SourceTable, interner: &Interner) -> Vec<String> {
+        diagnostics
+            .iter()
+            .map(|d| {
+                format!(
+                    "{}@{}..{}:{:?}:{}:{}",
+                    sources.get(d.source).path(),
+                    d.span.start,
+                    d.span.end,
+                    d.severity,
+                    interner.resolve(d.rule_id),
+                    d.message
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn default_worker_count_small_batch_returns_one() {
+        // Arrange.
+        let file_count = 15;
+
+        // Act.
+        let workers = default_worker_count(file_count);
+
+        // Assert.
+        assert_eq!(workers, 1);
+    }
+
+    #[test]
+    fn default_worker_count_large_batch_stays_within_bounds() {
+        // Arrange.
+        let file_count = 64;
+
+        // Act.
+        let workers = default_worker_count(file_count);
+
+        // Assert.
+        assert!((1..=file_count).contains(&workers));
+    }
+
+    #[test]
+    fn run_suite_with_workers_matches_sequential_diagnostics() {
+        // Arrange.
+        let suite = compile_suite(
+            r#"
+source App from "src/**/*.app" {
+  fact Route match "route" path:str
+  error NO_TODO forbid "TODO" message "Remove TODO."
+  warn SHORT_ROUTE for each r in Route where r.path.unquote() == "/a" message "Short route '{r.path}'."
+  error DUP_ROUTE unique Route by (path) message "Duplicate route '{path}'."
+}
+source Doc from "docs/**/*.doc" {
+  fact Entry match "doc" path:str
+}
+warn MISSING_DOC require App.Route matching Doc.Entry on (path) message "Missing doc for '{path}'."
+"#,
+        );
+        let mut sources = SourceTable::new();
+        for idx in (0..24).rev() {
+            let route = if idx % 6 == 0 {
+                "/a".to_string()
+            } else {
+                format!("/r{idx:02}")
+            };
+            let todo = if idx % 3 == 0 { "\nTODO" } else { "" };
+            sources.add(
+                format!("src/file_{idx:02}.app"),
+                format!("route \"{route}\"{todo}"),
+            );
+            if idx % 2 == 0 {
+                sources.add(format!("docs/file_{idx:02}.doc"), format!("doc \"{route}\""));
+            }
+        }
+
+        // Act.
+        let sequential = run_suite_with_workers(&suite, &sources, Some(1)).unwrap();
+        let parallel = run_suite_with_workers(&suite, &sources, Some(4)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            diagnostic_keys(&parallel, &sources, &suite.interner),
+            diagnostic_keys(&sequential, &sources, &suite.interner)
+        );
+    }
+
+    #[test]
+    fn run_suite_with_workers_matches_sequential_errors() {
+        // Arrange.
+        let suite = compile_suite(
+            r#"
+source Txt from "**/*.txt" {
+  error BAD_CMP forbid "x" where true < false message "Broken rule."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        for idx in (0..20).rev() {
+            sources.add(format!("dir/f_{idx:02}.txt"), "x");
+        }
+
+        // Act.
+        let sequential: Vec<String> = run_suite_with_workers(&suite, &sources, Some(1))
+            .unwrap_err()
+            .into_iter()
+            .map(|e| format!("{}:{}:{}", e.file_path, e.span.start, e.message))
+            .collect();
+        let parallel: Vec<String> = run_suite_with_workers(&suite, &sources, Some(4))
+            .unwrap_err()
+            .into_iter()
+            .map(|e| format!("{}:{}:{}", e.file_path, e.span.start, e.message))
+            .collect();
+
+        // Assert.
+        assert_eq!(parallel, sequential);
+    }
 
     #[test]
     fn parse_group_by_defaults_to_file() {

@@ -293,3 +293,37 @@ fn analyze_invalid_group_by_exits_with_failure() {
 
     assert!(output.status.code() == Some(1) && stderr.contains("Invalid value for '--group-by': 'invalid'."));
 }
+
+#[test]
+fn analyze_many_files_produces_deterministic_sorted_output() {
+    // Arrange.
+    let ws = TempWorkspace::new("parallel_det");
+    ws.write(
+        "rules.rspot",
+        r#"
+source txt from "**/*.txt" {
+  fact Item match "item" name:str
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+  error DUP_ITEM unique Item by (name) message "Duplicate '{name}'."
+}
+"#,
+    );
+    for idx in 0..32 {
+        let name = if idx % 8 == 0 {
+            "shared".to_string()
+        } else {
+            format!("item_{idx:02}")
+        };
+        let todo = if idx % 2 == 0 { "\nTODO" } else { "" };
+        ws.write(&format!("sub_{}/f_{idx:02}.txt", idx % 4), &format!("item \"{name}\"{todo}"));
+    }
+
+    // Act.
+    let first = String::from_utf8(ws.run_analyze("rules.rspot").stdout).unwrap();
+    let second = String::from_utf8(ws.run_analyze("rules.rspot").stdout).unwrap();
+    let first_body = first.split(" - Analysis took ").next().unwrap();
+    let second_body = second.split(" - Analysis took ").next().unwrap();
+
+    // Assert.
+    assert_eq!(first_body, second_body);
+}
