@@ -1,0 +1,134 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Single-token `forbid` rule evaluator and source runner.
+use crate::{Diagnostic, ForbidRule, SourceFile, SourceId, SourcePlan, TokenStream, lex_literal};
+
+/// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
+pub fn evaluate_forbid(rule: &ForbidRule, source: SourceId, stream: &TokenStream) -> Vec<Diagnostic> {
+    stream
+        .iter()
+        .filter(|token| token.id == rule.token_id)
+        .map(|token| Diagnostic {
+            rule_id: rule.id,
+            severity: rule.severity,
+            source,
+            span: token.span,
+            message: rule.message.clone(),
+        })
+        .collect()
+}
+
+/// Lexes `file` for every token in `plan` and evaluates all lowered rules in source order.
+pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+
+    for token_def in &plan.tokens {
+        let stream = lex_literal(file.text(), token_def.id, &token_def.literal);
+
+        for rule in plan.rules.iter().filter(|rule| rule.token_id == token_def.id) {
+            diagnostics.extend(evaluate_forbid(rule, file.id(), &stream));
+        }
+    }
+
+    diagnostics.sort_by_key(|diag| diag.span.start);
+
+    diagnostics
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{evaluate_forbid, evaluate_source};
+    use crate::{
+        ForbidRule, Interner, LineCol, Severity, SourceTable, Span, Token, TokenId, TokenStream, lex_literal,
+        lower_source, parse_definition,
+    };
+
+    fn make_rule(token_id: TokenId) -> ForbidRule {
+        let mut interner = Interner::new();
+        let id = interner.intern("NO_TODO");
+
+        ForbidRule {
+            id,
+            severity: Severity::Warn,
+            token_id,
+            message: "Remove TODO.".to_string(),
+        }
+    }
+
+    fn plan_for(definition: &str) -> crate::SourcePlan {
+        let ast = parse_definition(definition).unwrap();
+        let mut interner = Interner::new();
+
+        lower_source(&ast, &mut interner).unwrap()
+    }
+
+    #[test]
+    fn evaluate_forbid_no_matching_tokens_returns_empty() {
+        // Arrange.
+        let rule = make_rule(TokenId(0));
+        let mut stream = TokenStream::new();
+        stream.push_token(Token::new(TokenId(1), Span::new(0, 4)));
+
+        // Act.
+        let diagnostics = evaluate_forbid(&rule, crate::SourceId(0), &stream);
+
+        // Assert.
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_forbid_multiple_hits_returns_all_diagnostics() {
+        // Arrange.
+        let rule = make_rule(TokenId(0));
+        let stream = lex_literal("TODO ok TODO", TokenId(0), "TODO");
+
+        // Act.
+        let diagnostics = evaluate_forbid(&rule, crate::SourceId(0), &stream);
+
+        // Assert.
+        let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.span).collect();
+        assert_eq!(spans, vec![Span::new(0, 4), Span::new(8, 12)]);
+    }
+
+    #[test]
+    fn evaluate_source_multiline_file_reports_exact_line_and_column() {
+        // Arrange.
+        let plan = plan_for(r#"source txt from "*.txt" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("notes.txt", "line 1\n  TODO");
+        let file = sources.get(id);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, file);
+
+        // Assert.
+        let pos = file.position(diagnostics[0].span.start);
+        assert_eq!(pos, LineCol { line: 2, column: 3 });
+    }
+
+    #[test]
+    fn evaluate_source_multiple_rules_orders_diagnostics_by_position() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source txt from "*.txt" {
+  warn NO_TODO  forbid "TODO"  message "Remove TODO."
+  error NO_FIXME forbid "FIXME" message "Remove FIXME."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("notes.txt", "FIXME then TODO");
+        let file = sources.get(id);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, file);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["Remove FIXME.", "Remove TODO."]);
+    }
+}

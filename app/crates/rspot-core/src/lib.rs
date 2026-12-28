@@ -6,6 +6,7 @@
 mod def_lexer;
 mod def_parser;
 mod diagnostic;
+mod eval;
 mod interner;
 mod lexer;
 mod line_map;
@@ -17,6 +18,7 @@ mod token;
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{DefParseError, RuleAst, SourceAst, parse_definition};
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
+pub use eval::{evaluate_forbid, evaluate_source};
 pub use interner::{Interner, Symbol};
 pub use lexer::lex_literal;
 pub use line_map::{LineCol, LineMap};

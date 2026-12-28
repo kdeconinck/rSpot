@@ -111,7 +111,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 17: Lowering & `SourcePlan`**
   Lower the AST into a `SourcePlan` with 1 `TokenDef` (literal) and 1 `ForbidRule` using interned `Symbol`s.
   Unit-test lowered IDs and metadata.
-- [ ] **Phase 18: Single-token `forbid` evaluator**
+- [x] **Phase 18: Single-token `forbid` evaluator**
   Match the lowered `ForbidRule` over a `TokenStream` and emit `Diagnostic`s with exact `(line, col)`. Unit-test
   zero hits, multiple hits, and line positions.
 - [ ] **Phase 19: CLI `rspot analyze` (wired via `rspot-cmd`)**
