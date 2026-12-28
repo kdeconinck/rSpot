@@ -13,7 +13,7 @@ pub fn lex_literals(source: &str, tokens: &[TokenDef]) -> TokenStream {
     let mut unknown_start = 0;
 
     while cursor < source.len() {
-        if let Some(matched) = find_longest_match(&source[cursor..], tokens) {
+        if let Some(matched) = find_longest_match(source, cursor, tokens) {
             let match_end = cursor + matched.literal.len();
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
             stream.push_token(Token::new(matched.id, span_from_usize(cursor, match_end)));
@@ -31,11 +31,11 @@ pub fn lex_literals(source: &str, tokens: &[TokenDef]) -> TokenStream {
     stream
 }
 
-fn find_longest_match<'a>(remaining: &str, tokens: &'a [TokenDef]) -> Option<&'a TokenDef> {
+fn find_longest_match<'a>(source: &str, cursor: usize, tokens: &'a [TokenDef]) -> Option<&'a TokenDef> {
     let mut best: Option<&TokenDef> = None;
 
     for def in tokens {
-        if def.literal.is_empty() || !remaining.starts_with(&def.literal) {
+        if !matches_literal(source, cursor, &def.literal) {
             continue;
         }
 
@@ -45,6 +45,28 @@ fn find_longest_match<'a>(remaining: &str, tokens: &'a [TokenDef]) -> Option<&'a
     }
 
     best
+}
+
+// Alphanumeric literals must start and end on non-identifier boundaries so keywords never split identifiers.
+fn matches_literal(source: &str, cursor: usize, literal: &str) -> bool {
+    if literal.is_empty() || !source[cursor..].starts_with(literal) {
+        return false;
+    }
+
+    let first_is_word = literal.chars().next().is_some_and(is_ident_char);
+    let last_is_word = literal.chars().next_back().is_some_and(is_ident_char);
+
+    if first_is_word && source[..cursor].chars().next_back().is_some_and(is_ident_char) {
+        return false;
+    }
+
+    let end = cursor + literal.len();
+
+    !(last_is_word && source[end..].chars().next().is_some_and(is_ident_char))
+}
+
+fn is_ident_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
 }
 
 fn push_unknown_if_non_empty(stream: &mut TokenStream, start: usize, end: usize) {
@@ -166,5 +188,65 @@ mod tests {
 
         // Assert.
         assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(6, 10))]);
+    }
+
+    #[test]
+    fn lex_literals_keyword_does_not_match_prefix_of_identifier() {
+        // Arrange.
+        let tokens = [def(0, "if")];
+
+        // Act.
+        let stream = lex_literals("iff", &tokens);
+
+        // Assert.
+        assert!(stream.is_empty());
+    }
+
+    #[test]
+    fn lex_literals_keyword_does_not_match_suffix_of_identifier() {
+        // Arrange.
+        let tokens = [def(0, "if")];
+
+        // Act.
+        let stream = lex_literals("elif", &tokens);
+
+        // Assert.
+        assert!(stream.is_empty());
+    }
+
+    #[test]
+    fn lex_literals_keyword_matches_between_punctuation() {
+        // Arrange.
+        let tokens = [def(0, "if")];
+
+        // Act.
+        let stream = lex_literals("foo.if(x)", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(4, 6))]);
+    }
+
+    #[test]
+    fn lex_literals_keyword_type_does_not_split_typedef() {
+        // Arrange.
+        let tokens = [def(0, "type")];
+
+        // Act.
+        let stream = lex_literals("typedef type", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(8, 12))]);
+    }
+
+    #[test]
+    fn lex_literals_symbol_matches_adjacent_to_identifiers() {
+        // Arrange.
+        let tokens = [def(0, ":=")];
+
+        // Act.
+        let stream = lex_literals("x:=y", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(1, 3))]);
     }
 }

@@ -138,7 +138,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 23: Multiple literals & longest-match lexer**
   Extend the target lexer to accept N literal tokens, always preferring the longest match at a position. Unit-test
   overlapping literals (e.g. `=` vs `==`, `:` vs `:=`).
-- [ ] **Phase 24: Alphanumeric word-boundary rule**
+- [x] **Phase 24: Alphanumeric word-boundary rule**
   Require alphanumeric literals to end on non-identifier boundaries so `"if"` never splits `iff` and `"type"`
   never splits `typedef`. Unit-test both symbol and keyword boundaries.
 - [ ] **Phase 25: Multi-token sequence patterns**
