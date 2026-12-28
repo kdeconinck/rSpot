@@ -1,0 +1,128 @@
+// Real-world application code suite (C#) checking style conventions, missing attribute reasons,
+// required chained calls, and unique route registration across modules.
+source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/**" {
+  ignore comments "//", "/*".."*/"
+  ignore strings "\"", "@\"".."\"" except "$\"".."{"
+
+  pattern raw_output = ("Console" | "Debug") "." "WriteLine"
+
+  warn NO_RAW_OUTPUT
+    forbid kind:raw_output "(" ... ")"
+    message "Avoid '{kind}' in application code."
+    why "Use structured logging instead of raw console or debug output."
+
+  warn NO_DATETIME_NOW
+    forbid "DateTime" "." "Now"
+    excluding "**/Tests/**"
+    message "Use 'DateTime.UtcNow' instead of 'DateTime.Now'."
+    why "Local wall-clock time causes timezone and DST bugs."
+
+  pattern named_arg = "," ident "=" str
+
+  warn SUPPRESS_MISSING_REASON
+    forbid "SuppressMessage" args:("(" str "," str named_arg* ")")
+    where args does not contain ("Justification" "=" str)
+    message "SuppressMessage is missing a 'Justification' argument."
+    why "Document why a static-analysis warning is suppressed."
+
+  info SUPPRESS_EMPTY_REASON
+    forbid "SuppressMessage" "(" str "," str named_arg* "," "Justification" "=" reason:str named_arg* ")"
+    where reason.unquote().trim() == ""
+    message "SuppressMessage has an empty justification ({reason})."
+    why "Provide a meaningful explanation instead of a blank string."
+
+  pattern route_verb = "MapGet" | "MapPost" | "MapPut" | "MapDelete"
+
+  fact Route match verb:route_verb "(" path:str "," ident ("." ident)* ")" chain:("." ident "(" str? ")")* {
+    has_tags = chain contains ".WithTags("
+    has_auth = chain contains ".RequireAuthorization(" || chain contains ".AllowAnonymous("
+  }
+
+  warn ROUTE_MISSING_TAGS
+    for each r in Route
+    where !r.has_tags
+    message "Route '{r.verb} {r.path.unquote()}' is missing '.WithTags(...)'."
+    why "Every endpoint must belong to an OpenAPI documentation tag."
+
+  warn ROUTE_MISSING_AUTH
+    for each r in Route
+    where !r.has_auth
+    message "Route '{r.verb} {r.path.unquote()}' must declare auth policy."
+    why "Call '.RequireAuthorization(...)' or '.AllowAnonymous()' explicitly."
+
+  error DUPLICATE_ROUTE
+    unique Route by (verb, path)
+    message "Route '{verb} {path.unquote()}' is registered more than once."
+    why "Each HTTP verb and path combination must map to a single handler."
+}
+
+test "Flags Console.WriteLine in application code." on CSharp """
+  Console.WriteLine("starting");
+""" expect NO_RAW_OUTPUT at 1
+
+test "Flags Debug.WriteLine in application code." on CSharp """
+  Debug.WriteLine("trace");
+""" expect NO_RAW_OUTPUT at 1
+
+test "Ignores DateTime.Now in comments and plain or verbatim strings." on CSharp """
+  // DateTime.Now
+  var msg = "DateTime.Now";
+  var raw = @"DateTime.Now";
+""" expect none
+
+test "Flags DateTime.Now inside an interpolated string." on CSharp """
+  var label = $"at-{DateTime.Now}";
+""" expect NO_DATETIME_NOW at 1
+
+test "Flags SuppressMessage without Justification." on CSharp """
+  [SuppressMessage("Performance", "CA1822")]
+""" expect SUPPRESS_MISSING_REASON at 1
+
+test "Flags SuppressMessage with blank Justification." on CSharp """
+  [SuppressMessage("Design", "CA1031", Justification = "   ")]
+""" expect SUPPRESS_EMPTY_REASON at 1
+
+test "Allows SuppressMessage with a non-empty Justification." on CSharp """
+  [SuppressMessage("Style", "IDE0060", Justification = "Matches delegate signature.")]
+""" expect none
+
+test "Flags blank Justification when preceded by another named argument." on CSharp """
+  [SuppressMessage("Style", "S100", Scope = "member", Justification = "   ")]
+""" expect SUPPRESS_EMPTY_REASON at 1
+
+test "Flags a route missing WithTags." on CSharp """
+  app.MapPost("/orders", CreateOrder).RequireAuthorization();
+""" expect ROUTE_MISSING_TAGS at 1
+
+test "Flags a route missing RequireAuthorization or AllowAnonymous." on CSharp """
+  app.MapGet("/orders", ListOrders).WithTags("Orders");
+""" expect ROUTE_MISSING_AUTH at 1
+
+test "Allows a route with WithTags and AllowAnonymous." on CSharp """
+  app.MapGet("/health", CheckHealth).WithTags("Ops").AllowAnonymous();
+""" expect none
+
+test "Allows identical paths with different HTTP verbs." {
+  file "src/Users/UsersEndpoints.cs" = """
+    app.MapGet("/users", ListUsers).WithTags("Users").RequireAuthorization();
+    app.MapPost("/users", CreateUser).WithTags("Users").RequireAuthorization();
+  """;
+  expect none
+}
+
+test "Flags duplicate routes registered across modules." {
+  file "src/Users/UsersEndpoints.cs" = """
+    app.MapGet("/users", ListUsers).WithTags("Users").RequireAuthorization();
+  """;
+  file "src/Billing/BillingEndpoints.cs" = """
+    app.MapGet("/users", ListBillingUsers).WithTags("Billing").RequireAuthorization();
+  """;
+  expect DUPLICATE_ROUTE at 1
+}
+
+test "Excludes DateTime.Now in Tests folders." {
+  file "src/Tests/ClockTests.cs" = """
+    var now = DateTime.Now;
+  """;
+  expect none
+}

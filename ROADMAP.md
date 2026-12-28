@@ -243,7 +243,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
   multi-folder fixture repository.
 - [x] **Phase 54: Policy suite (declarative DSL)**
   Write a rule suite covering package-scoped name collisions, unused imports, and filename conventions.
-- [ ] **Phase 55: Application code suite (general-purpose language)**
+- [x] **Phase 55: Application code suite (general-purpose language)**
   Write a rule suite covering style checks, missing attribute reasons, required chained calls, and unique route
   registration across modules.
 - [ ] **Phase 56: Performance benchmark report**

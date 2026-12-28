@@ -116,3 +116,23 @@ Expected behavior:
 - Flags unused imports `metrics` and `audit` in `policies/billing`, ignoring string and comment mentions.
 - Flags invalid filenames `Credits.policy` and `exports.policy` (must be lowercase and end with `_policy.policy`).
 - Exits with code `1` due to the `DUPLICATE_RULE` error.
+
+## `app-code-suite` (`analyze` & `test`)
+
+Real-world C# application code suite checking style conventions, missing `SuppressMessage` justifications, required
+minimal-API chained calls, and unique route registration across modules:
+
+```sh
+cargo run -- analyze ../examples/app-code-suite/rules.rspot ../examples/app-code-suite/repo
+cargo run -- test ../examples/app-code-suite/rules.rspot
+```
+
+Expected behavior:
+
+- Analyzes 5 C# files across `Users`, `Orders`, `Billing`, `Health`, and `Tests`, excluding `Generated`.
+- Flags `Console.WriteLine` in `Orders` and `DateTime.Now` in `Billing` and inside an interpolated string in `Health`,
+  while ignoring comments, plain/verbatim strings, and `Tests`.
+- Flags missing `Justification` on line 8 and blank `Justification` on line 9 in `Billing`.
+- Flags missing auth policy and missing `.WithTags(...)` on routes in `Orders`, while allowing `.AllowAnonymous()`.
+- Flags duplicate `MapGet /users` registration across `Billing` and `Users`, while allowing `MapPost /users`.
+- Exits with code `1` due to the `DUPLICATE_ROUTE` error.
