@@ -62,11 +62,15 @@ impl<'a, 'b> ArgParser<'a, 'b> {
                 continue;
             }
 
-            if let Some(short) = token.strip_prefix('-').filter(|value| value.len() == 1) {
-                let alias = short.chars().next().expect("length checked as 1");
-                self.parse_short_flag(alias)?;
+            if let Some(short) = token.strip_prefix('-').filter(|value| !value.is_empty()) {
+                if short.chars().count() == 1 {
+                    let alias = short.chars().next().expect("char count checked as 1");
+                    self.parse_short_flag(alias)?;
 
-                continue;
+                    continue;
+                }
+
+                return Err(ParseError::UnknownFlag(token.to_string()));
             }
 
             self.push_positional(token);
@@ -307,6 +311,32 @@ mod tests {
 
         // Assert.
         assert_eq!(err, ParseError::UnknownFlag("--bogus".to_string()));
+    }
+
+    #[test]
+    fn parse_args_multi_char_short_flag_returns_unknown_flag_error() {
+        // Arrange.
+        let cli = sample_cli();
+        let args = owned(&["analyze", "rules.rspot", "-bogus"]);
+
+        // Act.
+        let err = parse_args(&cli, &args).unwrap_err();
+
+        // Assert.
+        assert_eq!(err, ParseError::UnknownFlag("-bogus".to_string()));
+    }
+
+    #[test]
+    fn parse_args_lone_dash_is_treated_as_positional() {
+        // Arrange.
+        let cli = sample_cli();
+        let args = owned(&["analyze", "-"]);
+
+        // Act.
+        let parsed = parse_args(&cli, &args).unwrap();
+
+        // Assert.
+        assert_eq!(parsed.positionals(), &["-"]);
     }
 
     #[test]

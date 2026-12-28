@@ -6,7 +6,7 @@
 use std::process::ExitCode;
 
 use super::{Command, CommandIo};
-use crate::{CommandSpec, format_help, format_usage, parse_args};
+use crate::{CommandSpec, FlagKind, format_help, format_usage, parse_args};
 
 /// Registers CLI subcommands, renders help, and dispatches invocations to handlers.
 pub struct Router {
@@ -63,7 +63,7 @@ impl Router {
         let sub_spec = handler.spec();
         let sub_args = &raw_args[1..];
 
-        if requests_help(sub_args) {
+        if requests_help(sub_args, &sub_spec) {
             let _ = writeln!(
                 io.stdout,
                 "{}",
@@ -102,8 +102,16 @@ fn is_help_flag(token: &str) -> bool {
     token == "--help" || token == "-h"
 }
 
-fn requests_help(args: &[String]) -> bool {
+fn requests_help(args: &[String], spec: &CommandSpec) -> bool {
+    let mut skip_next = false;
+
     for token in args {
+        if skip_next {
+            skip_next = false;
+
+            continue;
+        }
+
         if token == "--" {
             return false;
         }
@@ -111,6 +119,27 @@ fn requests_help(args: &[String]) -> bool {
         if is_help_flag(token) {
             return true;
         }
+
+        skip_next = takes_separate_value(token, spec);
+    }
+
+    false
+}
+
+fn takes_separate_value(token: &str, spec: &CommandSpec) -> bool {
+    if let Some(long) = token.strip_prefix("--") {
+        return !long.contains('=')
+            && spec
+                .find_long_flag(long)
+                .is_some_and(|flag| flag.kind == FlagKind::Value);
+    }
+
+    if let Some(short) = token.strip_prefix('-').filter(|value| value.chars().count() == 1) {
+        let alias = short.chars().next().expect("char count checked as 1");
+
+        return spec
+            .find_short_flag(alias)
+            .is_some_and(|flag| flag.kind == FlagKind::Value);
     }
 
     false
@@ -121,18 +150,25 @@ mod tests {
     use std::process::ExitCode;
 
     use super::{Command, CommandIo, Router};
-    use crate::{ArgSpec, CommandSpec, ParsedArgs};
+    use crate::{ArgSpec, CommandSpec, FlagSpec, ParsedArgs};
 
     struct EchoCommand;
 
     impl Command for EchoCommand {
         fn spec(&self) -> CommandSpec {
-            CommandSpec::new("echo", "Print input.").arg(ArgSpec::required("text", "Text to print."))
+            CommandSpec::new("echo", "Print input.")
+                .arg(ArgSpec::required("text", "Text to print."))
+                .flag(FlagSpec::option("label", "Prefix label.").short('l'))
         }
 
         fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
             let text = &args.positionals()[0];
-            let _ = writeln!(io.stdout, "{text}");
+
+            if let Some(label) = args.option("label") {
+                let _ = writeln!(io.stdout, "{label}: {text}");
+            } else {
+                let _ = writeln!(io.stdout, "{text}");
+            }
 
             ExitCode::SUCCESS
         }
@@ -220,6 +256,42 @@ mod tests {
 
         // Assert.
         assert_eq!(stdout, "--help\n");
+    }
+
+    #[test]
+    fn dispatch_help_as_long_option_value_runs_command() {
+        // Arrange.
+        let args = ["echo", "--label", "--help", "hi"];
+
+        // Act.
+        let (_, stdout, _) = run_router(&args);
+
+        // Assert.
+        assert_eq!(stdout, "--help: hi\n");
+    }
+
+    #[test]
+    fn dispatch_help_as_short_option_value_runs_command() {
+        // Arrange.
+        let args = ["echo", "-l", "--help", "hi"];
+
+        // Act.
+        let (_, stdout, _) = run_router(&args);
+
+        // Assert.
+        assert_eq!(stdout, "--help: hi\n");
+    }
+
+    #[test]
+    fn dispatch_help_after_option_and_value_prints_subcommand_help() {
+        // Arrange.
+        let args = ["echo", "--label", "tag", "--help"];
+
+        // Act.
+        let (_, stdout, _) = run_router(&args);
+
+        // Assert.
+        assert!(stdout.contains("Usage: rspot echo [OPTIONS] <text>"));
     }
 
     #[test]
