@@ -108,7 +108,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 16: Definition parser**
   Parse `source <name> from "<glob>" { warn|error|info <ID> forbid "<lit>" message "<text>" }`. Unit-test valid
   AST output and syntax diagnostics with exact `Span`.
-- [ ] **Phase 17: Lowering & `SourcePlan`**
+- [x] **Phase 17: Lowering & `SourcePlan`**
   Lower the AST into a `SourcePlan` with 1 `TokenDef` (literal) and 1 `ForbidRule` using interned `Symbol`s.
   Unit-test lowered IDs and metadata.
 - [ ] **Phase 18: Single-token `forbid` evaluator**

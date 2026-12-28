@@ -1,0 +1,16 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Lowered execution plan types and AST-to-IR lowering.
+mod error;
+mod forbid_rule;
+mod lower;
+mod source_plan;
+mod token_def;
+
+pub use error::LowerError;
+pub use forbid_rule::ForbidRule;
+pub use lower::lower_source;
+pub use source_plan::SourcePlan;
+pub use token_def::TokenDef;

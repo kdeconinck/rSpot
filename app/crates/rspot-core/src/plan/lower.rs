@@ -1,0 +1,163 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
+use super::{ForbidRule, LowerError, SourcePlan, TokenDef};
+use crate::{Interner, SourceAst, TokenId};
+
+/// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
+pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePlan, LowerError> {
+    let name = interner.intern(&ast.name);
+    let mut tokens: Vec<TokenDef> = Vec::new();
+    let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
+
+    for rule in &ast.rules {
+        if rule.literal.is_empty() {
+            return Err(LowerError::new(
+                "forbidden literal must not be empty",
+                rule.literal_span,
+            ));
+        }
+
+        let token_id = intern_token(&mut tokens, &rule.literal);
+        let id = interner.intern(&rule.id);
+
+        rules.push(ForbidRule {
+            id,
+            severity: rule.severity,
+            token_id,
+            message: rule.message.clone(),
+        });
+    }
+
+    Ok(SourcePlan {
+        name,
+        glob: ast.glob.clone(),
+        tokens,
+        rules,
+    })
+}
+
+fn intern_token(tokens: &mut Vec<TokenDef>, literal: &str) -> TokenId {
+    if let Some(existing) = tokens.iter().find(|def| def.literal == literal) {
+        return existing.id;
+    }
+
+    let id = TokenId(u32::try_from(tokens.len()).expect("token table exceeds u32::MAX"));
+    tokens.push(TokenDef {
+        id,
+        literal: literal.to_string(),
+    });
+
+    id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lower_source;
+    use crate::{Interner, Severity, Span, TokenId, parse_definition};
+
+    const SAMPLE: &str = r#"
+source txt from "**/*.txt" {
+  warn NO_TODO
+    forbid "TODO"
+    message "Remove TODO."
+}
+"#;
+
+    #[test]
+    fn lower_source_interns_source_name() {
+        // Arrange.
+        let ast = parse_definition(SAMPLE).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(interner.resolve(plan.name), "txt");
+    }
+
+    #[test]
+    fn lower_source_preserves_glob() {
+        // Arrange.
+        let ast = parse_definition(SAMPLE).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.glob, "**/*.txt");
+    }
+
+    #[test]
+    fn lower_source_registers_literal_token_with_id_zero() {
+        // Arrange.
+        let ast = parse_definition(SAMPLE).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.tokens[0].id, TokenId(0));
+    }
+
+    #[test]
+    fn lower_source_interns_rule_id_and_metadata() {
+        // Arrange.
+        let ast = parse_definition(SAMPLE).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        let rule = &plan.rules[0];
+
+        assert_eq!(
+            (
+                interner.resolve(rule.id),
+                rule.severity,
+                rule.token_id,
+                rule.message.as_str()
+            ),
+            ("NO_TODO", Severity::Warn, TokenId(0), "Remove TODO.")
+        );
+    }
+
+    #[test]
+    fn lower_source_duplicate_literal_reuses_token_id() {
+        // Arrange.
+        let source = r#"
+source txt from "*.txt" {
+  warn FIRST  forbid "TODO" message "First."
+  error SECOND forbid "TODO" message "Second."
+}
+"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.tokens.len(), 1);
+    }
+
+    #[test]
+    fn lower_source_empty_literal_returns_error_with_span() {
+        // Arrange.
+        let source = r#"source txt from "*.txt" { warn R forbid "" message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.span, Span::new(40, 42));
+    }
+}
