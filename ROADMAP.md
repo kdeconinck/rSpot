@@ -99,7 +99,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 
 - [x] **Phase 13: `TokenId`, `Token`, and `TokenStream`**
   Represent zero-copy tokens (`Token { id, span }`) and skipped unknown spans. Unit-test construction and iteration.
-- [ ] **Phase 14: Single-literal target lexer**
+- [x] **Phase 14: Single-literal target lexer**
   Scan source bytes for 1 literal string into a `TokenStream`, collecting non-matching ranges as unknown spans.
   Unit-test 0, 1, multiple, and adjacent matches.
 - [ ] **Phase 15: Definition lexer**

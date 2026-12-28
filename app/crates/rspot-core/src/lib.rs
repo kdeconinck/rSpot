@@ -5,6 +5,7 @@
 //! Core library for the rSpot static analysis engine.
 mod diagnostic;
 mod interner;
+mod lexer;
 mod line_map;
 mod source;
 mod span;
@@ -12,6 +13,7 @@ mod token;
 
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use interner::{Interner, Symbol};
+pub use lexer::lex_literal;
 pub use line_map::{LineCol, LineMap};
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
