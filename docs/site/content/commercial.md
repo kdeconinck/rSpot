@@ -15,8 +15,6 @@ After 30 days, either purchase a commercial license or remove rSpot from commerc
 | **Non-commercial / OSS** | Free | Personal, educational, and non-commercial use under the repository license. |
 | **Commercial evaluation** | Free (30 days) | Full CLI, presets, playground, and HTML dashboard on real repos. |
 | **Commercial** | **€10 / dev / month** (€120/dev/yr) | Unlimited repos & CI, no telemetry, commercial rights. |
-| **Volume (100+ developers)** | Custom | Volume discounts, invoicing/PO support, and optional priority support. |
-| **Enterprise / OEM** | Custom | SLA, custom presets or rule onboarding, or embedding `rspot-core` / `rspot-wasm`. |
 
 Prices exclude applicable taxes (such as VAT).
 
@@ -39,8 +37,7 @@ analyzed by rSpot.
 
 **[Email kevin.dconinck@gmail.com](mailto:kevin.dconinck@gmail.com?subject=rSpot%20commercial%20license)**
 
-Email me to purchase a commercial license, request an invoice or PO, or discuss volume, Enterprise, OEM, or support
-arrangements.
+Email me to purchase a commercial license or support arrangements.
 
 It helps to include:
 

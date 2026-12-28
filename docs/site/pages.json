@@ -1,98 +1,98 @@
 [
-  {
-    "slug": "",
-    "title": "Introduction",
-    "group": "Start here",
-    "description": "Turn repository conventions into executable policies, in any text language."
-  },
-  {
-    "slug": "installation",
-    "title": "Installation",
-    "group": "Start here",
-    "description": "Try the CLI with Docker or build from source, then run your first scan."
-  },
-  {
-    "slug": "first-policy",
-    "title": "Your first policy",
-    "group": "Start here",
-    "description": "Go from a text file to a tested policy in a few minutes."
-  },
-  {
-    "slug": "debugger",
-    "title": "The debugger lab",
-    "group": "Learn by building",
-    "description": "Build a route policy one observable step at a time."
-  },
-  {
-    "slug": "application-code",
-    "title": "Policies for application code",
-    "group": "Learn by building",
-    "description": "Check C# conventions without building a compiler."
-  },
-  {
-    "slug": "custom-dsl",
-    "title": "Design checks for a custom DSL",
-    "group": "Learn by building",
-    "description": "Extract policy records and enforce contracts across files."
-  },
-  {
-    "slug": "configuration",
-    "title": "Configuration contracts",
-    "group": "Learn by building",
-    "description": "Find nested configuration risks and missing companion files."
-  },
-  {
-    "slug": "testing",
-    "title": "Test your policies",
-    "group": "How-to guides",
-    "description": "Protect your rules with small, focused inline tests."
-  },
-  {
-    "slug": "rule-suites",
-    "title": "Compose rule suites",
-    "group": "How-to guides",
-    "description": "Split definitions into modules while keeping one entry point."
-  },
-  {
-    "slug": "ci",
-    "title": "Run in CI",
-    "group": "How-to guides",
-    "description": "Choose exit behavior, export reports, and make scans reproducible."
-  },
-  {
-    "slug": "playground-guide",
-    "title": "Use the playground",
-    "group": "How-to guides",
-    "description": "Explore rules and files in the browser, then take them to the CLI."
-  },
-  {
-    "slug": "language",
-    "title": "Policy language",
-    "group": "Reference",
-    "description": "Sources, patterns, facts, expressions, joins, and lexical presets."
-  },
-  {
-    "slug": "cli",
-    "title": "CLI reference",
-    "group": "Reference",
-    "description": "All five commands, their flags, scope, output, and exit codes."
-  },
-  {
-    "slug": "browser-api",
-    "title": "WebAssembly API",
-    "group": "Reference",
-    "description": "Embed the engine with virtual files and no backend service."
-  },
-  {
-    "slug": "troubleshooting",
-    "title": "Troubleshooting",
-    "group": "Reference",
-    "description": "Follow the first missing observation to the smallest useful fix."
-  },
-  {
-    "slug": "commercial",
-    "title": "Commercial use and support",
-    "group": "Project",
-    "description": "Free 30-day commercial evaluation, €10/developer/month annual pricing, and Enterprise/OEM support."
-  }
+	{
+		"slug": "",
+		"title": "Introduction",
+		"group": "Start here",
+		"description": "Turn repository conventions into executable policies, in any text language."
+	},
+	{
+		"slug": "installation",
+		"title": "Installation",
+		"group": "Start here",
+		"description": "Try the CLI with Docker or build from source, then run your first scan."
+	},
+	{
+		"slug": "first-policy",
+		"title": "Your first policy",
+		"group": "Start here",
+		"description": "Go from a text file to a tested policy in a few minutes."
+	},
+	{
+		"slug": "debugger",
+		"title": "The debugger lab",
+		"group": "Learn by building",
+		"description": "Build a route policy one observable step at a time."
+	},
+	{
+		"slug": "application-code",
+		"title": "Policies for application code",
+		"group": "Learn by building",
+		"description": "Check C# conventions without building a compiler."
+	},
+	{
+		"slug": "custom-dsl",
+		"title": "Design checks for a custom DSL",
+		"group": "Learn by building",
+		"description": "Extract policy records and enforce contracts across files."
+	},
+	{
+		"slug": "configuration",
+		"title": "Configuration contracts",
+		"group": "Learn by building",
+		"description": "Find nested configuration risks and missing companion files."
+	},
+	{
+		"slug": "testing",
+		"title": "Test your policies",
+		"group": "How-to guides",
+		"description": "Protect your rules with small, focused inline tests."
+	},
+	{
+		"slug": "rule-suites",
+		"title": "Compose rule suites",
+		"group": "How-to guides",
+		"description": "Split definitions into modules while keeping one entry point."
+	},
+	{
+		"slug": "ci",
+		"title": "Run in CI",
+		"group": "How-to guides",
+		"description": "Choose exit behavior, export reports, and make scans reproducible."
+	},
+	{
+		"slug": "playground-guide",
+		"title": "Use the playground",
+		"group": "How-to guides",
+		"description": "Explore rules and files in the browser, then take them to the CLI."
+	},
+	{
+		"slug": "language",
+		"title": "Policy language",
+		"group": "Reference",
+		"description": "Sources, patterns, facts, expressions, joins, and lexical presets."
+	},
+	{
+		"slug": "cli",
+		"title": "CLI reference",
+		"group": "Reference",
+		"description": "All five commands, their flags, scope, output, and exit codes."
+	},
+	{
+		"slug": "browser-api",
+		"title": "WebAssembly API",
+		"group": "Reference",
+		"description": "Embed the engine with virtual files and no backend service."
+	},
+	{
+		"slug": "troubleshooting",
+		"title": "Troubleshooting",
+		"group": "Reference",
+		"description": "Follow the first missing observation to the smallest useful fix."
+	},
+	{
+		"slug": "commercial",
+		"title": "Commercial use and support",
+		"group": "Project",
+		"description": "Free 30-day commercial evaluation, €10/developer/month annual pricing."
+	}
 ]

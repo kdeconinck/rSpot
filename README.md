@@ -42,8 +42,7 @@ syntax and boundaries. For maintenance, see the [site guide](docs/site/README.md
 
 rSpot is free for non-commercial use under its [license](LICENSE). Commercial teams get a **free 30-day evaluation**
 with no sign-up required. Continued commercial use is **€10/developer/month** (billed annually at €120/dev/year),
-counted by unique human committers in the last 30 days on analyzed repositories (or analyzed directories in a
-monorepo). Volume, Enterprise, and OEM licensing are available.
+counted by unique human committers in the last 30 days on analyzed repositories.
 
 See [commercial use and support](https://kdeconinck.github.io/rSpot/commercial/) for full terms, pricing, the
 developer definition, and contact details, or email [Kevin De Coninck](mailto:kevin.dconinck@gmail.com).
