@@ -40,6 +40,9 @@ pub enum DefTokenKind {
     /// Colon separator (`:`).
     Colon,
 
+    /// Single dot (`.`).
+    Dot,
+
     /// Range separator (`..`).
     DotDot,
 

@@ -6,8 +6,8 @@
 use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, DefParseError, DefinitionAst, ExprAst, InterpSpecAst, LiteralAst,
-    PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst,
-    TokenExprAst,
+    PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
+    TokenDeclAst, TokenExprAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -447,7 +447,47 @@ impl<'a> Parser<'a> {
             return Ok(ExprAst::Not(Box::new(self.parse_expr_unary()?)));
         }
 
-        self.parse_expr_primary()
+        self.parse_expr_postfix()
+    }
+
+    fn parse_expr_postfix(&mut self) -> Result<ExprAst, DefParseError> {
+        let mut expr = self.parse_expr_primary()?;
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Dot) {
+            self.cursor += 1;
+            let method_tok = self.expect_kind(DefTokenKind::Ident, "a method name")?;
+            let method_name = method_tok.span.slice(self.source);
+            let (method, expects_arg) = match method_name {
+                "unquote" => (StringMethod::Unquote, false),
+                "trim" => (StringMethod::Trim, false),
+                "lower" => (StringMethod::Lower, false),
+                "startsWith" => (StringMethod::StartsWith, true),
+                "endsWith" => (StringMethod::EndsWith, true),
+                other => {
+                    return Err(DefParseError::new(
+                        format!("unknown string helper '.{other}()'"),
+                        method_tok.span,
+                    ));
+                }
+            };
+
+            self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+            let arg = if expects_arg {
+                Some(Box::new(self.parse_expr_or()?))
+            } else {
+                None
+            };
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+            expr = ExprAst::Call {
+                receiver: Box::new(expr),
+                method,
+                arg,
+                span: method_tok.span,
+            };
+        }
+
+        Ok(expr)
     }
 
     fn parse_expr_primary(&mut self) -> Result<ExprAst, DefParseError> {

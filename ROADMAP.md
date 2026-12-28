@@ -201,7 +201,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 42: `where` comparison & boolean operators**
   Add `==`, `!=`, `<`, `<=`, `>`, `>=`, `!`, `&&`, `||` over captured strings/ints/bools. Unit-test precedence and
   short-circuit behavior.
-- [ ] **Phase 43: String helper methods**
+- [x] **Phase 43: String helper methods**
   Add `.unquote()`, `.trim()`, `.lower()`, `.startsWith()`, and `.endsWith()` in `where` and interpolation.
   Unit-test each helper, including empty/quoted inputs.
 - [ ] **Phase 44: Scoped `contains` / `does not contain`**

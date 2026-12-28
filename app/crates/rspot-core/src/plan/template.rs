@@ -5,8 +5,18 @@
 //! Compiled message and `why` templates supporting `{name}` interpolation and `{{`/`}}` escapes.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::LowerError;
-use crate::Span;
+use super::{LowerError, Value, apply_string_method};
+use crate::{Span, StringMethod};
+
+/// Single chained string helper call inside a template placeholder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateCall {
+    /// Helper method invoked on the current string value.
+    pub method: StringMethod,
+
+    /// Optional literal string argument (for `startsWith` / `endsWith`).
+    pub arg: Option<String>,
+}
 
 /// Single segment of a compiled [`MessageTemplate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,8 +24,14 @@ pub enum TemplatePart {
     /// Literal text emitted verbatim (including `[...]` and unescaped braces).
     Literal(String),
 
-    /// Capture placeholder `{name}` substituted with matched source text.
-    Placeholder(String),
+    /// Capture placeholder `{name}` with optional chained string helper calls.
+    Placeholder {
+        /// Capture binding name.
+        name: String,
+
+        /// Chained string helper calls applied in order.
+        calls: Vec<TemplateCall>,
+    },
 }
 
 /// Validated template used to format diagnostic `message` and `why` strings.
@@ -56,7 +72,8 @@ impl MessageTemplate {
                 }
                 '{' => {
                     flush_literal(&mut parts, &mut literal);
-                    let name = read_placeholder(&mut chars, span)?;
+                    let expr_text = read_placeholder(&mut chars, span)?;
+                    let (name, calls) = parse_placeholder_expr(&expr_text, span)?;
 
                     if !allowed.contains(&name) {
                         return Err(LowerError::new(
@@ -65,7 +82,7 @@ impl MessageTemplate {
                         ));
                     }
 
-                    parts.push(TemplatePart::Placeholder(name));
+                    parts.push(TemplatePart::Placeholder { name, calls });
                 }
                 other => literal.push(other),
             }
@@ -83,9 +100,28 @@ impl MessageTemplate {
         for part in &self.parts {
             match part {
                 TemplatePart::Literal(text) => output.push_str(text),
-                TemplatePart::Placeholder(name) => {
-                    if let Some(span) = captures.get(name) {
-                        output.push_str(span.slice(source));
+                TemplatePart::Placeholder { name, calls } => {
+                    let Some(span) = captures.get(name) else {
+                        continue;
+                    };
+
+                    let mut current = Value::Str(span.slice(source).to_string());
+
+                    for call in calls {
+                        let Value::Str(ref text) = current else {
+                            break;
+                        };
+
+                        match apply_string_method(call.method, text, call.arg.as_deref()) {
+                            Ok(next) => current = next,
+                            Err(_) => break,
+                        }
+                    }
+
+                    match current {
+                        Value::Str(text) => output.push_str(&text),
+                        Value::Int(num) => output.push_str(&num.to_string()),
+                        Value::Bool(flag) => output.push_str(&flag.to_string()),
                     }
                 }
             }
@@ -125,4 +161,59 @@ fn read_placeholder(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, span: 
         "unterminated '{' in message template; escape with '{{'",
         span,
     ))
+}
+
+fn parse_placeholder_expr(raw: &str, span: Span) -> Result<(String, Vec<TemplateCall>), LowerError> {
+    let mut segments = raw.split('.');
+    let name = segments.next().unwrap_or_default().trim().to_string();
+    let mut calls = Vec::new();
+
+    for segment in segments {
+        let trimmed = segment.trim();
+        let Some((method_name, rest)) = trimmed.split_once('(') else {
+            return Err(LowerError::new(
+                format!("invalid method call '.{trimmed}' in message template"),
+                span,
+            ));
+        };
+        let Some(arg_text) = rest.strip_suffix(')') else {
+            return Err(LowerError::new(
+                format!("unterminated method call '.{trimmed}' in message template"),
+                span,
+            ));
+        };
+        let (method, expects_arg) = match method_name.trim() {
+            "unquote" => (StringMethod::Unquote, false),
+            "trim" => (StringMethod::Trim, false),
+            "lower" => (StringMethod::Lower, false),
+            "startsWith" => (StringMethod::StartsWith, true),
+            "endsWith" => (StringMethod::EndsWith, true),
+            other => {
+                return Err(LowerError::new(
+                    format!("unknown string helper '.{other}()' in message template"),
+                    span,
+                ));
+            }
+        };
+
+        let arg_trimmed = arg_text.trim();
+        let arg = if expects_arg {
+            if arg_trimmed.len() >= 2 && arg_trimmed.starts_with('"') && arg_trimmed.ends_with('"') {
+                Some(arg_trimmed[1..arg_trimmed.len() - 1].to_string())
+            } else {
+                return Err(LowerError::new(
+                    format!("'.{method_name}(...)' requires a quoted string argument"),
+                    span,
+                ));
+            }
+        } else if !arg_trimmed.is_empty() {
+            return Err(LowerError::new(format!("'.{method_name}()' takes no arguments"), span));
+        } else {
+            None
+        };
+
+        calls.push(TemplateCall { method, arg });
+    }
+
+    Ok((name, calls))
 }

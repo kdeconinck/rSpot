@@ -5,7 +5,7 @@
 //! Lowered `where` filter expression and evaluator over captured values.
 use std::collections::BTreeMap;
 
-use crate::{CmpOp, Span};
+use crate::{CmpOp, Span, StringMethod};
 
 /// Runtime value produced when evaluating a [`WhereExpr`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +64,18 @@ pub enum WhereExpr {
 
     /// Short-circuit logical OR (`lhs || rhs`).
     Or(Box<WhereExpr>, Box<WhereExpr>),
+
+    /// Built-in string method invocation (`receiver.method(arg?)`).
+    Call {
+        /// Receiver expression producing the target string.
+        receiver: Box<WhereExpr>,
+
+        /// Built-in string helper method.
+        method: StringMethod,
+
+        /// Optional single argument expression.
+        arg: Option<Box<WhereExpr>>,
+    },
 }
 
 impl WhereExpr {
@@ -103,7 +115,52 @@ impl WhereExpr {
 
                 right.eval(captures, source)?.into_bool().map(Value::Bool)
             }
+            Self::Call { receiver, method, arg } => {
+                let target = match receiver.eval(captures, source)? {
+                    Value::Str(text) => text,
+                    other => return Err(format!("string method receiver must be a string, got '{other:?}'")),
+                };
+                let arg_value = match arg {
+                    Some(expr) => match expr.eval(captures, source)? {
+                        Value::Str(text) => Some(text),
+                        other => return Err(format!("string method argument must be a string, got '{other:?}'")),
+                    },
+                    None => None,
+                };
+
+                apply_string_method(*method, &target, arg_value.as_deref())
+            }
         }
+    }
+}
+
+/// Applies a built-in string helper method to `text`.
+pub fn apply_string_method(method: StringMethod, text: &str, arg: Option<&str>) -> Result<Value, String> {
+    match method {
+        StringMethod::Unquote => Ok(Value::Str(unquote_text(text).to_string())),
+        StringMethod::Trim => Ok(Value::Str(text.trim().to_string())),
+        StringMethod::Lower => Ok(Value::Str(text.to_lowercase())),
+        StringMethod::StartsWith => {
+            let prefix = arg.ok_or_else(|| "startsWith requires a prefix argument".to_string())?;
+            Ok(Value::Bool(text.starts_with(prefix)))
+        }
+        StringMethod::EndsWith => {
+            let suffix = arg.ok_or_else(|| "endsWith requires a suffix argument".to_string())?;
+            Ok(Value::Bool(text.ends_with(suffix)))
+        }
+    }
+}
+
+fn unquote_text(text: &str) -> &str {
+    let mut chars = text.chars();
+    let (Some(first), Some(last)) = (chars.next(), chars.next_back()) else {
+        return text;
+    };
+
+    if first == last && matches!(first, '"' | '\'' | '`') {
+        &text[first.len_utf8()..text.len() - last.len_utf8()]
+    } else {
+        text
     }
 }
 

@@ -27,6 +27,25 @@ pub enum CmpOp {
     GtEq,
 }
 
+/// Built-in string helper method callable in `where` clauses and templates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringMethod {
+    /// Strips matching outer quotes (`"..."`, `'...'`, or `` `...` ``).
+    Unquote,
+
+    /// Trims leading and trailing Unicode whitespace.
+    Trim,
+
+    /// Converts text to lowercase.
+    Lower,
+
+    /// Returns `true` when text begins with the given prefix.
+    StartsWith,
+
+    /// Returns `true` when text ends with the given suffix.
+    EndsWith,
+}
+
 /// Parsed boolean or comparison expression used inside a rule's `where` clause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprAst {
@@ -68,4 +87,19 @@ pub enum ExprAst {
 
     /// Short-circuit logical OR (`lhs || rhs`).
     Or(Box<ExprAst>, Box<ExprAst>),
+
+    /// Built-in string method invocation (`receiver.method(arg?)`).
+    Call {
+        /// Receiver expression producing the target string.
+        receiver: Box<ExprAst>,
+
+        /// Built-in string helper method.
+        method: StringMethod,
+
+        /// Optional single argument expression (for `startsWith` / `endsWith`).
+        arg: Option<Box<ExprAst>>,
+
+        /// Span covering the method name in the definition file.
+        span: Span,
+    },
 }

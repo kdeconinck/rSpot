@@ -22,14 +22,14 @@ pub use comment_spec::CommentSpec;
 pub use compiled::CompiledDefinition;
 
 pub use error::LowerError;
-pub use expr::{Value, WhereExpr};
+pub use expr::{Value, WhereExpr, apply_string_method};
 pub use forbid_rule::ForbidRule;
 pub use interp_spec::InterpSpec;
 pub use lower::lower_source;
 pub use rule_step::RuleStep;
 pub use source_plan::SourcePlan;
 pub use string_spec::{StringEscape, StringSpec};
-pub use template::{MessageTemplate, TemplatePart};
+pub use template::{MessageTemplate, TemplateCall, TemplatePart};
 pub use token_def::TokenDef;
 pub use token_expr::TokenExpr;
 pub use token_pattern::TokenPattern;

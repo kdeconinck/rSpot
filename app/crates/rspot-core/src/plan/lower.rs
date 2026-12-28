@@ -136,6 +136,20 @@ fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>) -> Result<WhereExpr, Lo
             Box::new(lower_expr(left, allowed)?),
             Box::new(lower_expr(right, allowed)?),
         )),
+        ExprAst::Call {
+            receiver, method, arg, ..
+        } => {
+            let lowered_arg = match arg {
+                Some(expr) => Some(Box::new(lower_expr(expr, allowed)?)),
+                None => None,
+            };
+
+            Ok(WhereExpr::Call {
+                receiver: Box::new(lower_expr(receiver, allowed)?),
+                method: *method,
+                arg: lowered_arg,
+            })
+        }
     }
 }
 

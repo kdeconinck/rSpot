@@ -846,6 +846,70 @@ source x from "*.x" {
     }
 
     #[test]
+    fn evaluate_source_where_unquote_trim_and_lower_filter_quoted_strings() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid s:str
+    where s.unquote().trim().lower() == "empty"
+    message "Got '{s.unquote().trim().lower()}'."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", r#""  EmPtY  " "other" """#);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["Got 'empty'."]);
+    }
+
+    #[test]
+    fn evaluate_source_where_starts_with_and_ends_with_match_prefixes_and_suffixes() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid name:ident
+    where name.startsWith("tests_") && name.endsWith("_ok")
+    message "{name}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "tests_foo_ok test_foo_ok tests_foo_bad");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["tests_foo_ok"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_unquote_leaves_empty_string_intact() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid s:str where s.unquote() == "" message "empty" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", r#""" "a""#);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
     fn evaluate_source_where_comparison_filters_matches() {
         // Arrange.
         let plan = plan_for(

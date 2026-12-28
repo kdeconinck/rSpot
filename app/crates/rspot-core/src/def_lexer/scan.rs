@@ -89,6 +89,7 @@ impl<'a> Scanner<'a> {
 
                 DefToken::new(DefTokenKind::DotDot, span(start, self.cursor))
             }
+            '.' => DefToken::new(DefTokenKind::Dot, span(start, self.cursor)),
             '\'' => self.read_char(start)?,
             '"' if self.source[start..].starts_with("\"\"\"") => self.read_triple_string(start)?,
             '"' => self.read_string(start)?,
@@ -365,6 +366,18 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens[1], DefToken::new(DefTokenKind::Ellipsis, Span::new(4, 7)));
+    }
+
+    #[test]
+    fn lex_definition_dot_emits_dot_token() {
+        // Arrange.
+        let source = "a.trim()";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(tokens[1], DefToken::new(DefTokenKind::Dot, Span::new(1, 2)));
     }
 
     #[test]
