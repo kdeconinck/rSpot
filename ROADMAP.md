@@ -171,7 +171,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 33: Custom `token` char classes**
   Parse and lex custom `token` definitions supporting ranges (`'a'..'z'`), negation (`~'\n'`), `|`, `?`, `*`, `+`.
   Unit-test character ranges and negated classes.
-- [ ] **Phase 34: Explicit paired delimiters (`parens`, `braces`, `brackets`)**
+- [x] **Phase 34: Explicit paired delimiters (`parens`, `braces`, `brackets`)**
   Match nested balanced `(...)`, `{...}`, and `[...]` safely while ignoring delimiters inside comments/strings.
   Unit-test nesting, empty groups, and unclosed-delimiter failure.
 - [ ] **Phase 35: Explicit flat `...` skip**

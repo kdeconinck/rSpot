@@ -422,6 +422,18 @@ impl<'a> Parser<'a> {
                     kind: BuiltinToken::Newline,
                     span: token.span,
                 },
+                "parens" => PatternItemAst::Builtin {
+                    kind: BuiltinToken::Parens,
+                    span: token.span,
+                },
+                "braces" => PatternItemAst::Builtin {
+                    kind: BuiltinToken::Braces,
+                    span: token.span,
+                },
+                "brackets" => PatternItemAst::Builtin {
+                    kind: BuiltinToken::Brackets,
+                    span: token.span,
+                },
                 _ => PatternItemAst::Named {
                     name: text.to_string(),
                     span: token.span,
@@ -870,6 +882,34 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(ast.rules[0].excludes, vec!["**/gen/**", "*.tmp"]);
+    }
+
+    #[test]
+    fn parse_definition_paired_delimiter_tokens_parse_all_kinds() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid parens braces brackets message "m" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        let kinds: Vec<crate::BuiltinToken> = ast.rules[0]
+            .pattern
+            .iter()
+            .filter_map(|item| match item {
+                crate::PatternItemAst::Builtin { kind, .. } => Some(*kind),
+                crate::PatternItemAst::Literal(_) | crate::PatternItemAst::Named { .. } => None,
+            })
+            .collect();
+
+        assert_eq!(
+            kinds,
+            vec![
+                crate::BuiltinToken::Parens,
+                crate::BuiltinToken::Braces,
+                crate::BuiltinToken::Brackets,
+            ]
+        );
     }
 
     #[test]

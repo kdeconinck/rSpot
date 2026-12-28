@@ -23,6 +23,15 @@ pub enum TokenPattern {
     /// Built-in line terminator (`\r\n` or `\n`).
     Newline,
 
+    /// Balanced parenthesized group (`(...)`).
+    Parens,
+
+    /// Balanced curly-brace group (`{...}`).
+    Braces,
+
+    /// Balanced square-bracket group (`[...]`).
+    Brackets,
+
     /// Custom token pattern declared via `token <name> = <expr>`.
     Custom(TokenExpr),
 }

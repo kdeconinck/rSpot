@@ -20,6 +20,15 @@ pub enum BuiltinToken {
 
     /// Line terminator (`\r\n` or `\n`).
     Newline,
+
+    /// Balanced parenthesized group (`(...)`).
+    Parens,
+
+    /// Balanced curly-brace group (`{...}`).
+    Braces,
+
+    /// Balanced square-bracket group (`[...]`).
+    Brackets,
 }
 
 /// Single item parsed inside a `forbid` sequence.

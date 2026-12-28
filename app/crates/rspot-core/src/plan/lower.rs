@@ -41,6 +41,9 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
                     BuiltinToken::Int => TokenPattern::Int,
                     BuiltinToken::Str => TokenPattern::Str,
                     BuiltinToken::Newline => TokenPattern::Newline,
+                    BuiltinToken::Parens => TokenPattern::Parens,
+                    BuiltinToken::Braces => TokenPattern::Braces,
+                    BuiltinToken::Brackets => TokenPattern::Brackets,
                 },
                 PatternItemAst::Named { name, span } => {
                     let Some(expr) = custom_tokens.get(name) else {
