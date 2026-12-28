@@ -75,13 +75,17 @@ records you explicitly extract. The [troubleshooting guide](troubleshooting.md) 
 
 ## Commercial use and support
 
-rSpot is free for non-commercial use under its license. Interested in using it commercially?
-[Contact Kevin De Coninck](mailto:kevin.dconinck@gmail.com) to discuss commercial licensing before doing so.
-For details and support enquiries, see [commercial use and support](commercial.md).
+rSpot is free for non-commercial use under its license. Commercial teams can evaluate it **free for 30 days** with
+no sign-up required; continued commercial use is **€10/developer/month** (billed annually at €120/dev/year) based
+on 30-day active human committers. Volume, Enterprise, and OEM licensing are available.
+
+See [commercial use and support](commercial.md) for pricing, what counts as a developer, and contact details, or
+[email Kevin De Coninck](mailto:kevin.dconinck@gmail.com?subject=rSpot%20commercial%20license).
 
 ## Project and license
 
 rSpot is maintained by Kevin De Coninck. Source, issues, and contribution discussions live on
 [GitHub](https://github.com/kdeconinck/rSpot).
 It is licensed under `LicenseRef-PolyForm-Noncommercial-1.0.0`; see the
-[license terms](https://github.com/kdeconinck/rSpot/blob/main/LICENSE) before using or distributing it.
+[license terms](https://github.com/kdeconinck/rSpot/blob/main/LICENSE) for non-commercial use and
+[commercial use and support](commercial.md) for the 30-day evaluation and commercial licensing.

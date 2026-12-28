@@ -40,13 +40,17 @@ syntax and boundaries. For maintenance, see the [site guide](docs/site/README.md
 
 ## Commercial use and support
 
-rSpot is free for non-commercial use under its [license](LICENSE). If you want to use rSpot commercially,
-please contact [Kevin De Coninck](mailto:kevin.dconinck@gmail.com) to discuss commercial licensing before doing so.
-You can use the same address for commercial support enquiries.
+rSpot is free for non-commercial use under its [license](LICENSE). Commercial teams get a **free 30-day evaluation**
+with no sign-up required. Continued commercial use is **€10/developer/month** (billed annually at €120/dev/year),
+counted by unique human committers in the last 30 days on analyzed repositories (or analyzed directories in a
+monorepo). Volume, Enterprise, and OEM licensing are available.
 
-See [commercial use and support](https://kdeconinck.github.io/rSpot/commercial/) for contact details.
+See [commercial use and support](https://kdeconinck.github.io/rSpot/commercial/) for full terms, pricing, the
+developer definition, and contact details, or email [Kevin De Coninck](mailto:kevin.dconinck@gmail.com).
 
 ## License
 
 Copyright (c) 2026 Kevin De Coninck. Licensed under `LicenseRef-PolyForm-Noncommercial-1.0.0`.
-See [LICENSE](LICENSE) for the full terms, including the noncommercial restriction.
+See [LICENSE](LICENSE) for the full terms, including the noncommercial restriction, and
+[commercial use and support](https://kdeconinck.github.io/rSpot/commercial/) for commercial licensing and the
+30-day evaluation.
