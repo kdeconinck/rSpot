@@ -19,9 +19,9 @@ mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
-    BuiltinToken, CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, PatternItemAst, RuleAst,
-    SourceAst, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, parse_definition,
-    parse_definition_file,
+    BuiltinToken, CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, PatternDeclAst,
+    PatternItemAst, RuleAst, SourceAst, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
+    parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_source, parse_source};

@@ -10,9 +10,14 @@ use super::{
     TokenExpr, TokenPattern,
 };
 use crate::{
-    BuiltinToken, CommentSpecAst, Interner, InterpSpecAst, PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst,
-    TokenExprAst, TokenId,
+    BuiltinToken, CommentSpecAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst, SourceAst, StringSpecAst,
+    TokenDeclAst, TokenExprAst, TokenId,
 };
+
+struct LowerCtx<'a> {
+    custom_tokens: &'a HashMap<String, TokenExpr>,
+    pattern_indices: &'a HashMap<String, usize>,
+}
 
 /// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
 pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePlan, LowerError> {
@@ -21,11 +26,22 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let strings = lower_strings(&ast.strings)?;
     let interpolations = lower_interpolations(&ast.interpolations)?;
     let custom_tokens = lower_token_decls(&ast.token_decls)?;
+    let pattern_indices = collect_pattern_indices(&ast.pattern_decls, &custom_tokens)?;
+    let ctx = LowerCtx {
+        custom_tokens: &custom_tokens,
+        pattern_indices: &pattern_indices,
+    };
     let mut tokens: Vec<TokenDef> = Vec::new();
+    let mut patterns = Vec::with_capacity(ast.pattern_decls.len());
+
+    for decl in &ast.pattern_decls {
+        patterns.push(lower_pattern_item(&decl.body, &ctx, &mut tokens)?);
+    }
+
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
     for rule in &ast.rules {
-        let steps = lower_rule_steps(&rule.pattern, &custom_tokens, &mut tokens)?;
+        let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens)?;
 
         let id = interner.intern(&rule.id);
 
@@ -46,13 +62,41 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         strings,
         interpolations,
         tokens,
+        patterns,
         rules,
     })
 }
 
+fn collect_pattern_indices(
+    decls: &[PatternDeclAst],
+    custom_tokens: &HashMap<String, TokenExpr>,
+) -> Result<HashMap<String, usize>, LowerError> {
+    let mut indices = HashMap::with_capacity(decls.len());
+
+    for (index, decl) in decls.iter().enumerate() {
+        if custom_tokens.contains_key(&decl.name) {
+            return Err(LowerError::new(
+                format!("pattern '{}' conflicts with a token of the same name", decl.name),
+                decl.name_span,
+            ));
+        }
+
+        if indices.contains_key(&decl.name) {
+            return Err(LowerError::new(
+                format!("duplicate pattern '{}'", decl.name),
+                decl.name_span,
+            ));
+        }
+
+        indices.insert(decl.name.clone(), index);
+    }
+
+    Ok(indices)
+}
+
 fn lower_rule_steps(
     items: &[PatternItemAst],
-    custom_tokens: &HashMap<String, TokenExpr>,
+    ctx: &LowerCtx<'_>,
     tokens: &mut Vec<TokenDef>,
 ) -> Result<Vec<RuleStep>, LowerError> {
     let mut steps = Vec::with_capacity(items.len());
@@ -75,7 +119,7 @@ fn lower_rule_steps(
             continue;
         }
 
-        steps.push(lower_pattern_item(item, custom_tokens, tokens)?);
+        steps.push(lower_pattern_item(item, ctx, tokens)?);
     }
 
     Ok(steps)
@@ -83,7 +127,7 @@ fn lower_rule_steps(
 
 fn lower_pattern_item(
     item: &PatternItemAst,
-    custom_tokens: &HashMap<String, TokenExpr>,
+    ctx: &LowerCtx<'_>,
     tokens: &mut Vec<TokenDef>,
 ) -> Result<RuleStep, LowerError> {
     let pattern = match item {
@@ -104,11 +148,13 @@ fn lower_pattern_item(
             BuiltinToken::Brackets => TokenPattern::Brackets,
         },
         PatternItemAst::Named { name, span } => {
-            let Some(expr) = custom_tokens.get(name) else {
-                return Err(LowerError::new(format!("unknown token '{name}'"), *span));
-            };
-
-            TokenPattern::Custom(expr.clone())
+            if let Some(expr) = ctx.custom_tokens.get(name) {
+                TokenPattern::Custom(expr.clone())
+            } else if let Some(&idx) = ctx.pattern_indices.get(name) {
+                return Ok(RuleStep::Pattern(idx));
+            } else {
+                return Err(LowerError::new(format!("unknown token or pattern '{name}'"), *span));
+            }
         }
         PatternItemAst::Ellipsis { span } => {
             return Err(LowerError::new(
@@ -117,37 +163,25 @@ fn lower_pattern_item(
             ));
         }
         PatternItemAst::Seq(items) => {
-            return Ok(RuleStep::Seq(lower_rule_steps(items, custom_tokens, tokens)?));
+            return Ok(RuleStep::Seq(lower_rule_steps(items, ctx, tokens)?));
         }
         PatternItemAst::Alt(branches) => {
             let mut lowered = Vec::with_capacity(branches.len());
 
             for branch in branches {
-                lowered.push(lower_pattern_item(branch, custom_tokens, tokens)?);
+                lowered.push(lower_pattern_item(branch, ctx, tokens)?);
             }
 
             return Ok(RuleStep::Alt(lowered));
         }
         PatternItemAst::Optional(inner) => {
-            return Ok(RuleStep::Optional(Box::new(lower_pattern_item(
-                inner,
-                custom_tokens,
-                tokens,
-            )?)));
+            return Ok(RuleStep::Optional(Box::new(lower_pattern_item(inner, ctx, tokens)?)));
         }
         PatternItemAst::ZeroOrMore(inner) => {
-            return Ok(RuleStep::ZeroOrMore(Box::new(lower_pattern_item(
-                inner,
-                custom_tokens,
-                tokens,
-            )?)));
+            return Ok(RuleStep::ZeroOrMore(Box::new(lower_pattern_item(inner, ctx, tokens)?)));
         }
         PatternItemAst::OneOrMore(inner) => {
-            return Ok(RuleStep::OneOrMore(Box::new(lower_pattern_item(
-                inner,
-                custom_tokens,
-                tokens,
-            )?)));
+            return Ok(RuleStep::OneOrMore(Box::new(lower_pattern_item(inner, ctx, tokens)?)));
         }
     };
 
@@ -651,7 +685,7 @@ source txt from "*.txt" {
         let err = lower_source(&ast, &mut interner).unwrap_err();
 
         // Assert.
-        assert_eq!(err.message, "unknown token 'missing'");
+        assert_eq!(err.message, "unknown token or pattern 'missing'");
     }
 
     #[test]
@@ -666,6 +700,20 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(err.message, "character range 'z'..'a' is reversed");
+    }
+
+    #[test]
+    fn lower_source_duplicate_pattern_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { pattern p = "a" pattern p = "b" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "duplicate pattern 'p'");
     }
 
     #[test]

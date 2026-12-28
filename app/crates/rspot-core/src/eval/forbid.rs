@@ -11,7 +11,16 @@ use crate::{
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
 pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<Diagnostic> {
-    collect_matches(rule, file, stream)
+    evaluate_forbid_with_patterns(rule, &[], file, stream)
+}
+
+fn evaluate_forbid_with_patterns(
+    rule: &ForbidRule,
+    patterns: &[RuleStep],
+    file: &SourceFile,
+    stream: &TokenStream,
+) -> Vec<Diagnostic> {
+    collect_matches(rule, patterns, file, stream)
         .into_iter()
         .map(|matched| Diagnostic {
             rule_id: matched.rule_id,
@@ -47,7 +56,7 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
     let mut diagnostics = Vec::new();
 
     for rule in active_rules {
-        diagnostics.extend(evaluate_forbid(rule, file, &stream));
+        diagnostics.extend(evaluate_forbid_with_patterns(rule, &plan.patterns, file, &stream));
     }
 
     diagnostics.sort_by_key(|diag| diag.span.start);
@@ -69,7 +78,7 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> ParseReport {
     let mut matches = Vec::new();
 
     for rule in &plan.rules {
-        matches.extend(collect_matches(rule, file, &stream));
+        matches.extend(collect_matches(rule, &plan.patterns, file, &stream));
     }
 
     matches.sort_by_key(|matched| matched.span.start);
@@ -77,7 +86,12 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> ParseReport {
     ParseReport { stream, matches }
 }
 
-fn collect_matches(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<RuleMatch> {
+fn collect_matches(
+    rule: &ForbidRule,
+    patterns: &[RuleStep],
+    file: &SourceFile,
+    stream: &TokenStream,
+) -> Vec<RuleMatch> {
     if rule.is_excluded(file.path()) {
         return Vec::new();
     }
@@ -93,7 +107,7 @@ fn collect_matches(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -
     let mut index = 0;
 
     while index < tokens.len() {
-        if let Some(state) = match_from(tokens, index, steps, file.text())
+        if let Some(state) = match_from(tokens, patterns, index, steps, file.text())
             && state.tok_idx > index
         {
             let span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
@@ -119,26 +133,41 @@ struct MatchState {
     tok_idx: usize,
     require_ws: bool,
     matched: Vec<MatchedStep>,
+    active_patterns: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
 enum Cont<'a> {
     Step(&'a RuleStep),
     Repeat { inner: &'a RuleStep, min_tok: usize },
+    ExitPattern,
 }
 
-fn match_from(tokens: &[Token], start: usize, steps: &[RuleStep], source: &str) -> Option<MatchState> {
+fn match_from(
+    tokens: &[Token],
+    patterns: &[RuleStep],
+    start: usize,
+    steps: &[RuleStep],
+    source: &str,
+) -> Option<MatchState> {
     let cont: Vec<Cont<'_>> = steps.iter().map(Cont::Step).collect();
     let state = MatchState {
         tok_idx: start,
         require_ws: false,
         matched: Vec::new(),
+        active_patterns: Vec::new(),
     };
 
-    match_cont(tokens, source, &cont, state)
+    match_cont(tokens, patterns, source, &cont, state)
 }
 
-fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: MatchState) -> Option<MatchState> {
+fn match_cont(
+    tokens: &[Token],
+    patterns: &[RuleStep],
+    source: &str,
+    cont: &[Cont<'_>],
+    mut state: MatchState,
+) -> Option<MatchState> {
     let Some((&first, rest)) = cont.split_first() else {
         return Some(state);
     };
@@ -166,7 +195,7 @@ fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: Matc
             state.tok_idx += 1;
             state.require_ws = true;
 
-            match_cont(tokens, source, rest, state)
+            match_cont(tokens, patterns, source, rest, state)
         }
         Cont::Step(RuleStep::Skip) => {
             let Some((&Cont::Step(RuleStep::Token(anchor_id)), after_anchor)) = rest.split_first() else {
@@ -193,14 +222,14 @@ fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: Matc
             state.tok_idx = anchor_idx + 1;
             state.require_ws = true;
 
-            match_cont(tokens, source, after_anchor, state)
+            match_cont(tokens, patterns, source, after_anchor, state)
         }
         Cont::Step(RuleStep::Seq(items)) => {
             let mut next = Vec::with_capacity(items.len() + rest.len());
             next.extend(items.iter().map(Cont::Step));
             next.extend_from_slice(rest);
 
-            match_cont(tokens, source, &next, state)
+            match_cont(tokens, patterns, source, &next, state)
         }
         Cont::Step(RuleStep::Alt(branches)) => {
             let mut next = Vec::with_capacity(rest.len() + 1);
@@ -210,7 +239,7 @@ fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: Matc
                 next.push(Cont::Step(branch));
                 next.extend_from_slice(rest);
 
-                if let Some(found) = match_cont(tokens, source, &next, state.clone()) {
+                if let Some(found) = match_cont(tokens, patterns, source, &next, state.clone()) {
                     return Some(found);
                 }
             }
@@ -222,11 +251,11 @@ fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: Matc
             next.push(Cont::Step(inner));
             next.extend_from_slice(rest);
 
-            if let Some(found) = match_cont(tokens, source, &next, state.clone()) {
+            if let Some(found) = match_cont(tokens, patterns, source, &next, state.clone()) {
                 return Some(found);
             }
 
-            match_cont(tokens, source, rest, state)
+            match_cont(tokens, patterns, source, rest, state)
         }
         Cont::Step(RuleStep::ZeroOrMore(inner)) => {
             let mut next = Vec::with_capacity(rest.len() + 2);
@@ -237,11 +266,11 @@ fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: Matc
             });
             next.extend_from_slice(rest);
 
-            if let Some(found) = match_cont(tokens, source, &next, state.clone()) {
+            if let Some(found) = match_cont(tokens, patterns, source, &next, state.clone()) {
                 return Some(found);
             }
 
-            match_cont(tokens, source, rest, state)
+            match_cont(tokens, patterns, source, rest, state)
         }
         Cont::Step(RuleStep::OneOrMore(inner)) => {
             let mut next = Vec::with_capacity(rest.len() + 2);
@@ -252,7 +281,25 @@ fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: Matc
             });
             next.extend_from_slice(rest);
 
-            match_cont(tokens, source, &next, state)
+            match_cont(tokens, patterns, source, &next, state)
+        }
+        Cont::Step(RuleStep::Pattern(pattern_id)) => {
+            let key = (*pattern_id, state.tok_idx);
+
+            // Cut unguarded left-recursive cycles at the same token position.
+            if state.active_patterns.contains(&key) {
+                return None;
+            }
+
+            let body = patterns.get(*pattern_id)?;
+            state.active_patterns.push(key);
+
+            let mut next = Vec::with_capacity(rest.len() + 2);
+            next.push(Cont::Step(body));
+            next.push(Cont::ExitPattern);
+            next.extend_from_slice(rest);
+
+            match_cont(tokens, patterns, source, &next, state)
         }
         Cont::Repeat { inner, min_tok } => {
             if state.tok_idx >= min_tok {
@@ -264,12 +311,17 @@ fn match_cont(tokens: &[Token], source: &str, cont: &[Cont<'_>], mut state: Matc
                 });
                 next.extend_from_slice(rest);
 
-                if let Some(found) = match_cont(tokens, source, &next, state.clone()) {
+                if let Some(found) = match_cont(tokens, patterns, source, &next, state.clone()) {
                     return Some(found);
                 }
             }
 
-            match_cont(tokens, source, rest, state)
+            match_cont(tokens, patterns, source, rest, state)
+        }
+        Cont::ExitPattern => {
+            let _ = state.active_patterns.pop();
+
+            match_cont(tokens, patterns, source, rest, state)
         }
     }
 }
@@ -684,6 +736,73 @@ source x from "*.x" {
 
         // Assert.
         assert_eq!(diagnostics[0].span, Span::new(0, 1));
+    }
+
+    #[test]
+    fn evaluate_source_reused_pattern_matches_in_two_rules() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern qual = ident ("." ident)*
+  warn FIRST  forbid "call" qual message "first"
+  error SECOND forbid "drop" qual message "second"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "call a.b; drop c.d");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["first", "second"]);
+    }
+
+    #[test]
+    fn evaluate_source_recursive_balanced_pattern_matches_nested_parens() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern group = "(" group* ")"
+  warn R forbid group message "group"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "( ( ) ( ) )");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 11));
+    }
+
+    #[test]
+    fn evaluate_source_left_recursive_pattern_terminates_safely() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern a = b
+  pattern b = a
+  warn R forbid a message "loop"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "x");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert!(diagnostics.is_empty());
     }
 
     #[test]

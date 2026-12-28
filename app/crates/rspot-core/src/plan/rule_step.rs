@@ -26,6 +26,9 @@ pub enum RuleStep {
     /// Matches `inner` zero or more times (`*`).
     ZeroOrMore(Box<RuleStep>),
 
-    /// Matches `inner` one or more times (`+`).
+    /// Repeated pattern item matching one or more times (`+`).
     OneOrMore(Box<RuleStep>),
+
+    /// Invokes a named reusable pattern stored at this index in [`SourcePlan::patterns`](super::SourcePlan).
+    Pattern(usize),
 }

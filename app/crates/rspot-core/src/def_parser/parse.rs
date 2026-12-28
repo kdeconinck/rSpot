@@ -5,8 +5,8 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    BuiltinToken, CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, PatternItemAst, RuleAst,
-    SourceAst, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
+    BuiltinToken, CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, PatternDeclAst,
+    PatternItemAst, RuleAst, SourceAst, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -66,6 +66,7 @@ impl<'a> Parser<'a> {
         let mut strings = Vec::new();
         let mut interpolations = Vec::new();
         let mut token_decls = Vec::new();
+        let mut pattern_decls = Vec::new();
         let mut rules = Vec::new();
 
         while let Some(token) = self.peek() {
@@ -83,6 +84,11 @@ impl<'a> Parser<'a> {
                 continue;
             }
 
+            if self.peek_is_keyword("pattern") {
+                pattern_decls.push(self.parse_pattern_decl()?);
+                continue;
+            }
+
             rules.push(self.parse_rule()?);
         }
 
@@ -97,7 +103,21 @@ impl<'a> Parser<'a> {
             strings,
             interpolations,
             token_decls,
+            pattern_decls,
             rules,
+        })
+    }
+
+    fn parse_pattern_decl(&mut self) -> Result<PatternDeclAst, DefParseError> {
+        self.expect_keyword("pattern")?;
+        let name_token = self.expect_kind(DefTokenKind::Ident, "a pattern name")?;
+        self.expect_kind(DefTokenKind::Equals, "'='")?;
+        let body = self.parse_pattern_alt()?;
+
+        Ok(PatternDeclAst {
+            name: name_token.span.slice(self.source).to_string(),
+            name_span: name_token.span,
+            body,
         })
     }
 
@@ -471,7 +491,10 @@ impl<'a> Parser<'a> {
         if token.kind == DefTokenKind::Ident {
             let text = token.span.slice(self.source);
 
-            if matches!(text, "excluding" | "message") {
+            if matches!(
+                text,
+                "excluding" | "message" | "ignore" | "token" | "pattern" | "warn" | "error" | "info"
+            ) {
                 return Ok(None);
             }
 
@@ -962,6 +985,18 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(ast.rules[0].excludes, vec!["**/gen/**", "*.tmp"]);
+    }
+
+    #[test]
+    fn parse_definition_pattern_declaration_parses_name_and_body() {
+        // Arrange.
+        let source = r#"source x from "*.x" { pattern qual = ident ("." ident)* warn R forbid qual message "m" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(ast.pattern_decls[0].name, "qual");
     }
 
     #[test]
