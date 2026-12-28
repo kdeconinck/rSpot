@@ -180,7 +180,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 36: CLI `rspot tokenize`**
   Register via `rspot-cmd` and print a vertically aligned token + unknown-span table using `rspot-output` even
   when rules are incomplete. Add CLI integration test.
-- [ ] **Phase 37: CLI `rspot parse`**
+- [x] **Phase 37: CLI `rspot parse`**
   Register via `rspot-cmd` and print matched pattern trees (via `rspot-output` `Tree`) and skipped counts to make
   rule debugging transparent. Add CLI integration test.
 

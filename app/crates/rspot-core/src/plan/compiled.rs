@@ -5,8 +5,8 @@
 //! Self-contained compiled definition pairing a [`SourcePlan`] with its owning [`Interner`].
 use super::{LowerError, SourcePlan, lower_source};
 use crate::{
-    Diagnostic, IgnoreRules, Interner, SourceAst, SourceFile, TestAst, TestResult, TokenStream, evaluate_source,
-    lex_literals_ignoring, run_tests,
+    Diagnostic, IgnoreRules, Interner, ParseReport, SourceAst, SourceFile, TestAst, TestResult, TokenStream,
+    evaluate_source, lex_literals_ignoring, parse_source, run_tests,
 };
 
 /// Lowered execution plan bundled with the [`Interner`] that owns its symbols.
@@ -43,6 +43,11 @@ impl CompiledDefinition {
     /// Evaluates all lowered rules against `file`.
     pub fn evaluate(&self, file: &SourceFile) -> Vec<Diagnostic> {
         evaluate_source(&self.plan, file)
+    }
+
+    /// Parses `file` into its token stream and detailed rule match trees.
+    pub fn parse(&self, file: &SourceFile) -> ParseReport {
+        parse_source(&self.plan, file)
     }
 
     /// Tokenizes `file` using this plan's registered tokens and skip rules.

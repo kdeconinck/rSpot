@@ -7,11 +7,12 @@ mod banner;
 mod commands;
 mod definition;
 mod files;
+mod format;
 
 use std::io;
 use std::process::ExitCode;
 
-use commands::{AnalyzeCommand, TestCommand, TokenizeCommand};
+use commands::{AnalyzeCommand, ParseCommand, TestCommand, TokenizeCommand};
 use rspot_ansi::AnsiMode;
 use rspot_cmd::{CommandIo, Router};
 
@@ -41,4 +42,5 @@ fn build_router() -> Router {
         .register(AnalyzeCommand)
         .register(TestCommand)
         .register(TokenizeCommand)
+        .register(ParseCommand)
 }

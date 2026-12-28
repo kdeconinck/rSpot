@@ -4,5 +4,11 @@
 // =====================================================================================================================
 //! Evaluates lowered plans and rules over target source token streams.
 mod forbid;
+mod match_step;
+mod parse_report;
+mod rule_match;
 
-pub use forbid::{evaluate_forbid, evaluate_source};
+pub use forbid::{evaluate_forbid, evaluate_source, parse_source};
+pub use match_step::MatchedStep;
+pub use parse_report::ParseReport;
+pub use rule_match::RuleMatch;

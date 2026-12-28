@@ -5,45 +5,22 @@
 //! Token-sequence `forbid` rule evaluator and source runner.
 
 use crate::{
-    Diagnostic, ForbidRule, IgnoreRules, RuleStep, SourceFile, SourcePlan, Span, Token, TokenStream,
-    lex_literals_ignoring,
+    Diagnostic, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep, SourceFile, SourcePlan, Span,
+    Token, TokenStream, lex_literals_ignoring,
 };
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
 pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<Diagnostic> {
-    if rule.is_excluded(file.path()) {
-        return Vec::new();
-    }
-
-    let steps = &rule.steps;
-    let tokens = stream.tokens();
-
-    if steps.is_empty() || tokens.is_empty() {
-        return Vec::new();
-    }
-
-    let mut diagnostics = Vec::new();
-    let mut index = 0;
-
-    while index < tokens.len() {
-        if let Some(end_index) = match_steps(tokens, index, steps, file.text()) {
-            let span = Span::new(tokens[index].span.start, tokens[end_index - 1].span.end);
-            diagnostics.push(Diagnostic {
-                rule_id: rule.id,
-                severity: rule.severity,
-                source: file.id(),
-                span,
-                message: rule.message.clone(),
-            });
-
-            index = end_index;
-            continue;
-        }
-
-        index += 1;
-    }
-
-    diagnostics
+    collect_matches(rule, file, stream)
+        .into_iter()
+        .map(|matched| Diagnostic {
+            rule_id: matched.rule_id,
+            severity: matched.severity,
+            source: file.id(),
+            span: matched.span,
+            message: rule.message.clone(),
+        })
+        .collect()
 }
 
 /// Lexes `file` once into a shared [`TokenStream`] and evaluates all lowered rules in source order.
@@ -78,7 +55,69 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
     diagnostics
 }
 
-fn match_steps(tokens: &[Token], start: usize, steps: &[RuleStep], source: &str) -> Option<usize> {
+/// Lexes and evaluates `file`, returning the token stream and detailed rule match trees.
+pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> ParseReport {
+    let stream = lex_literals_ignoring(
+        file.text(),
+        &plan.tokens,
+        IgnoreRules {
+            comments: &plan.comments,
+            strings: &plan.strings,
+            interpolations: &plan.interpolations,
+        },
+    );
+    let mut matches = Vec::new();
+
+    for rule in &plan.rules {
+        matches.extend(collect_matches(rule, file, &stream));
+    }
+
+    matches.sort_by_key(|matched| matched.span.start);
+
+    ParseReport { stream, matches }
+}
+
+fn collect_matches(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<RuleMatch> {
+    if rule.is_excluded(file.path()) {
+        return Vec::new();
+    }
+
+    let steps = &rule.steps;
+    let tokens = stream.tokens();
+
+    if steps.is_empty() || tokens.is_empty() {
+        return Vec::new();
+    }
+
+    let mut matches = Vec::new();
+    let mut index = 0;
+
+    while index < tokens.len() {
+        if let Some((end_index, matched_steps)) = match_steps_detailed(tokens, index, steps, file.text()) {
+            let span = Span::new(tokens[index].span.start, tokens[end_index - 1].span.end);
+            matches.push(RuleMatch {
+                rule_id: rule.id,
+                severity: rule.severity,
+                span,
+                steps: matched_steps,
+            });
+
+            index = end_index;
+            continue;
+        }
+
+        index += 1;
+    }
+
+    matches
+}
+
+fn match_steps_detailed(
+    tokens: &[Token],
+    start: usize,
+    steps: &[RuleStep],
+    source: &str,
+) -> Option<(usize, Vec<MatchedStep>)> {
     let RuleStep::Token(first_id) = steps[0] else {
         return None;
     };
@@ -87,6 +126,10 @@ fn match_steps(tokens: &[Token], start: usize, steps: &[RuleStep], source: &str)
         return None;
     }
 
+    let mut matched = vec![MatchedStep::Token {
+        token_id: first_id,
+        span: tokens[start].span,
+    }];
     let mut tok_idx = start + 1;
     let mut step_idx = 1;
 
@@ -104,6 +147,10 @@ fn match_steps(tokens: &[Token], start: usize, steps: &[RuleStep], source: &str)
                     return None;
                 }
 
+                matched.push(MatchedStep::Token {
+                    token_id: expected_id,
+                    span: tokens[tok_idx].span,
+                });
                 tok_idx += 1;
                 step_idx += 1;
             }
@@ -114,13 +161,23 @@ fn match_steps(tokens: &[Token], start: usize, steps: &[RuleStep], source: &str)
 
                 // Flatly advance to the first matching anchor without inferring delimiter nesting.
                 let anchor_idx = (tok_idx..tokens.len()).find(|&idx| tokens[idx].id == anchor_id)?;
+                let skip_span = Span::new(tokens[tok_idx - 1].span.end, tokens[anchor_idx].span.start);
+
+                matched.push(MatchedStep::Skipped {
+                    token_count: anchor_idx - tok_idx,
+                    span: skip_span,
+                });
+                matched.push(MatchedStep::Token {
+                    token_id: anchor_id,
+                    span: tokens[anchor_idx].span,
+                });
                 tok_idx = anchor_idx + 1;
                 step_idx += 2;
             }
         }
     }
 
-    Some(tok_idx)
+    Some((tok_idx, matched))
 }
 
 #[cfg(test)]

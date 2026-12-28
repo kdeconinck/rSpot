@@ -24,7 +24,7 @@ pub use def_parser::{
     parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
-pub use eval::{evaluate_forbid, evaluate_source};
+pub use eval::{MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_source, parse_source};
 pub use glob::glob_match;
 pub use interner::{Interner, Symbol};
 pub use lexer::{IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, lex_literals_with_comments};

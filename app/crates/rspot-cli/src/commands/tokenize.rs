@@ -13,6 +13,7 @@ use rspot_core::{SourceFile, SourceTable, Span, TokenPattern, TokenStream};
 use rspot_output::Table;
 
 use crate::definition::load_definition;
+use crate::format::{escape_preview, format_pattern};
 
 /// Prints a vertically aligned table of recognized tokens and unknown spans for a target file.
 pub struct TokenizeCommand;
@@ -133,33 +134,4 @@ fn render_stream(
         stream.len(),
         stream.unknown_spans().len()
     );
-}
-
-fn format_pattern(pattern: &TokenPattern) -> String {
-    match pattern {
-        TokenPattern::Literal(lit) => format!("token(\"{}\")", escape_preview(lit)),
-        TokenPattern::Ident => "ident".to_string(),
-        TokenPattern::Int => "int".to_string(),
-        TokenPattern::Str => "str".to_string(),
-        TokenPattern::Newline => "newline".to_string(),
-        TokenPattern::Parens => "parens".to_string(),
-        TokenPattern::Braces => "braces".to_string(),
-        TokenPattern::Brackets => "brackets".to_string(),
-        TokenPattern::Custom(_) => "custom".to_string(),
-    }
-}
-
-fn escape_preview(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-
-    for ch in text.chars() {
-        match ch {
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
-        }
-    }
-
-    out
 }
