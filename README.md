@@ -146,6 +146,29 @@ and `rspot test` runs imported and local test blocks. File globs remain relative
 Missing imports and cycles report the importing path and string location; syntax and lowering errors report the
 original definition file. Imported file changes invalidate cached analysis results.
 
+Use an optional language preset inside a source block to reuse bundled `.rspot` declarations:
+
+```rspot
+source Code from "**/*.cs" {
+  preset csharp
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+```
+
+Presets expand into ordinary declarations before lowering and work with every command, including imported suites
+and inline tests. They preserve the source's name, file globs, and rules; additional declarations remain additive.
+Unknown or repeated preset names report the directive's location.
+
+| Preset | Bundled declarations |
+| --- | --- |
+| `json` | Reusable `json_member = str ":"` pattern; strings remain visible for key and value checks. |
+| `csharp` | Line/block comments, character literals, regular/verbatim strings, and interpolated expression holes. |
+| `python` | `#` comments and single/triple-quoted strings. Formatted strings are skipped in full. |
+
+These are small lexical conventions, not complete language grammars. C# raw strings and Python raw-string escape
+semantics are not modeled. Copy and adapt the definitions in `app/crates/rspot-core/presets/` for other conventions.
+See [`presets-demo`](examples/presets-demo/rules.rspot) for a suite with all three presets and inline tests.
+
 `analyze` caches per-file diagnostics and facts in `<dir>/.spot-cache/`, keyed by the definition, source plan,
 relative path, and file content. Cross-file uniqueness and joins are checked on every run. Use `--no-cache` to
 bypass cache reads and writes. Unreadable or corrupt entries trigger fresh analysis; the cache directory can be

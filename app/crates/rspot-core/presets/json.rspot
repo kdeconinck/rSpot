@@ -1,0 +1,8 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+// JSON strings remain visible for key and value rules.
+source json from "**/*.json" {
+  pattern json_member = str ":"
+}

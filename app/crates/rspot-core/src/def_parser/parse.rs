@@ -125,10 +125,26 @@ impl<'a> Parser<'a> {
         let mut rules = Vec::new();
         let mut fact_rules = Vec::new();
         let mut unique_rules = Vec::new();
+        let mut presets = std::collections::BTreeSet::new();
 
         while let Some(token) = self.peek() {
             if token.kind == DefTokenKind::CloseBrace {
                 break;
+            }
+
+            if self.peek_is_keyword("preset") {
+                self.expect_keyword("preset")?;
+                let name = self.expect_kind(DefTokenKind::Ident, "a language preset name")?;
+                let text = name.span.slice(self.source);
+                if !presets.insert(text) {
+                    return Err(DefParseError::new(format!("duplicate preset '{text}'"), name.span));
+                }
+                let preset = super::presets::expand(text, name.span)?;
+                comments.extend(preset.comments);
+                strings.extend(preset.strings);
+                interpolations.extend(preset.interpolations);
+                pattern_decls.extend(preset.pattern_decls);
+                continue;
             }
 
             if self.peek_is_keyword("ignore") {
@@ -978,6 +994,7 @@ impl<'a> Parser<'a> {
                     | "message"
                     | "why"
                     | "ignore"
+                    | "preset"
                     | "token"
                     | "pattern"
                     | "fact"

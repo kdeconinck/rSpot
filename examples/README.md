@@ -2,6 +2,16 @@
 
 All commands below are run from the `app/` directory.
 
+## `presets-demo` (`test`, `analyze`, `tokenize`, `parse` & `inspect`)
+
+Demonstrates optional JSON, C#, and Python presets, JSON member extraction, and language-specific skipping:
+
+```sh
+cargo run -- test ../examples/presets-demo/rules.rspot
+cargo run -- analyze ../examples/presets-demo/rules.rspot ../examples/presets-demo --no-cache
+cargo run -- inspect ../examples/presets-demo/rules.rspot ../examples/presets-demo/sample.json
+```
+
 ## `no-todo` (`analyze` & `test`)
 
 Run analysis:

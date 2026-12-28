@@ -18,6 +18,9 @@ mod multi_test_ast;
 mod parse;
 mod pattern_decl_ast;
 mod pattern_item_ast;
+#[cfg(test)]
+mod preset_tests;
+mod presets;
 mod rule_ast;
 mod source_ast;
 mod string_spec_ast;

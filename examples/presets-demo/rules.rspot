@@ -1,0 +1,25 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+source Settings from "**/*.json" {
+  preset json
+  fact Member match json_member
+  warn JSON_MEMBER forbid json_member message "Review this JSON member."
+}
+
+source Code from "**/*.cs" {
+  preset csharp
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+
+source Scripts from "**/*.py" {
+  preset python
+  warn NO_PRINT forbid "print" parens message "Use a logger."
+}
+
+test "JSON member" on Settings """{"enabled": true}""" expect JSON_MEMBER at 1
+test "C# comment" on Code """// TODO""" expect none
+test "C# expression" on Code """TODO""" expect NO_TODO at 1
+test "Python string" on Scripts """text = 'print()'""" expect none
+test "Python call" on Scripts """print()""" expect NO_PRINT at 1

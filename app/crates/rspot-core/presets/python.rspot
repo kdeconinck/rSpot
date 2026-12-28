@@ -1,0 +1,9 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+// Common Python comments and single/triple-quoted strings. Formatted strings are skipped in full.
+source python from "**/*.py" {
+  ignore comments "#"
+  ignore strings "\"", "'", "\"\"\"", "'''"
+}

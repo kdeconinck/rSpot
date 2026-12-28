@@ -262,7 +262,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
   Add `--format text|json|sarif` for editor and CI integration. Snapshot-test both schemas.
 - [x] **Phase 61: `import` across `.rspot` files**
   Allow composing rule suites across files with cycle detection and clear error spans.
-- [ ] **Phase 62: Bundled language presets**
+- [x] **Phase 62: Bundled language presets**
   Ship optional language presets (e.g. `preset json`, `preset csharp`, `preset python`) implemented purely in
   `.rspot` definitions.
 - [ ] **Phase 63: `rspot-wasm` browser engine**
