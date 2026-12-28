@@ -195,6 +195,21 @@ Every extracted fact automatically carries these implicit metadata fields:
 | `line` | 1-based line number where the fact starts |
 | `span` | Byte range (`start..end`) |
 
+Computed fields can read `file.path`, `file.dir`, `file.name`, and `file.ext`, for example to derive a join key:
+
+```rspot
+fact Settings match "settings" braces {
+  project = file.dir.first("/workspaces")
+}
+```
+
+A `fact` can also end with a nested `match` on its last balanced group. One fact is extracted per inner match, with
+the outer and inner captures as fields:
+
+```rspot
+fact Override match "\"feature_flags\"" ":" braces match (key:str ":")
+```
+
 ### 3. `unique` (duplicate detection across files in a source)
 
 ```rspot

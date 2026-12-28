@@ -198,6 +198,7 @@ impl<'a> Parser<'a> {
         let name_token = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
         self.expect_keyword("match")?;
         let pattern = self.parse_forbid_pattern()?;
+        let inner_match = self.parse_optional_inner_match()?;
         let computed = if self.peek().is_some_and(|token| token.kind == DefTokenKind::OpenBrace) {
             self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
             let mut fields = Vec::new();
@@ -228,8 +229,25 @@ impl<'a> Parser<'a> {
             name: name_token.span.slice(self.source).to_string(),
             name_span: name_token.span,
             pattern,
+            inner_match,
             computed,
         })
+    }
+
+    fn parse_optional_inner_match(&mut self) -> Result<Option<Vec<PatternItemAst>>, DefParseError> {
+        if !self.peek_is_keyword("match") {
+            return Ok(None);
+        }
+
+        self.expect_keyword("match")?;
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let sub = self.parse_pattern_alt()?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(Some(match sub {
+            PatternItemAst::Seq(items) => items,
+            other => vec![other],
+        }))
     }
 
     fn parse_pattern_decl(&mut self) -> Result<PatternDeclAst, DefParseError> {
@@ -621,19 +639,7 @@ impl<'a> Parser<'a> {
 
         self.expect_keyword("forbid")?;
         let pattern = self.parse_forbid_pattern()?;
-        let inner_match = if self.peek_is_keyword("match") {
-            self.expect_keyword("match")?;
-            self.expect_kind(DefTokenKind::OpenParen, "'('")?;
-            let sub = self.parse_pattern_alt()?;
-            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
-
-            Some(match sub {
-                PatternItemAst::Seq(items) => items,
-                other => vec![other],
-            })
-        } else {
-            None
-        };
+        let inner_match = self.parse_optional_inner_match()?;
         let filter = self.parse_optional_where()?;
         let excludes = self.parse_optional_excludes()?;
         let report = self.parse_optional_report()?;

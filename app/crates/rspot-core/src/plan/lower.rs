@@ -362,9 +362,25 @@ fn lower_fact_rule(
     })
 }
 
+/// Implicit file metadata usable inside computed fact fields.
+pub(crate) const FILE_METADATA_KEYS: [&str; 4] = ["file.path", "file.dir", "file.name", "file.ext"];
+
 fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<TokenDef>) -> Result<FactDef, LowerError> {
     let mut known_fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
     let steps = lower_rule_steps(&decl.pattern, ctx, tokens)?;
+    let inner_match = match &decl.inner_match {
+        Some(items) => {
+            known_fields.extend(validate_guaranteed_captures(items, decl.name_span)?);
+            let mut local_tokens = Vec::new();
+            let inner_steps = lower_rule_steps(items, ctx, &mut local_tokens)?;
+
+            Some(InnerMatch {
+                steps: inner_steps,
+                tokens: local_tokens,
+            })
+        }
+        None => None,
+    };
     let fields = known_fields.iter().cloned().collect();
     let mut computed = Vec::with_capacity(decl.computed.len());
 
@@ -376,7 +392,9 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
             ));
         }
 
-        let expr = lower_expr(&field.expr, &known_fields, ctx)?;
+        let mut scope = known_fields.clone();
+        scope.extend(FILE_METADATA_KEYS.iter().map(|key| (*key).to_string()));
+        let expr = lower_expr(&field.expr, &scope, ctx)?;
         known_fields.insert(field.name.clone());
         computed.push(ComputedField {
             name: field.name.clone(),
@@ -387,6 +405,7 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
     Ok(FactDef {
         name: decl.name.clone(),
         steps,
+        inner_match,
         fields,
         computed,
     })

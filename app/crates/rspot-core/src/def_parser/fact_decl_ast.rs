@@ -31,6 +31,11 @@ pub struct FactDeclAst {
     /// Pattern matched to extract each fact instance.
     pub pattern: Vec<PatternItemAst>,
 
+    /// Optional nested pattern scanned inside the last balanced group matched by `pattern`.
+    ///
+    /// When present, one fact is extracted per inner match.
+    pub inner_match: Option<Vec<PatternItemAst>>,
+
     /// Optional derived fields computed on each extracted instance.
     pub computed: Vec<ComputedFieldAst>,
 }

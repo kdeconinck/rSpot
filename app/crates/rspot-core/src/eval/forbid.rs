@@ -553,7 +553,7 @@ fn collect_inner_matches(
     results
 }
 
-fn find_inner_scope_span(steps: &[MatchedStep], fallback: Span, source: &str) -> Span {
+pub(crate) fn find_inner_scope_span(steps: &[MatchedStep], fallback: Span, source: &str) -> Span {
     for step in steps.iter().rev() {
         if let MatchedStep::Token { span, .. } = *step {
             let text = span.slice(source);
@@ -599,7 +599,7 @@ pub(crate) struct MatchCtx<'a> {
 pub(crate) struct MatchState {
     pub(crate) tok_idx: usize,
     require_ws: bool,
-    matched: Vec<MatchedStep>,
+    pub(crate) matched: Vec<MatchedStep>,
     pub(crate) captures: BTreeMap<String, Span>,
     active_patterns: Vec<(usize, usize)>,
 }

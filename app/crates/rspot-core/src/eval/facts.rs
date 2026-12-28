@@ -5,8 +5,9 @@
 //! Extracts [`FactInstance`] records from a target source file.
 use std::collections::BTreeMap;
 
+use super::forbid::{MatchState, find_inner_scope_span};
 use super::{EvalError, FactInstance, MatchCtx, StreamCache, match_from};
-use crate::{EvalCtx, IgnoreRules, SourceFile, SourcePlan, Span, Value};
+use crate::{EvalCtx, FactDef, IgnoreRules, SourceFile, SourcePlan, Span, Value, lex_literals_ignoring};
 
 /// Lexes `file` once and extracts all facts declared in `plan` in source order.
 pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactInstance>, Vec<EvalError>> {
@@ -22,6 +23,12 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactIns
     let mut cache = StreamCache::new(plan, file, ignore);
 
     extract_facts_with_cache(plan, file, &mut cache)
+}
+
+/// One located fact occurrence: its captures and the span it covers.
+struct FactHit {
+    captures: BTreeMap<String, Span>,
+    span: Span,
 }
 
 pub(crate) fn extract_facts_with_cache(
@@ -58,49 +65,11 @@ pub(crate) fn extract_facts_with_cache(
             if let Some(state) = match_from(match_ctx, index, &def.steps)
                 && state.tok_idx > index
             {
-                let span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
-                let line = file.position(span.start).line;
-                let mut fields = BTreeMap::new();
+                let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
 
-                for (name, cap_span) in &state.captures {
-                    fields.insert(name.clone(), Value::Str(cap_span.slice(file.text()).to_string()));
+                for hit in fact_hits(plan, def, &state, outer_span, file, ignore) {
+                    facts.push(build_instance(plan, def, file, ignore, hit, &mut errors));
                 }
-
-                for computed in &def.computed {
-                    let ctx = EvalCtx {
-                        captures: &state.captures,
-                        values: Some(&fields),
-                        source: file.text(),
-                        ignore,
-                        patterns: &plan.patterns,
-                    };
-
-                    match computed.expr.eval_with(ctx) {
-                        Ok(value) => {
-                            fields.insert(computed.name.clone(), value);
-                        }
-                        Err(message) => {
-                            errors.push(EvalError::for_subject(
-                                file.path().to_string(),
-                                span,
-                                format!("{}.{}", def.name, computed.name),
-                                message,
-                            ));
-                        }
-                    }
-                }
-
-                facts.push(FactInstance {
-                    fact_name: def.name.clone(),
-                    source_id: file.id(),
-                    file_path: file.path().to_string(),
-                    file_dir: file.dir().to_string(),
-                    file_name: file.name().to_string(),
-                    file_ext: file.ext().to_string(),
-                    line,
-                    span,
-                    fields,
-                });
 
                 index = state.tok_idx;
                 continue;
@@ -117,6 +86,132 @@ pub(crate) fn extract_facts_with_cache(
     facts.sort_by_key(|fact| fact.span.start);
 
     Ok(facts)
+}
+
+/// Resolves the occurrences produced by one outer match: itself, or one per inner match.
+fn fact_hits(
+    plan: &SourcePlan,
+    def: &FactDef,
+    outer: &MatchState,
+    outer_span: Span,
+    file: &SourceFile,
+    ignore: IgnoreRules<'_>,
+) -> Vec<FactHit> {
+    let Some(inner) = &def.inner_match else {
+        return vec![FactHit {
+            captures: outer.captures.clone(),
+            span: outer_span,
+        }];
+    };
+
+    let source = file.text();
+    let scope = find_inner_scope_span(&outer.matched, outer_span, source);
+    let inner_text = scope.slice(source);
+    let stream = lex_literals_ignoring(inner_text, &inner.tokens, ignore);
+    let tokens = stream.tokens();
+    let mut hits = Vec::new();
+    let mut idx = 0;
+
+    while idx < tokens.len() {
+        let match_ctx = MatchCtx {
+            tokens,
+            token_defs: &inner.tokens,
+            patterns: &plan.patterns,
+            ignore,
+            source: inner_text,
+        };
+
+        if let Some(state) = match_from(match_ctx, idx, &inner.steps)
+            && state.tok_idx > idx
+        {
+            let mut captures = outer.captures.clone();
+
+            for (name, span) in &state.captures {
+                captures.insert(name.clone(), shift(*span, scope.start));
+            }
+
+            let span = Span::new(tokens[idx].span.start, tokens[state.tok_idx - 1].span.end);
+
+            hits.push(FactHit {
+                captures,
+                span: shift(span, scope.start),
+            });
+            idx = state.tok_idx;
+            continue;
+        }
+
+        idx += 1;
+    }
+
+    hits
+}
+
+fn shift(span: Span, offset: u32) -> Span {
+    Span::new(offset + span.start, offset + span.end)
+}
+
+fn build_instance(
+    plan: &SourcePlan,
+    def: &FactDef,
+    file: &SourceFile,
+    ignore: IgnoreRules<'_>,
+    hit: FactHit,
+    errors: &mut Vec<EvalError>,
+) -> FactInstance {
+    let mut fields = BTreeMap::new();
+
+    for (name, cap_span) in &hit.captures {
+        fields.insert(name.clone(), Value::Str(cap_span.slice(file.text()).to_string()));
+    }
+
+    // Computed expressions also see the implicit `file.*` metadata, which is never stored as a field.
+    let mut scope = fields.clone();
+
+    for (key, value) in [
+        ("file.path", file.path()),
+        ("file.dir", file.dir()),
+        ("file.name", file.name()),
+        ("file.ext", file.ext()),
+    ] {
+        scope.insert(key.to_string(), Value::Str(value.to_string()));
+    }
+
+    for computed in &def.computed {
+        let ctx = EvalCtx {
+            captures: &hit.captures,
+            values: Some(&scope),
+            source: file.text(),
+            ignore,
+            patterns: &plan.patterns,
+        };
+
+        match computed.expr.eval_with(ctx) {
+            Ok(value) => {
+                scope.insert(computed.name.clone(), value.clone());
+                fields.insert(computed.name.clone(), value);
+            }
+            Err(message) => {
+                errors.push(EvalError::for_subject(
+                    file.path().to_string(),
+                    hit.span,
+                    format!("{}.{}", def.name, computed.name),
+                    message,
+                ));
+            }
+        }
+    }
+
+    FactInstance {
+        fact_name: def.name.clone(),
+        source_id: file.id(),
+        file_path: file.path().to_string(),
+        file_dir: file.dir().to_string(),
+        file_name: file.name().to_string(),
+        file_ext: file.ext().to_string(),
+        line: file.position(hit.span.start).line,
+        span: hit.span,
+        fields,
+    }
 }
 
 #[cfg(test)]
@@ -284,5 +379,96 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(facts.len(), 1);
+    }
+
+    #[test]
+    fn extract_facts_nested_match_yields_one_fact_per_inner_match() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source json from "**/*.json" {
+  fact Override match "\"flags\"" ":" braces match (key:str ":")
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.json", "{\"flags\": {\"a\": 1, \"b\": 2}, \"other\": {\"c\": 3}}");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let keys: Vec<_> = facts.iter().map(|fact| fact.get("key")).collect();
+        assert_eq!(
+            keys,
+            vec![
+                Some(Value::Str("\"a\"".to_string())),
+                Some(Value::Str("\"b\"".to_string()))
+            ]
+        );
+    }
+
+    #[test]
+    fn extract_facts_nested_match_keeps_outer_captures() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source json from "**/*.json" {
+  fact Override match owner:str ":" braces match (key:str ":")
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.json", "\"flags\": {\"a\": 1}");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(facts[0].get("owner"), Some(Value::Str("\"flags\"".to_string())));
+    }
+
+    #[test]
+    fn extract_facts_computed_field_reads_file_dir_metadata() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  fact Call match name:ident "(" ")" {
+    project = file.dir.first("/workspaces")
+  }
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app/workspaces/x", "Run()");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(facts[0].get("project"), Some(Value::Str("app".to_string())));
+    }
+
+    #[test]
+    fn extract_facts_file_metadata_is_not_stored_as_field() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  fact Call match name:ident "(" ")" {
+    dir = file.dir
+  }
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("src/x.cs", "Run()");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert!(!facts[0].fields.contains_key("file.dir"));
     }
 }
