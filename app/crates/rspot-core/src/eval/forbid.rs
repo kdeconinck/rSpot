@@ -1637,6 +1637,173 @@ source x from "*.x" {
     }
 
     #[test]
+    fn evaluate_source_where_compact_removes_whitespace_inside_capture() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.compact() == "input.request.path"
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input . request . path");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_where_first_returns_text_before_first_separator() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.first(".") == "input"
+    message "{p.first(\".\")}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input.request.path");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["input"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_last_returns_text_after_last_separator() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.last(".") == "path"
+    message "{p.last(\".\")}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input.request.path");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["path"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_last_without_separator_returns_whole_text() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.last(".") == "input"
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_where_parts_counts_separated_segments() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.parts(".") == 3
+    message "{p.parts(\".\")}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input.request.path");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["3"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_parts_without_separator_counts_one() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.parts(".") == 1
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_where_first_with_empty_separator_reports_evaluation_error() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:(ident ("." ident)*)
+    where p.first("") == "x"
+    message "hit"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "input");
+
+        // Act.
+        let result = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn evaluate_source_where_unquote_leaves_empty_string_intact() {
         // Arrange.
         let plan = plan_for(r#"source x from "*.x" { warn R forbid s:str where s.unquote() == "" message "empty" }"#);

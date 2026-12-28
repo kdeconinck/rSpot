@@ -771,18 +771,11 @@ impl<'a> Parser<'a> {
             self.cursor += 1;
             let method_tok = self.expect_kind(DefTokenKind::Ident, "a method name")?;
             let method_name = method_tok.span.slice(self.source);
-            let (method, expects_arg) = match method_name {
-                "unquote" => (StringMethod::Unquote, false),
-                "trim" => (StringMethod::Trim, false),
-                "lower" => (StringMethod::Lower, false),
-                "startsWith" => (StringMethod::StartsWith, true),
-                "endsWith" => (StringMethod::EndsWith, true),
-                other => {
-                    return Err(DefParseError::new(
-                        format!("unknown string helper '.{other}()'"),
-                        method_tok.span,
-                    ));
-                }
+            let Some((method, expects_arg)) = StringMethod::from_name(method_name) else {
+                return Err(DefParseError::new(
+                    format!("unknown string helper '.{method_name}()'"),
+                    method_tok.span,
+                ));
             };
 
             self.expect_kind(DefTokenKind::OpenParen, "'('")?;

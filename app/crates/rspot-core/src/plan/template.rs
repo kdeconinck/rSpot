@@ -173,8 +173,29 @@ fn read_placeholder(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, span: 
     ))
 }
 
+/// Splits on `.` characters that are not inside a double-quoted argument.
+fn split_outside_quotes(raw: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+
+    for (idx, ch) in raw.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            '.' if !quoted => {
+                parts.push(&raw[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+
+    parts.push(&raw[start..]);
+    parts
+}
+
 fn parse_placeholder_expr(raw: &str, span: Span) -> Result<(String, Vec<TemplateCall>), LowerError> {
-    let mut segments = raw.split('.');
+    let mut segments = split_outside_quotes(raw).into_iter();
     let mut name = segments.next().unwrap_or_default().trim().to_string();
     let mut calls = Vec::new();
     let mut in_calls = false;
@@ -202,18 +223,11 @@ fn parse_placeholder_expr(raw: &str, span: Span) -> Result<(String, Vec<Template
                 span,
             ));
         };
-        let (method, expects_arg) = match method_name.trim() {
-            "unquote" => (StringMethod::Unquote, false),
-            "trim" => (StringMethod::Trim, false),
-            "lower" => (StringMethod::Lower, false),
-            "startsWith" => (StringMethod::StartsWith, true),
-            "endsWith" => (StringMethod::EndsWith, true),
-            other => {
-                return Err(LowerError::new(
-                    format!("unknown string helper '.{other}()' in message template"),
-                    span,
-                ));
-            }
+        let Some((method, expects_arg)) = StringMethod::from_name(method_name.trim()) else {
+            return Err(LowerError::new(
+                format!("unknown string helper '.{}()' in message template", method_name.trim()),
+                span,
+            ));
         };
 
         let arg_trimmed = arg_text.trim();

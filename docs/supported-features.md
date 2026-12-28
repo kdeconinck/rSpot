@@ -221,6 +221,13 @@ any left-hand fact that *does* match a right-hand fact on the given key(s).
 | `.lower()` | Converts text to lowercase |
 | `.startsWith("prefix")` | Returns `true` if text starts with `"prefix"` |
 | `.endsWith("suffix")` | Returns `true` if text ends with `"suffix"` |
+| `.compact()` | Removes all whitespace, so `a . b` equals `a.b` |
+| `.first("sep")` | Text before the first `"sep"` (whole text if absent) |
+| `.last("sep")` | Text after the last `"sep"` (whole text if absent) |
+| `.parts("sep")` | Number of `"sep"`-separated parts, as an integer |
+
+For a dotted reference captured as `ref:(ident ("." ident)*)`, `ref.first(".")` is the root, `ref.last(".")` the
+final segment, and `ref.parts(".") == 3` tests its depth. The separator must not be empty.
 
 ### `message` & `why` Templates
 

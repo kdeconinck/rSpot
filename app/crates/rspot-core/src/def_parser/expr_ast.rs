@@ -45,6 +45,36 @@ pub enum StringMethod {
 
     /// Returns `true` when text ends with the given suffix.
     EndsWith,
+
+    /// Removes every whitespace character, so `a . b` and `a.b` compare equal.
+    Compact,
+
+    /// Returns the text before the first occurrence of the separator (the whole text when absent).
+    First,
+
+    /// Returns the text after the last occurrence of the separator (the whole text when absent).
+    Last,
+
+    /// Returns the number of separator-delimited parts as an integer.
+    Parts,
+}
+
+impl StringMethod {
+    /// Resolves a helper name to its method and whether it requires one argument.
+    pub fn from_name(name: &str) -> Option<(Self, bool)> {
+        match name {
+            "unquote" => Some((Self::Unquote, false)),
+            "trim" => Some((Self::Trim, false)),
+            "lower" => Some((Self::Lower, false)),
+            "startsWith" => Some((Self::StartsWith, true)),
+            "endsWith" => Some((Self::EndsWith, true)),
+            "compact" => Some((Self::Compact, false)),
+            "first" => Some((Self::First, true)),
+            "last" => Some((Self::Last, true)),
+            "parts" => Some((Self::Parts, true)),
+            _ => None,
+        }
+    }
 }
 
 /// Parsed boolean or comparison expression used inside a rule's `where` clause.

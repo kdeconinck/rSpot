@@ -255,6 +255,30 @@ pub fn apply_string_method(method: StringMethod, text: &str, arg: Option<&str>) 
             let suffix = arg.ok_or_else(|| "endsWith requires a suffix argument".to_string())?;
             Ok(Value::Bool(text.ends_with(suffix)))
         }
+        StringMethod::Compact => Ok(Value::Str(text.chars().filter(|ch| !ch.is_whitespace()).collect())),
+        StringMethod::First => {
+            let sep = separator(arg, "first")?;
+            Ok(Value::Str(
+                text.split_once(sep).map_or(text, |(head, _)| head).to_string(),
+            ))
+        }
+        StringMethod::Last => {
+            let sep = separator(arg, "last")?;
+            Ok(Value::Str(
+                text.rsplit_once(sep).map_or(text, |(_, tail)| tail).to_string(),
+            ))
+        }
+        StringMethod::Parts => {
+            let sep = separator(arg, "parts")?;
+            Ok(Value::Int(text.split(sep).count() as i64))
+        }
+    }
+}
+
+fn separator<'a>(arg: Option<&'a str>, method: &str) -> Result<&'a str, String> {
+    match arg {
+        Some(sep) if !sep.is_empty() => Ok(sep),
+        _ => Err(format!("{method} requires a non-empty separator argument")),
     }
 }
 
