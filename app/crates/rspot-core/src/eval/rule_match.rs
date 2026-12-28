@@ -3,6 +3,8 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Detailed match tree emitted by [`parse_source`](super::parse_source).
+use std::collections::BTreeMap;
+
 use super::MatchedStep;
 use crate::{Severity, Span, Symbol};
 
@@ -20,4 +22,7 @@ pub struct RuleMatch {
 
     /// Ordered segments describing each matched token and skipped span.
     pub steps: Vec<MatchedStep>,
+
+    /// Named captures bound during the match, mapping capture name to matched byte span.
+    pub captures: BTreeMap<String, Span>,
 }

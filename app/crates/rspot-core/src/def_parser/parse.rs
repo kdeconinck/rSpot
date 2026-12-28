@@ -498,6 +498,27 @@ impl<'a> Parser<'a> {
                 return Ok(None);
             }
 
+            if self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|next| next.kind == DefTokenKind::Colon)
+            {
+                self.cursor += 2;
+
+                let Some(inner) = self.try_parse_pattern_item()? else {
+                    return Err(DefParseError::new(
+                        format!("expected a pattern item after '{text}:'"),
+                        self.peek().map_or_else(|| self.eof_span(), |tok| tok.span),
+                    ));
+                };
+
+                return Ok(Some(PatternItemAst::Capture {
+                    name: text.to_string(),
+                    name_span: token.span,
+                    inner: Box::new(inner),
+                }));
+            }
+
             self.cursor += 1;
 
             let item = match text {
@@ -985,6 +1006,21 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(ast.rules[0].excludes, vec!["**/gen/**", "*.tmp"]);
+    }
+
+    #[test]
+    fn parse_definition_named_capture_parses_capture_node() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid target:ident message "m" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            &ast.rules[0].pattern[0],
+            crate::PatternItemAst::Capture { name, .. } if name == "target"
+        ));
     }
 
     #[test]

@@ -192,7 +192,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 39: Reusable `pattern` declarations**
   Parse and lower named `pattern` definitions (including recursive balanced patterns) into the single-pass parser.
   Unit-test reuse across two rules and cycle-safety.
-- [ ] **Phase 40: Named captures & partial-branch check**
+- [x] **Phase 40: Named captures & partial-branch check**
   Support `name:ident` / `name:rule` captures and emit a compile-time error if a capture is not guaranteed on every
   alternation branch. Unit-test valid captures and rejected partial captures.
 - [ ] **Phase 41: Message & `why` interpolation**

@@ -4,6 +4,8 @@
 // =====================================================================================================================
 //! Token-sequence `forbid` rule evaluator and source runner.
 
+use std::collections::BTreeMap;
+
 use crate::{
     Diagnostic, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep, SourceFile, SourcePlan, Span,
     Token, TokenStream, lex_literals_ignoring,
@@ -116,6 +118,7 @@ fn collect_matches(
                 severity: rule.severity,
                 span,
                 steps: state.matched,
+                captures: state.captures,
             });
 
             index = state.tok_idx;
@@ -133,6 +136,7 @@ struct MatchState {
     tok_idx: usize,
     require_ws: bool,
     matched: Vec<MatchedStep>,
+    captures: BTreeMap<String, Span>,
     active_patterns: Vec<(usize, usize)>,
 }
 
@@ -141,6 +145,7 @@ enum Cont<'a> {
     Step(&'a RuleStep),
     Repeat { inner: &'a RuleStep, min_tok: usize },
     ExitPattern,
+    ExitCapture { name: &'a str, start_tok: usize },
 }
 
 fn match_from(
@@ -155,6 +160,7 @@ fn match_from(
         tok_idx: start,
         require_ws: false,
         matched: Vec::new(),
+        captures: BTreeMap::new(),
         active_patterns: Vec::new(),
     };
 
@@ -318,6 +324,29 @@ fn match_cont(
 
             match_cont(tokens, patterns, source, rest, state)
         }
+        Cont::Step(RuleStep::Capture { name, inner }) => {
+            let mut next = Vec::with_capacity(rest.len() + 2);
+            next.push(Cont::Step(inner));
+            next.push(Cont::ExitCapture {
+                name,
+                start_tok: state.tok_idx,
+            });
+            next.extend_from_slice(rest);
+
+            match_cont(tokens, patterns, source, &next, state)
+        }
+        Cont::ExitCapture { name, start_tok } => {
+            let span = if state.tok_idx > start_tok {
+                Span::new(tokens[start_tok].span.start, tokens[state.tok_idx - 1].span.end)
+            } else {
+                let offset = tokens.get(start_tok).map_or(source.len() as u32, |tok| tok.span.start);
+                Span::new(offset, offset)
+            };
+
+            state.captures.insert(name.to_string(), span);
+
+            match_cont(tokens, patterns, source, rest, state)
+        }
         Cont::ExitPattern => {
             let _ = state.active_patterns.pop();
 
@@ -342,6 +371,7 @@ mod tests {
             id,
             severity: Severity::Warn,
             steps: token_ids.into_iter().map(RuleStep::Token).collect(),
+            captures: Vec::new(),
             excludes: Vec::new(),
             message: "Remove TODO.".to_string(),
         }
@@ -803,6 +833,47 @@ source x from "*.x" {
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn parse_source_named_capture_records_matched_span() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern qual = ident ("." ident)*
+  warn R forbid target:qual "(" ... ")" message "m"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "console.log(1)");
+        let file = sources.get(id);
+
+        // Act.
+        let report = super::parse_source(&plan, file);
+
+        // Assert.
+        let captured = report.matches[0].captures["target"].slice(file.text());
+
+        assert_eq!(captured, "console.log");
+    }
+
+    #[test]
+    fn parse_source_alternation_capture_binds_winning_branch() {
+        // Arrange.
+        let plan = plan_for(r#"source x from "*.x" { warn R forbid (verb:"get" | verb:"post") message "m" }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "post");
+        let file = sources.get(id);
+
+        // Act.
+        let report = super::parse_source(&plan, file);
+
+        // Assert.
+        let captured = report.matches[0].captures["verb"].slice(file.text());
+
+        assert_eq!(captured, "post");
     }
 
     #[test]

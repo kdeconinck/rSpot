@@ -18,6 +18,9 @@ pub struct ForbidRule {
     /// Ordered sequence of token and flat-skip steps matched by this rule.
     pub steps: Vec<RuleStep>,
 
+    /// Names of captures guaranteed to be bound on every match.
+    pub captures: Vec<String>,
+
     /// Exclude globs skipping this rule on matching file paths.
     pub excludes: Vec<String>,
 

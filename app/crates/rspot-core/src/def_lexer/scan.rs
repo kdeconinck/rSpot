@@ -45,6 +45,7 @@ impl<'a> Scanner<'a> {
             '(' => DefToken::new(DefTokenKind::OpenParen, span(start, self.cursor)),
             ')' => DefToken::new(DefTokenKind::CloseParen, span(start, self.cursor)),
             ',' => DefToken::new(DefTokenKind::Comma, span(start, self.cursor)),
+            ':' => DefToken::new(DefTokenKind::Colon, span(start, self.cursor)),
             '=' => DefToken::new(DefTokenKind::Equals, span(start, self.cursor)),
             '|' => DefToken::new(DefTokenKind::Pipe, span(start, self.cursor)),
             '~' => DefToken::new(DefTokenKind::Tilde, span(start, self.cursor)),
@@ -301,6 +302,18 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens[1], DefToken::new(DefTokenKind::Number, Span::new(3, 5)));
+    }
+
+    #[test]
+    fn lex_definition_colon_emits_colon_token() {
+        // Arrange.
+        let source = "name:ident";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(tokens[1], DefToken::new(DefTokenKind::Colon, Span::new(4, 5)));
     }
 
     #[test]

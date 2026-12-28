@@ -31,4 +31,13 @@ pub enum RuleStep {
 
     /// Invokes a named reusable pattern stored at this index in [`SourcePlan::patterns`](super::SourcePlan).
     Pattern(usize),
+
+    /// Captures the byte span matched by `inner` under `name`.
+    Capture {
+        /// Capture binding name.
+        name: String,
+
+        /// Inner step whose matched span is recorded.
+        inner: Box<RuleStep>,
+    },
 }

@@ -75,4 +75,16 @@ pub enum PatternItemAst {
 
     /// Repeated pattern item matching one or more times (`+`).
     OneOrMore(Box<PatternItemAst>),
+
+    /// Captures the span matched by `inner` under `name` (`name:item`).
+    Capture {
+        /// Capture binding name.
+        name: String,
+
+        /// Span covering the capture name in the definition file.
+        name_span: Span,
+
+        /// Inner pattern item whose matched span is captured.
+        inner: Box<PatternItemAst>,
+    },
 }

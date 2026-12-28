@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::{
     CommentSpec, ForbidRule, InterpSpec, LowerError, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef,
@@ -41,6 +41,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
     for rule in &ast.rules {
+        let captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
         let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens)?;
 
         let id = interner.intern(&rule.id);
@@ -49,6 +50,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             id,
             severity: rule.severity,
             steps,
+            captures: captures.into_iter().collect(),
             excludes: rule.excludes.clone(),
             message: rule.message.clone(),
         });
@@ -92,6 +94,73 @@ fn collect_pattern_indices(
     }
 
     Ok(indices)
+}
+
+fn validate_guaranteed_captures(
+    items: &[PatternItemAst],
+    fallback_span: crate::Span,
+) -> Result<BTreeSet<String>, LowerError> {
+    let mut caps = BTreeSet::new();
+
+    for item in items {
+        caps.extend(collect_item_captures(item, fallback_span)?);
+    }
+
+    Ok(caps)
+}
+
+fn collect_item_captures(item: &PatternItemAst, fallback_span: crate::Span) -> Result<BTreeSet<String>, LowerError> {
+    match item {
+        PatternItemAst::Capture { name, name_span, inner } => {
+            let mut caps = collect_item_captures(inner, *name_span)?;
+            caps.insert(name.clone());
+
+            Ok(caps)
+        }
+        PatternItemAst::Seq(items) => validate_guaranteed_captures(items, fallback_span),
+        PatternItemAst::OneOrMore(inner) => collect_item_captures(inner, fallback_span),
+        PatternItemAst::Optional(inner) | PatternItemAst::ZeroOrMore(inner) => {
+            let inner_caps = collect_item_captures(inner, fallback_span)?;
+
+            if let Some(first) = inner_caps.first() {
+                return Err(LowerError::new(
+                    format!("capture '{first}' inside an optional group is not guaranteed to match"),
+                    fallback_span,
+                ));
+            }
+
+            Ok(BTreeSet::new())
+        }
+        PatternItemAst::Alt(branches) => {
+            let mut iter = branches.iter();
+            let Some(first_branch) = iter.next() else {
+                return Ok(BTreeSet::new());
+            };
+
+            let first_caps = collect_item_captures(first_branch, fallback_span)?;
+            let mut common = first_caps.clone();
+            let mut all = first_caps;
+
+            for branch in iter {
+                let branch_caps = collect_item_captures(branch, fallback_span)?;
+                common.retain(|name| branch_caps.contains(name));
+                all.extend(branch_caps);
+            }
+
+            if let Some(missing) = all.difference(&common).next() {
+                return Err(LowerError::new(
+                    format!("capture '{missing}' is not bound on every alternation branch"),
+                    fallback_span,
+                ));
+            }
+
+            Ok(common)
+        }
+        PatternItemAst::Literal(_)
+        | PatternItemAst::Builtin { .. }
+        | PatternItemAst::Named { .. }
+        | PatternItemAst::Ellipsis { .. } => Ok(BTreeSet::new()),
+    }
 }
 
 fn lower_rule_steps(
@@ -182,6 +251,12 @@ fn lower_pattern_item(
         }
         PatternItemAst::OneOrMore(inner) => {
             return Ok(RuleStep::OneOrMore(Box::new(lower_pattern_item(inner, ctx, tokens)?)));
+        }
+        PatternItemAst::Capture { name, inner, .. } => {
+            return Ok(RuleStep::Capture {
+                name: name.clone(),
+                inner: Box::new(lower_pattern_item(inner, ctx, tokens)?),
+            });
         }
     };
 
@@ -700,6 +775,51 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(err.message, "character range 'z'..'a' is reversed");
+    }
+
+    #[test]
+    fn lower_source_partial_alternation_capture_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid (verb:"get" | "post") message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "capture 'verb' is not bound on every alternation branch");
+    }
+
+    #[test]
+    fn lower_source_optional_capture_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid (name:ident)? "x" message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(
+            err.message,
+            "capture 'name' inside an optional group is not guaranteed to match"
+        );
+    }
+
+    #[test]
+    fn lower_source_all_branches_binding_same_capture_succeeds() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid (verb:"get" | verb:"post") message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.rules[0].captures, vec!["verb"]);
     }
 
     #[test]
