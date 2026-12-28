@@ -6,7 +6,7 @@
       "tool": {
         "driver": {
           "name": "rSpot",
-          "version": "0.1.0"
+          "version": "{{version}}"
         }
       },
       "columnKind": "unicodeCodePoints",

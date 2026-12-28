@@ -564,7 +564,7 @@ fn analyze_sarif_findings_matches_report_snapshot() {
     // Assert.
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        include_str!("snapshots/analyze.sarif.json")
+        include_str!("snapshots/analyze.sarif.json").replace("{{version}}", rspot_core::version())
     );
 }
 
@@ -584,8 +584,8 @@ fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
     assert_eq!(
         outputs,
         [
-            include_str!("snapshots/clean.json"),
-            include_str!("snapshots/clean.sarif.json")
+            include_str!("snapshots/clean.json").to_string(),
+            include_str!("snapshots/clean.sarif.json").replace("{{version}}", rspot_core::version())
         ]
     );
 }

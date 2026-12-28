@@ -119,7 +119,9 @@ fn format_sarif_findings_matches_schema_snapshot() {
     // Assert.
     assert_eq!(
         output,
-        include_str!("../../tests/snapshots/analyze.sarif.json").trim_end()
+        include_str!("../../tests/snapshots/analyze.sarif.json")
+            .replace("{{version}}", rspot_core::version())
+            .trim_end()
     );
 }
 
@@ -134,6 +136,8 @@ fn format_sarif_no_findings_matches_empty_snapshot() {
     // Assert.
     assert_eq!(
         output,
-        include_str!("../../tests/snapshots/clean.sarif.json").trim_end()
+        include_str!("../../tests/snapshots/clean.sarif.json")
+            .replace("{{version}}", rspot_core::version())
+            .trim_end()
     );
 }
