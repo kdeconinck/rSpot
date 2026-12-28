@@ -73,6 +73,12 @@ These docs describe the current implementation. rSpot is in active development; 
 resolution or whole-program semantics. Patterns recognize text and structure, and facts let you reason about the
 records you explicitly extract. The [troubleshooting guide](troubleshooting.md) explains common matching surprises.
 
+## Commercial use and support
+
+rSpot is free for non-commercial use under its license. Interested in using it commercially?
+[Contact Kevin De Coninck](mailto:kevin.dconinck@gmail.com) to discuss commercial licensing before doing so.
+For details and support enquiries, see [commercial use and support](commercial.md).
+
 ## Project and license
 
 rSpot is maintained by Kevin De Coninck. Source, issues, and contribution discussions live on

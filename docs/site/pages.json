@@ -88,5 +88,11 @@
     "title": "Troubleshooting",
     "group": "Reference",
     "description": "Follow the first missing observation to the smallest useful fix."
+  },
+  {
+    "slug": "commercial",
+    "title": "Commercial use and support",
+    "group": "Project",
+    "description": "Contact Kevin De Coninck to discuss commercial licensing and support for rSpot."
   }
 ]

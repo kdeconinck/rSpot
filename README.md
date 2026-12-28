@@ -27,6 +27,14 @@ inline tests, and multi-file analysis. The browser playground runs locally after
 rSpot is in active development. See the [language reference](https://kdeconinck.github.io/rSpot/language/) for current
 syntax and boundaries. To preview or maintain the documentation, see [the site guide](docs/site/README.md).
 
+## Commercial use and support
+
+rSpot is free for non-commercial use under its [license](LICENSE). If you want to use rSpot commercially,
+please contact [Kevin De Coninck](mailto:kevin.dconinck@gmail.com) to discuss commercial licensing before doing so.
+You can use the same address for commercial support enquiries.
+
+See [commercial use and support](https://kdeconinck.github.io/rSpot/commercial/) for contact details.
+
 ## License
 
 Copyright (c) 2026 Kevin De Coninck. Licensed under `LicenseRef-PolyForm-Noncommercial-1.0.0`.
