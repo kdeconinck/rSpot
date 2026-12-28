@@ -42,6 +42,7 @@ impl<'a> Scanner<'a> {
         let token = match ch {
             '{' => DefToken::new(DefTokenKind::OpenBrace, span(start, self.cursor)),
             '}' => DefToken::new(DefTokenKind::CloseBrace, span(start, self.cursor)),
+            ',' => DefToken::new(DefTokenKind::Comma, span(start, self.cursor)),
             '"' if self.source[start..].starts_with("\"\"\"") => self.read_triple_string(start)?,
             '"' => self.read_string(start)?,
             ch if ch.is_ascii_digit() => self.read_number(start),
@@ -264,6 +265,18 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens[1], DefToken::new(DefTokenKind::Number, Span::new(3, 5)));
+    }
+
+    #[test]
+    fn lex_definition_comma_emits_comma_token() {
+        // Arrange.
+        let source = "\"a\", \"b\"";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(tokens[1], DefToken::new(DefTokenKind::Comma, Span::new(3, 4)));
     }
 
     #[test]

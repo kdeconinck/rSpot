@@ -24,4 +24,7 @@ pub enum DefTokenKind {
 
     /// Closing curly brace (`}`).
     CloseBrace,
+
+    /// Comma separator (`,`).
+    Comma,
 }

@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Lowered execution plan for a single `source` block.
 use super::{ForbidRule, TokenDef};
-use crate::Symbol;
+use crate::{Symbol, glob_match};
 
 /// Inspectable execution plan produced by lowering a [`SourceAst`](crate::SourceAst).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,12 +12,23 @@ pub struct SourcePlan {
     /// Interned source block name.
     pub name: Symbol,
 
-    /// File glob selecting target files for this source.
-    pub glob: String,
+    /// Include globs selecting target files for this source.
+    pub includes: Vec<String>,
+
+    /// Exclude globs filtering out target files for this source.
+    pub excludes: Vec<String>,
 
     /// Deduplicated token definitions to scan in target files.
     pub tokens: Vec<TokenDef>,
 
     /// Lowered rules evaluated against the token stream.
     pub rules: Vec<ForbidRule>,
+}
+
+impl SourcePlan {
+    /// Returns `true` if `path` matches at least one include glob and no exclude glob.
+    pub fn matches_path(&self, path: &str) -> bool {
+        self.includes.iter().any(|pattern| glob_match(pattern, path))
+            && !self.excludes.iter().any(|pattern| glob_match(pattern, path))
+    }
 }

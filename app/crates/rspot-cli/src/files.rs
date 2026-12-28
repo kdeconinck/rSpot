@@ -7,24 +7,21 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Recursively collects files under `root` whose normalized relative path ends with `suffix`.
-pub fn collect_files_by_suffix(root: &Path, suffix: &str) -> io::Result<Vec<PathBuf>> {
+/// Recursively collects files under `root` whose normalized relative path satisfies `predicate`.
+pub fn collect_files_matching(root: &Path, predicate: impl Fn(&str) -> bool) -> io::Result<Vec<PathBuf>> {
     let mut results = Vec::new();
-    walk_dir(root, root, suffix, &mut results)?;
+    walk_dir(root, root, &predicate, &mut results)?;
     results.sort();
 
     Ok(results)
 }
 
-/// Extracts a simple trailing extension/suffix (such as `.txt`) from a glob pattern.
-pub fn suffix_from_glob(glob: &str) -> &str {
-    match glob.rsplit_once('*') {
-        Some((_, tail)) => tail,
-        None => glob,
-    }
-}
-
-fn walk_dir(root: &Path, current: &Path, suffix: &str, results: &mut Vec<PathBuf>) -> io::Result<()> {
+fn walk_dir(
+    root: &Path,
+    current: &Path,
+    predicate: &dyn Fn(&str) -> bool,
+    results: &mut Vec<PathBuf>,
+) -> io::Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
@@ -37,11 +34,11 @@ fn walk_dir(root: &Path, current: &Path, suffix: &str, results: &mut Vec<PathBuf
         let path = entry.path();
 
         if file_type.is_dir() {
-            walk_dir(root, &path, suffix, results)?;
+            walk_dir(root, &path, predicate, results)?;
             continue;
         }
 
-        if file_type.is_file() && matches_suffix(root, &path, suffix) {
+        if file_type.is_file() && predicate(&relative_normalized(root, &path)) {
             results.push(path);
         }
     }
@@ -49,53 +46,14 @@ fn walk_dir(root: &Path, current: &Path, suffix: &str, results: &mut Vec<PathBuf
     Ok(())
 }
 
-fn matches_suffix(root: &Path, path: &Path, suffix: &str) -> bool {
+fn relative_normalized(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
-    let normalized = relative.to_string_lossy().replace('\\', "/");
 
-    normalized.ends_with(suffix)
+    relative.to_string_lossy().replace('\\', "/")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::suffix_from_glob;
-
-    #[test]
-    fn suffix_from_glob_double_star_extension_returns_dot_extension() {
-        // Arrange.
-        let glob = "**/*.txt";
-
-        // Act.
-        let suffix = suffix_from_glob(glob);
-
-        // Assert.
-        assert_eq!(suffix, ".txt");
-    }
-
-    #[test]
-    fn suffix_from_glob_single_star_extension_returns_dot_extension() {
-        // Arrange.
-        let glob = "*.rs";
-
-        // Act.
-        let suffix = suffix_from_glob(glob);
-
-        // Assert.
-        assert_eq!(suffix, ".rs");
-    }
-
-    #[test]
-    fn suffix_from_glob_literal_name_returns_full_pattern() {
-        // Arrange.
-        let glob = "notes.txt";
-
-        // Act.
-        let suffix = suffix_from_glob(glob);
-
-        // Assert.
-        assert_eq!(suffix, "notes.txt");
-    }
-
     #[cfg(unix)]
     mod symlink_tests {
         use std::fs;
@@ -103,7 +61,7 @@ mod tests {
         use std::path::PathBuf;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use super::super::collect_files_by_suffix;
+        use super::super::collect_files_matching;
 
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -128,7 +86,7 @@ mod tests {
         }
 
         #[test]
-        fn collect_files_by_suffix_skips_symlinked_directory() {
+        fn collect_files_matching_skips_symlinked_directory() {
             // Arrange.
             let root = TempDir::new("link_dir_root");
             let outside = TempDir::new("link_dir_outside");
@@ -137,14 +95,14 @@ mod tests {
             symlink(&outside.path, root.path.join("linked")).unwrap();
 
             // Act.
-            let found = collect_files_by_suffix(&root.path, ".txt").unwrap();
+            let found = collect_files_matching(&root.path, |path| path.ends_with(".txt")).unwrap();
 
             // Assert.
             assert_eq!(found, vec![root.path.join("inside.txt")]);
         }
 
         #[test]
-        fn collect_files_by_suffix_skips_symlinked_file() {
+        fn collect_files_matching_skips_symlinked_file() {
             // Arrange.
             let root = TempDir::new("link_file_root");
             let outside = TempDir::new("link_file_outside");
@@ -154,7 +112,7 @@ mod tests {
             symlink(&outside_file, root.path.join("linked.txt")).unwrap();
 
             // Act.
-            let found = collect_files_by_suffix(&root.path, ".txt").unwrap();
+            let found = collect_files_matching(&root.path, |path| path.ends_with(".txt")).unwrap();
 
             // Assert.
             assert_eq!(found, vec![root.path.join("inside.txt")]);

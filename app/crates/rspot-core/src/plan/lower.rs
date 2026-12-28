@@ -35,7 +35,8 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
 
     Ok(SourcePlan {
         name,
-        glob: ast.glob.clone(),
+        includes: ast.includes.clone(),
+        excludes: ast.excludes.clone(),
         tokens,
         rules,
     })
@@ -82,7 +83,7 @@ source txt from "**/*.txt" {
     }
 
     #[test]
-    fn lower_source_preserves_glob() {
+    fn lower_source_preserves_includes() {
         // Arrange.
         let ast = parse_definition(SAMPLE).unwrap();
         let mut interner = Interner::new();
@@ -91,7 +92,65 @@ source txt from "**/*.txt" {
         let plan = lower_source(&ast, &mut interner).unwrap();
 
         // Assert.
-        assert_eq!(plan.glob, "**/*.txt");
+        assert_eq!(plan.includes, vec!["**/*.txt"]);
+    }
+
+    #[test]
+    fn lower_source_preserves_excludes() {
+        // Arrange.
+        let source = r#"source txt from "**/*.txt" excluding "**/gen/**" {}"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.excludes, vec!["**/gen/**"]);
+    }
+
+    #[test]
+    fn matches_path_included_file_returns_true() {
+        // Arrange.
+        let source = r#"source notes from "**/*.txt", "**/*.md" excluding "**/gen/**" {}"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Act.
+        let matched = plan.matches_path("docs/readme.md");
+
+        // Assert.
+        assert!(matched);
+    }
+
+    #[test]
+    fn matches_path_excluded_file_returns_false() {
+        // Arrange.
+        let source = r#"source notes from "**/*.txt" excluding "**/gen/**" {}"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Act.
+        let matched = plan.matches_path("src/gen/notes.txt");
+
+        // Assert.
+        assert!(!matched);
+    }
+
+    #[test]
+    fn matches_path_non_matching_file_returns_false() {
+        // Arrange.
+        let ast = parse_definition(SAMPLE).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Act.
+        let matched = plan.matches_path("src/main.rs");
+
+        // Assert.
+        assert!(!matched);
     }
 
     #[test]

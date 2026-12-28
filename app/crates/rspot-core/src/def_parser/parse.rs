@@ -55,7 +55,13 @@ impl<'a> Parser<'a> {
         self.expect_keyword("source")?;
         let name_token = self.expect_kind(DefTokenKind::Ident, "a source name")?;
         self.expect_keyword("from")?;
-        let glob = self.expect_string("a file glob string")?;
+        let includes = self.parse_string_list("a file glob string")?;
+        let excludes = if self.peek_is_keyword("excluding") {
+            self.expect_keyword("excluding")?;
+            self.parse_string_list("an exclude glob string")?
+        } else {
+            Vec::new()
+        };
         self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
 
         let mut rules = Vec::new();
@@ -73,9 +79,21 @@ impl<'a> Parser<'a> {
         Ok(SourceAst {
             name: name_token.span.slice(self.source).to_string(),
             name_span: name_token.span,
-            glob: glob.value,
+            includes,
+            excludes,
             rules,
         })
+    }
+
+    fn parse_string_list(&mut self, label: &str) -> Result<Vec<String>, DefParseError> {
+        let mut items = vec![self.expect_string(label)?.value];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            items.push(self.expect_string(label)?.value);
+        }
+
+        Ok(items)
     }
 
     fn parse_rule(&mut self) -> Result<RuleAst, DefParseError> {
@@ -302,7 +320,7 @@ source txt from "**/*.txt" {
     }
 
     #[test]
-    fn parse_definition_valid_source_sets_glob() {
+    fn parse_definition_valid_source_sets_includes() {
         // Arrange.
         let source = SAMPLE;
 
@@ -310,7 +328,43 @@ source txt from "**/*.txt" {
         let ast = parse_definition(source).unwrap();
 
         // Assert.
-        assert_eq!(ast.glob, "**/*.txt");
+        assert_eq!(ast.includes, vec!["**/*.txt"]);
+    }
+
+    #[test]
+    fn parse_definition_multiple_from_globs_sets_all_includes() {
+        // Arrange.
+        let source = r#"source notes from "**/*.txt", "**/*.md" {}"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(ast.includes, vec!["**/*.txt", "**/*.md"]);
+    }
+
+    #[test]
+    fn parse_definition_excluding_clause_sets_excludes() {
+        // Arrange.
+        let source = r#"source notes from "**/*.txt" excluding "**/gen/**", "**/tmp/**" {}"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(ast.excludes, vec!["**/gen/**", "**/tmp/**"]);
+    }
+
+    #[test]
+    fn parse_definition_trailing_comma_in_from_returns_error() {
+        // Arrange.
+        let source = r#"source notes from "**/*.txt", {}"#;
+
+        // Act.
+        let err = parse_definition(source).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "expected a file glob string, found '{'");
     }
 
     #[test]

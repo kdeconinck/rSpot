@@ -165,3 +165,28 @@ fn analyze_invalid_definition_reports_line_and_column() {
 
     assert!(stderr.contains("rules.rspot@2:3 - "));
 }
+
+#[test]
+fn analyze_multiple_from_and_excluding_filters_target_files() {
+    // Arrange.
+    let ws = TempWorkspace::new("from_excluding");
+    ws.write(
+        "rules.rspot",
+        concat!(
+            r#"source notes from "**/*.txt", "**/*.md" excluding "**/generated/**" "#,
+            r#"{ error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+        ),
+    );
+    ws.write("docs/notes.txt", "TODO");
+    ws.write("docs/readme.md", "clean");
+    ws.write("src/generated/skip.txt", "TODO");
+    ws.write("src/other.rs", "TODO");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("Analyzed 2 file(s): 1 error(s), 0 warning(s), 0 info - Analysis took "));
+}

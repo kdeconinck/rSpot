@@ -14,7 +14,7 @@ use rspot_core::{CompiledDefinition, Diagnostic, Severity, SourceTable};
 use rspot_output::Table;
 
 use crate::definition::load_definition;
-use crate::files::{collect_files_by_suffix, suffix_from_glob};
+use crate::files::collect_files_matching;
 
 /// Runs a `.rspot` definition against every matching file in a directory.
 pub struct AnalyzeCommand;
@@ -73,9 +73,8 @@ struct SeverityCounts {
 }
 
 fn load_sources(compiled: &CompiledDefinition, root: &Path) -> Result<SourceTable, String> {
-    let suffix = suffix_from_glob(&compiled.plan().glob);
-    let paths =
-        collect_files_by_suffix(root, suffix).map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
+    let paths = collect_files_matching(root, |path| compiled.plan().matches_path(path))
+        .map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
 
     let mut table = SourceTable::new();
 

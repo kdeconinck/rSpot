@@ -6,7 +6,7 @@
 use super::RuleAst;
 use crate::Span;
 
-/// Parsed representation of a `source <name> from "<glob>" { ... }` block.
+/// Parsed representation of a `source <name> from "<glob>", ... [excluding "<glob>", ...] { ... }` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceAst {
     /// Declared source block name.
@@ -15,8 +15,11 @@ pub struct SourceAst {
     /// Span covering the source block name.
     pub name_span: Span,
 
-    /// Unescaped glob pattern selecting target files.
-    pub glob: String,
+    /// Unescaped glob patterns selecting target files.
+    pub includes: Vec<String>,
+
+    /// Unescaped glob patterns excluding target files.
+    pub excludes: Vec<String>,
 
     /// Rules declared inside the source block.
     pub rules: Vec<RuleAst>,
