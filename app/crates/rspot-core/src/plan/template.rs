@@ -95,17 +95,27 @@ impl MessageTemplate {
 
     /// Renders this template by substituting `{name}` placeholders from `captures` in `source`.
     pub fn render(&self, captures: &BTreeMap<String, Span>, source: &str) -> String {
+        let values: BTreeMap<String, Value> = captures
+            .iter()
+            .map(|(k, span)| (k.clone(), Value::Str(span.slice(source).to_string())))
+            .collect();
+
+        self.render_values(&values)
+    }
+
+    /// Renders this template by substituting `{name}` placeholders from pre-evaluated `values`.
+    pub fn render_values(&self, values: &BTreeMap<String, Value>) -> String {
         let mut output = String::new();
 
         for part in &self.parts {
             match part {
                 TemplatePart::Literal(text) => output.push_str(text),
                 TemplatePart::Placeholder { name, calls } => {
-                    let Some(span) = captures.get(name) else {
+                    let Some(initial) = values.get(name) else {
                         continue;
                     };
 
-                    let mut current = Value::Str(span.slice(source).to_string());
+                    let mut current = initial.clone();
 
                     for call in calls {
                         let Value::Str(ref text) = current else {
@@ -165,11 +175,21 @@ fn read_placeholder(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, span: 
 
 fn parse_placeholder_expr(raw: &str, span: Span) -> Result<(String, Vec<TemplateCall>), LowerError> {
     let mut segments = raw.split('.');
-    let name = segments.next().unwrap_or_default().trim().to_string();
+    let mut name = segments.next().unwrap_or_default().trim().to_string();
     let mut calls = Vec::new();
+    let mut in_calls = false;
 
     for segment in segments {
         let trimmed = segment.trim();
+
+        // Treat leading `.ident` segments without `(` as dotted field paths (e.g. `{r.file.path}`).
+        if !in_calls && !trimmed.contains('(') {
+            name.push('.');
+            name.push_str(trimmed);
+            continue;
+        }
+
+        in_calls = true;
         let Some((method_name, rest)) = trimmed.split_once('(') else {
             return Err(LowerError::new(
                 format!("invalid method call '.{trimmed}' in message template"),

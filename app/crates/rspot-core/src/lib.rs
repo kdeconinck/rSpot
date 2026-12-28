@@ -20,8 +20,8 @@ mod token;
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    InterpSpecAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
-    TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, parse_definition, parse_definition_file,
+    FactRuleAst, InterpSpecAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod,
+    StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst, parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
@@ -32,9 +32,9 @@ pub use interner::{Interner, Symbol};
 pub use lexer::{IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, lex_literals_with_comments};
 pub use line_map::{LineCol, LineMap};
 pub use plan::{
-    CommentSpec, CompiledDefinition, ComputedField, EvalCtx, FactDef, ForbidRule, InnerMatch, InterpSpec, LowerError,
-    MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr,
-    TokenPattern, Value, WhereExpr, lower_source,
+    CommentSpec, CompiledDefinition, ComputedField, EvalCtx, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec,
+    LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef,
+    TokenExpr, TokenPattern, Value, WhereExpr, lower_source,
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;

@@ -43,8 +43,13 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
         .iter()
         .filter(|rule| !rule.is_excluded(file.path()))
         .collect();
+    let active_fact_rules: Vec<&crate::FactRule> = plan
+        .fact_rules
+        .iter()
+        .filter(|rule| !rule.is_excluded(file.path()))
+        .collect();
 
-    if active_rules.is_empty() {
+    if active_rules.is_empty() && active_fact_rules.is_empty() {
         return Vec::new();
     }
 
@@ -66,7 +71,63 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
         ));
     }
 
+    if !active_fact_rules.is_empty() {
+        let facts = crate::extract_facts(plan, file);
+
+        for rule in active_fact_rules {
+            diagnostics.extend(evaluate_fact_rule(rule, &facts, &plan.patterns, ignore, file));
+        }
+    }
+
     diagnostics.sort_by_key(|diag| diag.span.start);
+
+    diagnostics
+}
+
+fn evaluate_fact_rule(
+    rule: &crate::FactRule,
+    facts: &[crate::FactInstance],
+    patterns: &[RuleStep],
+    ignore: IgnoreRules<'_>,
+    file: &SourceFile,
+) -> Vec<Diagnostic> {
+    let empty_caps = BTreeMap::new();
+    let mut diagnostics = Vec::new();
+
+    for fact in facts.iter().filter(|fact| fact.fact_name == rule.fact_name) {
+        let mut values = BTreeMap::new();
+
+        for meta in ["file.path", "file.dir", "file.name", "file.ext", "line", "span"] {
+            if let Some(val) = fact.get(meta) {
+                values.insert(format!("{}.{meta}", rule.var), val);
+            }
+        }
+
+        for (name, val) in &fact.fields {
+            values.insert(format!("{}.{name}", rule.var), val.clone());
+        }
+
+        if let Some(filter) = &rule.filter
+            && !filter.matches_with(EvalCtx {
+                captures: &empty_caps,
+                values: Some(&values),
+                source: file.text(),
+                ignore,
+                patterns,
+            })
+        {
+            continue;
+        }
+
+        diagnostics.push(Diagnostic {
+            rule_id: rule.id,
+            severity: rule.severity,
+            source: file.id(),
+            span: fact.span,
+            message: rule.message.render_values(&values),
+            why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+        });
+    }
 
     diagnostics
 }
@@ -968,6 +1029,48 @@ source x from "*.x" {
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_for_each_rule_filters_and_interpolates_fact_fields() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore comments "//"
+  ignore strings "\""
+  fact Route match verb:("MapGet" | "MapPost") "(" route:str ")" chain:("." ident "(" str ")")* {
+    clean_route = route.unquote()
+    has_tag = chain contains ".tag("
+  }
+
+  warn ROUTE_MISSING_TAG
+    for each r in Route
+    where !r.has_tag
+    message "Route '{r.clean_route}' in '{r.file.name}' is missing a tag."
+    why "Add .tag(...) to {r.verb}."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("api/Routes.cs", "MapGet(\"/ok\").tag(\"Ok\"); MapPost(\"/missing\")");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(
+            (
+                diagnostics.len(),
+                diagnostics[0].message.as_str(),
+                diagnostics[0].why.as_deref()
+            ),
+            (
+                1,
+                "Route '/missing' in 'Routes.cs' is missing a tag.",
+                Some("Add .tag(...) to MapPost.")
+            )
+        );
     }
 
     #[test]

@@ -219,7 +219,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 47: Computed fields on `fact`**
   Support derived fields inside a `fact` (e.g. `has_tag = chain contains ".tag("`). Unit-test boolean and string
   computed fields.
-- [ ] **Phase 48: `for each` rule syntax**
+- [x] **Phase 48: `for each` rule syntax**
   Unify per-fact rules (`for each r in Route where !r.has_tag`). Unit-test filtering and `{r.field}` messages.
 - [ ] **Phase 49: CLI `rspot inspect`**
   Register via `rspot-cmd` and dump extracted facts, fields, computed values, and spans via `rspot-output` `Tree`.

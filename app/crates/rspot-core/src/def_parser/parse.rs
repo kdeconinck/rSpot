@@ -6,8 +6,8 @@
 use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    InterpSpecAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
-    TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
+    FactRuleAst, InterpSpecAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod,
+    StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -40,6 +40,11 @@ struct ParsedString {
     span: Span,
 }
 
+enum ParsedRule {
+    Pattern(RuleAst),
+    Fact(FactRuleAst),
+}
+
 struct Parser<'a> {
     source: &'a str,
     tokens: &'a [DefToken],
@@ -70,6 +75,7 @@ impl<'a> Parser<'a> {
         let mut pattern_decls = Vec::new();
         let mut fact_decls = Vec::new();
         let mut rules = Vec::new();
+        let mut fact_rules = Vec::new();
 
         while let Some(token) = self.peek() {
             if token.kind == DefTokenKind::CloseBrace {
@@ -96,7 +102,10 @@ impl<'a> Parser<'a> {
                 continue;
             }
 
-            rules.push(self.parse_rule()?);
+            match self.parse_rule()? {
+                ParsedRule::Pattern(rule) => rules.push(rule),
+                ParsedRule::Fact(rule) => fact_rules.push(rule),
+            }
         }
 
         self.expect_kind(DefTokenKind::CloseBrace, "'}'")?;
@@ -113,6 +122,7 @@ impl<'a> Parser<'a> {
             pattern_decls,
             fact_decls,
             rules,
+            fact_rules,
         })
     }
 
@@ -407,9 +417,34 @@ impl<'a> Parser<'a> {
         Ok(items)
     }
 
-    fn parse_rule(&mut self) -> Result<RuleAst, DefParseError> {
+    fn parse_rule(&mut self) -> Result<ParsedRule, DefParseError> {
         let severity = self.parse_severity()?;
         let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
+
+        if self.peek_is_keyword("for") {
+            self.expect_keyword("for")?;
+            self.expect_keyword("each")?;
+            let var_tok = self.expect_kind(DefTokenKind::Ident, "a loop variable name")?;
+            self.expect_keyword("in")?;
+            let fact_tok = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
+            let filter = self.parse_optional_where()?;
+            let excludes = self.parse_optional_excludes()?;
+            let (message, why) = self.parse_message_and_why()?;
+
+            return Ok(ParsedRule::Fact(FactRuleAst {
+                severity,
+                id: id_token.span.slice(self.source).to_string(),
+                id_span: id_token.span,
+                var: var_tok.span.slice(self.source).to_string(),
+                fact_name: fact_tok.span.slice(self.source).to_string(),
+                fact_span: fact_tok.span,
+                filter,
+                excludes,
+                message,
+                why,
+            }));
+        }
+
         self.expect_keyword("forbid")?;
         let pattern = self.parse_forbid_pattern()?;
         let inner_match = if self.peek_is_keyword("match") {
@@ -425,23 +460,11 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let filter = if self.peek_is_keyword("where") {
-            self.expect_keyword("where")?;
-            Some(self.parse_expr_or()?)
-        } else {
-            None
-        };
+        let filter = self.parse_optional_where()?;
         let excludes = self.parse_optional_excludes()?;
-        self.expect_keyword("message")?;
-        let message = self.expect_literal("a message string")?;
-        let why = if self.peek_is_keyword("why") {
-            self.expect_keyword("why")?;
-            Some(self.expect_literal("a why explanation string")?)
-        } else {
-            None
-        };
+        let (message, why) = self.parse_message_and_why()?;
 
-        Ok(RuleAst {
+        Ok(ParsedRule::Pattern(RuleAst {
             severity,
             id: id_token.span.slice(self.source).to_string(),
             id_span: id_token.span,
@@ -451,7 +474,29 @@ impl<'a> Parser<'a> {
             excludes,
             message,
             why,
-        })
+        }))
+    }
+
+    fn parse_optional_where(&mut self) -> Result<Option<ExprAst>, DefParseError> {
+        if !self.peek_is_keyword("where") {
+            return Ok(None);
+        }
+
+        self.expect_keyword("where")?;
+        self.parse_expr_or().map(Some)
+    }
+
+    fn parse_message_and_why(&mut self) -> Result<(LiteralAst, Option<LiteralAst>), DefParseError> {
+        self.expect_keyword("message")?;
+        let message = self.expect_literal("a message string")?;
+        let why = if self.peek_is_keyword("why") {
+            self.expect_keyword("why")?;
+            Some(self.expect_literal("a why explanation string")?)
+        } else {
+            None
+        };
+
+        Ok((message, why))
     }
 
     fn parse_expr_or(&mut self) -> Result<ExprAst, DefParseError> {
@@ -630,10 +675,30 @@ impl<'a> Parser<'a> {
                 match text {
                     "true" => Ok(ExprAst::Bool(true)),
                     "false" => Ok(ExprAst::Bool(false)),
-                    _ => Ok(ExprAst::Capture {
-                        name: text.to_string(),
-                        span: token.span,
-                    }),
+                    _ => {
+                        let mut name = text.to_string();
+
+                        // Consume dotted field paths (e.g. `r.has_tag`, `r.file.dir`) while leaving
+                        // `.method(...)` calls for `parse_expr_postfix`.
+                        while self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Dot)
+                            && self
+                                .tokens
+                                .get(self.cursor + 1)
+                                .is_some_and(|tok| tok.kind == DefTokenKind::Ident)
+                            && !self
+                                .tokens
+                                .get(self.cursor + 2)
+                                .is_some_and(|tok| tok.kind == DefTokenKind::OpenParen)
+                        {
+                            self.cursor += 1;
+                            let field_tok = self.tokens[self.cursor];
+                            self.cursor += 1;
+                            name.push('.');
+                            name.push_str(field_tok.span.slice(self.source));
+                        }
+
+                        Ok(ExprAst::Capture { name, span: token.span })
+                    }
                 }
             }
             _ => Err(DefParseError::new(

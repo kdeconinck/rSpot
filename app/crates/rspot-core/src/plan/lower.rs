@@ -6,12 +6,12 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    CommentSpec, ComputedField, FactDef, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate, RuleStep,
-    SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, WhereExpr,
+    CommentSpec, ComputedField, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate,
+    RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, WhereExpr,
 };
 use crate::{
-    BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst,
-    SourceAst, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId,
+    BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRuleAst, Interner, InterpSpecAst, PatternDeclAst,
+    PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId,
 };
 
 struct LowerCtx<'a> {
@@ -95,6 +95,12 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         });
     }
 
+    let mut fact_rules = Vec::with_capacity(ast.fact_rules.len());
+
+    for rule in &ast.fact_rules {
+        fact_rules.push(lower_fact_rule(rule, &facts, &ctx, interner)?);
+    }
+
     Ok(SourcePlan {
         name,
         includes: ast.includes.clone(),
@@ -106,6 +112,56 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         patterns,
         facts,
         rules,
+        fact_rules,
+    })
+}
+
+fn lower_fact_rule(
+    rule: &FactRuleAst,
+    facts: &[FactDef],
+    ctx: &LowerCtx<'_>,
+    interner: &mut Interner,
+) -> Result<FactRule, LowerError> {
+    let Some(def) = facts.iter().find(|def| def.name == rule.fact_name) else {
+        return Err(LowerError::new(
+            format!("unknown fact '{}'", rule.fact_name),
+            rule.fact_span,
+        ));
+    };
+
+    let mut allowed = BTreeSet::new();
+
+    for meta in ["file.path", "file.dir", "file.name", "file.ext", "line", "span"] {
+        allowed.insert(format!("{}.{meta}", rule.var));
+    }
+
+    for field in &def.fields {
+        allowed.insert(format!("{}.{field}", rule.var));
+    }
+
+    for computed in &def.computed {
+        allowed.insert(format!("{}.{}", rule.var, computed.name));
+    }
+
+    let filter = match &rule.filter {
+        Some(expr) => Some(lower_expr(expr, &allowed, ctx)?),
+        None => None,
+    };
+    let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
+    let why = match &rule.why {
+        Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
+        None => None,
+    };
+
+    Ok(FactRule {
+        id: interner.intern(&rule.id),
+        severity: rule.severity,
+        var: rule.var.clone(),
+        fact_name: rule.fact_name.clone(),
+        filter,
+        excludes: rule.excludes.clone(),
+        message,
+        why,
     })
 }
 

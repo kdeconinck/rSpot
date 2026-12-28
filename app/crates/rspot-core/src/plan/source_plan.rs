@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowered execution plan for a single `source` block.
-use super::{CommentSpec, FactDef, ForbidRule, InterpSpec, RuleStep, StringSpec, TokenDef};
+use super::{CommentSpec, FactDef, FactRule, ForbidRule, InterpSpec, RuleStep, StringSpec, TokenDef};
 use crate::{Symbol, glob_match};
 
 /// Inspectable execution plan produced by lowering a [`SourceAst`](crate::SourceAst).
@@ -36,8 +36,11 @@ pub struct SourcePlan {
     /// Compiled fact extractors declared inside this source block.
     pub facts: Vec<FactDef>,
 
-    /// Lowered rules evaluated against the token stream.
+    /// Lowered pattern-based rules evaluated against the token stream.
     pub rules: Vec<ForbidRule>,
+
+    /// Lowered fact-based `for each` rules evaluated against extracted facts.
+    pub fact_rules: Vec<FactRule>,
 }
 
 impl SourcePlan {
