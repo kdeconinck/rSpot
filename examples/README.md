@@ -98,3 +98,21 @@ Expected behavior:
 - Flags banned `"AllowPlainText"` nested under `"Security"` in `services/billing` and `services/orders`, while
   ignoring the same key under `"Examples"` in `services/catalog`.
 - Exits with code `1` due to the 2 `BANNED_NESTED_KEY` errors.
+
+## `policy-suite` (`analyze` & `test`)
+
+Real-world declarative policy DSL suite checking package-scoped rule name collisions, unused imports, and filename
+conventions across a multi-package fixture repository:
+
+```sh
+cargo run -- analyze ../examples/policy-suite/rules.rspot ../examples/policy-suite/repo
+cargo run -- test ../examples/policy-suite/rules.rspot
+```
+
+Expected behavior:
+
+- Analyzes 6 `.policy` files across 4 package directories (`audit`, `auth`, `billing`, `reporting`).
+- Flags the duplicate `allow_admin` rule inside `policies/billing` while allowing the same name in `policies/auth`.
+- Flags unused imports `metrics` and `audit` in `policies/billing`, ignoring string and comment mentions.
+- Flags invalid filenames `Credits.policy` and `exports.policy` (must be lowercase and end with `_policy.policy`).
+- Exits with code `1` due to the `DUPLICATE_RULE` error.

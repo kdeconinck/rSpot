@@ -1,0 +1,9 @@
+// Audit event retention policy.
+package audit
+
+import "core/audit" as audit
+
+rule record_event {
+  // Mentions of ignored.Symbol in comments do not count as usages.
+  emit audit.Event
+}

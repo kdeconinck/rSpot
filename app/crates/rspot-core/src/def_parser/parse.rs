@@ -555,23 +555,7 @@ impl<'a> Parser<'a> {
             self.expect_keyword("unique")?;
             let fact_tok = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
             self.expect_keyword("by")?;
-            self.expect_kind(DefTokenKind::OpenParen, "'('")?;
-            let first = self.expect_kind(DefTokenKind::Ident, "a key field name")?;
-            let mut keys = vec![LiteralAst {
-                value: first.span.slice(self.source).to_string(),
-                span: first.span,
-            }];
-
-            while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
-                self.expect_kind(DefTokenKind::Comma, "','")?;
-                let next = self.expect_kind(DefTokenKind::Ident, "a key field name")?;
-                keys.push(LiteralAst {
-                    value: next.span.slice(self.source).to_string(),
-                    span: next.span,
-                });
-            }
-
-            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+            let keys = self.parse_dotted_key_list()?;
             let excludes = self.parse_optional_excludes()?;
             let (message, why) = self.parse_message_and_why()?;
 
@@ -1864,6 +1848,26 @@ test "Cross-file" {
             &file.multi_tests[0].expect,
             crate::TestExpectAst::RuleAt { rule_id, line: 1, .. } if rule_id == "MISSING"
         ));
+    }
+
+    #[test]
+    fn parse_definition_unique_with_dotted_key_parses_metadata_field() {
+        // Arrange.
+        let source = r#"
+source policy from "**/*.policy" {
+  fact Rule match "rule" name:ident
+  error DUP_RULE
+    unique Rule by (file.dir, name)
+    message "Duplicate '{name}' in '{file.dir}'."
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+        let keys: Vec<&str> = parsed.unique_rules[0].keys.iter().map(|k| k.value.as_str()).collect();
+
+        // Assert.
+        assert_eq!(keys, vec!["file.dir", "name"]);
     }
 
     #[test]

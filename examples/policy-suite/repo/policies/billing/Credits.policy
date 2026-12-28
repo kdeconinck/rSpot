@@ -1,0 +1,8 @@
+// Billing credits policy.
+package billing
+
+import "core/roles" as roles
+
+rule apply_credit {
+  permit roles.Admin
+}

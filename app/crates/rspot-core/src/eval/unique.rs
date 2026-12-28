@@ -143,4 +143,35 @@ source cs from "**/*.cs" {
         // Assert.
         assert!(diagnostics.is_empty());
     }
+
+    #[test]
+    fn evaluate_unique_dotted_file_dir_scopes_duplicates_per_directory() {
+        // Arrange.
+        let def = r#"
+source policy from "**/*.policy" {
+  fact Rule match "rule" name:ident
+  error DUP_RULE
+    unique Rule by (file.dir, name)
+    message "Duplicate '{name}' in '{file.dir}'."
+}
+"#;
+        let files = [
+            ("pkg-a/one.policy", "rule allow"),
+            ("pkg-a/two.policy", "rule allow"),
+            ("pkg-b/one.policy", "rule allow"),
+        ];
+
+        // Act.
+        let (diagnostics, sources) = run_unique(def, &files);
+
+        // Assert.
+        assert_eq!(
+            (
+                diagnostics.len(),
+                sources.get(diagnostics[0].source).path(),
+                diagnostics[0].message.as_str()
+            ),
+            (1, "pkg-a/two.policy", "Duplicate 'allow' in 'pkg-a'.")
+        );
+    }
 }

@@ -1,0 +1,8 @@
+// Access control policy for authentication endpoints.
+package auth
+
+import "core/roles" as roles
+
+rule allow_admin {
+  permit roles.Admin
+}

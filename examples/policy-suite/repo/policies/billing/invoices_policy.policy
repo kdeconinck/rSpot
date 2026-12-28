@@ -1,0 +1,9 @@
+// Billing invoice access policy.
+package billing
+
+import "core/roles" as roles
+import "core/metrics" as metrics
+
+rule allow_admin {
+  permit roles.Admin
+}

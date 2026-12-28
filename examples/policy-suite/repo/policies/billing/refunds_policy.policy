@@ -1,0 +1,10 @@
+// Billing refund access policy.
+package billing
+
+import "core/roles" as roles
+import "core/audit" as audit
+
+rule allow_admin {
+  note "audit.Record is only mentioned in a string"
+  permit roles.Admin
+}

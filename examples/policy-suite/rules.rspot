@@ -1,0 +1,140 @@
+// Real-world declarative policy DSL suite checking package-scoped name collisions,
+// unused imports, and filename conventions.
+source Policy from "**/*.policy" {
+  ignore comments "//"
+  ignore strings "\""
+
+  fact Package match "package" name:ident
+
+  fact Import match "import" path:str "as" alias:ident
+
+  fact Usage match alias:ident "." member:ident
+
+  fact Rule match "rule" name:ident "{"
+
+  error DUPLICATE_RULE
+    unique Rule by (file.dir, name)
+    message "Duplicate rule '{name}' in package '{file.dir}'."
+    why "Rule names must be unique within each package directory."
+
+  warn INVALID_POLICY_FILENAME
+    for each p in Package
+    where p.file.name != p.file.name.lower() || !p.file.name.endsWith("_policy.policy")
+    message "Policy file '{p.file.name}' must be lowercase and end with '_policy.policy'."
+    why "Consistent filenames keep policy packages predictable and easy to discover."
+}
+
+warn UNUSED_IMPORT
+  require Policy.Import matching Policy.Usage on (file.path, alias)
+  message "Import alias '{alias}' in '{file.path}' is never used."
+  why "Remove unused imports to keep policy dependencies minimal."
+
+test "Flags duplicate rule names in the same file." {
+  file "policies/billing/invoices_policy.policy" = """
+    package billing
+    rule allow_admin {
+      permit true
+    }
+    rule allow_admin {
+      permit false
+    }
+  """;
+  expect DUPLICATE_RULE at 5
+}
+
+test "Flags duplicate rule names across files in the same package." {
+  file "policies/billing/invoices_policy.policy" = """
+    package billing
+    rule allow_admin {
+      permit true
+    }
+  """;
+  file "policies/billing/refunds_policy.policy" = """
+    package billing
+    rule allow_admin {
+      permit true
+    }
+  """;
+  expect DUPLICATE_RULE at 2
+}
+
+test "Allows the same rule name in different package directories." {
+  file "policies/auth/access_policy.policy" = """
+    package auth
+    rule allow_admin {
+      permit true
+    }
+  """;
+  file "policies/billing/invoices_policy.policy" = """
+    package billing
+    rule allow_admin {
+      permit true
+    }
+  """;
+  expect none
+}
+
+test "Flags an unused import alias." {
+  file "policies/billing/invoices_policy.policy" = """
+    package billing
+    import "core/roles" as roles
+    import "core/audit" as audit
+    rule allow_admin {
+      permit roles.Admin
+    }
+  """;
+  expect UNUSED_IMPORT at 3
+}
+
+test "Ignores import alias mentions inside comments and strings." {
+  file "policies/billing/invoices_policy.policy" = """
+    package billing
+    import "core/audit" as audit
+    // audit.Record is commented out.
+    rule allow_admin {
+      note "audit.Record"
+    }
+  """;
+  expect UNUSED_IMPORT at 2
+}
+
+test "Allows an import alias used inside a rule body." {
+  file "policies/billing/invoices_policy.policy" = """
+    package billing
+    import "core/roles" as roles
+    rule allow_admin {
+      permit roles.Admin
+    }
+  """;
+  expect none
+}
+
+test "Flags a policy filename containing uppercase letters." {
+  file "policies/billing/Credits_policy.policy" = """
+    package billing
+    rule apply_credit {
+      permit true
+    }
+  """;
+  expect INVALID_POLICY_FILENAME at 1
+}
+
+test "Flags a policy filename missing the _policy.policy suffix." {
+  file "policies/reporting/exports.policy" = """
+    package reporting
+    rule export_csv {
+      permit true
+    }
+  """;
+  expect INVALID_POLICY_FILENAME at 1
+}
+
+test "Allows a lowercase policy filename ending with _policy.policy." {
+  file "policies/audit/events_policy.policy" = """
+    package audit
+    rule record_event {
+      permit true
+    }
+  """;
+  expect none
+}

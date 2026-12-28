@@ -1,0 +1,8 @@
+// Reporting export policy.
+package reporting
+
+import "core/roles" as roles
+
+rule export_csv {
+  permit roles.Viewer
+}
