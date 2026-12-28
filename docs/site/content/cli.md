@@ -3,14 +3,14 @@
 The CLI has five commands. Debug a single input file with `tokenize`, `parse`, or `inspect`; verify inline fixtures
 with `test`; enforce the policy across a directory with `analyze`.
 
-To try the first testing release with Docker:
+To try the current testing release with Docker:
 
 ```sh
-docker run -it --rm ghcr.io/kdeconinck/rspot:v0.1.0-beta1 --help
+docker run -it --rm ghcr.io/kdeconinck/rspot:v0.2.0-beta1 --help
 ```
 
 See [Start with Docker](installation.md#start-with-docker) to mount your files and run these commands against
-[your first policy](first-policy.md). Use `v0.1.0-beta1` explicitly; no `latest` tag is published.
+[your first policy](first-policy.md). Use `v0.2.0-beta1` explicitly; no `latest` tag is published.
 
 ## Analyze a directory
 

@@ -4,10 +4,10 @@ Try the CLI with Docker, or build it from source and verify it against a known p
 
 ## Start with Docker
 
-The first testing release is `v0.1.0-beta1`. With Docker installed, show the available commands:
+The current testing release is `v0.2.0-beta1`. With Docker installed, show the available commands:
 
 ```sh
-docker run -it --rm ghcr.io/kdeconinck/rspot:v0.1.0-beta1 --help
+docker run -it --rm ghcr.io/kdeconinck/rspot:v0.2.0-beta1 --help
 ```
 
 This prerelease image runs on Linux amd64 and includes the CLI. Use the explicit version tag; no `latest` tag
@@ -17,8 +17,8 @@ POSIX shell such as Bash or Zsh.
 Create the files from [your first policy](first-policy.md), then run from the `my-policy/` directory:
 
 ```sh
-docker run -it --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.1.0-beta1 test rules.rspot
-docker run -it --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.1.0-beta1 analyze rules.rspot sample --no-cache
+docker run -it --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.2.0-beta1 test rules.rspot
+docker run -it --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.2.0-beta1 analyze rules.rspot sample --no-cache
 ```
 
 The mount makes your current directory available at `/work`, the container's working directory. Paths passed to
@@ -28,11 +28,11 @@ The first policy's tests pass, and its analysis deliberately exits `1` for the u
 Explore the [CLI reference](cli.md) for all five commands, or request command-specific help:
 
 ```sh
-docker run -it --rm ghcr.io/kdeconinck/rspot:v0.1.0-beta1 analyze --help
+docker run -it --rm ghcr.io/kdeconinck/rspot:v0.2.0-beta1 analyze --help
 ```
 
 In documentation examples, replace the leading `rspot` with
-`docker run -it --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.1.0-beta1` to use the container.
+`docker run -it --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.2.0-beta1` to use the container.
 Add `--no-cache` to `analyze` commands using the read-only mount.
 
 ## Build from source
