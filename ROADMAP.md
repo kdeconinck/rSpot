@@ -102,7 +102,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 14: Single-literal target lexer**
   Scan source bytes for 1 literal string into a `TokenStream`, collecting non-matching ranges as unknown spans.
   Unit-test 0, 1, multiple, and adjacent matches.
-- [ ] **Phase 15: Definition lexer**
+- [x] **Phase 15: Definition lexer**
   Lex `.rspot` identifiers, string literals, `{`, `}`, whitespace, and `//` comments with accurate `Span`s.
   Unit-test valid tokens and unexpected-character errors.
 - [ ] **Phase 16: Definition parser**
