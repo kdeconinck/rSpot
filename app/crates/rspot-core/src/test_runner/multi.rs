@@ -9,8 +9,8 @@ use super::run::check_expect;
 use super::{TestOutcome, TestResult};
 use crate::{
     CrossEvalPlan, DerivedRule, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule, SourcePlan,
-    SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_groups,
-    evaluate_joins, evaluate_queries, evaluate_source, evaluate_unique, extract_facts,
+    SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_groups, evaluate_joins,
+    evaluate_queries, evaluate_source, evaluate_unique, extract_facts,
 };
 
 /// Cross-source rules evaluated after all sources finish extracting facts in a multi-file test.

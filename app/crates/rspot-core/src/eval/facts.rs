@@ -522,11 +522,7 @@ source s from "*.s" {
 
         // Assert.
         assert_eq!(
-            (
-                facts[0].get("second"),
-                facts[0].get("count"),
-                facts[0].get("all_ok"),
-            ),
+            (facts[0].get("second"), facts[0].get("count"), facts[0].get("all_ok"),),
             (
                 Some(Value::Str("b = 2".to_string())),
                 Some(Value::Int(2)),

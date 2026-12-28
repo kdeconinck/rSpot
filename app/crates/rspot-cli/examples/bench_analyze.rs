@@ -12,9 +12,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use rspot_core::{
-    Diagnostic, DerivedRule, FactInstance, GroupRule, Interner, JoinRule, QueryRule, SourcePlan, SourceTable,
-    CrossEvalPlan, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins,
-    evaluate_queries, evaluate_source_with_facts, evaluate_unique, lower_cross_fact_plan, lower_derived_rules,
+    CrossEvalPlan, DerivedRule, Diagnostic, FactInstance, GroupRule, Interner, JoinRule, QueryRule, SourcePlan,
+    SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
+    evaluate_source_with_facts, evaluate_unique, lower_cross_fact_plan, lower_derived_rules,
     lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
     parse_definition_file,
 };

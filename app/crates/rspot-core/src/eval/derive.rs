@@ -242,10 +242,7 @@ pub fn evaluate_queries(
             continue;
         };
 
-        let mut facts: Vec<&FactInstance> = all_facts
-            .iter()
-            .filter(|fact| fact.fact_name == rule.fact)
-            .collect();
+        let mut facts: Vec<&FactInstance> = all_facts.iter().filter(|fact| fact.fact_name == rule.fact).collect();
         facts.sort_by(|a, b| {
             a.file_path
                 .cmp(&b.file_path)
@@ -272,12 +269,7 @@ pub fn evaluate_queries(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(message) => {
-                        errors.push(EvalError::for_rule(
-                            fact.file_path.clone(),
-                            fact.span,
-                            rule.id,
-                            message,
-                        ));
+                        errors.push(EvalError::for_rule(fact.file_path.clone(), fact.span, rule.id, message));
                         continue;
                     }
                 }
@@ -643,10 +635,7 @@ info ACTIVE
   for each r in Flow.ActiveItem
   message "{r.id}"
 "#;
-        let files = [(
-            "App",
-            [("a.app", "item x\nitem y\nflag x on\nflag y off")].as_slice(),
-        )];
+        let files = [("App", [("a.app", "item x\nitem y\nflag x on\nflag y off")].as_slice())];
 
         // Act.
         let diagnostics = run_pipeline(def, &files);

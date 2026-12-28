@@ -6,12 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
-    CrossEvalPlan, CrossSourceRules, DerivedRule, ErrorOrigin, EvalError, FactInstance, GroupRule, Interner,
-    JoinRule, LocatedLowerError, MultiTestAst, QueryRule, SourcePlan, SourceTable, Span, TestAst,
-    evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
-    evaluate_source_with_facts, evaluate_unique, lower_cross_fact_plan_located, lower_derived_rules_located,
-    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
-    parse_definition_file, run_multi_tests_with_rules, run_tests_on_plans,
+    CrossEvalPlan, CrossSourceRules, DerivedRule, ErrorOrigin, EvalError, FactInstance, GroupRule, Interner, JoinRule,
+    LocatedLowerError, MultiTestAst, QueryRule, SourcePlan, SourceTable, Span, TestAst, evaluate_cross_plan,
+    evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts,
+    evaluate_unique, lower_cross_fact_plan_located, lower_derived_rules_located, lower_group_rules_with_derived,
+    lower_join_rules_with_derived, lower_query_rules, lower_source, parse_definition_file, run_multi_tests_with_rules,
+    run_tests_on_plans,
 };
 
 use crate::{DefinitionProject, definitions, json, report};
@@ -278,7 +278,11 @@ fn located_error(
         ErrorOrigin::Source(idx) => source_files[idx],
         ErrorOrigin::Derive(idx) => derive_files[idx],
     };
-    definitions::error(files[file_idx].path.as_deref(), &err.error.message, Some(err.error.span))
+    definitions::error(
+        files[file_idx].path.as_deref(),
+        &err.error.message,
+        Some(err.error.span),
+    )
 }
 
 fn virtual_files(files: &[(&str, &str)]) -> Result<SourceTable, Vec<String>> {
