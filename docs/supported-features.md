@@ -207,6 +207,18 @@ warn UNUSED_IMPORT
 `require` flags any left-hand fact with no matching right-hand fact on the given key(s). `forbid matching` flags
 any left-hand fact that *does* match a right-hand fact on the given key(s).
 
+Use `within` instead of `matching ... on (...)` to relate facts by position. A left fact is *within* a right fact
+when both are in the same file and the left fact's span lies inside the right fact's span:
+
+```rspot
+info SHARED_IN_ALLOW
+  forbid Rego.SharedUse within Rego.AllowRule
+  message "shared.{name} used inside an allow rule (line {line})."
+```
+
+`forbid ... within` flags left facts inside a right fact; `require ... within` flags left facts that are inside none.
+Messages can use every field of the left fact. A fact is never within itself when both sides are the same fact.
+
 ## Expressions (`where`, Computed Fields, Templates)
 
 ### Operators

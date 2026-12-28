@@ -157,6 +157,10 @@ pub fn lower_join_rules(
             .map(str::to_string)
             .collect();
 
+        if rule.within {
+            allowed.extend(left_fields.iter().cloned());
+        }
+
         for key in &rule.on {
             if !left_fields.contains(&key.value) {
                 return Err(LowerError::new(
@@ -197,6 +201,7 @@ pub fn lower_join_rules(
             right_source: rule.right.source_name.clone(),
             right_fact: rule.right.fact_name.clone(),
             on,
+            within: rule.within,
             message,
             why,
         });

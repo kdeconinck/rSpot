@@ -501,10 +501,17 @@ impl<'a> Parser<'a> {
         };
 
         let left = self.parse_fact_ref()?;
-        self.expect_keyword("matching")?;
-        let right = self.parse_fact_ref()?;
-        self.expect_keyword("on")?;
-        let on = self.parse_dotted_key_list()?;
+        let within = self.peek_is_keyword("within");
+        let (right, on) = if within {
+            self.expect_keyword("within")?;
+            (self.parse_fact_ref()?, Vec::new())
+        } else {
+            self.expect_keyword("matching")?;
+            let right = self.parse_fact_ref()?;
+            self.expect_keyword("on")?;
+
+            (right, self.parse_dotted_key_list()?)
+        };
         let (message, why) = self.parse_message_and_why()?;
 
         Ok(JoinRuleAst {
@@ -515,6 +522,7 @@ impl<'a> Parser<'a> {
             left,
             right,
             on,
+            within,
             message,
             why,
         })

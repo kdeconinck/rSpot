@@ -30,8 +30,11 @@ pub struct JoinRule {
     /// Right-hand fact name.
     pub right_fact: String,
 
-    /// Field names forming the composite join key.
+    /// Field names forming the composite join key (empty for `within` joins).
     pub on: Vec<String>,
+
+    /// `true` when a left fact matches a right fact in the same file whose span contains it.
+    pub within: bool,
 
     /// Compiled diagnostic message template.
     pub message: MessageTemplate,

@@ -3,10 +3,10 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Evaluator for cross-file and cross-source `require` / `forbid matching` join rules.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{EvalError, FactInstance};
-use crate::{Diagnostic, JoinKind, JoinRule, Value};
+use crate::{Diagnostic, JoinKind, JoinRule, Span, Value};
 
 /// Evaluates all `join_rules` after every referenced source has finished extracting its facts.
 pub fn evaluate_joins(
@@ -23,13 +23,7 @@ pub fn evaluate_joins(
         let empty = Vec::new();
         let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
 
-        let mut right_keys: HashSet<Vec<String>> = HashSet::new();
-
-        for fact in right_all.iter().filter(|fact| fact.fact_name == rule.right_fact) {
-            if let Some(key) = extract_key(fact, &rule.on, rule.id, &mut errors) {
-                right_keys.insert(key);
-            }
-        }
+        let right = RightFacts::collect(rule, right_all, &mut errors);
 
         let mut left_facts: Vec<&FactInstance> = left_all
             .iter()
@@ -42,17 +36,16 @@ pub fn evaluate_joins(
         });
 
         for fact in left_facts {
-            let Some(key) = extract_key(fact, &rule.on, rule.id, &mut errors) else {
+            let Some(matched) = right.matches(rule, fact, &mut errors) else {
                 continue;
             };
-            let matched = right_keys.contains(&key);
             let violated = match rule.kind {
                 JoinKind::Require => !matched,
                 JoinKind::Forbid => matched,
             };
 
             if violated {
-                let values = build_template_values(fact, &rule.on);
+                let values = build_template_values(fact, &template_fields(rule, fact));
                 diagnostics.push(Diagnostic {
                     rule_id: rule.id,
                     severity: rule.severity,
@@ -70,6 +63,67 @@ pub fn evaluate_joins(
     }
 
     Ok(diagnostics)
+}
+
+/// Right-hand facts indexed for the relation a join rule uses.
+enum RightFacts<'a> {
+    /// Composite key tuples of every right fact (`matching ... on (...)`).
+    Keys(HashSet<Vec<String>>),
+
+    /// Right fact spans grouped by file path (`within`).
+    Spans(HashMap<&'a str, Vec<Span>>),
+}
+
+impl<'a> RightFacts<'a> {
+    fn collect(rule: &JoinRule, right_all: &'a [FactInstance], errors: &mut Vec<EvalError>) -> Self {
+        let facts = right_all.iter().filter(|fact| fact.fact_name == rule.right_fact);
+
+        if rule.within {
+            let mut spans: HashMap<&str, Vec<Span>> = HashMap::new();
+
+            for fact in facts {
+                spans.entry(fact.file_path.as_str()).or_default().push(fact.span);
+            }
+
+            return Self::Spans(spans);
+        }
+
+        Self::Keys(
+            facts
+                .filter_map(|fact| extract_key(fact, &rule.on, rule.id, errors))
+                .collect(),
+        )
+    }
+
+    /// Returns whether `fact` has a counterpart, or `None` when its join key cannot be read.
+    fn matches(&self, rule: &JoinRule, fact: &FactInstance, errors: &mut Vec<EvalError>) -> Option<bool> {
+        match self {
+            Self::Keys(keys) => extract_key(fact, &rule.on, rule.id, errors).map(|key| keys.contains(&key)),
+            Self::Spans(spans) => Some(is_within(
+                spans,
+                fact,
+                rule.left_source == rule.right_source && rule.left_fact == rule.right_fact,
+            )),
+        }
+    }
+}
+
+/// A fact is within another when it lies in the same file inside the other's span; a fact never contains itself.
+fn is_within(spans: &HashMap<&str, Vec<Span>>, fact: &FactInstance, same_kind: bool) -> bool {
+    spans.get(fact.file_path.as_str()).is_some_and(|candidates| {
+        candidates.iter().any(|outer| {
+            outer.start <= fact.span.start && fact.span.end <= outer.end && !(same_kind && *outer == fact.span)
+        })
+    })
+}
+
+/// Fields available to message templates: the join keys, or every field of the left fact for `within` joins.
+fn template_fields(rule: &JoinRule, fact: &FactInstance) -> Vec<String> {
+    if rule.within {
+        fact.fields.keys().cloned().collect()
+    } else {
+        rule.on.clone()
+    }
 }
 
 fn extract_key(
@@ -227,5 +281,105 @@ error BLOCKED_ENDPOINT
             (diagnostics.len(), diagnostics[0].message.as_str()),
             (1, "Endpoint 'GET users' is blocked.")
         );
+    }
+
+    #[test]
+    fn evaluate_joins_forbid_within_reports_fact_inside_other_fact() {
+        // Arrange.
+        let def = r#"
+source Rego from "**/*.rego" {
+  fact AllowRule match "allow" "if" body:braces
+  fact SharedUse match "shared" "." name:ident
+}
+
+warn SHARED_IN_ALLOW
+  forbid Rego.SharedUse within Rego.AllowRule
+  message "shared.{name} used inside allow."
+"#;
+        let files = [(
+            "Rego",
+            [("a.rego", "allow if { shared.x }\nother if { shared.y }")].as_slice(),
+        )];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["shared.x used inside allow."]);
+    }
+
+    #[test]
+    fn evaluate_joins_require_within_reports_fact_outside_other_facts() {
+        // Arrange.
+        let def = r#"
+source Rego from "**/*.rego" {
+  fact AllowRule match "allow" "if" body:braces
+  fact SharedUse match "shared" "." name:ident
+}
+
+warn SHARED_OUTSIDE_ALLOW
+  require Rego.SharedUse within Rego.AllowRule
+  message "shared.{name} used outside allow."
+"#;
+        let files = [(
+            "Rego",
+            [("a.rego", "allow if { shared.x }\nother if { shared.y }")].as_slice(),
+        )];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["shared.y used outside allow."]);
+    }
+
+    #[test]
+    fn evaluate_joins_within_ignores_containers_in_other_files() {
+        // Arrange.
+        let def = r#"
+source Rego from "**/*.rego" {
+  fact AllowRule match "allow" "if" body:braces
+  fact SharedUse match "shared" "." name:ident
+}
+
+warn SHARED_IN_ALLOW
+  forbid Rego.SharedUse within Rego.AllowRule
+  message "hit"
+"#;
+        let files = [(
+            "Rego",
+            [("a.rego", "allow if { x }"), ("b.rego", "shared.y")].as_slice(),
+        )];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_joins_within_same_fact_kind_does_not_match_itself() {
+        // Arrange.
+        let def = r#"
+source Rego from "**/*.rego" {
+  fact Call match "call" "(" ")"
+}
+
+warn SELF
+  forbid Rego.Call within Rego.Call
+  message "hit"
+"#;
+        let files = [("Rego", [("a.rego", "call ( )")].as_slice())];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert!(diagnostics.is_empty());
     }
 }

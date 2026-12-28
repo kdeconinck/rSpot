@@ -50,8 +50,11 @@ pub struct JoinRuleAst {
     /// Right-hand fact reference matched by key.
     pub right: FactRefAst,
 
-    /// Composite join key field names and spans.
+    /// Composite join key field names and spans (empty for `within` joins).
     pub on: Vec<LiteralAst>,
+
+    /// `true` for positional `within` joins, where a left fact matches a right fact whose span contains it.
+    pub within: bool,
 
     /// Unescaped diagnostic message template and span.
     pub message: LiteralAst,
