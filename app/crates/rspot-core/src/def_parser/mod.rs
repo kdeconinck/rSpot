@@ -36,7 +36,7 @@ pub use expr_ast::{CmpOp, ExprAst, StringMethod};
 pub use fact_decl_ast::{ComputedFieldAst, FactDeclAst};
 pub use fact_rule_ast::FactRuleAst;
 pub use interp_spec_ast::InterpSpecAst;
-pub use join_rule_ast::{FactRefAst, JoinExemptionAst, JoinKind, JoinRuleAst};
+pub use join_rule_ast::{FactRefAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst};
 pub use multi_test_ast::{MultiTestAst, TestFileAst};
 pub use parse::{parse_definition, parse_definition_file};
 pub use pattern_decl_ast::PatternDeclAst;

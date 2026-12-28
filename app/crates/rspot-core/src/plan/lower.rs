@@ -12,8 +12,8 @@ use super::{
 };
 use crate::{
     BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, Interner, InterpSpecAst,
-    JoinExemptionAst, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst, SourceAst, Span, StringSpecAst,
-    TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
+    JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst, SourceAst, Span,
+    StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
 };
 
 struct LowerCtx<'a> {
@@ -155,13 +155,27 @@ pub fn lower_join_rules(
         let left_fields = fact_field_set(left_def);
         let right_fields = fact_field_set(right_def);
         let mut on = Vec::with_capacity(rule.on.len());
-        let mut allowed: BTreeSet<String> = ["file.path", "file.dir", "file.name", "file.ext", "line", "span"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let mut allowed: BTreeSet<String> = [
+            "file.path",
+            "file.dir",
+            "file.name",
+            "file.ext",
+            "line",
+            "end_line",
+            "span",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
 
-        if rule.within {
+        if rule.relation != JoinRelation::Matching {
             allowed.extend(left_fields.iter().cloned());
+        }
+
+        let has_parent = rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within;
+
+        if has_parent {
+            allowed.extend(right_fields.iter().map(|field| format!("parent.{field}")));
         }
 
         for key in &rule.on {
@@ -171,7 +185,7 @@ pub fn lower_join_rules(
             on.push(key.value.clone());
         }
 
-        let exemptions = lower_join_exemptions(rule, plans, interner)?;
+        let exemptions = lower_join_exemptions(rule, plans, interner, has_parent.then_some(&right_fields))?;
 
         let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
         let why = match &rule.why {
@@ -188,7 +202,7 @@ pub fn lower_join_rules(
             right_source: rule.right.source_name.clone(),
             right_fact: rule.right.fact_name.clone(),
             on,
-            within: rule.within,
+            relation: rule.relation,
             exemptions,
             message,
             why,
@@ -212,11 +226,12 @@ fn check_join_key(key: &LiteralAst, fact: &FactRefAst, fields: &BTreeSet<String>
     ))
 }
 
-/// Lowers the `unless` clauses of `rule`; conditions may use the left fact's fields and metadata by bare name.
+/// Lowers the `unless` clauses of `rule`; conditions may use left fields (plus `parent.*` for `forbid ... within`).
 fn lower_join_exemptions(
     rule: &JoinRuleAst,
     plans: &[SourcePlan],
     interner: &mut Interner,
+    parent_fields: Option<&BTreeSet<String>>,
 ) -> Result<Vec<JoinExemption>, LowerError> {
     let left_def = find_fact_def(
         plans,
@@ -226,6 +241,12 @@ fn lower_join_exemptions(
         rule.left.span,
     )?;
     let left_fields = fact_field_set(left_def);
+    let mut condition_fields = left_fields.clone();
+
+    if let Some(fields) = parent_fields {
+        condition_fields.extend(fields.iter().map(|field| format!("parent.{field}")));
+    }
+
     let (tokens, patterns) = (HashMap::new(), HashMap::new());
     let ctx = LowerCtx {
         custom_tokens: &tokens,
@@ -235,8 +256,10 @@ fn lower_join_exemptions(
     rule.exemptions
         .iter()
         .map(|exemption| match exemption {
-            JoinExemptionAst::Condition(expr) => Ok(JoinExemption::Condition(lower_expr(expr, &left_fields, &ctx)?)),
-            JoinExemptionAst::Matching { fact, on } => {
+            JoinExemptionAst::Condition(expr) => {
+                Ok(JoinExemption::Condition(lower_expr(expr, &condition_fields, &ctx)?))
+            }
+            JoinExemptionAst::Related { relation, fact, on } => {
                 let def = find_fact_def(plans, interner, &fact.source_name, &fact.fact_name, fact.span)?;
                 let fields = fact_field_set(def);
 
@@ -245,7 +268,8 @@ fn lower_join_exemptions(
                     check_join_key(key, fact, &fields)?;
                 }
 
-                Ok(JoinExemption::Matching {
+                Ok(JoinExemption::Related {
+                    relation: *relation,
                     source: fact.source_name.clone(),
                     fact: fact.fact_name.clone(),
                     on: on.iter().map(|key| key.value.clone()).collect(),
@@ -296,10 +320,18 @@ fn lower_report(rule: &crate::RuleAst, captures: &BTreeSet<String>) -> Result<Op
 }
 
 fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
-    let mut fields: BTreeSet<String> = ["file.path", "file.dir", "file.name", "file.ext", "line", "span"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+    let mut fields: BTreeSet<String> = [
+        "file.path",
+        "file.dir",
+        "file.name",
+        "file.ext",
+        "line",
+        "end_line",
+        "span",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
     fields.extend(def.fields.iter().cloned());
     fields.extend(def.computed.iter().map(|field| field.name.clone()));
 

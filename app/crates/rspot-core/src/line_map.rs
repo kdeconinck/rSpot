@@ -41,6 +41,16 @@ impl LineMap {
         self.line_starts.len()
     }
 
+    /// Resolves a byte `offset` to a 1-based line number without scanning UTF-8 columns.
+    ///
+    /// Offsets beyond the source length clamp to the last line.
+    pub fn line_at(&self, offset: u32) -> u32 {
+        // line_starts[0] is always 0, so partition_point returns at least 1.
+        let line_index = self.line_starts.partition_point(|&start| start <= offset) - 1;
+
+        (line_index + 1) as u32
+    }
+
     /// Resolves a byte `offset` within `source` to a 1-based [`LineCol`].
     ///
     /// Offsets beyond `source.len()` are clamped to EOF.
@@ -98,6 +108,18 @@ mod tests {
 
         // Assert.
         assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn line_at_multiline_offset_returns_one_based_line() {
+        // Arrange.
+        let map = LineMap::new("a\né\nc");
+
+        // Act.
+        let line = map.line_at(3);
+
+        // Assert.
+        assert_eq!(line, 2);
     }
 
     #[test]

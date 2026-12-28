@@ -6,9 +6,9 @@
 use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    FactRefAst, FactRuleAst, InterpSpecAst, JoinExemptionAst, JoinKind, JoinRuleAst, LiteralAst, MultiTestAst,
-    PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
-    TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
+    FactRefAst, FactRuleAst, InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst,
+    MultiTestAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst,
+    TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -519,17 +519,7 @@ impl<'a> Parser<'a> {
         };
 
         let left = self.parse_fact_ref()?;
-        let within = self.peek_is_keyword("within");
-        let (right, on) = if within {
-            self.expect_keyword("within")?;
-            (self.parse_fact_ref()?, Vec::new())
-        } else {
-            self.expect_keyword("matching")?;
-            let right = self.parse_fact_ref()?;
-            self.expect_keyword("on")?;
-
-            (right, self.parse_dotted_key_list()?)
-        };
+        let (relation, right, on) = self.parse_join_relation()?;
         let exemptions = self.parse_join_exemptions()?;
         let (message, why) = self.parse_message_and_why()?;
 
@@ -541,11 +531,71 @@ impl<'a> Parser<'a> {
             left,
             right,
             on,
-            within,
+            relation,
             exemptions,
             message,
             why,
         })
+    }
+
+    fn parse_join_relation(&mut self) -> Result<(JoinRelation, FactRefAst, Vec<LiteralAst>), DefParseError> {
+        if self.peek_is_keyword("within") {
+            self.expect_keyword("within")?;
+
+            return Ok((JoinRelation::Within, self.parse_fact_ref()?, Vec::new()));
+        }
+
+        if self.peek_is_keyword("before") {
+            self.expect_keyword("before")?;
+
+            return Ok((JoinRelation::Before, self.parse_fact_ref()?, Vec::new()));
+        }
+
+        if self.peek_is_keyword("after") {
+            self.expect_keyword("after")?;
+
+            return Ok((JoinRelation::After, self.parse_fact_ref()?, Vec::new()));
+        }
+
+        if self.peek_is_keyword("same") {
+            self.expect_keyword("same")?;
+            self.expect_keyword("line")?;
+            self.expect_keyword("as")?;
+
+            return Ok((JoinRelation::SameLine, self.parse_fact_ref()?, Vec::new()));
+        }
+
+        if self.peek_is_keyword("adjacent") {
+            self.expect_keyword("adjacent")?;
+            self.expect_keyword("to")?;
+
+            return Ok((JoinRelation::Adjacent, self.parse_fact_ref()?, Vec::new()));
+        }
+
+        self.expect_keyword("matching")?;
+        let right = self.parse_fact_ref()?;
+        self.expect_keyword("on")?;
+
+        Ok((JoinRelation::Matching, right, self.parse_dotted_key_list()?))
+    }
+
+    fn starts_join_relation(&self) -> bool {
+        if self.peek_is_keyword("matching") {
+            return true;
+        }
+
+        if self.peek_is_keyword("same") && self.peek_at_is_keyword(1, "line") && self.peek_at_is_keyword(2, "as") {
+            return true;
+        }
+
+        if self.peek_is_keyword("adjacent") && self.peek_at_is_keyword(1, "to") {
+            return true;
+        }
+
+        let is_single_pos =
+            self.peek_is_keyword("within") || self.peek_is_keyword("before") || self.peek_is_keyword("after");
+
+        is_single_pos && self.peek_at_is_kind(1, DefTokenKind::Ident) && self.peek_at_is_kind(2, DefTokenKind::Dot)
     }
 
     fn parse_join_exemptions(&mut self) -> Result<Vec<JoinExemptionAst>, DefParseError> {
@@ -554,14 +604,9 @@ impl<'a> Parser<'a> {
         while self.peek_is_keyword("unless") {
             self.expect_keyword("unless")?;
 
-            if self.peek_is_keyword("matching") {
-                self.expect_keyword("matching")?;
-                let fact = self.parse_fact_ref()?;
-                self.expect_keyword("on")?;
-                exemptions.push(JoinExemptionAst::Matching {
-                    fact,
-                    on: self.parse_dotted_key_list()?,
-                });
+            if self.starts_join_relation() {
+                let (relation, fact, on) = self.parse_join_relation()?;
+                exemptions.push(JoinExemptionAst::Related { relation, fact, on });
             } else {
                 exemptions.push(JoinExemptionAst::Condition(self.parse_expr_or()?));
             }
@@ -1309,8 +1354,19 @@ impl<'a> Parser<'a> {
     }
 
     fn peek_is_keyword(&self, expected: &str) -> bool {
-        self.peek()
+        self.peek_at_is_keyword(0, expected)
+    }
+
+    fn peek_at_is_keyword(&self, offset: usize, expected: &str) -> bool {
+        self.tokens
+            .get(self.cursor + offset)
             .is_some_and(|token| token.kind == DefTokenKind::Ident && token.span.slice(self.source) == expected)
+    }
+
+    fn peek_at_is_kind(&self, offset: usize, kind: DefTokenKind) -> bool {
+        self.tokens
+            .get(self.cursor + offset)
+            .is_some_and(|token| token.kind == kind)
     }
 
     fn expect_eof(&self) -> Result<(), DefParseError> {

@@ -158,6 +158,7 @@ Every extracted fact automatically carries these implicit metadata fields:
 | `file.name` | File name including extension |
 | `file.ext` | File extension without the leading dot |
 | `line` | 1-based line number where the fact starts |
+| `end_line` | 1-based inclusive line number where the fact ends |
 | `span` | Byte range (`start..end`) |
 
 ### 3. `unique` (duplicate detection across files in a source)
@@ -187,16 +188,38 @@ warn UNUSED_IMPORT
 `require` flags any left-hand fact with no matching right-hand fact on the given key(s). `forbid matching` flags
 any left-hand fact that *does* match a right-hand fact on the given key(s).
 
+Use a positional relation instead of `matching ... on (...)` to relate facts within the same file:
+
+| Relation | Matches when (same `file.path`) |
+| --- | --- |
+| `within <Right>` | `right.span.start <= left.span.start && left.span.end <= right.span.end` |
+| `before <Right>` | `left.span.end <= right.span.start` |
+| `after <Right>` | `right.span.end <= left.span.start` |
+| `same line as <Right>` | `left.line <= right.end_line && right.line <= left.end_line` |
+| `adjacent to <Right>` | `left.end_line + 1 == right.line` or `right.end_line + 1 == left.line` |
+
+```rspot
+info SHARED_IN_ALLOW
+  forbid Rego.SharedUse within Rego.AllowRule
+  message "shared.{name} used inside '{parent.name}' (line {line})."
+```
+
+For `forbid ... within`, templates and `unless` conditions can also read fields and metadata of the innermost
+enclosing right fact via `parent.<field>`. When both sides refer to the same `Source.Fact`, a fact never matches
+itself.
+
 Add `unless` clauses before `message` to skip left facts. `unless <expr>` skips a left fact when the condition over
-its fields (bare names, plus `file.*`, `line`, `span`) holds; `unless matching Source.Fact on (keys)` skips it when
-a fact with the same key values exists. A left fact matching any `unless` clause is skipped, for `require` and
-`forbid` alike:
+its fields (bare names, plus `file.*`, `line`, `end_line`, `span`, and `parent.*` for `forbid ... within`) holds;
+`unless matching Source.Fact on (keys)` and any positional form (`unless within`, `unless before`, `unless after`,
+`unless same line as`, `unless adjacent to`) skip it when a matching right fact exists. A left fact matching any
+`unless` clause is skipped, for `require` and `forbid` alike:
 
 ```rspot
 error UNDOCUMENTED
   require Api.Endpoint matching Docs.Doc on (verb, path)
   unless verb == "OPTIONS"
   unless matching Waivers.Waiver on (path)
+  unless within Api.GeneratedBlock
   message "{verb} {path} is not documented."
 ```
 

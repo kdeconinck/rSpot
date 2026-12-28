@@ -16,6 +16,28 @@ pub enum JoinKind {
     Forbid,
 }
 
+/// Relation matched between left and right fact sets in a join rule or `unless` exemption.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinRelation {
+    /// Matches right facts with equal composite key values (`matching Source.Fact on (keys)`).
+    Matching,
+
+    /// Matches right facts in the same file whose span contains the left fact's span (`within Source.Fact`).
+    Within,
+
+    /// Matches right facts in the same file starting at or after the left fact ends (`before Source.Fact`).
+    Before,
+
+    /// Matches right facts in the same file ending at or before the left fact starts (`after Source.Fact`).
+    After,
+
+    /// Matches right facts in the same file whose line range overlaps the left fact's (`same line as Source.Fact`).
+    SameLine,
+
+    /// Matches right facts on the immediately preceding or following line (`adjacent to Source.Fact`).
+    Adjacent,
+}
+
 /// Qualified reference to a fact inside a source block (`Source.Fact`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactRefAst {
@@ -35,12 +57,15 @@ pub enum JoinExemptionAst {
     /// `unless <expr>`: exempt left facts for which the condition over their fields holds.
     Condition(ExprAst),
 
-    /// `unless matching Source.Fact on (keys)`: exempt left facts that have a counterpart on the given keys.
-    Matching {
-        /// Fact whose existence exempts the left fact.
+    /// `unless <relation> Source.Fact [on (keys)]`: exempt left facts matched by a key or positional relation.
+    Related {
+        /// Key-equality or positional relation tested against `fact`.
+        relation: JoinRelation,
+
+        /// Fact whose presence exempts the left fact.
         fact: FactRefAst,
 
-        /// Composite key field names and spans shared by both facts.
+        /// Composite key field names and spans (empty for positional relations).
         on: Vec<LiteralAst>,
     },
 }
@@ -63,14 +88,14 @@ pub struct JoinRuleAst {
     /// Left-hand fact reference iterated by the join.
     pub left: FactRefAst,
 
-    /// Right-hand fact reference matched by key.
+    /// Right-hand fact reference matched by key or position.
     pub right: FactRefAst,
 
-    /// Composite join key field names and spans (empty for `within` joins).
+    /// Composite join key field names and spans (empty for positional relations).
     pub on: Vec<LiteralAst>,
 
-    /// `true` for positional `within` joins, where a left fact matches a right fact whose span contains it.
-    pub within: bool,
+    /// Key-equality or positional relation used to match left and right facts.
+    pub relation: JoinRelation,
 
     /// `unless` clauses; a left fact satisfying any of them is skipped.
     pub exemptions: Vec<JoinExemptionAst>,

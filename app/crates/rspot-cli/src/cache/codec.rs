@@ -119,6 +119,7 @@ fn read_fact(reader: &mut Reader<'_>, file: &SourceFile) -> Option<FactInstance>
         file_name: file.name().to_string(),
         file_ext: file.ext().to_string(),
         line: file.position(span.start).line,
+        end_line: file.end_line(span),
         span,
         fields,
     })

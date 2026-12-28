@@ -6,6 +6,7 @@
 use std::sync::OnceLock;
 
 use super::SourceId;
+use crate::Span;
 use crate::line_map::{LineCol, LineMap};
 
 /// Loaded source file paired with a lazily initialized [`LineMap`].
@@ -42,6 +43,20 @@ impl SourceFile {
     /// Returns the full source text.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Resolves a byte offset within this file to a 1-based line number.
+    pub fn line_at(&self, offset: u32) -> u32 {
+        let line_map = self.line_map.get_or_init(|| LineMap::new(&self.text));
+
+        line_map.line_at(offset)
+    }
+
+    /// Resolves the 1-based inclusive ending line number of a half-open `span`.
+    pub fn end_line(&self, span: Span) -> u32 {
+        let offset = span.end.saturating_sub(1).max(span.start);
+
+        self.line_at(offset)
     }
 
     /// Resolves a byte offset within this file to a 1-based [`LineCol`].
@@ -93,6 +108,30 @@ mod tests {
 
         // Assert.
         assert_eq!(path, "src/app/main.rs");
+    }
+
+    #[test]
+    fn end_line_multiline_span_returns_inclusive_last_line() {
+        // Arrange.
+        let file = make_file("a.txt", "a\nb\nc");
+
+        // Act.
+        let end_line = file.end_line(crate::Span::new(0, 3));
+
+        // Assert.
+        assert_eq!(end_line, 2);
+    }
+
+    #[test]
+    fn end_line_span_ending_with_newline_stays_on_previous_line() {
+        // Arrange.
+        let file = make_file("a.txt", "a\nb");
+
+        // Act.
+        let end_line = file.end_line(crate::Span::new(0, 2));
+
+        // Assert.
+        assert_eq!(end_line, 1);
     }
 
     #[test]

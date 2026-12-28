@@ -209,6 +209,7 @@ fn build_instance(
         file_name: file.name().to_string(),
         file_ext: file.ext().to_string(),
         line: file.position(hit.span.start).line,
+        end_line: file.end_line(hit.span),
         span: hit.span,
         fields,
     }
@@ -322,6 +323,7 @@ source cs from "**/*.cs" {
                 fact.get("file.name"),
                 fact.get("file.ext"),
                 fact.get("line"),
+                fact.get("end_line"),
                 fact.get("span"),
             ),
             (
@@ -330,8 +332,32 @@ source cs from "**/*.cs" {
                 Some(Value::Str("Users.cs".to_string())),
                 Some(Value::Str("cs".to_string())),
                 Some(Value::Int(2)),
+                Some(Value::Int(2)),
                 Some(Value::Str("10..15".to_string())),
             )
+        );
+    }
+
+    #[test]
+    fn extract_facts_multiline_fact_sets_end_line_to_closing_line() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  fact Block match "fn" braces
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "fn {\n  a\n}");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            (facts[0].get("line"), facts[0].get("end_line")),
+            (Some(Value::Int(1)), Some(Value::Int(3)))
         );
     }
 

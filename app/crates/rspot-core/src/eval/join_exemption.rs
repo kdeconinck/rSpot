@@ -3,30 +3,32 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Evaluation of `unless` clauses that exempt left facts from join rules.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
-use super::join::extract_key;
+use super::join::{META_FIELDS, RightFacts, insert_parent_values};
 use super::{EvalError, FactInstance};
-use crate::{EvalCtx, IgnoreRules, JoinExemption, JoinRule, Value, WhereExpr};
+use crate::{EvalCtx, IgnoreRules, JoinExemption, JoinRelation, JoinRule, Value, WhereExpr};
 
-/// Exemptions of one join rule, with the key sets of `unless matching` clauses already collected.
+/// Exemptions of one join rule, with the right-hand facts of `unless <relation>` clauses already indexed.
 pub(super) struct Exemptions<'a> {
     entries: Vec<Entry<'a>>,
 }
 
 enum Entry<'a> {
     Condition(&'a WhereExpr),
-    Keys {
+    Related {
+        relation: JoinRelation,
         on: &'a [String],
-        keys: HashSet<Vec<String>>,
+        same_kind: bool,
+        right: RightFacts<'a>,
     },
 }
 
 impl<'a> Exemptions<'a> {
-    /// Indexes the right-hand side of every `unless matching` clause of `rule`.
+    /// Indexes the right-hand side of every `unless <relation>` clause of `rule`.
     pub(super) fn collect(
         rule: &'a JoinRule,
-        facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+        facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
         errors: &mut Vec<EvalError>,
     ) -> Self {
         let entries = rule
@@ -34,15 +36,22 @@ impl<'a> Exemptions<'a> {
             .iter()
             .map(|exemption| match exemption {
                 JoinExemption::Condition(expr) => Entry::Condition(expr),
-                JoinExemption::Matching { source, fact, on } => {
-                    let facts = facts_by_source.get(source).map_or(&[][..], Vec::as_slice);
-                    let keys = facts
-                        .iter()
-                        .filter(|candidate| candidate.fact_name == *fact)
-                        .filter_map(|candidate| extract_key(candidate, on, rule.id, errors))
-                        .collect();
+                JoinExemption::Related {
+                    relation,
+                    source,
+                    fact,
+                    on,
+                } => {
+                    let right_all = facts_by_source.get(source).map_or(&[][..], Vec::as_slice);
+                    let right = RightFacts::collect(*relation, fact, on, rule.id, right_all, errors);
+                    let same_kind = rule.left_source == *source && rule.left_fact == *fact;
 
-                    Entry::Keys { on, keys }
+                    Entry::Related {
+                        relation: *relation,
+                        on,
+                        same_kind,
+                        right,
+                    }
                 }
             })
             .collect();
@@ -51,21 +60,44 @@ impl<'a> Exemptions<'a> {
     }
 
     /// Returns whether any `unless` clause exempts `fact`.
-    pub(super) fn exempts(&self, rule: &JoinRule, fact: &FactInstance, errors: &mut Vec<EvalError>) -> bool {
+    pub(super) fn exempts(
+        &self,
+        rule: &JoinRule,
+        fact: &FactInstance,
+        parent: Option<&FactInstance>,
+        errors: &mut Vec<EvalError>,
+    ) -> bool {
         self.entries.iter().any(|entry| match entry {
-            Entry::Condition(expr) => condition_holds(expr, rule, fact, errors),
-            Entry::Keys { on, keys } => extract_key(fact, on, rule.id, errors).is_some_and(|key| keys.contains(&key)),
+            Entry::Condition(expr) => condition_holds(expr, rule, fact, parent, errors),
+            Entry::Related {
+                relation,
+                on,
+                same_kind,
+                right,
+            } => right
+                .match_fact(*relation, on, rule.id, fact, *same_kind, errors)
+                .is_some_and(|(matched, _)| matched),
         })
     }
 }
 
-fn condition_holds(expr: &WhereExpr, rule: &JoinRule, fact: &FactInstance, errors: &mut Vec<EvalError>) -> bool {
+fn condition_holds(
+    expr: &WhereExpr,
+    rule: &JoinRule,
+    fact: &FactInstance,
+    parent: Option<&FactInstance>,
+    errors: &mut Vec<EvalError>,
+) -> bool {
     let mut values: BTreeMap<String, Value> = fact.fields.clone();
 
-    for meta in ["file.path", "file.dir", "file.name", "file.ext", "line", "span"] {
+    for meta in META_FIELDS {
         if let Some(val) = fact.get(meta) {
             values.insert(meta.to_string(), val);
         }
+    }
+
+    if let Some(outer) = parent {
+        insert_parent_values(&mut values, outer);
     }
 
     let ctx = EvalCtx {

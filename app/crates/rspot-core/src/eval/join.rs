@@ -2,12 +2,23 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-//! Evaluator for cross-file and cross-source `require` / `forbid matching` join rules.
+//! Evaluator for cross-file and cross-source `require` / `forbid` join rules.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::join_exemption::Exemptions;
 use super::{EvalError, FactInstance};
-use crate::{Diagnostic, JoinKind, JoinRule, Span, Value};
+use crate::{Diagnostic, JoinKind, JoinRelation, JoinRule, Value};
+
+/// Implicit metadata keys exposed on every fact in join templates and `unless` conditions.
+pub(super) const META_FIELDS: [&str; 7] = [
+    "file.path",
+    "file.dir",
+    "file.name",
+    "file.ext",
+    "line",
+    "end_line",
+    "span",
+];
 
 /// Evaluates all `join_rules` after every referenced source has finished extracting its facts.
 pub fn evaluate_joins(
@@ -24,7 +35,14 @@ pub fn evaluate_joins(
         let empty = Vec::new();
         let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
 
-        let right = RightFacts::collect(rule, right_all, &mut errors);
+        let right = RightFacts::collect(
+            rule.relation,
+            &rule.right_fact,
+            &rule.on,
+            rule.id,
+            right_all,
+            &mut errors,
+        );
 
         let mut left_facts: Vec<&FactInstance> = left_all
             .iter()
@@ -37,13 +55,12 @@ pub fn evaluate_joins(
         });
 
         let exemptions = Exemptions::collect(rule, facts_by_source, &mut errors);
+        let same_kind = rule.left_source == rule.right_source && rule.left_fact == rule.right_fact;
 
         for fact in left_facts {
-            if exemptions.exempts(rule, fact, &mut errors) {
-                continue;
-            }
-
-            let Some(matched) = right.matches(rule, fact, &mut errors) else {
+            let Some((matched, parent)) =
+                right.match_fact(rule.relation, &rule.on, rule.id, fact, same_kind, &mut errors)
+            else {
                 continue;
             };
             let violated = match rule.kind {
@@ -51,17 +68,27 @@ pub fn evaluate_joins(
                 JoinKind::Forbid => matched,
             };
 
-            if violated {
-                let values = build_template_values(fact, &template_fields(rule, fact));
-                diagnostics.push(Diagnostic {
-                    rule_id: rule.id,
-                    severity: rule.severity,
-                    source: fact.source_id,
-                    span: fact.span,
-                    message: rule.message.render_values(&values),
-                    why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
-                });
+            if !violated {
+                continue;
             }
+
+            let exposed_parent = (rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within)
+                .then_some(parent)
+                .flatten();
+
+            if exemptions.exempts(rule, fact, exposed_parent, &mut errors) {
+                continue;
+            }
+
+            let values = build_template_values(fact, exposed_parent, &template_fields(rule, fact));
+            diagnostics.push(Diagnostic {
+                rule_id: rule.id,
+                severity: rule.severity,
+                source: fact.source_id,
+                span: fact.span,
+                message: rule.message.render_values(&values),
+                why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+            });
         }
     }
 
@@ -72,68 +99,120 @@ pub fn evaluate_joins(
     Ok(diagnostics)
 }
 
-/// Right-hand facts indexed for the relation a join rule uses.
-enum RightFacts<'a> {
+/// Right-hand facts indexed for the relation a join rule or exemption uses.
+pub(super) enum RightFacts<'a> {
     /// Composite key tuples of every right fact (`matching ... on (...)`).
     Keys(HashSet<Vec<String>>),
 
-    /// Right fact spans grouped by file path (`within`).
-    Spans(HashMap<&'a str, Vec<Span>>),
+    /// Right facts grouped by file path for positional relations.
+    ByFile(HashMap<&'a str, Vec<&'a FactInstance>>),
 }
 
 impl<'a> RightFacts<'a> {
-    fn collect(rule: &JoinRule, right_all: &'a [FactInstance], errors: &mut Vec<EvalError>) -> Self {
-        let facts = right_all.iter().filter(|fact| fact.fact_name == rule.right_fact);
+    pub(super) fn collect(
+        relation: JoinRelation,
+        right_fact: &str,
+        on: &[String],
+        rule_id: crate::Symbol,
+        right_all: &'a [FactInstance],
+        errors: &mut Vec<EvalError>,
+    ) -> Self {
+        let facts = right_all.iter().filter(|fact| fact.fact_name == right_fact);
 
-        if rule.within {
-            let mut spans: HashMap<&str, Vec<Span>> = HashMap::new();
+        if relation != JoinRelation::Matching {
+            let mut by_file: HashMap<&str, Vec<&FactInstance>> = HashMap::new();
 
             for fact in facts {
-                spans.entry(fact.file_path.as_str()).or_default().push(fact.span);
+                by_file.entry(fact.file_path.as_str()).or_default().push(fact);
             }
 
-            return Self::Spans(spans);
+            return Self::ByFile(by_file);
         }
 
         Self::Keys(
             facts
-                .filter_map(|fact| extract_key(fact, &rule.on, rule.id, errors))
+                .filter_map(|fact| extract_key(fact, on, rule_id, errors))
                 .collect(),
         )
     }
 
-    /// Returns whether `fact` has a counterpart, or `None` when its join key cannot be read.
-    fn matches(&self, rule: &JoinRule, fact: &FactInstance, errors: &mut Vec<EvalError>) -> Option<bool> {
+    /// Returns whether `fact` matches and (for `within`) its innermost enclosing right fact.
+    pub(super) fn match_fact(
+        &self,
+        relation: JoinRelation,
+        on: &[String],
+        rule_id: crate::Symbol,
+        fact: &FactInstance,
+        same_kind: bool,
+        errors: &mut Vec<EvalError>,
+    ) -> Option<(bool, Option<&'a FactInstance>)> {
         match self {
-            Self::Keys(keys) => extract_key(fact, &rule.on, rule.id, errors).map(|key| keys.contains(&key)),
-            Self::Spans(spans) => Some(is_within(
-                spans,
-                fact,
-                rule.left_source == rule.right_source && rule.left_fact == rule.right_fact,
-            )),
+            Self::Keys(keys) => extract_key(fact, on, rule_id, errors).map(|key| (keys.contains(&key), None)),
+            Self::ByFile(by_file) => {
+                let candidates = by_file.get(fact.file_path.as_str()).map_or(&[][..], Vec::as_slice);
+
+                if relation == JoinRelation::Within {
+                    let parent = find_innermost_container(candidates, fact, same_kind);
+
+                    return Some((parent.is_some(), parent));
+                }
+
+                Some((matches_positional(relation, candidates, fact, same_kind), None))
+            }
         }
     }
 }
 
-/// A fact is within another when it lies in the same file inside the other's span; a fact never contains itself.
-fn is_within(spans: &HashMap<&str, Vec<Span>>, fact: &FactInstance, same_kind: bool) -> bool {
-    spans.get(fact.file_path.as_str()).is_some_and(|candidates| {
-        candidates.iter().any(|outer| {
-            outer.start <= fact.span.start && fact.span.end <= outer.end && !(same_kind && *outer == fact.span)
+/// Finds the innermost enclosing right fact in the same file; a fact never contains itself.
+fn find_innermost_container<'a>(
+    candidates: &[&'a FactInstance],
+    fact: &FactInstance,
+    same_kind: bool,
+) -> Option<&'a FactInstance> {
+    candidates
+        .iter()
+        .copied()
+        .filter(|outer| {
+            outer.span.start <= fact.span.start
+                && fact.span.end <= outer.span.end
+                && !(same_kind && outer.span == fact.span)
         })
+        .min_by_key(|outer| (outer.span.end - outer.span.start, std::cmp::Reverse(outer.span.start)))
+}
+
+fn matches_positional(
+    relation: JoinRelation,
+    candidates: &[&FactInstance],
+    fact: &FactInstance,
+    same_kind: bool,
+) -> bool {
+    candidates.iter().any(|other| {
+        if same_kind && other.span == fact.span {
+            return false;
+        }
+
+        match relation {
+            JoinRelation::Before => fact.span.end <= other.span.start,
+            JoinRelation::After => other.span.end <= fact.span.start,
+            JoinRelation::SameLine => fact.line <= other.end_line && other.line <= fact.end_line,
+            JoinRelation::Adjacent => {
+                fact.end_line.checked_add(1) == Some(other.line) || other.end_line.checked_add(1) == Some(fact.line)
+            }
+            JoinRelation::Matching | JoinRelation::Within => false,
+        }
     })
 }
 
-/// Fields available to message templates: the join keys, or every field of the left fact for `within` joins.
+/// Fields available to message templates: the join keys, or every field of the left fact for positional joins.
 fn template_fields(rule: &JoinRule, fact: &FactInstance) -> Vec<String> {
-    if rule.within {
+    if rule.relation != JoinRelation::Matching {
         fact.fields.keys().cloned().collect()
     } else {
         rule.on.clone()
     }
 }
 
-pub(super) fn extract_key(
+fn extract_key(
     fact: &FactInstance,
     fields: &[String],
     rule_id: crate::Symbol,
@@ -162,10 +241,14 @@ pub(super) fn extract_key(
     (key.len() == fields.len()).then_some(key)
 }
 
-fn build_template_values(fact: &FactInstance, keys: &[String]) -> BTreeMap<String, Value> {
+fn build_template_values(
+    fact: &FactInstance,
+    parent: Option<&FactInstance>,
+    keys: &[String],
+) -> BTreeMap<String, Value> {
     let mut values = BTreeMap::new();
 
-    for meta in ["file.path", "file.dir", "file.name", "file.ext", "line", "span"] {
+    for meta in META_FIELDS {
         if let Some(val) = fact.get(meta) {
             values.insert(meta.to_string(), val);
         }
@@ -177,7 +260,23 @@ fn build_template_values(fact: &FactInstance, keys: &[String]) -> BTreeMap<Strin
         }
     }
 
+    if let Some(outer) = parent {
+        insert_parent_values(&mut values, outer);
+    }
+
     values
+}
+
+pub(super) fn insert_parent_values(values: &mut BTreeMap<String, Value>, parent: &FactInstance) {
+    for meta in META_FIELDS {
+        if let Some(val) = parent.get(meta) {
+            values.insert(format!("parent.{meta}"), val);
+        }
+    }
+
+    for (key, val) in &parent.fields {
+        values.insert(format!("parent.{key}"), val.clone());
+    }
 }
 
 #[cfg(test)]
@@ -388,6 +487,382 @@ warn SELF
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_joins_forbid_within_exposes_parent_fields_in_message() {
+        // Arrange.
+        let def = r#"
+source Rego from "**/*.rego" {
+  fact AllowRule match name:ident braces
+  fact SharedUse match "shared" "." field:ident
+}
+
+warn SHARED_IN_ALLOW
+  forbid Rego.SharedUse within Rego.AllowRule
+  message "shared.{field} in {parent.name} (line {parent.line})."
+"#;
+        let files = [("Rego", [("a.rego", "rule { shared.x }")].as_slice())];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["shared.x in rule (line 1)."]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_forbid_within_picks_innermost_enclosing_parent() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Block match name:ident braces
+  fact Target match "boom"
+}
+
+warn IN_BLOCK
+  forbid Code.Target within Code.Block
+  message "{parent.name}"
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let joins = lower_join_rules(&parsed.join_rules, &plans, &mut interner).unwrap();
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.code", "outer { inner { boom } }");
+        let block = |name: &str, start, end| crate::FactInstance {
+            fact_name: "Block".to_string(),
+            source_id: id,
+            file_path: "a.code".to_string(),
+            file_dir: String::new(),
+            file_name: "a.code".to_string(),
+            file_ext: "code".to_string(),
+            line: 1,
+            end_line: 1,
+            span: crate::Span::new(start, end),
+            fields: BTreeMap::from([("name".to_string(), crate::Value::Str(name.to_string()))]),
+        };
+        let target = crate::FactInstance {
+            fact_name: "Target".to_string(),
+            source_id: id,
+            file_path: "a.code".to_string(),
+            file_dir: String::new(),
+            file_name: "a.code".to_string(),
+            file_ext: "code".to_string(),
+            line: 1,
+            end_line: 1,
+            span: crate::Span::new(16, 20),
+            fields: BTreeMap::new(),
+        };
+        let facts_by_source = BTreeMap::from([(
+            "Code".to_string(),
+            vec![block("outer", 0, 24), block("inner", 8, 22), target],
+        )]);
+
+        // Act.
+        let diagnostics = evaluate_joins(&joins, &facts_by_source).unwrap();
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["inner"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_forbid_within_unless_parent_condition_skips_match() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Block match name:ident braces
+  fact Target match "boom"
+}
+
+warn IN_BLOCK
+  forbid Code.Target within Code.Block
+  unless parent.name == "allowed"
+  message "{parent.name}"
+"#;
+        let files = [("Code", [("a.code", "allowed { boom }\nblocked { boom }")].as_slice())];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["blocked"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_require_within_rejects_parent_placeholder() {
+        // Arrange.
+        let def = r#"
+source Rego from "**/*.rego" {
+  fact AllowRule match "allow" braces
+  fact SharedUse match "shared"
+}
+
+warn OUTSIDE
+  require Rego.SharedUse within Rego.AllowRule
+  message "{parent.line}"
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = lower_join_rules(&parsed.join_rules, &plans, &mut interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("parent.line"));
+    }
+
+    #[test]
+    fn evaluate_joins_require_before_reports_fact_not_preceding_target() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Use match "use" name:ident
+  fact Init match "init"
+}
+
+error USE_BEFORE_INIT
+  require Code.Use before Code.Init
+  message "{name}"
+"#;
+        let files = [("Code", [("a.code", "use first\ninit\nuse second")].as_slice())];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["second"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_require_after_reports_fact_not_following_target() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Import match "import"
+  fact Use match "use" name:ident
+}
+
+error USE_WITHOUT_IMPORT
+  require Code.Use after Code.Import
+  message "{name}"
+"#;
+        let files = [("Code", [("a.code", "use early\nimport\nuse late")].as_slice())];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["early"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_same_line_as_matches_overlapping_multiline_fact() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Block match "block" braces
+  fact Marker match "mark" name:ident
+}
+
+warn ON_BLOCK_LINE
+  forbid Code.Marker same line as Code.Block
+  message "{name}"
+"#;
+        let files = [("Code", [("a.code", "block {\n  x\n} mark end\nmark other")].as_slice())];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["end"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_adjacent_to_matches_neighboring_line_only() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Allow match "allow"
+  fact Call match "call" name:ident
+}
+
+warn NEAR_ALLOW
+  forbid Code.Call adjacent to Code.Allow
+  message "{name}"
+"#;
+        let files = [(
+            "Code",
+            [("a.code", "call same allow\ncall next\n\ncall far")].as_slice(),
+        )];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["next"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_unless_within_skips_left_fact_inside_block() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Item match "item" name:ident
+  fact Scope match "scope" braces
+}
+
+source Ref from "**/*.ref" {
+  fact Entry match name:ident
+}
+
+error MISSING_ENTRY
+  require Code.Item matching Ref.Entry on (name)
+  unless within Code.Scope
+  message "{name}"
+"#;
+        let files = [
+            ("Code", [("a.code", "scope { item inside }\nitem outside")].as_slice()),
+            ("Ref", [("a.ref", "other")].as_slice()),
+        ];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["outside"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_unless_adjacent_to_skips_left_fact_next_to_marker() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Item match "item" name:ident
+  fact Allow match "allow"
+}
+
+source Ref from "**/*.ref" {
+  fact Entry match name:ident
+}
+
+error MISSING_ENTRY
+  require Code.Item matching Ref.Entry on (name)
+  unless adjacent to Code.Allow
+  message "{name}"
+"#;
+        let files = [
+            ("Code", [("a.code", "allow\nitem waived\nitem flagged")].as_slice()),
+            ("Ref", [("a.ref", "other")].as_slice()),
+        ];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["flagged"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_unless_same_line_as_skips_left_fact_on_overlapping_line() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Item match "item" name:ident
+  fact Allow match "allow" braces
+}
+
+source Ref from "**/*.ref" {
+  fact Entry match name:ident
+}
+
+error MISSING_ENTRY
+  require Code.Item matching Ref.Entry on (name)
+  unless same line as Code.Allow
+  message "{name}"
+"#;
+        let files = [
+            (
+                "Code",
+                [("a.code", "allow {\n  x\n} item waived\nitem flagged")].as_slice(),
+            ),
+            ("Ref", [("a.ref", "other")].as_slice()),
+        ];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["flagged"]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_unless_field_named_within_parses_as_condition() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.code" {
+  fact Item match within:ident name:ident
+}
+
+source Ref from "**/*.ref" {
+  fact Entry match name:ident
+}
+
+error MISSING_ENTRY
+  require Code.Item matching Ref.Entry on (name)
+  unless within == "ok"
+  message "{name}"
+"#;
+        let files = [
+            ("Code", [("a.code", "ok first; no second")].as_slice()),
+            ("Ref", [("a.ref", "other")].as_slice()),
+        ];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["second"]
+        );
     }
 
     const EXEMPT_SOURCES: &str = r#"

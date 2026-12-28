@@ -249,6 +249,9 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 51b: `unless` exemptions on joins**
   Add `unless <expr>` and `unless matching <Source.Fact> on (keys)` clauses that skip left facts of `require` /
   `forbid` joins. Unit-test condition, matching, combined, and forbid exemptions.
+- [x] **Phase 51c: Positional relations, `unless <relation>`, `end_line`, and `parent.*`**
+  Add `before`, `after`, `same line as`, and `adjacent to` join relations, allow every positional relation inside
+  `unless`, expose `end_line` on facts, and expose innermost `parent.*` fields for `forbid ... within`.
 - [x] **Phase 52: Multi-file `test` blocks**
   Support `test "name" { file "a.ext" = """..."""; file "b.ext" = """..."""; expect ... }` for testing uniqueness
   and joins directly in `.rspot` files. Unit-test passing and failing cross-file tests.
@@ -314,7 +317,7 @@ same **one small reviewable PR per phase** rule.
 ### Additional Query Operators
 - Aggregations & scoping: `count(...)`, `group by (...)`, `within <EnclosingFact>`, `min`, `max`, `sum`.
 - Extra predicates: `in [...]`, `exists` / `all` / `any`, `matches <regex>`, collection `contains`.
-- Positional rules: `before`, `after`, `inside`, `adjacent to` (e.g. ordering or proximity constraints).
+- Positional rules: `before`, `after`, `within`, `same line as`, `adjacent to` (implemented in Phases 51a and 51c).
 - `let` bindings inside rules and `fact` blocks to keep complex predicates readable.
 
 ### Language Evolution

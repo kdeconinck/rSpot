@@ -67,6 +67,7 @@ fn result(file: &SourceFile) -> SourceEval {
             file_name: file.name().into(),
             file_ext: file.ext().into(),
             line: 1,
+            end_line: 1,
             span: Span { start: 0, end: 1 },
             fields: BTreeMap::from([
                 ("text".into(), Value::Str("a\0b\n\"é".into())),

@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Lowered cross-file / cross-source join rule.
 use super::{MessageTemplate, WhereExpr};
-use crate::{JoinKind, Severity, Symbol};
+use crate::{JoinKind, JoinRelation, Severity, Symbol};
 
 /// Compiled `unless` clause that exempts a left fact from a join rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,15 +12,18 @@ pub enum JoinExemption {
     /// Exempts left facts for which the condition over their fields holds.
     Condition(WhereExpr),
 
-    /// Exempts left facts that have a counterpart on `on` among the facts of `source.fact`.
-    Matching {
+    /// Exempts left facts that satisfy `relation` against a fact of `source.fact`.
+    Related {
+        /// Key-equality or positional relation tested against the target fact.
+        relation: JoinRelation,
+
         /// Source block name of the exempting fact.
         source: String,
 
         /// Exempting fact name.
         fact: String,
 
-        /// Field names forming the composite key shared with the left fact.
+        /// Field names forming the composite key (empty for positional relations).
         on: Vec<String>,
     },
 }
@@ -49,11 +52,11 @@ pub struct JoinRule {
     /// Right-hand fact name.
     pub right_fact: String,
 
-    /// Field names forming the composite join key (empty for `within` joins).
+    /// Field names forming the composite join key (empty for positional relations).
     pub on: Vec<String>,
 
-    /// `true` when a left fact matches a right fact in the same file whose span contains it.
-    pub within: bool,
+    /// Key-equality or positional relation used to match left and right facts.
+    pub relation: JoinRelation,
 
     /// `unless` clauses; a left fact satisfying any of them is skipped.
     pub exemptions: Vec<JoinExemption>,
