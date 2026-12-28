@@ -6,13 +6,14 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    CommentSpec, ComputedField, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, JoinRule, LowerError,
-    MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule,
-    WhereExpr,
+    CommentSpec, ComputedField, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, JoinExemption, JoinRule,
+    LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern,
+    UniqueRule, WhereExpr,
 };
 use crate::{
-    BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRuleAst, Interner, InterpSpecAst, JoinRuleAst,
-    PatternDeclAst, PatternItemAst, SourceAst, Span, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
+    BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, Interner, InterpSpecAst,
+    JoinExemptionAst, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst, SourceAst, Span, StringSpecAst,
+    TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
 };
 
 struct LowerCtx<'a> {
@@ -164,29 +165,13 @@ pub fn lower_join_rules(
         }
 
         for key in &rule.on {
-            if !left_fields.contains(&key.value) {
-                return Err(LowerError::new(
-                    format!(
-                        "unknown join key '{}' on '{}.{}'",
-                        key.value, rule.left.source_name, rule.left.fact_name
-                    ),
-                    key.span,
-                ));
-            }
-
-            if !right_fields.contains(&key.value) {
-                return Err(LowerError::new(
-                    format!(
-                        "unknown join key '{}' on '{}.{}'",
-                        key.value, rule.right.source_name, rule.right.fact_name
-                    ),
-                    key.span,
-                ));
-            }
-
+            check_join_key(key, &rule.left, &left_fields)?;
+            check_join_key(key, &rule.right, &right_fields)?;
             allowed.insert(key.value.clone());
             on.push(key.value.clone());
         }
+
+        let exemptions = lower_join_exemptions(rule, plans, interner)?;
 
         let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
         let why = match &rule.why {
@@ -204,12 +189,70 @@ pub fn lower_join_rules(
             right_fact: rule.right.fact_name.clone(),
             on,
             within: rule.within,
+            exemptions,
             message,
             why,
         });
     }
 
     Ok(lowered)
+}
+
+fn check_join_key(key: &LiteralAst, fact: &FactRefAst, fields: &BTreeSet<String>) -> Result<(), LowerError> {
+    if fields.contains(&key.value) {
+        return Ok(());
+    }
+
+    Err(LowerError::new(
+        format!(
+            "unknown join key '{}' on '{}.{}'",
+            key.value, fact.source_name, fact.fact_name
+        ),
+        key.span,
+    ))
+}
+
+/// Lowers the `unless` clauses of `rule`; conditions may use the left fact's fields and metadata by bare name.
+fn lower_join_exemptions(
+    rule: &JoinRuleAst,
+    plans: &[SourcePlan],
+    interner: &mut Interner,
+) -> Result<Vec<JoinExemption>, LowerError> {
+    let left_def = find_fact_def(
+        plans,
+        interner,
+        &rule.left.source_name,
+        &rule.left.fact_name,
+        rule.left.span,
+    )?;
+    let left_fields = fact_field_set(left_def);
+    let (tokens, patterns) = (HashMap::new(), HashMap::new());
+    let ctx = LowerCtx {
+        custom_tokens: &tokens,
+        pattern_indices: &patterns,
+    };
+
+    rule.exemptions
+        .iter()
+        .map(|exemption| match exemption {
+            JoinExemptionAst::Condition(expr) => Ok(JoinExemption::Condition(lower_expr(expr, &left_fields, &ctx)?)),
+            JoinExemptionAst::Matching { fact, on } => {
+                let def = find_fact_def(plans, interner, &fact.source_name, &fact.fact_name, fact.span)?;
+                let fields = fact_field_set(def);
+
+                for key in on {
+                    check_join_key(key, &rule.left, &left_fields)?;
+                    check_join_key(key, fact, &fields)?;
+                }
+
+                Ok(JoinExemption::Matching {
+                    source: fact.source_name.clone(),
+                    fact: fact.fact_name.clone(),
+                    on: on.iter().map(|key| key.value.clone()).collect(),
+                })
+            }
+        })
+        .collect()
 }
 
 fn find_fact_def<'a>(

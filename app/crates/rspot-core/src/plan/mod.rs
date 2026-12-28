@@ -33,7 +33,7 @@ pub use fact_rule::FactRule;
 pub use forbid_rule::ForbidRule;
 pub use inner_match::InnerMatch;
 pub use interp_spec::InterpSpec;
-pub use join_rule::JoinRule;
+pub use join_rule::{JoinExemption, JoinRule};
 pub use lower::{lower_join_rules, lower_source};
 pub use rule_step::RuleStep;
 pub use source_plan::SourcePlan;

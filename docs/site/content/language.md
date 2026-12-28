@@ -187,6 +187,19 @@ warn UNUSED_IMPORT
 `require` flags any left-hand fact with no matching right-hand fact on the given key(s). `forbid matching` flags
 any left-hand fact that *does* match a right-hand fact on the given key(s).
 
+Add `unless` clauses before `message` to skip left facts. `unless <expr>` skips a left fact when the condition over
+its fields (bare names, plus `file.*`, `line`, `span`) holds; `unless matching Source.Fact on (keys)` skips it when
+a fact with the same key values exists. A left fact matching any `unless` clause is skipped, for `require` and
+`forbid` alike:
+
+```rspot
+error UNDOCUMENTED
+  require Api.Endpoint matching Docs.Doc on (verb, path)
+  unless verb == "OPTIONS"
+  unless matching Waivers.Waiver on (path)
+  message "{verb} {path} is not documented."
+```
+
 ## Expressions and templates
 
 ### Operators

@@ -5,6 +5,7 @@
 //! Evaluator for cross-file and cross-source `require` / `forbid matching` join rules.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use super::join_exemption::Exemptions;
 use super::{EvalError, FactInstance};
 use crate::{Diagnostic, JoinKind, JoinRule, Span, Value};
 
@@ -35,7 +36,13 @@ pub fn evaluate_joins(
                 .then_with(|| a.span.start.cmp(&b.span.start))
         });
 
+        let exemptions = Exemptions::collect(rule, facts_by_source, &mut errors);
+
         for fact in left_facts {
+            if exemptions.exempts(rule, fact, &mut errors) {
+                continue;
+            }
+
             let Some(matched) = right.matches(rule, fact, &mut errors) else {
                 continue;
             };
@@ -126,7 +133,7 @@ fn template_fields(rule: &JoinRule, fact: &FactInstance) -> Vec<String> {
     }
 }
 
-fn extract_key(
+pub(super) fn extract_key(
     fact: &FactInstance,
     fields: &[String],
     rule_id: crate::Symbol,
@@ -381,5 +388,100 @@ warn SELF
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    const EXEMPT_SOURCES: &str = r#"
+source Api from "**/*.api" {
+  fact Endpoint match verb:ident path:ident
+}
+
+source Docs from "**/*.docs" {
+  fact Doc match verb:ident path:ident
+}
+
+source Skip from "**/*.skip" {
+  fact Waiver match path:ident
+}
+"#;
+
+    fn run_exempt(rule: &str) -> Vec<String> {
+        let def = format!("{EXEMPT_SOURCES}\n{rule}");
+        let files = [
+            ("Api", [("a.api", "GET users; PUT users; GET admin")].as_slice()),
+            ("Docs", [("a.docs", "GET health")].as_slice()),
+            ("Skip", [("a.skip", "admin")].as_slice()),
+        ];
+        let (diagnostics, _) = run_join_def(&def, &files);
+
+        diagnostics.into_iter().map(|diag| diag.message).collect()
+    }
+
+    #[test]
+    fn evaluate_joins_unless_condition_skips_left_fact_when_condition_holds() {
+        // Arrange.
+        let rule = r#"
+error UNDOCUMENTED
+  require Api.Endpoint matching Docs.Doc on (verb, path)
+  unless verb == "PUT"
+  message "{verb} {path} undocumented."
+"#;
+
+        // Act.
+        let messages = run_exempt(rule);
+
+        // Assert.
+        assert_eq!(messages, vec!["GET users undocumented.", "GET admin undocumented."]);
+    }
+
+    #[test]
+    fn evaluate_joins_unless_matching_skips_left_fact_when_other_fact_exists() {
+        // Arrange.
+        let rule = r#"
+error UNDOCUMENTED
+  require Api.Endpoint matching Docs.Doc on (verb, path)
+  unless matching Skip.Waiver on (path)
+  message "{verb} {path} undocumented."
+"#;
+
+        // Act.
+        let messages = run_exempt(rule);
+
+        // Assert.
+        assert_eq!(messages, vec!["GET users undocumented.", "PUT users undocumented."]);
+    }
+
+    #[test]
+    fn evaluate_joins_unless_clauses_skip_left_fact_when_any_clause_applies() {
+        // Arrange.
+        let rule = r#"
+error UNDOCUMENTED
+  require Api.Endpoint matching Docs.Doc on (verb, path)
+  unless verb == "PUT"
+  unless matching Skip.Waiver on (path)
+  message "{verb} {path} undocumented."
+"#;
+
+        // Act.
+        let messages = run_exempt(rule);
+
+        // Assert.
+        assert_eq!(messages, vec!["GET users undocumented."]);
+    }
+
+    #[test]
+    fn evaluate_joins_unless_condition_skips_forbid_match() {
+        // Arrange.
+        let rule = r#"
+error WAIVED_ONLY
+  forbid Api.Endpoint matching Skip.Waiver on (path)
+  unless verb == "GET"
+  message "{path} is waived."
+"#;
+
+        // Act.
+        let messages = run_exempt(rule);
+
+        // Assert.
+        assert!(messages.is_empty());
     }
 }

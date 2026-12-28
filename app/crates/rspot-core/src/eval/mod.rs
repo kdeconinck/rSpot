@@ -8,6 +8,7 @@ mod fact_instance;
 mod facts;
 mod forbid;
 mod join;
+mod join_exemption;
 mod match_step;
 mod parse_report;
 mod rule_match;

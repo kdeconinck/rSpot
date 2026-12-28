@@ -6,9 +6,9 @@
 use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
-    FactRefAst, FactRuleAst, InterpSpecAst, JoinKind, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
-    PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst,
-    TokenExprAst, UniqueRuleAst,
+    FactRefAst, FactRuleAst, InterpSpecAst, JoinExemptionAst, JoinKind, JoinRuleAst, LiteralAst, MultiTestAst,
+    PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
+    TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -530,6 +530,7 @@ impl<'a> Parser<'a> {
 
             (right, self.parse_dotted_key_list()?)
         };
+        let exemptions = self.parse_join_exemptions()?;
         let (message, why) = self.parse_message_and_why()?;
 
         Ok(JoinRuleAst {
@@ -541,9 +542,32 @@ impl<'a> Parser<'a> {
             right,
             on,
             within,
+            exemptions,
             message,
             why,
         })
+    }
+
+    fn parse_join_exemptions(&mut self) -> Result<Vec<JoinExemptionAst>, DefParseError> {
+        let mut exemptions = Vec::new();
+
+        while self.peek_is_keyword("unless") {
+            self.expect_keyword("unless")?;
+
+            if self.peek_is_keyword("matching") {
+                self.expect_keyword("matching")?;
+                let fact = self.parse_fact_ref()?;
+                self.expect_keyword("on")?;
+                exemptions.push(JoinExemptionAst::Matching {
+                    fact,
+                    on: self.parse_dotted_key_list()?,
+                });
+            } else {
+                exemptions.push(JoinExemptionAst::Condition(self.parse_expr_or()?));
+            }
+        }
+
+        Ok(exemptions)
     }
 
     fn parse_fact_ref(&mut self) -> Result<FactRefAst, DefParseError> {

@@ -246,6 +246,9 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 51a: Positional `within` joins**
   Add `require` / `forbid <Left> within <Right>`, matching left facts whose span lies inside a right fact in the same
   file. Unit-test containment, requirement, cross-file isolation, and self-exclusion.
+- [x] **Phase 51b: `unless` exemptions on joins**
+  Add `unless <expr>` and `unless matching <Source.Fact> on (keys)` clauses that skip left facts of `require` /
+  `forbid` joins. Unit-test condition, matching, combined, and forbid exemptions.
 - [x] **Phase 52: Multi-file `test` blocks**
   Support `test "name" { file "a.ext" = """..."""; file "b.ext" = """..."""; expect ... }` for testing uniqueness
   and joins directly in `.rspot` files. Unit-test passing and failing cross-file tests.

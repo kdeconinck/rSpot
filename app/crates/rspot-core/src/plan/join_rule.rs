@@ -3,8 +3,27 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowered cross-file / cross-source join rule.
-use super::MessageTemplate;
+use super::{MessageTemplate, WhereExpr};
 use crate::{JoinKind, Severity, Symbol};
+
+/// Compiled `unless` clause that exempts a left fact from a join rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinExemption {
+    /// Exempts left facts for which the condition over their fields holds.
+    Condition(WhereExpr),
+
+    /// Exempts left facts that have a counterpart on `on` among the facts of `source.fact`.
+    Matching {
+        /// Source block name of the exempting fact.
+        source: String,
+
+        /// Exempting fact name.
+        fact: String,
+
+        /// Field names forming the composite key shared with the left fact.
+        on: Vec<String>,
+    },
+}
 
 /// Compiled join rule executed after all referenced sources finish extracting facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +54,9 @@ pub struct JoinRule {
 
     /// `true` when a left fact matches a right fact in the same file whose span contains it.
     pub within: bool,
+
+    /// `unless` clauses; a left fact satisfying any of them is skipped.
+    pub exemptions: Vec<JoinExemption>,
 
     /// Compiled diagnostic message template.
     pub message: MessageTemplate,

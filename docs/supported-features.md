@@ -249,6 +249,19 @@ info SHARED_IN_ALLOW
 `forbid ... within` flags left facts inside a right fact; `require ... within` flags left facts that are inside none.
 Messages can use every field of the left fact. A fact is never within itself when both sides are the same fact.
 
+Add `unless` clauses before `message` to skip left facts. `unless <expr>` skips a left fact when the condition over
+its fields (bare names, plus `file.*`, `line`, `span`) holds; `unless matching Source.Fact on (keys)` skips it when
+a fact with the same key values exists. A left fact matching any `unless` clause is skipped, for `require` and
+`forbid` alike:
+
+```rspot
+error UNDOCUMENTED
+  require Api.Endpoint matching Docs.Doc on (verb, path)
+  unless verb == "OPTIONS"
+  unless matching Waivers.Waiver on (path)
+  message "{verb} {path} is not documented."
+```
+
 ## Expressions (`where`, Computed Fields, Templates)
 
 ### Operators

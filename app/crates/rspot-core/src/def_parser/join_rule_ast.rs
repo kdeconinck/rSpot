@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Parsed AST node for cross-file and cross-source join rules.
-use super::LiteralAst;
+use super::{ExprAst, LiteralAst};
 use crate::{Severity, Span};
 
 /// Polarity of a join rule between left and right fact sets.
@@ -27,6 +27,22 @@ pub struct FactRefAst {
 
     /// Span covering the qualified reference.
     pub span: Span,
+}
+
+/// An `unless` clause that exempts a left fact from a join rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinExemptionAst {
+    /// `unless <expr>`: exempt left facts for which the condition over their fields holds.
+    Condition(ExprAst),
+
+    /// `unless matching Source.Fact on (keys)`: exempt left facts that have a counterpart on the given keys.
+    Matching {
+        /// Fact whose existence exempts the left fact.
+        fact: FactRefAst,
+
+        /// Composite key field names and spans shared by both facts.
+        on: Vec<LiteralAst>,
+    },
 }
 
 /// Cross-file or cross-source join rule declared at the top level of a `.rspot` file.
@@ -55,6 +71,9 @@ pub struct JoinRuleAst {
 
     /// `true` for positional `within` joins, where a left fact matches a right fact whose span contains it.
     pub within: bool,
+
+    /// `unless` clauses; a left fact satisfying any of them is skipped.
+    pub exemptions: Vec<JoinExemptionAst>,
 
     /// Unescaped diagnostic message template and span.
     pub message: LiteralAst,
