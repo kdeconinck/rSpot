@@ -221,7 +221,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
   computed fields.
 - [x] **Phase 48: `for each` rule syntax**
   Unify per-fact rules (`for each r in Route where !r.has_tag`). Unit-test filtering and `{r.field}` messages.
-- [ ] **Phase 49: CLI `rspot inspect`**
+- [x] **Phase 49: CLI `rspot inspect`**
   Register via `rspot-cmd` and dump extracted facts, fields, computed values, and spans via `rspot-output` `Tree`.
   Add CLI integration test.
 - [ ] **Phase 50: Cross-file `unique Fact by (a, b)`**

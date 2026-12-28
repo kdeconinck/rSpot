@@ -4,11 +4,13 @@
 // =====================================================================================================================
 //! CLI subcommand implementations.
 mod analyze;
+mod inspect;
 mod parse;
 mod test;
 mod tokenize;
 
 pub use analyze::AnalyzeCommand;
+pub use inspect::InspectCommand;
 pub use parse::ParseCommand;
 pub use test::TestCommand;
 pub use tokenize::TokenizeCommand;

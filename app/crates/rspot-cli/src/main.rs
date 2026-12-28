@@ -12,7 +12,7 @@ mod format;
 use std::io;
 use std::process::ExitCode;
 
-use commands::{AnalyzeCommand, ParseCommand, TestCommand, TokenizeCommand};
+use commands::{AnalyzeCommand, InspectCommand, ParseCommand, TestCommand, TokenizeCommand};
 use rspot_ansi::AnsiMode;
 use rspot_cmd::{CommandIo, Router};
 
@@ -43,4 +43,5 @@ fn build_router() -> Router {
         .register(TestCommand)
         .register(TokenizeCommand)
         .register(ParseCommand)
+        .register(InspectCommand)
 }
