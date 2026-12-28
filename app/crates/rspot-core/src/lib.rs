@@ -22,8 +22,8 @@ pub use def_parser::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, DeriveRuleAst,
     DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst, InterpSpecAst,
     JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst, PatternItemAst,
-    QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst,
-    TokenExprAst, UniqueRuleAst, parse_definition, parse_definition_file,
+    QuantifierKind, QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
+    TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst, parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
@@ -33,7 +33,9 @@ pub use eval::{
 };
 pub use glob::{glob_match, wildcard_match};
 pub use interner::{Interner, Symbol};
-pub use lexer::{IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, lex_literals_with_comments};
+pub use lexer::{
+    IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, lex_literals_with_comments, split_top_level,
+};
 pub use line_map::{LineCol, LineMap};
 pub use plan::{
     CommentSpec, CompiledDefinition, ComputedField, DerivedKeyPair, DerivedRule, EvalCtx, FactDef, FactRule,

@@ -97,6 +97,19 @@ impl StringMethod {
     }
 }
 
+/// Quantifier over depth-0 items inside a balanced delimiter group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuantifierKind {
+    /// Holds when the predicate succeeds for every top-level item (`all`).
+    All,
+
+    /// Holds when the predicate succeeds for at least one top-level item (`any`).
+    Any,
+
+    /// Holds when the predicate succeeds for no top-level item (`none`).
+    None,
+}
+
 /// Parsed boolean or comparison expression used inside a rule's `where` clause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprAst {
@@ -200,5 +213,63 @@ pub enum ExprAst {
 
         /// Span covering `count` in the definition file.
         span: Span,
+    },
+
+    /// Quantifier over top-level items inside a balanced group
+    /// (`all|any|none var in target by "sep" (predicate)`).
+    Quantify {
+        /// Quantifier mode (`all`, `any`, or `none`).
+        kind: QuantifierKind,
+
+        /// Loop variable bound to each item's trimmed text.
+        var: String,
+
+        /// Capture or field name supplying the balanced group text.
+        target: String,
+
+        /// Span covering the target identifier in the definition file.
+        target_span: Span,
+
+        /// Top-level separator literal.
+        separator: String,
+
+        /// Span covering the separator literal in the definition file.
+        separator_span: Span,
+
+        /// Predicate evaluated for each top-level item.
+        predicate: Box<ExprAst>,
+    },
+
+    /// Top-level item inside a balanced group (`item(target, "sep", index)`).
+    Item {
+        /// Capture or field name supplying the balanced group text.
+        target: String,
+
+        /// Span covering the target identifier in the definition file.
+        target_span: Span,
+
+        /// Top-level separator literal.
+        separator: String,
+
+        /// Span covering the separator literal in the definition file.
+        separator_span: Span,
+
+        /// 0-based index expression (negative counts from the end).
+        index: Box<ExprAst>,
+    },
+
+    /// Count of non-empty top-level items inside a balanced group (`item_count(target, "sep")`).
+    ItemCount {
+        /// Capture or field name supplying the balanced group text.
+        target: String,
+
+        /// Span covering the target identifier in the definition file.
+        target_span: Span,
+
+        /// Top-level separator literal.
+        separator: String,
+
+        /// Span covering the separator literal in the definition file.
+        separator_span: Span,
     },
 }

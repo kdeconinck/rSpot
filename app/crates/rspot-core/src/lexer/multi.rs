@@ -74,12 +74,12 @@ pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRu
     stream
 }
 
-struct InterpFrame<'a> {
+pub(super) struct InterpFrame<'a> {
     spec: &'a InterpSpec,
     depth: usize,
 }
 
-fn try_step_interp(source: &str, cursor: usize, stack: &mut Vec<InterpFrame<'_>>) -> Option<usize> {
+pub(super) fn try_step_interp(source: &str, cursor: usize, stack: &mut Vec<InterpFrame<'_>>) -> Option<usize> {
     let frame = stack.last_mut()?;
     let ch = source[cursor..].chars().next()?;
 
@@ -106,7 +106,7 @@ fn try_step_interp(source: &str, cursor: usize, stack: &mut Vec<InterpFrame<'_>>
     None
 }
 
-enum SkipMatch<'a> {
+pub(super) enum SkipMatch<'a> {
     Comment(&'a CommentSpec),
     String(&'a StringSpec),
     Interp(&'a InterpSpec),
@@ -122,7 +122,7 @@ impl SkipMatch<'_> {
     }
 }
 
-fn find_longest_skip<'a>(source: &str, cursor: usize, ignore: IgnoreRules<'a>) -> Option<SkipMatch<'a>> {
+pub(super) fn find_longest_skip<'a>(source: &str, cursor: usize, ignore: IgnoreRules<'a>) -> Option<SkipMatch<'a>> {
     let rest = &source[cursor..];
     let mut best: Option<SkipMatch<'a>> = None;
 
@@ -164,7 +164,12 @@ fn is_longer_or_equal(best: &Option<SkipMatch<'_>>, candidate_len: usize) -> boo
         .is_none_or(|current| candidate_len >= current.start_marker().len())
 }
 
-fn apply_skip<'a>(source: &str, cursor: usize, skip: SkipMatch<'a>, stack: &mut Vec<InterpFrame<'a>>) -> usize {
+pub(super) fn apply_skip<'a>(
+    source: &str,
+    cursor: usize,
+    skip: SkipMatch<'a>,
+    stack: &mut Vec<InterpFrame<'a>>,
+) -> usize {
     match skip {
         SkipMatch::Comment(spec) => skip_comment(source, cursor, spec),
         SkipMatch::String(spec) => skip_string(source, cursor, spec),

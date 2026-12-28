@@ -35,7 +35,7 @@ pub use comment_spec_ast::CommentSpecAst;
 pub use definition_ast::DefinitionAst;
 pub use derive_rule_ast::{DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, QueryRuleAst};
 pub use error::DefParseError;
-pub use expr_ast::{CmpOp, ExprAst, StringMethod};
+pub use expr_ast::{CmpOp, ExprAst, QuantifierKind, StringMethod};
 pub use fact_decl_ast::{ComputedFieldAst, FactDeclAst};
 pub use fact_rule_ast::FactRuleAst;
 pub use group_rule_ast::GroupRuleAst;

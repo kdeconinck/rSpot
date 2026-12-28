@@ -8,8 +8,8 @@ use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, DeriveRuleAst,
     DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst, InterpSpecAst,
     JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst, PatternItemAst,
-    QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst,
-    TokenExprAst, UniqueRuleAst,
+    QuantifierKind, QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
+    TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -1111,6 +1111,22 @@ impl<'a> Parser<'a> {
                     "count" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
                         self.parse_count_expr(token.span)
                     }
+                    "all" | "any" | "none"
+                        if self.peek_at_is_kind(0, DefTokenKind::Ident) && self.peek_at_is_keyword(1, "in") =>
+                    {
+                        let kind = match text {
+                            "all" => QuantifierKind::All,
+                            "any" => QuantifierKind::Any,
+                            _ => QuantifierKind::None,
+                        };
+                        self.parse_quantify_expr(kind)
+                    }
+                    "item" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
+                        self.parse_item_expr()
+                    }
+                    "item_count" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
+                        self.parse_item_count_expr()
+                    }
                     _ => {
                         let name = self.read_dotted_field_suffix(text.to_string());
 
@@ -1183,6 +1199,63 @@ impl<'a> Parser<'a> {
             target,
             target_span: target_tok.span,
             pattern,
+        })
+    }
+
+    fn parse_quantify_expr(&mut self, kind: QuantifierKind) -> Result<ExprAst, DefParseError> {
+        let var_tok = self.expect_kind(DefTokenKind::Ident, "a loop variable name")?;
+        self.expect_keyword("in")?;
+        let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
+        let target = self.read_dotted_field_suffix(target_tok.span.slice(self.source).to_string());
+        self.expect_keyword("by")?;
+        let sep = self.expect_literal("a separator string")?;
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let predicate = self.parse_expr_or()?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::Quantify {
+            kind,
+            var: var_tok.span.slice(self.source).to_string(),
+            target,
+            target_span: target_tok.span,
+            separator: sep.value,
+            separator_span: sep.span,
+            predicate: Box::new(predicate),
+        })
+    }
+
+    fn parse_item_expr(&mut self) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
+        let target = self.read_dotted_field_suffix(target_tok.span.slice(self.source).to_string());
+        self.expect_kind(DefTokenKind::Comma, "','")?;
+        let sep = self.expect_literal("a separator string")?;
+        self.expect_kind(DefTokenKind::Comma, "','")?;
+        let index = self.parse_expr_or()?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::Item {
+            target,
+            target_span: target_tok.span,
+            separator: sep.value,
+            separator_span: sep.span,
+            index: Box::new(index),
+        })
+    }
+
+    fn parse_item_count_expr(&mut self) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
+        let target = self.read_dotted_field_suffix(target_tok.span.slice(self.source).to_string());
+        self.expect_kind(DefTokenKind::Comma, "','")?;
+        let sep = self.expect_literal("a separator string")?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::ItemCount {
+            target,
+            target_span: target_tok.span,
+            separator: sep.value,
+            separator_span: sep.span,
         })
     }
 
@@ -2398,5 +2471,77 @@ source s from "*.s" {
 
         // Assert.
         assert_eq!(names, vec!["not", "followed", "by"]);
+    }
+
+    #[test]
+    fn parse_definition_quantifiers_parse_all_any_and_none() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R
+    forbid body:braces
+    where all a in body by ";" (a != "")
+      && any b in body by ";" (b == "x")
+      && none c in body by ";" (c == "y")
+    message "m"
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            parsed.rules[0].filter,
+            Some(crate::ExprAst::And(ref left, ref right))
+                if matches!(left.as_ref(), crate::ExprAst::And(_, _))
+                    && matches!(right.as_ref(), crate::ExprAst::Quantify { kind: crate::QuantifierKind::None, .. })
+        ));
+    }
+
+    #[test]
+    fn parse_definition_item_and_item_count_parse_as_expressions() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R
+    forbid body:braces
+    where item_count(body, ";") == 2 && item(body, ";", -1) == "return"
+    message "m"
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            parsed.rules[0].filter,
+            Some(crate::ExprAst::And(ref left, ref right))
+                if matches!(left.as_ref(), crate::ExprAst::Compare { left: inner, .. }
+                    if matches!(inner.as_ref(), crate::ExprAst::ItemCount { .. }))
+                    && matches!(right.as_ref(), crate::ExprAst::Compare { left: inner, .. }
+                    if matches!(inner.as_ref(), crate::ExprAst::Item { .. }))
+        ));
+    }
+
+    #[test]
+    fn parse_definition_quantifier_and_item_words_remain_valid_captures() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R forbid all:ident any:ident none:ident item:ident item_count:ident where item == "x" message "m"
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            parsed.rules[0].filter,
+            Some(crate::ExprAst::Compare { left: ref inner, .. })
+                if matches!(inner.as_ref(), crate::ExprAst::Capture { name, .. } if name == "item")
+        ));
     }
 }

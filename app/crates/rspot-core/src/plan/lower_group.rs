@@ -133,6 +133,18 @@ fn lower_group_expr(
             "'contains' cannot be used in a 'group' rule",
             *target_span,
         )),
+        ExprAst::Quantify { target_span, .. } => Err(LowerError::new(
+            "balanced-group quantifiers cannot be used in a 'group' rule",
+            *target_span,
+        )),
+        ExprAst::Item { target_span, .. } => Err(LowerError::new(
+            "'item(...)' cannot be used in a 'group' rule",
+            *target_span,
+        )),
+        ExprAst::ItemCount { target_span, .. } => Err(LowerError::new(
+            "'item_count(...)' cannot be used in a 'group' rule",
+            *target_span,
+        )),
         ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_group_expr(inner, ctx, counts)?))),
         ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
             op: *op,

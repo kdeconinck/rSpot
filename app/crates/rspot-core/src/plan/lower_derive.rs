@@ -343,6 +343,18 @@ fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), LowerError> {
             "group 'count()' can only be used in a 'group' rule",
             *span,
         )),
+        ExprAst::Quantify { target_span, .. } => Err(LowerError::new(
+            "balanced-group quantifiers cannot be used in a top-level 'derive' or 'for each' rule",
+            *target_span,
+        )),
+        ExprAst::Item { target_span, .. } => Err(LowerError::new(
+            "'item(...)' cannot be used in a top-level 'derive' or 'for each' rule",
+            *target_span,
+        )),
+        ExprAst::ItemCount { target_span, .. } => Err(LowerError::new(
+            "'item_count(...)' cannot be used in a top-level 'derive' or 'for each' rule",
+            *target_span,
+        )),
         ExprAst::Not(inner) => reject_scoped_pattern_ops(inner),
         ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
             reject_scoped_pattern_ops(left)?;

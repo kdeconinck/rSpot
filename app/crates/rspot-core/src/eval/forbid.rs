@@ -3381,4 +3381,185 @@ source s from "*.s" {
         // Assert.
         assert_eq!(lines, vec![3]);
     }
+
+    #[test]
+    fn evaluate_source_quantify_all_checks_every_statement_ending() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  ignore comments "//"
+  ignore strings "\""
+  warn MISSING_SEMI
+    forbid "fn" name:ident parens body:braces
+    where !all stmt in body by "\n" (stmt.endsWith(";"))
+    message "missing semicolon in {name}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add(
+            "a.s",
+            "fn ok() {\n  let a = 1; // comment\n  return a;\n}\nfn bad() {\n  let a = 1;\n  return a\n}",
+        );
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![5]);
+    }
+
+    #[test]
+    fn evaluate_source_quantify_any_and_none_support_contains_on_items() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  ignore comments "//"
+  ignore strings "\""
+  warn UNSAFE_BODY
+    forbid "fn" name:ident parens body:braces
+    where any stmt in body by ";" (stmt contains ("eval" "("))
+      && none stmt in body by ";" (stmt == "allow_eval")
+    message "unsafe {name}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add(
+            "a.s",
+            "fn safe() { let x = \"eval(\"; }\nfn allowed() { allow_eval; eval(x); }\nfn bad() { let a = 1; eval(a); }",
+        );
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![3]);
+    }
+
+    #[test]
+    fn evaluate_source_quantify_empty_group_follows_standard_vacuous_truth() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn ALL_EMPTY
+    forbid body:braces
+    where all s in body by ";" (s == "x")
+      && none s in body by ";" (s == "x")
+      && !any s in body by ";" (s == "x")
+    message "vacuous"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "{ }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_quantify_supports_nesting_without_shadowing_outer_var() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  warn BAD
+    forbid body:braces
+    where any stmt in body by ";" (
+      any arg in stmt by "," (arg == "bad") && stmt.startsWith("call")
+    )
+    message "nested"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "{ ok: a, bad; }\n{ call: a, bad; }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![2]);
+    }
+
+    #[test]
+    fn evaluate_source_item_indexes_positive_negative_and_out_of_range() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  ignore strings "\""
+  warn SECOND_RETURN
+    forbid "fn" name:ident parens body:braces
+    where item(body, ";", 1) == "return 0"
+      && item(body, ";", -1).startsWith("return")
+      && item(body, ";", 9) == ""
+    message "second is return 0"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add(
+            "a.s",
+            "fn a() { foo(1, 2); return 0; }\nfn b() { return 0; foo(1, 2); }",
+        );
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![1]);
+    }
+
+    #[test]
+    fn evaluate_source_item_count_counts_only_top_level_items() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  ignore comments "//"
+  ignore strings "\""
+  warn TOO_MANY_ARGS
+    forbid name:ident args:parens
+    where item_count(args, ",") > 2
+    message "too many"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "ok(f(1, 2), \"a,b\")\nbad(1, 2, 3)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+        let lines: Vec<u32> = diagnostics
+            .iter()
+            .map(|d| sources.get(id).position(d.span.start).line)
+            .collect();
+
+        // Assert.
+        assert_eq!(lines, vec![2]);
+    }
 }

@@ -295,6 +295,13 @@ error BAD_ROUTE_SERVICE
   or fact field as an integer, stripping outer `()`/`{}`/`[]` and honoring `ignore comments` / `ignore strings`.
   Works in `forbid` and `for each` `where` clauses and computed `fact` fields. Non-recursive named `pattern`
   declarations are expanded inline; recursive patterns and unknown captures fail at compile time.
+- Balanced-group iteration & indexing (honoring nested delimiters, ignored comments, ignored strings, and
+  interpolations after stripping outer `()`/`{}`/`[]`):
+  - `all <var> in <target> by "<sep>" (<expr>)`, `any <var> in <target> by "<sep>" (<expr>)`, and
+    `none <var> in <target> by "<sep>" (<expr>)` evaluate `<expr>` over each non-empty top-level item.
+  - `item(<target>, "<sep>", <index>)` returns the 0-based top-level item (negative counts from the end; `""` if
+    out of range).
+  - `item_count(<target>, "<sep>")` returns the count of non-empty top-level items as an integer.
 - Group counting (in `group` rule `where` clauses only): `count()` and `count(Source.Fact)`.
 
 ### String Helper Methods

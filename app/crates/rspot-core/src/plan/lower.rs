@@ -593,7 +593,78 @@ pub(super) fn lower_expr(
             "group 'count(...)' can only be used in a 'group' rule",
             *span,
         )),
+        ExprAst::Quantify {
+            kind,
+            var,
+            target,
+            target_span,
+            separator,
+            separator_span,
+            predicate,
+        } => {
+            check_capture_allowed(target, *target_span, allowed)?;
+            check_non_empty_separator(separator, *separator_span)?;
+            let mut inner_allowed = allowed.clone();
+            inner_allowed.insert(var.clone());
+
+            Ok(WhereExpr::Quantify {
+                kind: *kind,
+                var: var.clone(),
+                target: target.clone(),
+                separator: separator.clone(),
+                predicate: Box::new(lower_expr(predicate, &inner_allowed, ctx)?),
+            })
+        }
+        ExprAst::Item {
+            target,
+            target_span,
+            separator,
+            separator_span,
+            index,
+        } => {
+            check_capture_allowed(target, *target_span, allowed)?;
+            check_non_empty_separator(separator, *separator_span)?;
+
+            Ok(WhereExpr::Item {
+                target: target.clone(),
+                separator: separator.clone(),
+                index: Box::new(lower_expr(index, allowed, ctx)?),
+            })
+        }
+        ExprAst::ItemCount {
+            target,
+            target_span,
+            separator,
+            separator_span,
+        } => {
+            check_capture_allowed(target, *target_span, allowed)?;
+            check_non_empty_separator(separator, *separator_span)?;
+
+            Ok(WhereExpr::ItemCount {
+                target: target.clone(),
+                separator: separator.clone(),
+            })
+        }
     }
+}
+
+fn check_capture_allowed(name: &str, span: Span, allowed: &BTreeSet<String>) -> Result<(), LowerError> {
+    if allowed.contains(name) {
+        return Ok(());
+    }
+
+    Err(LowerError::new(
+        format!("unknown capture '{name}' in where clause"),
+        span,
+    ))
+}
+
+fn check_non_empty_separator(separator: &str, span: Span) -> Result<(), LowerError> {
+    if !separator.is_empty() {
+        return Ok(());
+    }
+
+    Err(LowerError::new("separator must not be empty", span))
 }
 
 /// Lowers a sub-pattern into self-contained `tokens`, expanding named patterns inline.
@@ -1880,5 +1951,92 @@ source x from "*.x" {
 
         // Assert.
         assert!(matches!(plan.rules[0].filter, Some(crate::WhereExpr::Compare { .. })));
+    }
+
+    #[test]
+    fn lower_source_quantify_empty_separator_returns_error() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"source x from "*.x" { warn R forbid body:braces where all s in body by "" (s != "") message "m" }"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "separator must not be empty");
+    }
+
+    #[test]
+    fn lower_source_quantify_unknown_target_returns_error() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"source x from "*.x" { warn R forbid body:braces where all s in missing by ";" (s != "") message "m" }"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown capture 'missing' in where clause");
+    }
+
+    #[test]
+    fn lower_source_item_empty_separator_returns_error() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"source x from "*.x" { warn R forbid body:braces where item(body, "", 0) == "a" message "m" }"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "separator must not be empty");
+    }
+
+    #[test]
+    fn lower_source_item_count_unknown_target_returns_error() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"source x from "*.x" { warn R forbid body:braces where item_count(missing, ";") > 0 message "m" }"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown capture 'missing' in where clause");
+    }
+
+    #[test]
+    fn lower_source_quantify_rejects_unbound_var_outside_predicate() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid body:braces
+    where all s in body by ";" (s != "") && s == "a"
+    message "m"
+}
+"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown capture 's' in where clause");
     }
 }

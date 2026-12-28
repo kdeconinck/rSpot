@@ -497,4 +497,40 @@ source cs from "**/*.cs" {
         // Assert.
         assert!(!facts[0].fields.contains_key("file.dir"));
     }
+
+    #[test]
+    fn extract_facts_computed_field_supports_item_and_quantifiers() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source s from "*.s" {
+  ignore comments "//"
+  fact Block match name:ident body:braces {
+    second = item(body, ";", 1)
+    count = item_count(body, ";")
+    all_ok = all stmt in body by "\n" (stmt.endsWith(";"))
+  }
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.s", "ok {\n  a = 1;\n  b = 2;\n}");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            (
+                facts[0].get("second"),
+                facts[0].get("count"),
+                facts[0].get("all_ok"),
+            ),
+            (
+                Some(Value::Str("b = 2".to_string())),
+                Some(Value::Int(2)),
+                Some(Value::Bool(true)),
+            )
+        );
+    }
 }

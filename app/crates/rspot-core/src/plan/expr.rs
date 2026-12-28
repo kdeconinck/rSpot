@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 
 use super::{RuleStep, TokenDef};
-use crate::{CmpOp, IgnoreRules, Span, StringMethod, lex_literals_ignoring, wildcard_match};
+use crate::{CmpOp, IgnoreRules, QuantifierKind, Span, StringMethod, lex_literals_ignoring, wildcard_match};
+use crate::lexer::strip_outer_delimiters;
+use crate::split_top_level;
 
 /// Context passed when evaluating [`WhereExpr`] predicates against a rule match.
 #[derive(Clone, Copy)]
@@ -134,6 +136,45 @@ pub enum WhereExpr {
 
         /// Token definitions local to the sub-pattern (kept separate from `SourcePlan::tokens`).
         tokens: Vec<TokenDef>,
+    },
+
+    /// Quantifier over top-level items inside a balanced delimiter group.
+    Quantify {
+        /// Quantifier mode (`all`, `any`, or `none`).
+        kind: QuantifierKind,
+
+        /// Loop variable bound to each item's trimmed text.
+        var: String,
+
+        /// Capture or field name supplying the balanced group text.
+        target: String,
+
+        /// Top-level separator string.
+        separator: String,
+
+        /// Predicate evaluated for each top-level item.
+        predicate: Box<WhereExpr>,
+    },
+
+    /// Top-level item at `index` inside a balanced delimiter group.
+    Item {
+        /// Capture or field name supplying the balanced group text.
+        target: String,
+
+        /// Top-level separator string.
+        separator: String,
+
+        /// 0-based index expression (negative counts from the end).
+        index: Box<WhereExpr>,
+    },
+
+    /// Count of non-empty top-level items inside a balanced delimiter group.
+    ItemCount {
+        /// Capture or field name supplying the balanced group text.
+        target: String,
+
+        /// Top-level separator string.
+        separator: String,
     },
 }
 
@@ -284,20 +325,64 @@ impl WhereExpr {
 
                 Ok(Value::Int(count))
             }
+            Self::Quantify {
+                kind,
+                var,
+                target,
+                separator,
+                predicate,
+            } => {
+                let text = contains_target_text(&ctx, target)?;
+                let items = split_top_level(&text, separator, ctx.ignore);
+                let mut scoped_values = ctx.values.cloned().unwrap_or_default();
+
+                for item in items {
+                    scoped_values.insert(var.clone(), Value::Str(item.to_string()));
+                    let item_ctx = EvalCtx {
+                        captures: ctx.captures,
+                        values: Some(&scoped_values),
+                        source: ctx.source,
+                        ignore: ctx.ignore,
+                        patterns: ctx.patterns,
+                    };
+                    let matched = predicate.eval_with(item_ctx)?.into_bool()?;
+
+                    match kind {
+                        QuantifierKind::All if !matched => return Ok(Value::Bool(false)),
+                        QuantifierKind::Any if matched => return Ok(Value::Bool(true)),
+                        QuantifierKind::None if matched => return Ok(Value::Bool(false)),
+                        _ => {}
+                    }
+                }
+
+                Ok(Value::Bool(!matches!(kind, QuantifierKind::Any)))
+            }
+            Self::Item {
+                target,
+                separator,
+                index,
+            } => {
+                let text = contains_target_text(&ctx, target)?;
+                let idx = match index.eval_with(ctx)? {
+                    Value::Int(num) => num,
+                    other => return Err(format!("item requires an integer index, got '{other:?}'")),
+                };
+                let items = split_top_level(&text, separator, ctx.ignore);
+                let resolved = if idx < 0 { idx + items.len() as i64 } else { idx };
+                let item = usize::try_from(resolved)
+                    .ok()
+                    .and_then(|pos| items.get(pos))
+                    .copied();
+
+                Ok(Value::Str(item.unwrap_or_default().to_string()))
+            }
+            Self::ItemCount { target, separator } => {
+                let text = contains_target_text(&ctx, target)?;
+                let count = split_top_level(&text, separator, ctx.ignore).len() as i64;
+
+                Ok(Value::Int(count))
+            }
         }
-    }
-}
-
-fn strip_outer_delimiters(text: &str) -> &str {
-    let mut chars = text.chars();
-    let (Some(first), Some(last)) = (chars.next(), chars.next_back()) else {
-        return text;
-    };
-
-    if matches!((first, last), ('(', ')') | ('{', '}') | ('[', ']')) {
-        &text[first.len_utf8()..text.len() - last.len_utf8()]
-    } else {
-        text
     }
 }
 
