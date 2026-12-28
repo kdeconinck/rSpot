@@ -5,6 +5,7 @@
 //! Evaluates top-level `derive` joins (inner and left outer) and cross-source `for each` query rules.
 use std::collections::{BTreeMap, HashMap};
 
+use super::cross_fact_cache::CrossFactCache;
 use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
 use crate::{CrossFactCtx, DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx, IgnoreRules, QueryRule, Value};
@@ -63,6 +64,7 @@ pub(super) fn evaluate_single_derive(
     });
 
     let mut produced = Vec::new();
+    let cache = CrossFactCache::new();
 
     for left in left_facts {
         let Some(key) = extract_key_values(left, &left_keys, rule, errors) else {
@@ -71,12 +73,13 @@ pub(super) fn evaluate_single_derive(
 
         if let Some(matches) = right_index.get(&key) {
             for right in matches {
-                if let Some(instance) = build_derived_instance(rule, left, Some(right), facts_by_source, errors) {
+                if let Some(instance) = build_derived_instance(rule, left, Some(right), facts_by_source, &cache, errors)
+                {
                     produced.push(instance);
                 }
             }
         } else if rule.kind == DerivedJoinKind::Left
-            && let Some(instance) = build_derived_instance(rule, left, None, facts_by_source, errors)
+            && let Some(instance) = build_derived_instance(rule, left, None, facts_by_source, &cache, errors)
         {
             produced.push(instance);
         }
@@ -90,6 +93,7 @@ fn build_derived_instance(
     left: &FactInstance,
     right: Option<&FactInstance>,
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    cache: &CrossFactCache,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
     let mut fields = left.fields.clone();
@@ -134,6 +138,7 @@ fn build_derived_instance(
                 facts_by_source,
                 current_source: &rule.left_source,
                 current_fact: left,
+                cache,
             }),
         };
         match filter.try_matches_with(ctx) {
@@ -163,6 +168,7 @@ fn build_derived_instance(
                 facts_by_source,
                 current_source: &rule.left_source,
                 current_fact: left,
+                cache,
             }),
         };
         match computed.expr.eval_with(ctx) {
@@ -236,6 +242,7 @@ pub fn evaluate_queries(
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
     let empty_caps = BTreeMap::new();
+    let cache = CrossFactCache::new();
 
     for rule in query_rules {
         let Some(all_facts) = facts_by_source.get(&rule.source) else {
@@ -263,6 +270,7 @@ pub fn evaluate_queries(
                         facts_by_source,
                         current_source: &rule.source,
                         current_fact: fact,
+                        cache: &cache,
                     }),
                 };
                 match filter.try_matches_with(ctx) {

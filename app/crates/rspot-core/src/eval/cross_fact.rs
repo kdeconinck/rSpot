@@ -6,6 +6,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
+use super::cross_fact_cache::{CrossFactCache, ResolveIndex, is_same_fact, value_to_key};
 use super::derive::evaluate_single_derive;
 use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
@@ -19,27 +20,70 @@ const MAX_RESOLVE_DEPTH: usize = 16;
 
 /// Evaluates `exists <relation> Source.Fact [on (...)]` as a boolean value.
 pub(crate) fn eval_cross_fact_exists(query: &CrossFactQuery, ctx: &EvalCtx<'_>) -> Result<Value, String> {
-    let matches = find_matching_facts(query, ctx)?;
+    let found = query_matches(query, ctx, |target_all, bucket, relation, current, same_kind| {
+        if relation == JoinRelation::Matching {
+            bucket
+                .iter()
+                .any(|&idx| !(same_kind && is_same_fact(current, &target_all[idx])))
+        } else {
+            bucket.iter().any(|&idx| {
+                let cand = &target_all[idx];
+                !(same_kind && cand.span == current.span) && positional_matches(relation, current, cand)
+            })
+        }
+    })?;
 
-    Ok(Value::Bool(!matches.is_empty()))
+    Ok(Value::Bool(found.unwrap_or(false)))
 }
 
 /// Evaluates `count(<relation> Source.Fact [on (...)])` as an integer value.
 pub(crate) fn eval_cross_fact_count(query: &CrossFactQuery, ctx: &EvalCtx<'_>) -> Result<Value, String> {
-    let matches = find_matching_facts(query, ctx)?;
+    let total = query_matches(query, ctx, |target_all, bucket, relation, current, same_kind| {
+        if relation == JoinRelation::Matching {
+            bucket
+                .iter()
+                .filter(|&&idx| !(same_kind && is_same_fact(current, &target_all[idx])))
+                .count()
+        } else {
+            bucket
+                .iter()
+                .filter(|&&idx| {
+                    let cand = &target_all[idx];
+                    !(same_kind && cand.span == current.span) && positional_matches(relation, current, cand)
+                })
+                .count()
+        }
+    })?;
 
-    Ok(Value::Int(matches.len() as i64))
+    Ok(Value::Int(total.unwrap_or(0) as i64))
 }
 
 /// Evaluates `lookup(<relation> Source.Fact [on (...)], field)` from the first matching target fact.
 pub(crate) fn eval_cross_fact_lookup(query: &CrossFactQuery, field: &str, ctx: &EvalCtx<'_>) -> Result<Value, String> {
-    let matches = find_matching_facts(query, ctx)?;
-
-    let Some(first) = matches.first() else {
+    let Some(cross) = ctx.cross_facts else {
+        return Err("cross-fact expression cannot be evaluated without cross-source context".to_string());
+    };
+    let Some(target_all) = cross.facts_by_source.get(&query.source) else {
         return Ok(default_field_value(field));
     };
 
-    first
+    let first_idx = query_matches(query, ctx, |target_all, bucket, relation, current, same_kind| {
+        if relation == JoinRelation::Matching {
+            bucket
+                .iter()
+                .copied()
+                .find(|&idx| !(same_kind && is_same_fact(current, &target_all[idx])))
+        } else {
+            pick_nearest_positional(relation, target_all, bucket, current, same_kind)
+        }
+    })?
+    .flatten();
+
+    let Some(idx) = first_idx else {
+        return Ok(default_field_value(field));
+    };
+
+    target_all[idx]
         .get(field)
         .ok_or_else(|| format!("missing field '{field}' on '{}.{}'", query.source, query.fact))
 }
@@ -47,9 +91,29 @@ pub(crate) fn eval_cross_fact_lookup(query: &CrossFactQuery, field: &str, ctx: &
 /// Evaluates `resolve(text, matching Source.Fact on (key), value[, open, close])` with bounded recursion,
 /// doubled-delimiter escaping, and cycle detection.
 pub(crate) fn eval_resolve(input: &str, query: &ResolveQuery, ctx: &EvalCtx<'_>) -> Result<Value, String> {
-    let table = build_resolve_table(query, ctx)?;
-    let mut active = Vec::new();
-    let resolved = resolve_text(input, query, &table, 0, &mut active)?;
+    let Some(cross) = ctx.cross_facts else {
+        return Err("resolve expression cannot be evaluated without cross-source context".to_string());
+    };
+    let current = cross.current_fact;
+    let same_kind = cross.current_source == query.source && current.fact_name == query.fact;
+
+    let resolved = cross.cache.with_resolve_index(cross.facts_by_source, query, |index| {
+        if matches!(index, ResolveIndex::HasMissingField) {
+            let table = build_resolve_table(query, ctx)?;
+            let mut active = Vec::new();
+            return resolve_text(input, query, &|key| table.get(key).map(String::as_str), 0, &mut active);
+        }
+
+        let target_all = cross.facts_by_source.get(&query.source).map_or(&[][..], Vec::as_slice);
+        let mut active = Vec::new();
+        resolve_text(
+            input,
+            query,
+            &|key| index.get(key, target_all, same_kind, current),
+            0,
+            &mut active,
+        )
+    })?;
 
     Ok(Value::Str(resolved))
 }
@@ -102,10 +166,10 @@ fn build_resolve_table(query: &ResolveQuery, ctx: &EvalCtx<'_>) -> Result<BTreeM
     Ok(table)
 }
 
-fn resolve_text(
+fn resolve_text<'a>(
     input: &str,
     query: &ResolveQuery,
-    table: &BTreeMap<String, String>,
+    lookup: &impl Fn(&str) -> Option<&'a str>,
     depth: usize,
     active: &mut Vec<String>,
 ) -> Result<String, String> {
@@ -153,7 +217,7 @@ fn resolve_text(
                 return Err(format!("cyclic resolve dependency involving '{key}'"));
             }
 
-            let Some(replacement) = table.get(key) else {
+            let Some(replacement) = lookup(key) else {
                 output.push_str(open);
                 output.push_str(raw_hole);
                 output.push_str(close);
@@ -167,7 +231,7 @@ fn resolve_text(
             }
 
             active.push(key.to_string());
-            let expanded = resolve_text(replacement, query, table, depth + 1, active)?;
+            let expanded = resolve_text(replacement, query, lookup, depth + 1, active)?;
             active.pop();
             output.push_str(&expanded);
             continue;
@@ -191,45 +255,46 @@ fn default_field_value(field: &str) -> Value {
     }
 }
 
-fn find_matching_facts<'a>(query: &CrossFactQuery, ctx: &EvalCtx<'a>) -> Result<Vec<&'a FactInstance>, String> {
+fn query_matches<R>(
+    query: &CrossFactQuery,
+    ctx: &EvalCtx<'_>,
+    visitor: impl FnOnce(&[FactInstance], &[usize], JoinRelation, &FactInstance, bool) -> R,
+) -> Result<Option<R>, String> {
     let Some(cross) = ctx.cross_facts else {
         return Err("cross-fact expression cannot be evaluated without cross-source context".to_string());
     };
 
     let Some(target_all) = cross.facts_by_source.get(&query.source) else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
 
     let current = cross.current_fact;
     let same_kind = cross.current_source == query.source && current.fact_name == query.fact;
 
-    let mut matches: Vec<&'a FactInstance> = match query.relation {
-        JoinRelation::Matching => {
-            let mut left_key = Vec::with_capacity(query.on.len());
-            for pair in &query.on {
-                let val = lookup_left_key(&pair.left, ctx, current)
-                    .ok_or_else(|| format!("missing join key field '{}'", pair.left))?;
-                left_key.push(value_to_key(val));
-            }
-
-            target_all
-                .iter()
-                .filter(|cand| cand.fact_name == query.fact)
-                .filter(|cand| !(same_kind && cand.file_path == current.file_path && cand.span == current.span))
-                .filter(|cand| key_matches(cand, &query.on, &left_key))
-                .collect()
+    if query.relation == JoinRelation::Matching {
+        let mut left_key = Vec::with_capacity(query.on.len());
+        for pair in &query.on {
+            let val = lookup_left_key(&pair.left, ctx, current)
+                .ok_or_else(|| format!("missing join key field '{}'", pair.left))?;
+            left_key.push(value_to_key(val));
         }
-        relation => target_all
-            .iter()
-            .filter(|cand| cand.fact_name == query.fact && cand.file_path == current.file_path)
-            .filter(|cand| !(same_kind && cand.span == current.span))
-            .filter(|cand| positional_matches(relation, current, cand))
-            .collect(),
-    };
 
-    sort_matches(query.relation, &mut matches);
+        let result = cross
+            .cache
+            .with_matching_bucket(target_all, query, &left_key, |bucket| {
+                visitor(target_all, bucket, query.relation, current, same_kind)
+            });
 
-    Ok(matches)
+        return Ok(Some(result));
+    }
+
+    let result = cross
+        .cache
+        .with_file_bucket(target_all, query, &current.file_path, |bucket| {
+            visitor(target_all, bucket, query.relation, current, same_kind)
+        });
+
+    Ok(Some(result))
 }
 
 fn lookup_left_key(name: &str, ctx: &EvalCtx<'_>, current: &FactInstance) -> Option<Value> {
@@ -238,19 +303,6 @@ fn lookup_left_key(name: &str, ctx: &EvalCtx<'_>, current: &FactInstance) -> Opt
     }
 
     current.get(name)
-}
-
-fn key_matches(cand: &FactInstance, pairs: &[crate::DerivedKeyPair], left_key: &[String]) -> bool {
-    for (pair, expected) in pairs.iter().zip(left_key) {
-        let Some(val) = cand.get(&pair.right) else {
-            return false;
-        };
-        if value_to_key(val) != *expected {
-            return false;
-        }
-    }
-
-    true
 }
 
 fn positional_matches(relation: JoinRelation, current: &FactInstance, other: &FactInstance) -> bool {
@@ -266,32 +318,33 @@ fn positional_matches(relation: JoinRelation, current: &FactInstance, other: &Fa
     }
 }
 
-fn sort_matches(relation: JoinRelation, matches: &mut [&FactInstance]) {
-    match relation {
-        JoinRelation::Within => {
-            matches.sort_by_key(|cand| (cand.span.end - cand.span.start, Reverse(cand.span.start)));
-        }
-        JoinRelation::Before => {
-            matches.sort_by_key(|cand| (cand.span.start, cand.span.end));
-        }
-        JoinRelation::After => {
-            matches.sort_by_key(|cand| (Reverse(cand.span.end), Reverse(cand.span.start)));
-        }
-        JoinRelation::Matching | JoinRelation::SameLine | JoinRelation::Adjacent => {
-            matches.sort_by(|a, b| {
-                a.file_path
-                    .cmp(&b.file_path)
-                    .then_with(|| a.span.start.cmp(&b.span.start))
-            });
-        }
-    }
-}
+fn pick_nearest_positional(
+    relation: JoinRelation,
+    target_all: &[FactInstance],
+    candidates: &[usize],
+    current: &FactInstance,
+    same_kind: bool,
+) -> Option<usize> {
+    let matching = candidates.iter().copied().filter(|&idx| {
+        let cand = &target_all[idx];
+        !(same_kind && cand.span == current.span) && positional_matches(relation, current, cand)
+    });
 
-fn value_to_key(val: Value) -> String {
-    match val {
-        Value::Str(text) => text,
-        Value::Int(num) => num.to_string(),
-        Value::Bool(flag) => flag.to_string(),
+    match relation {
+        JoinRelation::Within => matching.min_by_key(|&idx| {
+            let cand = &target_all[idx];
+            (cand.span.end - cand.span.start, Reverse(cand.span.start))
+        }),
+        JoinRelation::Before => matching.min_by_key(|&idx| {
+            let cand = &target_all[idx];
+            (cand.span.start, cand.span.end)
+        }),
+        JoinRelation::After => matching.min_by_key(|&idx| {
+            let cand = &target_all[idx];
+            (Reverse(cand.span.end), Reverse(cand.span.start))
+        }),
+        JoinRelation::SameLine | JoinRelation::Adjacent => matching.into_iter().next(),
+        JoinRelation::Matching => None,
     }
 }
 
@@ -347,6 +400,7 @@ fn evaluate_deferred_field(
 
     let mut updates: Vec<(usize, Value)> = Vec::new();
     let empty_caps = BTreeMap::new();
+    let cache = CrossFactCache::new();
 
     for (idx, fact) in source_facts.iter().enumerate() {
         if fact.fact_name != fact_name {
@@ -370,6 +424,7 @@ fn evaluate_deferred_field(
                 facts_by_source,
                 current_source: source_name,
                 current_fact: fact,
+                cache: &cache,
             }),
         };
 
@@ -402,6 +457,7 @@ pub fn evaluate_deferred_fact_rules(
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
     let empty_caps = BTreeMap::new();
+    let cache = CrossFactCache::new();
 
     for plan in plans {
         let source_name = interner.resolve(plan.name);
@@ -442,6 +498,7 @@ pub fn evaluate_deferred_fact_rules(
                             facts_by_source,
                             current_source: source_name,
                             current_fact: fact,
+                            cache: &cache,
                         }),
                     };
                     match filter.try_matches_with(ctx) {
@@ -816,6 +873,99 @@ source Items from "**/*.txt" {
                 Some(Value::Bool(false)),
             )
         );
+    }
+
+    #[test]
+    fn evaluate_cross_plan_lookup_matching_picks_first_sorted_and_excludes_self() {
+        // Arrange.
+        let def = r#"
+source Items from "**/*.txt" {
+  fact Item match name:ident val:ident {
+    other = lookup(matching Items.Item on (name), val)
+  }
+}
+"#;
+
+        // Act.
+        let out = run_suite(
+            def,
+            &[("b.txt", "k from_b"), ("a.txt", "k from_a"), ("c.txt", "k from_c")],
+        );
+        let items = &out.facts["Items"];
+        let by_file = |path: &str| {
+            items
+                .iter()
+                .find(|fact| fact.file_path == path)
+                .and_then(|fact| fact.get("other"))
+        };
+
+        // Assert.
+        assert_eq!(
+            (by_file("a.txt"), by_file("b.txt"), by_file("c.txt")),
+            (
+                Some(Value::Str("from_b".to_string())),
+                Some(Value::Str("from_a".to_string())),
+                Some(Value::Str("from_a".to_string())),
+            )
+        );
+    }
+
+    #[test]
+    fn evaluate_cross_plan_lookup_matching_skips_target_missing_right_key_field() {
+        // Arrange.
+        let def = r#"
+source Routes from "**/*.api" {
+  fact Route match key:ident {
+    found = exists matching Docs.Doc on (key)
+  }
+}
+source Docs from "**/*.md" {
+  fact Doc match key:ident
+}
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let mut interner = crate::Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| crate::lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = crate::lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+
+        let route = crate::FactInstance {
+            fact_name: "Route".to_string(),
+            source_id: crate::SourceId(0),
+            file_path: "r.api".to_string(),
+            file_dir: String::new(),
+            file_name: "r.api".to_string(),
+            file_ext: "api".to_string(),
+            line: 1,
+            end_line: 1,
+            span: crate::Span::new(0, 1),
+            fields: BTreeMap::from([("key".to_string(), Value::Str("a".to_string()))]),
+        };
+        let incomplete_doc = crate::FactInstance {
+            fact_name: "Doc".to_string(),
+            source_id: crate::SourceId(1),
+            file_path: "d.md".to_string(),
+            file_dir: String::new(),
+            file_name: "d.md".to_string(),
+            file_ext: "md".to_string(),
+            line: 1,
+            end_line: 1,
+            span: crate::Span::new(0, 1),
+            fields: BTreeMap::new(),
+        };
+        let mut facts = BTreeMap::from([
+            ("Routes".to_string(), vec![route]),
+            ("Docs".to_string(), vec![incomplete_doc]),
+        ]);
+
+        // Act.
+        evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap();
+
+        // Assert.
+        assert_eq!(facts["Routes"][0].get("found"), Some(Value::Bool(false)));
     }
 
     #[test]
@@ -1397,6 +1547,43 @@ source Code from "**/*.txt" {
         assert_eq!(
             res.facts["Code"][0].get("resolved"),
             Some(Value::Str("{a}".to_string()))
+        );
+    }
+
+    #[test]
+    fn evaluate_resolve_same_kind_duplicate_keys_excludes_only_self() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact Constant match "const" name:ident "=" raw:str "ref" target:str {
+    value = raw.unquote()
+    resolved = resolve(target.unquote(), matching Code.Constant on (name), value)
+  }
+}
+"#;
+
+        // Act.
+        let res = run_suite(
+            def,
+            &[
+                ("b.txt", "const a = \"second\" ref \"{a}\"\n"),
+                ("a.txt", "const a = \"first\" ref \"{a}\"\n"),
+            ],
+        );
+        let by_file = |path: &str| {
+            res.facts["Code"]
+                .iter()
+                .find(|fact| fact.file_path == path)
+                .and_then(|fact| fact.get("resolved"))
+        };
+
+        // Assert.
+        assert_eq!(
+            (by_file("a.txt"), by_file("b.txt")),
+            (
+                Some(Value::Str("second".to_string())),
+                Some(Value::Str("first".to_string())),
+            )
         );
     }
 

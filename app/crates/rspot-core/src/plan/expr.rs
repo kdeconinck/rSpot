@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::{DerivedKeyPair, MessageTemplate, RuleStep, TokenDef};
+use crate::eval::CrossFactCache;
 use crate::lexer::strip_outer_delimiters;
 use crate::split_top_level;
 use crate::{
@@ -24,6 +25,9 @@ pub struct CrossFactCtx<'a> {
 
     /// Fact currently being evaluated (used for positional matching and self-exclusion).
     pub current_fact: &'a FactInstance,
+
+    /// Lazy lookup cache valid for the current immutable snapshot of `facts_by_source`.
+    pub(crate) cache: &'a CrossFactCache,
 }
 
 /// Compiled cross-fact relation query evaluated against [`CrossFactCtx::facts_by_source`].
