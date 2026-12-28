@@ -14,6 +14,9 @@ pub struct EvalCtx<'a> {
     /// Bound capture spans from the current rule match.
     pub captures: &'a BTreeMap<String, Span>,
 
+    /// Optional pre-evaluated field values (used by chained computed fields on facts).
+    pub values: Option<&'a BTreeMap<String, Value>>,
+
     /// Source file text backing all capture spans.
     pub source: &'a str,
 
@@ -115,6 +118,7 @@ impl WhereExpr {
     pub fn matches(&self, captures: &BTreeMap<String, Span>, source: &str) -> bool {
         self.matches_with(EvalCtx {
             captures,
+            values: None,
             source,
             ignore: IgnoreRules::default(),
             patterns: &[],
@@ -130,6 +134,7 @@ impl WhereExpr {
     pub fn eval(&self, captures: &BTreeMap<String, Span>, source: &str) -> Result<Value, String> {
         self.eval_with(EvalCtx {
             captures,
+            values: None,
             source,
             ignore: IgnoreRules::default(),
             patterns: &[],
@@ -142,11 +147,16 @@ impl WhereExpr {
             Self::String(text) => Ok(Value::Str(text.clone())),
             Self::Int(num) => Ok(Value::Int(*num)),
             Self::Bool(flag) => Ok(Value::Bool(*flag)),
-            Self::Capture(name) => ctx
-                .captures
-                .get(name)
-                .map(|span| Value::Str(span.slice(ctx.source).to_string()))
-                .ok_or_else(|| format!("unbound capture '{name}'")),
+            Self::Capture(name) => {
+                if let Some(val) = ctx.values.and_then(|map| map.get(name)) {
+                    return Ok(val.clone());
+                }
+
+                ctx.captures
+                    .get(name)
+                    .map(|span| Value::Str(span.slice(ctx.source).to_string()))
+                    .ok_or_else(|| format!("unbound capture '{name}'"))
+            }
             Self::Not(inner) => Ok(Value::Bool(!inner.eval_with(ctx)?.into_bool()?)),
             Self::Compare { op, left, right } => {
                 let lhs = left.eval_with(ctx)?;

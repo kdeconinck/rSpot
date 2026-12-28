@@ -5,9 +5,9 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    BuiltinToken, CmpOp, CommentSpecAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst, InterpSpecAst, LiteralAst,
-    PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
-    TokenDeclAst, TokenExprAst,
+    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst,
+    InterpSpecAst, LiteralAst, PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
+    TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -121,11 +121,37 @@ impl<'a> Parser<'a> {
         let name_token = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
         self.expect_keyword("match")?;
         let pattern = self.parse_forbid_pattern()?;
+        let computed = if self.peek().is_some_and(|token| token.kind == DefTokenKind::OpenBrace) {
+            self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
+            let mut fields = Vec::new();
+
+            while let Some(token) = self.peek() {
+                if token.kind == DefTokenKind::CloseBrace {
+                    break;
+                }
+
+                let field_tok = self.expect_kind(DefTokenKind::Ident, "a computed field name")?;
+                self.expect_kind(DefTokenKind::Equals, "'='")?;
+                let expr = self.parse_expr_or()?;
+                fields.push(ComputedFieldAst {
+                    name: field_tok.span.slice(self.source).to_string(),
+                    name_span: field_tok.span,
+                    expr,
+                });
+            }
+
+            self.expect_kind(DefTokenKind::CloseBrace, "'}'")?;
+
+            fields
+        } else {
+            Vec::new()
+        };
 
         Ok(FactDeclAst {
             name: name_token.span.slice(self.source).to_string(),
             name_span: name_token.span,
             pattern,
+            computed,
         })
     }
 
@@ -458,13 +484,17 @@ impl<'a> Parser<'a> {
         if let ExprAst::Capture { ref name, span } = left
             && let Some(negated) = self.try_parse_contains_keyword()?
         {
-            self.expect_kind(DefTokenKind::OpenParen, "'('")?;
-            let sub = self.parse_pattern_alt()?;
-            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+            let pattern = if self.peek().is_some_and(|token| token.kind == DefTokenKind::String) {
+                vec![PatternItemAst::Literal(self.expect_literal("a sub-pattern string")?)]
+            } else {
+                self.expect_kind(DefTokenKind::OpenParen, "'(' or a string literal")?;
+                let sub = self.parse_pattern_alt()?;
+                self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
-            let pattern = match sub {
-                PatternItemAst::Seq(items) => items,
-                other => vec![other],
+                match sub {
+                    PatternItemAst::Seq(items) => items,
+                    other => vec![other],
+                }
             };
 
             return Ok(ExprAst::Contains {
@@ -750,7 +780,7 @@ impl<'a> Parser<'a> {
             {
                 self.cursor += 2;
 
-                let Some(inner) = self.try_parse_pattern_item()? else {
+                let Some(inner) = self.try_parse_pattern_rep()? else {
                     return Err(DefParseError::new(
                         format!("expected a pattern item after '{text}:'"),
                         self.peek().map_or_else(|| self.eof_span(), |tok| tok.span),

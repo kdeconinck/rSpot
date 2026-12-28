@@ -24,7 +24,7 @@ pub use comment_spec_ast::CommentSpecAst;
 pub use definition_ast::DefinitionAst;
 pub use error::DefParseError;
 pub use expr_ast::{CmpOp, ExprAst, StringMethod};
-pub use fact_decl_ast::FactDeclAst;
+pub use fact_decl_ast::{ComputedFieldAst, FactDeclAst};
 pub use interp_spec_ast::InterpSpecAst;
 pub use parse::{parse_definition, parse_definition_file};
 pub use pattern_decl_ast::PatternDeclAst;

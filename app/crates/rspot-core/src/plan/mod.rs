@@ -25,7 +25,7 @@ pub use compiled::CompiledDefinition;
 
 pub use error::LowerError;
 pub use expr::{EvalCtx, Value, WhereExpr, apply_string_method};
-pub use fact_def::FactDef;
+pub use fact_def::{ComputedField, FactDef};
 pub use forbid_rule::ForbidRule;
 pub use inner_match::InnerMatch;
 pub use interp_spec::InterpSpec;

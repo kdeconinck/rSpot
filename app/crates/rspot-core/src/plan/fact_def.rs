@@ -3,7 +3,17 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowered fact extractor definition inside a [`SourcePlan`](super::SourcePlan).
-use super::RuleStep;
+use super::{RuleStep, WhereExpr};
+
+/// Derived field evaluated on each extracted fact instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputedField {
+    /// Derived field name.
+    pub name: String,
+
+    /// Expression computing the field value.
+    pub expr: WhereExpr,
+}
 
 /// Compiled fact extractor produced from a [`FactDeclAst`](crate::FactDeclAst).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,4 +26,7 @@ pub struct FactDef {
 
     /// Capture names guaranteed to be present as fields on every extracted instance.
     pub fields: Vec<String>,
+
+    /// Derived fields computed in declaration order after captures are extracted.
+    pub computed: Vec<ComputedField>,
 }

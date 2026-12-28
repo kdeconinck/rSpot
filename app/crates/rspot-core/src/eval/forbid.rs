@@ -134,6 +134,7 @@ fn collect_matches(
             if let Some(filter) = &rule.filter
                 && !filter.matches_with(EvalCtx {
                     captures: &state.captures,
+                    values: None,
                     source: file.text(),
                     ignore,
                     patterns,
@@ -191,6 +192,7 @@ fn collect_inner_matches(
             if let Some(filter) = &rule.filter
                 && !filter.matches_with(EvalCtx {
                     captures: &merged_captures,
+                    values: None,
                     source,
                     ignore,
                     patterns,

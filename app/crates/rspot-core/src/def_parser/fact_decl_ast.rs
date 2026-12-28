@@ -2,9 +2,22 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-//! Parsed AST node for a `fact <Name> match <pattern>` declaration.
-use super::PatternItemAst;
+//! Parsed AST node for a `fact <Name> match <pattern> [{ <field> = <expr> }]` declaration.
+use super::{ExprAst, PatternItemAst};
 use crate::Span;
+
+/// Derived field computed from a fact's captured fields (`name = expr`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputedFieldAst {
+    /// Derived field name.
+    pub name: String,
+
+    /// Span covering the field name in the definition file.
+    pub name_span: Span,
+
+    /// Expression computing the field value.
+    pub expr: ExprAst,
+}
 
 /// Fact extraction rule declared inside a `source` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,4 +30,7 @@ pub struct FactDeclAst {
 
     /// Pattern matched to extract each fact instance.
     pub pattern: Vec<PatternItemAst>,
+
+    /// Optional derived fields computed on each extracted instance.
+    pub computed: Vec<ComputedFieldAst>,
 }

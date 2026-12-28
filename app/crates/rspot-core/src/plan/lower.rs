@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    CommentSpec, FactDef, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate, RuleStep, SourcePlan,
-    StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, WhereExpr,
+    CommentSpec, ComputedField, FactDef, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate, RuleStep,
+    SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, WhereExpr,
 };
 use crate::{
     BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst,
@@ -110,13 +110,32 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
 }
 
 fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<TokenDef>) -> Result<FactDef, LowerError> {
-    let fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
+    let mut known_fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
     let steps = lower_rule_steps(&decl.pattern, ctx, tokens)?;
+    let fields = known_fields.iter().cloned().collect();
+    let mut computed = Vec::with_capacity(decl.computed.len());
+
+    for field in &decl.computed {
+        if known_fields.contains(&field.name) {
+            return Err(LowerError::new(
+                format!("duplicate field '{}' on fact '{}'", field.name, decl.name),
+                field.name_span,
+            ));
+        }
+
+        let expr = lower_expr(&field.expr, &known_fields, ctx)?;
+        known_fields.insert(field.name.clone());
+        computed.push(ComputedField {
+            name: field.name.clone(),
+            expr,
+        });
+    }
 
     Ok(FactDef {
         name: decl.name.clone(),
         steps,
-        fields: fields.into_iter().collect(),
+        fields,
+        computed,
     })
 }
 

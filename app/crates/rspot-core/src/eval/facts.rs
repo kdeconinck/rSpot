@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::{FactInstance, match_from};
-use crate::{IgnoreRules, SourceFile, SourcePlan, Span, Value, lex_literals_ignoring};
+use crate::{EvalCtx, IgnoreRules, SourceFile, SourcePlan, Span, Value, lex_literals_ignoring};
 
 /// Lexes `file` once and extracts all facts declared in `plan` in source order.
 pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Vec<FactInstance> {
@@ -34,8 +34,22 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Vec<FactInstance> 
                 let line = file.position(span.start).line;
                 let mut fields = BTreeMap::new();
 
-                for (name, cap_span) in state.captures {
-                    fields.insert(name, Value::Str(cap_span.slice(file.text()).to_string()));
+                for (name, cap_span) in &state.captures {
+                    fields.insert(name.clone(), Value::Str(cap_span.slice(file.text()).to_string()));
+                }
+
+                for computed in &def.computed {
+                    let ctx = EvalCtx {
+                        captures: &state.captures,
+                        values: Some(&fields),
+                        source: file.text(),
+                        ignore,
+                        patterns: &plan.patterns,
+                    };
+
+                    if let Ok(value) = computed.expr.eval_with(ctx) {
+                        fields.insert(computed.name.clone(), value);
+                    }
                 }
 
                 facts.push(FactInstance {
@@ -98,6 +112,50 @@ source cs from "**/*.cs" {
             (
                 Some(Value::Str("MapGet".to_string())),
                 Some(Value::Str("\"/users\"".to_string()))
+            )
+        );
+    }
+
+    #[test]
+    fn extract_facts_evaluates_boolean_and_string_computed_fields() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore comments "//"
+  ignore strings "\""
+  fact Route match verb:("MapGet" | "MapPost") "(" route:str ")" chain:("." ident "(" str ")")* {
+    clean_route = route.unquote().lower()
+    has_tag = chain contains ".tag("
+    is_api = clean_route.startsWith("/api/")
+  }
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add(
+            "Routes.cs",
+            "MapGet(\"/API/users\").tag(\"Users\"); MapPost(\"/health\")",
+        );
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(
+            (
+                facts[0].get("clean_route"),
+                facts[0].get("has_tag"),
+                facts[0].get("is_api"),
+                facts[1].get("has_tag"),
+                facts[1].get("is_api"),
+            ),
+            (
+                Some(Value::Str("/api/users".to_string())),
+                Some(Value::Bool(true)),
+                Some(Value::Bool(true)),
+                Some(Value::Bool(false)),
+                Some(Value::Bool(false)),
             )
         );
     }
