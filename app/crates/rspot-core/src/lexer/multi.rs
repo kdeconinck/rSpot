@@ -4,23 +4,28 @@
 // =====================================================================================================================
 //! Single-pass multi-literal target lexer with longest-match priority.
 
-use crate::{CommentSpec, Span, Token, TokenDef, TokenStream};
+use crate::{CommentSpec, IgnoreRules, Span, StringEscape, StringSpec, Token, TokenDef, TokenStream};
 
 /// Scans `source` once against `tokens`, preferring the longest matching literal at each position.
 pub fn lex_literals(source: &str, tokens: &[TokenDef]) -> TokenStream {
-    lex_literals_with_comments(source, tokens, &[])
+    lex_literals_ignoring(source, tokens, IgnoreRules::default())
 }
 
 /// Scans `source` once against `tokens`, skipping ranges matched by `comments` with no emitted tokens.
 pub fn lex_literals_with_comments(source: &str, tokens: &[TokenDef], comments: &[CommentSpec]) -> TokenStream {
+    lex_literals_ignoring(source, tokens, IgnoreRules { comments, strings: &[] })
+}
+
+/// Scans `source` once against `tokens`, skipping comment and string ranges defined in `ignore`.
+pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRules<'_>) -> TokenStream {
     let mut stream = TokenStream::new();
     let mut cursor = 0;
     let mut unknown_start = 0;
 
     while cursor < source.len() {
-        if let Some(comment) = find_longest_comment(source, cursor, comments) {
+        if let Some(skip) = find_longest_skip(source, cursor, ignore) {
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-            cursor = skip_comment(source, cursor, comment);
+            cursor = apply_skip(source, cursor, skip);
             unknown_start = cursor;
             continue;
         }
@@ -43,22 +48,53 @@ pub fn lex_literals_with_comments(source: &str, tokens: &[TokenDef], comments: &
     stream
 }
 
-fn find_longest_comment<'a>(source: &str, cursor: usize, comments: &'a [CommentSpec]) -> Option<&'a CommentSpec> {
-    let mut best: Option<&CommentSpec> = None;
+enum SkipMatch<'a> {
+    Comment(&'a CommentSpec),
+    String(&'a StringSpec),
+}
 
-    for spec in comments {
+impl SkipMatch<'_> {
+    fn start_marker(&self) -> &str {
+        match self {
+            Self::Comment(spec) => spec.start_marker(),
+            Self::String(spec) => &spec.start,
+        }
+    }
+}
+
+fn find_longest_skip<'a>(source: &str, cursor: usize, ignore: IgnoreRules<'a>) -> Option<SkipMatch<'a>> {
+    let rest = &source[cursor..];
+    let mut best: Option<SkipMatch<'a>> = None;
+
+    for spec in ignore.comments {
         let marker = spec.start_marker();
 
-        if marker.is_empty() || !source[cursor..].starts_with(marker) {
-            continue;
+        if !marker.is_empty() && rest.starts_with(marker) && is_longer(&best, marker.len()) {
+            best = Some(SkipMatch::Comment(spec));
         }
+    }
 
-        if best.is_none_or(|current| marker.len() > current.start_marker().len()) {
-            best = Some(spec);
+    for spec in ignore.strings {
+        let marker = spec.start.as_str();
+
+        if !marker.is_empty() && rest.starts_with(marker) && is_longer(&best, marker.len()) {
+            best = Some(SkipMatch::String(spec));
         }
     }
 
     best
+}
+
+fn is_longer(best: &Option<SkipMatch<'_>>, candidate_len: usize) -> bool {
+    best.as_ref()
+        .is_none_or(|current| candidate_len > current.start_marker().len())
+}
+
+fn apply_skip(source: &str, cursor: usize, skip: SkipMatch<'_>) -> usize {
+    match skip {
+        SkipMatch::Comment(spec) => skip_comment(source, cursor, spec),
+        SkipMatch::String(spec) => skip_string(source, cursor, spec),
+    }
 }
 
 fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> usize {
@@ -88,6 +124,45 @@ fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> usize {
             }
         }
     }
+}
+
+fn skip_string(source: &str, cursor: usize, spec: &StringSpec) -> usize {
+    let mut pos = cursor + spec.start.len();
+
+    while pos < source.len() {
+        let rest = &source[pos..];
+
+        match spec.escape {
+            StringEscape::Backslash if rest.starts_with('\\') => {
+                pos += '\\'.len_utf8();
+
+                if let Some(escaped) = source[pos..].chars().next() {
+                    pos += escaped.len_utf8();
+                }
+
+                continue;
+            }
+            StringEscape::DoubledEnd if rest.starts_with(&spec.end) => {
+                let after = pos + spec.end.len();
+
+                if source[after..].starts_with(&spec.end) {
+                    pos = after + spec.end.len();
+                    continue;
+                }
+
+                return after;
+            }
+            _ if rest.starts_with(&spec.end) => {
+                return pos + spec.end.len();
+            }
+            _ => {
+                let ch = rest.chars().next().expect("pos < source.len()");
+                pos += ch.len_utf8();
+            }
+        }
+    }
+
+    source.len()
 }
 
 fn find_longest_match<'a>(source: &str, cursor: usize, tokens: &'a [TokenDef]) -> Option<&'a TokenDef> {
@@ -426,5 +501,158 @@ mod tests {
 
         // Assert.
         assert!(stream.is_empty());
+    }
+
+    #[test]
+    fn lex_literals_ignoring_skips_escaped_quote_inside_double_quoted_string() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let strings = [crate::StringSpec {
+            start: "\"".to_string(),
+            end: "\"".to_string(),
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &[],
+            strings: &strings,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring(r#""say \"TODO\"" TODO"#, &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(15, 19))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_escaped_backslash_does_not_escape_closing_quote() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let strings = [crate::StringSpec {
+            start: "\"".to_string(),
+            end: "\"".to_string(),
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &[],
+            strings: &strings,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring(r#""path\\" TODO"#, &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(9, 13))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_skips_multiline_verbatim_string_with_doubled_quotes() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let strings = [crate::StringSpec {
+            start: "@\"".to_string(),
+            end: "\"".to_string(),
+            escape: crate::StringEscape::DoubledEnd,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &[],
+            strings: &strings,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("@\"line1\n\"\"TODO\"\"\nline2\" TODO", &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(24, 28))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_verbatim_string_treats_backslash_as_literal() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let strings = [crate::StringSpec {
+            start: "@\"".to_string(),
+            end: "\"".to_string(),
+            escape: crate::StringEscape::DoubledEnd,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &[],
+            strings: &strings,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring(r#"@"C:\dir\" TODO"#, &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(11, 15))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_skips_backtick_string_with_literal_backslash() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let strings = [crate::StringSpec {
+            start: "`".to_string(),
+            end: "`".to_string(),
+            escape: crate::StringEscape::None,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &[],
+            strings: &strings,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("`TODO \\` TODO", &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(9, 13))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_comment_marker_inside_string_is_ignored() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let comments = [crate::CommentSpec::Line {
+            prefix: "//".to_string(),
+        }];
+        let strings = [crate::StringSpec {
+            start: "\"".to_string(),
+            end: "\"".to_string(),
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &comments,
+            strings: &strings,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("\"http://example\" TODO", &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(17, 21))]);
+    }
+
+    #[test]
+    fn lex_literals_ignoring_string_marker_inside_comment_is_ignored() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let comments = [crate::CommentSpec::Line {
+            prefix: "//".to_string(),
+        }];
+        let strings = [crate::StringSpec {
+            start: "'".to_string(),
+            end: "'".to_string(),
+            escape: crate::StringEscape::Backslash,
+        }];
+        let ignore = crate::IgnoreRules {
+            comments: &comments,
+            strings: &strings,
+        };
+
+        // Act.
+        let stream = super::lex_literals_ignoring("// don't skip\nTODO", &tokens, ignore);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(14, 18))]);
     }
 }

@@ -10,6 +10,7 @@ mod error;
 mod parse;
 mod rule_ast;
 mod source_ast;
+mod string_spec_ast;
 mod test_ast;
 
 pub use comment_spec_ast::CommentSpecAst;
@@ -18,4 +19,5 @@ pub use error::DefParseError;
 pub use parse::{parse_definition, parse_definition_file};
 pub use rule_ast::{LiteralAst, RuleAst};
 pub use source_ast::SourceAst;
+pub use string_spec_ast::StringSpecAst;
 pub use test_ast::{TestAst, TestExpectAst};

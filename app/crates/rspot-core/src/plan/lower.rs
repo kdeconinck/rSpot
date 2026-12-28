@@ -3,13 +3,14 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
-use super::{CommentSpec, ForbidRule, LowerError, SourcePlan, TokenDef};
-use crate::{CommentSpecAst, Interner, SourceAst, TokenId};
+use super::{CommentSpec, ForbidRule, LowerError, SourcePlan, StringEscape, StringSpec, TokenDef};
+use crate::{CommentSpecAst, Interner, SourceAst, StringSpecAst, TokenId};
 
 /// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
 pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePlan, LowerError> {
     let name = interner.intern(&ast.name);
     let comments = lower_comments(&ast.comments)?;
+    let strings = lower_strings(&ast.strings)?;
     let mut tokens: Vec<TokenDef> = Vec::new();
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
@@ -40,9 +41,47 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         includes: ast.includes.clone(),
         excludes: ast.excludes.clone(),
         comments,
+        strings,
         tokens,
         rules,
     })
+}
+
+fn lower_strings(specs: &[StringSpecAst]) -> Result<Vec<StringSpec>, LowerError> {
+    let mut lowered = Vec::with_capacity(specs.len());
+
+    for spec in specs {
+        if spec.start.value.is_empty() {
+            return Err(LowerError::new("string delimiter must not be empty", spec.start.span));
+        }
+
+        let end = match &spec.end {
+            Some(end_lit) => {
+                if end_lit.value.is_empty() {
+                    return Err(LowerError::new("string end delimiter must not be empty", end_lit.span));
+                }
+
+                end_lit.value.clone()
+            }
+            None => spec.start.value.clone(),
+        };
+
+        let escape = if end != spec.start.value {
+            StringEscape::DoubledEnd
+        } else if spec.start.value == "`" {
+            StringEscape::None
+        } else {
+            StringEscape::Backslash
+        };
+
+        lowered.push(StringSpec {
+            start: spec.start.value.clone(),
+            end,
+            escape,
+        });
+    }
+
+    Ok(lowered)
 }
 
 fn lower_comments(specs: &[CommentSpecAst]) -> Result<Vec<CommentSpec>, LowerError> {
@@ -266,6 +305,48 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(err.message, "comment marker must not be empty");
+    }
+
+    #[test]
+    fn lower_source_sets_verbatim_string_escape_to_doubled_end() {
+        // Arrange.
+        let source = r#"source cs from "**/*.cs" { ignore strings "@\"".."\"" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.strings[0].escape, crate::StringEscape::DoubledEnd);
+    }
+
+    #[test]
+    fn lower_source_sets_backtick_string_escape_to_none() {
+        // Arrange.
+        let source = r#"source go from "**/*.go" { ignore strings "`" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.strings[0].escape, crate::StringEscape::None);
+    }
+
+    #[test]
+    fn lower_source_empty_string_delimiter_returns_error() {
+        // Arrange.
+        let source = r#"source cs from "**/*.cs" { ignore strings "" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "string delimiter must not be empty");
     }
 
     #[test]

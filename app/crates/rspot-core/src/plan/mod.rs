@@ -9,6 +9,7 @@ mod error;
 mod forbid_rule;
 mod lower;
 mod source_plan;
+mod string_spec;
 mod token_def;
 
 pub use comment_spec::CommentSpec;
@@ -18,4 +19,5 @@ pub use error::LowerError;
 pub use forbid_rule::ForbidRule;
 pub use lower::lower_source;
 pub use source_plan::SourcePlan;
+pub use string_spec::{StringEscape, StringSpec};
 pub use token_def::TokenDef;

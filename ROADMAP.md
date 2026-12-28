@@ -159,7 +159,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 29: `ignore comments`**
   Support `ignore comments "//", "#", "/*".."*/"` inside `source`, skipping comment ranges cleanly with no emitted
   tokens. Unit-test line comments, block comments, EOF without newline, and nested markers.
-- [ ] **Phase 30: `ignore strings` with escapes**
+- [x] **Phase 30: `ignore strings` with escapes**
   Support `ignore strings "\"", "@\"".."\""` and backtick strings with `\"` / `""` escapes so patterns inside
   literals never fire. Unit-test escaped quotes and multiline verbatim strings.
 - [ ] **Phase 31: `ignore strings ... except` (interpolated strings)**
