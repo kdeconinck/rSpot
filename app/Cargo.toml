@@ -11,6 +11,7 @@ members = [
   "crates/rspot-output",
   "crates/rspot-core",
   "crates/rspot-cli",
+  "crates/rspot-wasm",
 ]
 
 [workspace.package]

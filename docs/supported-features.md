@@ -296,14 +296,20 @@ the dedented snippet.
   cache reads and writes; corrupt or unavailable cache entries fall back to analysis. Every run still discovers and
   reads matching files to check for changes.
 
+## WebAssembly Browser Engine
+
+`rspot-wasm` exposes tokenize, parse, inspect, inline tests, and multi-file analysis through an in-memory browser API.
+It includes cross-source joins, cross-file uniqueness, and bundled presets, with no CLI or terminal dependencies.
+Definitions must be self-contained; browser-side filesystem imports are not resolved.
+See [Browser Engine](browser-engine.md) for build instructions, JavaScript usage, and result models.
+
 ## Not Supported Yet
 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
 - HTML report output (`--format html`)
-- Bundled language presets (`preset json`, `preset csharp`, etc.)
-- Browser playground / WebAssembly build
+- Browser playground UI
 - Derived joins, `left join`, transitive dependency closure, `grouped by`, `within` / `parent.*`, lexical scoping,
   inline `spot:ignore` suppressions, baselines, and CLI rule/severity filters
 

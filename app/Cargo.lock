@@ -34,3 +34,10 @@ version = "0.1.0"
 dependencies = [
  "rspot-ansi",
 ]
+
+[[package]]
+name = "rspot-wasm"
+version = "0.1.0"
+dependencies = [
+ "rspot-core",
+]

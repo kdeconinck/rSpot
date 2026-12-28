@@ -265,7 +265,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
 - [x] **Phase 62: Bundled language presets**
   Ship optional language presets (e.g. `preset json`, `preset csharp`, `preset python`) implemented purely in
   `.rspot` definitions.
-- [ ] **Phase 63: `rspot-wasm` browser engine**
+- [x] **Phase 63: `rspot-wasm` browser engine**
   Compile `rspot-core` to WebAssembly (with zero CLI/ANSI deps) exposing tokenize, parse, inspect, test, and
   analyze APIs.
 - [ ] **Phase 64: Zero-server browser playground**

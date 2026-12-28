@@ -180,6 +180,9 @@ same time. Use `cargo run --release -- analyze ...` for performance comparisons.
 
 ## Documentation
 
+The [WebAssembly browser engine](docs/browser-engine.md) exposes tokenize, parse, inspect, test, and multi-file
+analyze operations for static applications, using in-memory files and no backend service.
+
 Start with **How to Build a Rule** if you want to learn the debugging workflow fast, or walk through the **Complete
 Tutorial** from start to finish:
 
