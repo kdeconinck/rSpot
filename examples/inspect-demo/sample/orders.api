@@ -1,0 +1,3 @@
+// Order endpoints.
+GET "/orders".WithTags("Orders").WithGroupName("v1")
+GET "/items".WithTags("Orders").WithGroupName("v1")

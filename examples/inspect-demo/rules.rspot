@@ -1,0 +1,37 @@
+// Demonstrates facts, computed fields, for-each rules, rspot inspect, and cross-file unique checks.
+source api from "**/*.api" {
+  ignore comments "//"
+
+  fact Route match verb:ident path:str chain:("." ident "(" str ")")* {
+    has_tag = chain contains ".WithTags("
+    has_group = chain contains ".WithGroupName("
+  }
+
+  warn ROUTE_MISSING_TAG
+    for each r in Route
+    where !r.has_tag
+    message "Route '{r.verb} {r.path.unquote()}' in '{r.file.name}' is missing '.WithTags(...)'."
+    why "Every endpoint must belong to a documentation tag."
+
+  error DUPLICATE_ROUTE
+    unique Route by (verb, path)
+    message "Route '{verb} {path.unquote()}' is registered more than once."
+}
+
+test "Reports a route missing WithTags." on api """
+  GET "/health".WithGroupName("v1")
+""" expect ROUTE_MISSING_TAG at 1
+
+test "Allows a route with WithTags and WithGroupName." on api """
+  GET "/health".WithTags("Ops").WithGroupName("v1")
+""" expect none
+
+test "Reports duplicate routes across files." {
+  file "users.api" = """
+    GET "/items".WithTags("Items")
+  """;
+  file "orders.api" = """
+    GET "/items".WithTags("Orders")
+  """;
+  expect DUPLICATE_ROUTE at 1
+}

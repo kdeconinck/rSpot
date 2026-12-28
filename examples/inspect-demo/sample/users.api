@@ -1,0 +1,4 @@
+// User endpoints.
+GET "/users".WithTags("Users").WithGroupName("v1")
+POST "/users".WithGroupName("v1")
+GET "/items".WithTags("Items").WithGroupName("v1")

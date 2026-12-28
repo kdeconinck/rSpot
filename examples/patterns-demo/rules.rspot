@@ -1,0 +1,53 @@
+// Demonstrates alternation, quantifiers, reusable patterns, captures, where clauses,
+// string helpers, template interpolation, scoped contains, and nested match.
+source cs from "**/*.cs" {
+  ignore comments "//", "/*".."*/"
+  ignore strings "\""
+
+  pattern deprecated_call = ("Console" | "Debug") "." "WriteLine"
+
+  warn NO_DEPRECATED_WRITE
+    forbid kind:deprecated_call parens
+    message "Avoid '{kind}' in production code."
+    why "Use the structured logger instead of raw output."
+
+  warn SUPPRESS_MISSING_REASON
+    forbid "SuppressMessage" args:parens
+    where args does not contain ("Justification" "=" str)
+    message "SuppressMessage is missing a 'Justification' argument."
+
+  info SUPPRESS_EMPTY_REASON
+    forbid "SuppressMessage" parens match ("Justification" "=" reason:str)
+    where reason.unquote().trim() == ""
+    message "SuppressMessage has an empty justification ({reason})."
+    why "Explain why the warning is suppressed."
+
+  warn NO_TEMP_NAME
+    forbid "var" name:ident "=" value:str
+    where name.lower().startsWith("tmp") && value.unquote() != ""
+    message "Avoid temporary variable name '{name}'."
+}
+
+test "Flags Console.WriteLine via reusable pattern and alternation." on cs """
+  Console.WriteLine("hello");
+""" expect NO_DEPRECATED_WRITE at 1
+
+test "Flags Debug.WriteLine via reusable pattern and alternation." on cs """
+  Debug.WriteLine("trace");
+""" expect NO_DEPRECATED_WRITE at 1
+
+test "Flags SuppressMessage without Justification." on cs """
+  [SuppressMessage("Style", "S100")]
+""" expect SUPPRESS_MISSING_REASON at 1
+
+test "Flags SuppressMessage with blank Justification on its inner span." on cs """
+  [SuppressMessage("Style", "S100", Justification = "   ")]
+""" expect SUPPRESS_EMPTY_REASON at 1
+
+test "Allows SuppressMessage with a non-empty Justification." on cs """
+  [SuppressMessage("Style", "S100", Justification = "Required by interface.")]
+""" expect none
+
+test "Flags variable whose lowered name starts with tmp." on cs """
+  var TmpName = "scratch";
+""" expect NO_TEMP_NAME at 1

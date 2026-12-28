@@ -1,0 +1,68 @@
+// Demonstrates multiple source blocks, cross-source joins, and multi-file test blocks.
+source AppSettings from "**/appsettings.json" {
+  fact Settings match "{"
+}
+
+source DevAppSettings from "**/appsettings.Development.json" {
+  fact DevSettings match "{"
+}
+
+source Api from "**/*.api" {
+  fact Endpoint match verb:ident path:ident
+}
+
+source Blocked from "**/*.block" {
+  fact Denied match verb:ident path:ident
+}
+
+warn MISSING_DEV_SETTINGS
+  require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir)
+  message "Directory '{file.dir}' is missing 'appsettings.Development.json'."
+  why "Each service needs a development configuration companion file."
+
+error BLOCKED_ENDPOINT
+  forbid Api.Endpoint matching Blocked.Denied on (verb, path)
+  message "Endpoint '{verb} {path}' is blocked by policy."
+
+test "Flags directory missing appsettings.Development.json." {
+  file "svc-a/appsettings.json" = """
+    {}
+  """;
+  file "svc-a/appsettings.Development.json" = """
+    {}
+  """;
+  file "svc-b/appsettings.json" = """
+    {}
+  """;
+  expect MISSING_DEV_SETTINGS at 1
+}
+
+test "Passes when every service has appsettings.Development.json." {
+  file "svc-a/appsettings.json" = """
+    {}
+  """;
+  file "svc-a/appsettings.Development.json" = """
+    {}
+  """;
+  expect none
+}
+
+test "Flags endpoint matching a blocked entry across sources." {
+  file "routes.api" = """
+    GET admin
+  """;
+  file "policy.block" = """
+    GET admin
+  """;
+  expect BLOCKED_ENDPOINT at 1
+}
+
+test "Passes when no endpoint matches a blocked entry." {
+  file "routes.api" = """
+    GET health
+  """;
+  file "policy.block" = """
+    GET admin
+  """;
+  expect none
+}
