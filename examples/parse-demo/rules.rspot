@@ -1,0 +1,29 @@
+// Demonstrates match trees with flat '...' skips, ignored delimiters, and balanced groups.
+source js from "**/*.js" {
+  ignore comments "//"
+  ignore strings "\""
+
+  warn NO_CONSOLE_LOG
+    forbid "console" "." "log" "(" ... ")"
+    message "Remove 'console.log(...)' calls."
+
+  warn NO_DEBUG
+    forbid "debug"
+    message "Remove leftover 'debug' markers."
+
+  info NO_IF_BLOCK
+    forbid "if" ... braces
+    message "Review conditional block."
+}
+
+test "Matches console.log with trailing comma and closing paren in string." on js """
+  console.log(")", ok,);
+""" expect NO_CONSOLE_LOG at 1
+
+test "Matches if with balanced braces." on js """
+  if (ready) { return; }
+""" expect NO_IF_BLOCK at 1
+
+test "Ignores console.log inside a comment." on js """
+  // console.log("ignored")
+""" expect none

@@ -1,0 +1,33 @@
+// Demonstrates comments, strings, interpolated strings, custom tokens, and paired delimiters.
+source cs from "**/*.cs" {
+  ignore comments "//", "/*".."*/"
+  ignore strings "\"", "@\"".."\"" except "$\"".."{"
+
+  token hex = '0' 'x' ('0'..'9' | 'a'..'f' | 'A'..'F')+
+
+  warn NO_DATETIME_NOW
+    forbid "DateTime" "." "Now"
+    message "Use 'DateTime.UtcNow' instead of 'DateTime.Now'."
+
+  info NO_HEX_LITERAL
+    forbid hex
+    message "Avoid raw hexadecimal literals."
+
+  warn NO_EMPTY_CALL
+    forbid "Log" parens
+    message "Avoid direct 'Log(...)' calls."
+}
+
+test "Ignores DateTime.Now inside comments and plain strings." on cs """
+  // DateTime.Now
+  var msg = "DateTime.Now";
+  var raw = @"DateTime.Now";
+""" expect none
+
+test "Reports DateTime.Now inside an interpolated string." on cs """
+  var name = $"users_{DateTime.Now}.json";
+""" expect NO_DATETIME_NOW at 1
+
+test "Reports a raw hexadecimal literal." on cs """
+  var mask = 0xCAFE;
+""" expect NO_HEX_LITERAL at 1
