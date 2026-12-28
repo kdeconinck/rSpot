@@ -11,6 +11,16 @@ an entire repository.
 
 ## Get started
 
+Try the first testing release with Docker (Linux amd64):
+
+```sh
+docker run --rm ghcr.io/kdeconinck/rspot:v0.1.0-beta1 --help
+```
+
+Follow the [Docker setup guide](https://kdeconinck.github.io/rSpot/installation/#start-with-docker) to run checks
+on your files, or jump into the [CLI reference](https://kdeconinck.github.io/rSpot/cli/) to explore the commands.
+This is a testing prerelease; use the explicit version tag.
+
 Build from source with a current stable Rust toolchain:
 
 ```sh
@@ -25,7 +35,8 @@ check. The [debugger lab](https://kdeconinck.github.io/rSpot/debugger/) walks th
 inline tests, and multi-file analysis. The browser playground runs locally after loading, with no analysis backend.
 
 rSpot is in active development. See the [language reference](https://kdeconinck.github.io/rSpot/language/) for current
-syntax and boundaries. To preview or maintain the documentation, see [the site guide](docs/site/README.md).
+syntax and boundaries. For maintenance, see the [site guide](docs/site/README.md) and
+[release guide](docs/releasing.md).
 
 ## Commercial use and support
 

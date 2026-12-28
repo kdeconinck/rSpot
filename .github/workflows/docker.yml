@@ -1,0 +1,105 @@
+name: Publish Docker image
+on:
+  push:
+    branches: [main]
+    paths: ['app/Cargo.toml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  version:
+    name: Detect workspace version change
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Verify release automation
+        run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
+      - name: Read and compare Cargo versions
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import tomllib
+
+          version = tomllib.loads(Path('app/Cargo.toml').read_text())['workspace']['package']['version']
+          before = os.environ.get('BEFORE', '')
+          if before and set(before) != {'0'}:
+              previous = subprocess.check_output(['git', 'show', f'{before}:app/Cargo.toml'], text=True)
+              if tomllib.loads(previous)['workspace']['package']['version'] == version:
+                  print('Workspace version is unchanged; skipping release.')
+                  raise SystemExit(0)
+
+          tag = f'v{version}'
+          if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}', tag):
+              raise SystemExit('Cargo version cannot be represented as a Docker tag (for example, + is unsupported).')
+          existing = subprocess.run(['git', 'rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}'],
+                                    capture_output=True, text=True)
+          if existing.returncode == 0 and existing.stdout.strip() != os.environ['GITHUB_SHA']:
+              raise SystemExit(f'Tag {tag} already belongs to another commit; choose a new Cargo version.')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'tag={tag}\n')
+          PYTHON
+  publish:
+    name: Tag and publish to GitHub Container Registry
+    needs: version
+    if: needs.version.outputs.tag != ''
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_REPOSITORY: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Set image name
+        shell: bash
+        run: |
+          echo "IMAGE=ghcr.io/${IMAGE_REPOSITORY,,}:$RELEASE_TAG" >> "$GITHUB_ENV"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Build and test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Verify container CLI and bundled policy tests
+        run: |
+          docker run --rm "$IMAGE" --help
+          docker run --rm --volume "$GITHUB_WORKSPACE/examples:/work:ro" "$IMAGE" test no-todo/rules.rspot
+      - name: Sign in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create version tag
+        shell: bash
+        run: |
+          if git rev-parse --verify "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+          else
+            git tag "$RELEASE_TAG" "$GITHUB_SHA"
+          fi
+          git push origin "refs/tags/$RELEASE_TAG"
+      - name: Publish tested image
+        run: docker push "$IMAGE"

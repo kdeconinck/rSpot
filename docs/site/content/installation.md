@@ -1,8 +1,41 @@
 # Install and verify rSpot
 
-Build the CLI from source, then verify it against a known policy before pointing it at your own repository.
+Try the CLI with Docker, or build it from source and verify it against a known policy.
 
-## Requirements
+## Start with Docker
+
+The first testing release is `v0.1.0-beta1`. With Docker installed, show the available commands:
+
+```sh
+docker run --rm ghcr.io/kdeconinck/rspot:v0.1.0-beta1 --help
+```
+
+This prerelease image runs on Linux amd64 and includes the CLI. Use the explicit version tag; no `latest` tag
+is published. Docker Desktop can run Linux containers on macOS and Windows; the mount examples below use a
+POSIX shell such as Bash or Zsh.
+
+Create the files from [your first policy](first-policy.md), then run from the `my-policy/` directory:
+
+```sh
+docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.1.0-beta1 test rules.rspot
+docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.1.0-beta1 analyze rules.rspot sample --no-cache
+```
+
+The mount makes your current directory available at `/work`, the container's working directory. Paths passed to
+the CLI are relative to that directory. The mount is read-only; `--no-cache` bypasses analysis cache writes.
+The first policy's tests pass, and its analysis deliberately exits `1` for the unresolved `FIXME`.
+
+Explore the [CLI reference](cli.md) for all five commands, or request command-specific help:
+
+```sh
+docker run --rm ghcr.io/kdeconinck/rspot:v0.1.0-beta1 analyze --help
+```
+
+In documentation examples, replace the leading `rspot` with
+`docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v0.1.0-beta1` to use the container.
+Add `--no-cache` to `analyze` commands using the read-only mount.
+
+## Build from source
 
 Install a current stable Rust toolchain with Cargo. The workspace uses the Rust 2024 edition. Git is needed to
 clone the source. Python and Node are needed only for the documentation, playground bundling, or development tests;
@@ -37,8 +70,7 @@ cargo run -p rspot-cli -- test ../examples/no-todo/rules.rspot
 ```
 
 In the rest of these docs, `rspot` means your built executable. Put it on your `PATH`, or replace `rspot` in the
-examples with its full path. The current workflow is a source build; these docs do not assume a package-manager
-installation or a prebuilt release.
+examples with its full path. For Docker, use the command prefix above.
 
 ## Try the browser first
 

@@ -282,6 +282,8 @@ Prove the engine and syntax against realistic multi-file repositories across dis
   Build a static playground (Tokens, Parse Tree, Facts, Diagnostics, ZIP export/import) backed by `rspot-wasm`.
 - [ ] **Phase 65: Release pipeline**
   Produce static binaries (Linux, macOS, Windows) and a minimal container image on tagged releases.
+  Cargo version changes on main create Git tags and publish Linux amd64 images to GitHub Container Registry;
+  standalone binary releases remain pending.
 
 ---
 
