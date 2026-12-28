@@ -1,0 +1,245 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Executes inline `test` blocks in memory against a lowered [`SourcePlan`].
+use super::{TestFailure, TestOutcome, TestResult};
+use crate::{Diagnostic, Interner, SourceFile, SourcePlan, SourceTable, TestAst, TestExpectAst, evaluate_source};
+
+/// Executes each test in `tests` against `plan` using an in-memory [`SourceTable`].
+pub fn run_tests(plan: &SourcePlan, tests: &[TestAst], interner: &Interner) -> Vec<TestResult> {
+    tests.iter().map(|test| run_single(plan, test, interner)).collect()
+}
+
+fn run_single(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> TestResult {
+    let outcome = evaluate_outcome(plan, test, interner);
+
+    TestResult {
+        name: test.name.clone(),
+        outcome,
+    }
+}
+
+fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> TestOutcome {
+    let source_name = interner.resolve(plan.name);
+
+    if test.source_name != source_name {
+        return TestOutcome::Failed(TestFailure::UnknownSource {
+            name: test.source_name.clone(),
+        });
+    }
+
+    let mut sources = SourceTable::new();
+    let id = sources.add("test_input", test.input.as_str());
+    let file = sources.get(id);
+    let diagnostics = evaluate_source(plan, file);
+    let context = TestContext {
+        diagnostics: &diagnostics,
+        file,
+        interner,
+    };
+
+    match &test.expect {
+        TestExpectAst::None => context.check_none(),
+        TestExpectAst::RuleAt { rule_id, line, .. } => context.check_rule_at(rule_id, *line),
+    }
+}
+
+struct TestContext<'a> {
+    diagnostics: &'a [Diagnostic],
+    file: &'a SourceFile,
+    interner: &'a Interner,
+}
+
+impl TestContext<'_> {
+    fn check_none(&self) -> TestOutcome {
+        if self.diagnostics.is_empty() {
+            return TestOutcome::Passed;
+        }
+
+        TestOutcome::Failed(TestFailure::UnexpectedDiagnostics {
+            actual: self.format_actual(),
+        })
+    }
+
+    fn check_rule_at(&self, expected_rule: &str, expected_line: u32) -> TestOutcome {
+        let actual_lines: Vec<u32> = self
+            .diagnostics
+            .iter()
+            .filter(|diag| self.interner.resolve(diag.rule_id) == expected_rule)
+            .map(|diag| self.file.position(diag.span.start).line)
+            .collect();
+
+        if actual_lines.is_empty() {
+            return TestOutcome::Failed(TestFailure::MissingDiagnostic {
+                rule_id: expected_rule.to_string(),
+                expected_line,
+                actual: self.format_actual(),
+            });
+        }
+
+        if actual_lines.contains(&expected_line) {
+            return TestOutcome::Passed;
+        }
+
+        TestOutcome::Failed(TestFailure::WrongLine {
+            rule_id: expected_rule.to_string(),
+            expected_line,
+            actual_lines,
+        })
+    }
+
+    fn format_actual(&self) -> Vec<String> {
+        self.diagnostics
+            .iter()
+            .map(|diag| {
+                let line = self.file.position(diag.span.start).line;
+                let rule = self.interner.resolve(diag.rule_id);
+
+                format!("{rule}@{line}")
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_tests;
+    use crate::{Interner, TestFailure, TestOutcome, lower_source, parse_definition_file};
+
+    fn run_snippet(definition: &str) -> crate::TestResult {
+        let parsed = parse_definition_file(definition).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(&parsed.source, &mut interner).unwrap();
+
+        run_tests(&plan, &parsed.tests, &interner).pop().unwrap()
+    }
+
+    #[test]
+    fn run_tests_matching_rule_and_line_passes() {
+        // Arrange.
+        let def = r#"
+source txt from "*.txt" { warn NO_TODO forbid "TODO" message "m" }
+test "Flags TODO" on txt """
+  ok
+  TODO
+""" expect NO_TODO at 2
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(result.outcome, TestOutcome::Passed);
+    }
+
+    #[test]
+    fn run_tests_expect_none_with_clean_input_passes() {
+        // Arrange.
+        let def = r#"
+source txt from "*.txt" { warn NO_TODO forbid "TODO" message "m" }
+test "Clean" on txt """
+  all good
+""" expect none
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert!(result.is_passed());
+    }
+
+    #[test]
+    fn run_tests_expect_none_with_diagnostic_reports_unexpected() {
+        // Arrange.
+        let def = r#"
+source txt from "*.txt" { warn NO_TODO forbid "TODO" message "m" }
+test "Clean" on txt """
+  TODO
+""" expect none
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::UnexpectedDiagnostics {
+                actual: vec!["NO_TODO@1".to_string()],
+            })
+        );
+    }
+
+    #[test]
+    fn run_tests_missing_expected_rule_reports_missing() {
+        // Arrange.
+        let def = r#"
+source txt from "*.txt" { warn NO_TODO forbid "TODO" message "m" }
+test "Missing" on txt """
+  all good
+""" expect NO_TODO at 1
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::MissingDiagnostic {
+                rule_id: "NO_TODO".to_string(),
+                expected_line: 1,
+                actual: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn run_tests_rule_on_different_line_reports_wrong_line() {
+        // Arrange.
+        let def = r#"
+source txt from "*.txt" { warn NO_TODO forbid "TODO" message "m" }
+test "Wrong line" on txt """
+  ok
+  TODO
+""" expect NO_TODO at 1
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::WrongLine {
+                rule_id: "NO_TODO".to_string(),
+                expected_line: 1,
+                actual_lines: vec![2],
+            })
+        );
+    }
+
+    #[test]
+    fn run_tests_unknown_source_name_reports_unknown_source() {
+        // Arrange.
+        let def = r#"
+source txt from "*.txt" { warn NO_TODO forbid "TODO" message "m" }
+test "Bad source" on other """
+  TODO
+""" expect NO_TODO at 1
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::UnknownSource {
+                name: "other".to_string(),
+            })
+        );
+    }
+}

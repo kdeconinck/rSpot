@@ -126,7 +126,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 20: Parse single-file `test` blocks**
   Parse `test "name" on <source> """ ... """ expect RULE at <line>` and `expect none`, handling triple-quoted
   dedenting. Unit-test parser output and line numbers.
-- [ ] **Phase 21: Execute `test` blocks**
+- [x] **Phase 21: Execute `test` blocks**
   Run each test snippet in-memory via `SourceTable` and return structured pass/fail results with expected vs actual
   line diffs. Unit-test passing, missing, unexpected, and wrong-line cases.
 - [ ] **Phase 22: CLI `rspot test <def.rspot>`**

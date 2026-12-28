@@ -13,6 +13,7 @@ mod line_map;
 mod plan;
 mod source;
 mod span;
+mod test_runner;
 mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
@@ -27,6 +28,7 @@ pub use line_map::{LineCol, LineMap};
 pub use plan::{ForbidRule, LowerError, SourcePlan, TokenDef, lower_source};
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
+pub use test_runner::{TestFailure, TestOutcome, TestResult, run_tests};
 pub use token::{Token, TokenId, TokenStream};
 
 /// Returns the crate version string.
