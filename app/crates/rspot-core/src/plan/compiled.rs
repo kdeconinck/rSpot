@@ -5,8 +5,8 @@
 //! Self-contained compiled definition pairing a [`SourcePlan`] with its owning [`Interner`].
 use super::{LowerError, SourcePlan, lower_source};
 use crate::{
-    Diagnostic, IgnoreRules, Interner, ParseReport, SourceAst, SourceFile, TestAst, TestResult, TokenStream,
-    evaluate_source, lex_literals_ignoring, parse_source, run_tests,
+    Diagnostic, FactInstance, IgnoreRules, Interner, ParseReport, SourceAst, SourceFile, TestAst, TestResult,
+    TokenStream, evaluate_source, extract_facts, lex_literals_ignoring, parse_source, run_tests,
 };
 
 /// Lowered execution plan bundled with the [`Interner`] that owns its symbols.
@@ -38,6 +38,11 @@ impl CompiledDefinition {
     /// Resolves the declared name of the source block.
     pub fn source_name(&self) -> &str {
         self.interner.resolve(self.plan.name)
+    }
+
+    /// Extracts all declared fact instances from `file`.
+    pub fn extract_facts(&self, file: &SourceFile) -> Vec<FactInstance> {
+        extract_facts(&self.plan, file)
     }
 
     /// Evaluates all lowered rules against `file`.

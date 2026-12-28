@@ -6,12 +6,12 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    CommentSpec, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape,
-    StringSpec, TokenDef, TokenExpr, TokenPattern, WhereExpr,
+    CommentSpec, FactDef, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate, RuleStep, SourcePlan,
+    StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, WhereExpr,
 };
 use crate::{
-    BuiltinToken, CommentSpecAst, ExprAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst, SourceAst,
-    StringSpecAst, TokenDeclAst, TokenExprAst, TokenId,
+    BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst,
+    SourceAst, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId,
 };
 
 struct LowerCtx<'a> {
@@ -36,6 +36,20 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
 
     for decl in &ast.pattern_decls {
         patterns.push(lower_pattern_item(&decl.body, &ctx, &mut tokens)?);
+    }
+
+    let mut facts = Vec::with_capacity(ast.fact_decls.len());
+    let mut fact_names = BTreeSet::new();
+
+    for decl in &ast.fact_decls {
+        if !fact_names.insert(decl.name.clone()) {
+            return Err(LowerError::new(
+                format!("duplicate fact '{}'", decl.name),
+                decl.name_span,
+            ));
+        }
+
+        facts.push(lower_fact_decl(decl, &ctx, &mut tokens)?);
     }
 
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
@@ -90,7 +104,19 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         interpolations,
         tokens,
         patterns,
+        facts,
         rules,
+    })
+}
+
+fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<TokenDef>) -> Result<FactDef, LowerError> {
+    let fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
+    let steps = lower_rule_steps(&decl.pattern, ctx, tokens)?;
+
+    Ok(FactDef {
+        name: decl.name.clone(),
+        steps,
+        fields: fields.into_iter().collect(),
     })
 }
 

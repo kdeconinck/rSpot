@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Parsed AST node for a `source` block in a `.rspot` definition.
-use super::{CommentSpecAst, InterpSpecAst, PatternDeclAst, RuleAst, StringSpecAst, TokenDeclAst};
+use super::{CommentSpecAst, FactDeclAst, InterpSpecAst, PatternDeclAst, RuleAst, StringSpecAst, TokenDeclAst};
 use crate::Span;
 
 /// Parsed representation of a `source <name> from "<glob>", ... [excluding "<glob>", ...] { ... }` block.
@@ -35,6 +35,9 @@ pub struct SourceAst {
 
     /// Reusable `pattern <name> = <expr>` declarations.
     pub pattern_decls: Vec<PatternDeclAst>,
+
+    /// Fact extraction declarations (`fact <Name> match <pattern>`).
+    pub fact_decls: Vec<FactDeclAst>,
 
     /// Rules declared inside the source block.
     pub rules: Vec<RuleAst>,

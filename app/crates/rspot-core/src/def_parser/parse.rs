@@ -5,7 +5,7 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    BuiltinToken, CmpOp, CommentSpecAst, DefParseError, DefinitionAst, ExprAst, InterpSpecAst, LiteralAst,
+    BuiltinToken, CmpOp, CommentSpecAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst, InterpSpecAst, LiteralAst,
     PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
     TokenDeclAst, TokenExprAst,
 };
@@ -68,6 +68,7 @@ impl<'a> Parser<'a> {
         let mut interpolations = Vec::new();
         let mut token_decls = Vec::new();
         let mut pattern_decls = Vec::new();
+        let mut fact_decls = Vec::new();
         let mut rules = Vec::new();
 
         while let Some(token) = self.peek() {
@@ -90,6 +91,11 @@ impl<'a> Parser<'a> {
                 continue;
             }
 
+            if self.peek_is_keyword("fact") {
+                fact_decls.push(self.parse_fact_decl()?);
+                continue;
+            }
+
             rules.push(self.parse_rule()?);
         }
 
@@ -105,7 +111,21 @@ impl<'a> Parser<'a> {
             interpolations,
             token_decls,
             pattern_decls,
+            fact_decls,
             rules,
+        })
+    }
+
+    fn parse_fact_decl(&mut self) -> Result<FactDeclAst, DefParseError> {
+        self.expect_keyword("fact")?;
+        let name_token = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
+        self.expect_keyword("match")?;
+        let pattern = self.parse_forbid_pattern()?;
+
+        Ok(FactDeclAst {
+            name: name_token.span.slice(self.source).to_string(),
+            name_span: name_token.span,
+            pattern,
         })
     }
 
@@ -715,6 +735,7 @@ impl<'a> Parser<'a> {
                     | "ignore"
                     | "token"
                     | "pattern"
+                    | "fact"
                     | "warn"
                     | "error"
                     | "info"

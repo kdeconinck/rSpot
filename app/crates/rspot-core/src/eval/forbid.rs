@@ -266,7 +266,7 @@ pub(crate) struct MatchState {
     pub(crate) tok_idx: usize,
     require_ws: bool,
     matched: Vec<MatchedStep>,
-    captures: BTreeMap<String, Span>,
+    pub(crate) captures: BTreeMap<String, Span>,
     active_patterns: Vec<(usize, usize)>,
 }
 

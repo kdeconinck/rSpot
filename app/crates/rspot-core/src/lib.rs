@@ -19,18 +19,20 @@ mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
-    BuiltinToken, CmpOp, CommentSpecAst, DefParseError, DefinitionAst, ExprAst, InterpSpecAst, LiteralAst,
+    BuiltinToken, CmpOp, CommentSpecAst, DefParseError, DefinitionAst, ExprAst, FactDeclAst, InterpSpecAst, LiteralAst,
     PatternDeclAst, PatternItemAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
     TokenDeclAst, TokenExprAst, parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
-pub use eval::{MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_source, parse_source};
+pub use eval::{
+    FactInstance, MatchedStep, ParseReport, RuleMatch, evaluate_forbid, evaluate_source, extract_facts, parse_source,
+};
 pub use glob::glob_match;
 pub use interner::{Interner, Symbol};
 pub use lexer::{IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, lex_literals_with_comments};
 pub use line_map::{LineCol, LineMap};
 pub use plan::{
-    CommentSpec, CompiledDefinition, EvalCtx, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate,
+    CommentSpec, CompiledDefinition, EvalCtx, FactDef, ForbidRule, InnerMatch, InterpSpec, LowerError, MessageTemplate,
     RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr, TokenPattern,
     Value, WhereExpr, lower_source,
 };

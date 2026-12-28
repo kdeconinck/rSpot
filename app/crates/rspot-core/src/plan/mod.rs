@@ -7,6 +7,7 @@ mod comment_spec;
 mod compiled;
 mod error;
 mod expr;
+mod fact_def;
 mod forbid_rule;
 mod inner_match;
 mod interp_spec;
@@ -24,6 +25,7 @@ pub use compiled::CompiledDefinition;
 
 pub use error::LowerError;
 pub use expr::{EvalCtx, Value, WhereExpr, apply_string_method};
+pub use fact_def::FactDef;
 pub use forbid_rule::ForbidRule;
 pub use inner_match::InnerMatch;
 pub use interp_spec::InterpSpec;

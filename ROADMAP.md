@@ -213,7 +213,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 
 ## Group H — Facts & Cross-File / Cross-Language Joins
 
-- [ ] **Phase 46: `fact` declarations & implicit `file.*` metadata**
+- [x] **Phase 46: `fact` declarations & implicit `file.*` metadata**
   Extract typed records carrying implicit `file.path`, `file.dir`, `file.name`, `file.ext`, `line`, and `span`.
   Unit-test extraction and metadata access.
 - [ ] **Phase 47: Computed fields on `fact`**
