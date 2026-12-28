@@ -63,7 +63,7 @@ impl fmt::Display for TestFailure {
                     actual.join(", ")
                 };
 
-                write!(formatter, "Expected {rule_id} at line {expected_line}, got {got}.")
+                write!(formatter, "Expected '{rule_id}' at line {expected_line}, got {got}.")
             }
             Self::WrongLine {
                 rule_id,
@@ -78,7 +78,7 @@ impl fmt::Display for TestFailure {
 
                 write!(
                     formatter,
-                    "Expected {rule_id} at line {expected_line}, got line(s) [{lines}]."
+                    "Expected '{rule_id}' at line {expected_line}, got line(s) [{lines}]."
                 )
             }
         }

@@ -84,6 +84,7 @@ fn render_results(results: &[TestResult], counts: &TestCounts, elapsed: Duration
         let mut table = Table::new().column_gap(1);
         let pass_style = Style::new().bold().fg(Color::Green);
         let fail_style = Style::new().bold().fg(Color::Red);
+        let detail_style = Style::new().fg(Color::BrightBlack);
 
         for result in results {
             match &result.outcome {
@@ -93,7 +94,8 @@ fn render_results(results: &[TestResult], counts: &TestCounts, elapsed: Duration
                 }
                 TestOutcome::Failed(reason) => {
                     let badge = format!("{}:", fail_style.paint("[FAIL]", io.color));
-                    table.row([badge, result.name.clone(), format!("- {reason}")]);
+                    let detail = detail_style.paint(&format!("- {reason}"), io.color);
+                    table.row([badge, result.name.clone(), detail]);
                 }
             }
         }

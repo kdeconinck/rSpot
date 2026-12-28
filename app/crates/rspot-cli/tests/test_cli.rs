@@ -124,5 +124,6 @@ fn test_failing_expectation_reports_fail_diff() {
 
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("[FAIL]: Wrong line - Expected NO_TODO at line 1, got line(s) [2]."));
+
+    assert!(stdout.contains("[FAIL]: Wrong line - Expected 'NO_TODO' at line 1, got line(s) [2]."));
 }
