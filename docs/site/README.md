@@ -65,14 +65,25 @@ layout, and a real analysis in the bundled playground. No browser dependency shi
 
 ## Publish to GitHub Pages
 
-The workflow at `.github/workflows/docs.yml` builds the CLI and WASM, verifies the docs, packages `docs/dist`, and
-deploys that artifact. It runs on pushes to `main` affecting site inputs, or via manual dispatch. Pull requests
-build and verify without deploying. Nothing is published by a local build.
+The **Publish documentation and playground** workflow at `.github/workflows/docs.yml` installs stable Rust,
+builds the CLI and WASM, and verifies the engine, playground, and documentation. It packages `docs/dist` as one
+Pages artifact containing both applications. Pushes to `main` affecting site inputs publish automatically.
+Pull requests and manual runs on other branches build and verify without deploying. Nothing is published by a
+local build. Pages configuration runs in the deployment job with the required Pages permissions.
 
 In repository **Settings → Pages**, select **GitHub Actions** as the publishing source. The workflow uses the
 `github-pages` deployment environment and the Pages/OIDC permissions required by
 [GitHub Pages documentation](https://docs.github.com/pages).
 The project path is `/rSpot/`; the account-root site would require the `kdeconinck.github.io` repository instead.
+
+For the first deployment, push the workflow to `main`, open **Actions → Publish documentation and playground**,
+choose **Run workflow**, and select `main`. The deployment job links to the published site when it finishes:
+
+- Documentation: https://kdeconinck.github.io/rSpot/
+- Playground: https://kdeconinck.github.io/rSpot/playground/
+
+The workflow uses the built-in `GITHUB_TOKEN` and does not require a personal access token. Repository and
+`github-pages` environment rules still apply to deployment approvals.
 
 The banner is copied from `assets/banner.webp`; its Windows `Zone.Identifier` companion is not used. Existing
 Markdown files under `docs/` remain available in the checkout, while `docs/site/content/` is the published learning
