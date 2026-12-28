@@ -14,15 +14,17 @@ use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
 /// Parses a `.rspot` definition and returns its `source` block.
 pub fn parse_definition(source: &str) -> Result<SourceAst, DefParseError> {
-    parse_definition_file(source).map(|file| file.source)
+    let file = parse_definition_file(source)?;
+    file.source
+        .ok_or_else(|| DefParseError::new("expected a local source block", Span::new(0, 0)))
 }
 
-/// Parses a complete `.rspot` file containing `source` blocks, top-level join rules, and `test` blocks.
+/// Parses a complete `.rspot` file containing imports, `source` blocks, joins, and `test` blocks.
 pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseError> {
     let tokens = lex_definition(source)?;
     let mut parser = Parser::new(source, &tokens);
-    let source_ast = parser.parse_source()?;
-    let mut extra_sources = Vec::new();
+    let mut imports = Vec::new();
+    let mut sources = Vec::new();
     let mut join_rules = Vec::new();
     let mut tests = Vec::new();
     let mut multi_tests = Vec::new();
@@ -33,7 +35,8 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
         }
 
         match token.span.slice(source) {
-            "source" => extra_sources.push(parser.parse_source()?),
+            "import" => imports.push(parser.parse_import()?),
+            "source" => sources.push(parser.parse_source()?),
             "error" | "warn" | "info" => join_rules.push(parser.parse_join_rule()?),
             "test" => match parser.parse_test()? {
                 ParsedTest::Single(test) => tests.push(test),
@@ -44,10 +47,15 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     }
 
     parser.expect_eof()?;
+    if imports.is_empty() && sources.is_empty() {
+        return Err(DefParseError::new("expected 'source' or 'import'", parser.eof_span()));
+    }
+    let mut sources = sources.into_iter();
 
     Ok(DefinitionAst {
-        source: source_ast,
-        extra_sources,
+        imports,
+        source: sources.next(),
+        extra_sources: sources.collect(),
         join_rules,
         tests,
         multi_tests,
@@ -83,6 +91,21 @@ impl<'a> Parser<'a> {
             tokens,
             cursor: 0,
         }
+    }
+
+    fn parse_import(&mut self) -> Result<LiteralAst, DefParseError> {
+        self.expect_keyword("import")?;
+        let path = self.expect_string("an import path string")?;
+        if path.value.is_empty() {
+            return Err(DefParseError::new("import path must not be empty", path.span));
+        }
+        if self.peek().is_some_and(|token| token.kind == DefTokenKind::Semicolon) {
+            self.cursor += 1;
+        }
+        Ok(LiteralAst {
+            value: path.value,
+            span: path.span,
+        })
     }
 
     fn parse_source(&mut self) -> Result<SourceAst, DefParseError> {

@@ -159,7 +159,7 @@ mod tests {
     fn run_snippet(definition: &str) -> crate::TestResult {
         let parsed = parse_definition_file(definition).unwrap();
         let mut interner = Interner::new();
-        let plan = lower_source(&parsed.source, &mut interner).unwrap();
+        let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
 
         run_tests(&plan, &parsed.tests, &interner).pop().unwrap()
     }

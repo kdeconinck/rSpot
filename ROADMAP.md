@@ -260,7 +260,7 @@ Prove the engine and syntax against realistic multi-file repositories across dis
   Render source line context, underline carets, and `why` text using `rspot-ansi` (honoring `--no-color` and TTY).
 - [x] **Phase 60: JSON & SARIF output formats**
   Add `--format text|json|sarif` for editor and CI integration. Snapshot-test both schemas.
-- [ ] **Phase 61: `import` across `.rspot` files**
+- [x] **Phase 61: `import` across `.rspot` files**
   Allow composing rule suites across files with cycle detection and clear error spans.
 - [ ] **Phase 62: Bundled language presets**
   Ship optional language presets (e.g. `preset json`, `preset csharp`, `preset python`) implemented purely in

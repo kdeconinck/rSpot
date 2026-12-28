@@ -10,6 +10,8 @@ mod error;
 mod expr_ast;
 mod fact_decl_ast;
 mod fact_rule_ast;
+#[cfg(test)]
+mod import_tests;
 mod interp_spec_ast;
 mod join_rule_ast;
 mod multi_test_ast;

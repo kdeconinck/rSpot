@@ -4,18 +4,23 @@
 // =====================================================================================================================
 //! Shared `.rspot` definition loader with `path@line:col` error formatting.
 
-use std::fs;
+mod imports;
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeSet;
+use std::fmt::Write;
 use std::path::Path;
 
-use rspot_core::{
-    DefinitionAst, Interner, JoinRule, LineMap, SourcePlan, Span, lower_join_rules, lower_source, parse_definition_file,
-};
+use rspot_core::{DefinitionAst, Interner, JoinRule, LineMap, SourcePlan, Span, lower_join_rules, lower_source};
+
+use imports::{DefinitionFile, load_files};
 
 /// Parsed definition AST paired with its compiled multi-source [`CompiledSuite`].
 pub struct LoadedDefinition {
-    /// Original definition text used to invalidate cached analysis results.
+    /// Length-delimited paths and contents of every definition file, used to invalidate cached analysis results.
     pub text: String,
-    /// Full parsed definition AST including inline tests.
+    /// Merged definition AST including imported inline tests; spans remain local to the originating files.
     pub ast: DefinitionAst,
     /// Compiled plans for every `source` block and top-level join rule.
     pub suite: CompiledSuite,
@@ -57,67 +62,75 @@ impl CompiledSuite {
     }
 }
 
-/// Reads, parses, and compiles a `.rspot` file, formatting errors with `line:col`.
+/// Resolves imports and compiles a suite, formatting errors against their originating files.
 pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
-    let text = fs::read_to_string(path).map_err(|err| format!("Cannot read '{}': {err}.", path.display()))?;
-
-    load_definition_text(path, &text)
+    let files = load_files(path)?;
+    let suite = compile_suite(&files)?;
+    let text = cache_identity(&files);
+    let ast = merge_definitions(files);
+    Ok(LoadedDefinition { text, ast, suite })
 }
 
-fn load_definition_text(path: &Path, text: &str) -> Result<LoadedDefinition, String> {
-    let ast = parse_definition_file(text).map_err(|err| format_span_error(path, text, &err.message, err.span))?;
+fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
     let mut interner = Interner::new();
     let mut plans = Vec::new();
-
-    for source_ast in ast.all_sources() {
-        let plan = lower_source(source_ast, &mut interner)
-            .map_err(|err| format_span_error(path, text, &err.message, err.span))?;
-        plans.push(plan);
+    let mut names = BTreeSet::new();
+    for file in files {
+        for source in file.ast.all_sources() {
+            if !names.insert(&source.name) {
+                let message = format!("duplicate source '{}'", source.name);
+                return Err(format_span_error(&file.path, &file.text, &message, source.name_span));
+            }
+            let plan = lower_source(source, &mut interner)
+                .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+            plans.push(plan);
+        }
     }
+    let mut joins = Vec::new();
+    for file in files {
+        let rules = lower_join_rules(&file.ast.join_rules, &plans, &mut interner)
+            .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+        joins.extend(rules);
+    }
+    Ok(CompiledSuite { plans, joins, interner })
+}
 
-    let joins = lower_join_rules(&ast.join_rules, &plans, &mut interner)
-        .map_err(|err| format_span_error(path, text, &err.message, err.span))?;
+fn cache_identity(files: &[DefinitionFile]) -> String {
+    let mut identity = String::new();
+    for file in files {
+        let path = file.path.to_string_lossy();
+        write!(identity, "{}:{path}{}:{}", path.len(), file.text.len(), file.text).unwrap();
+    }
+    identity
+}
 
-    Ok(LoadedDefinition {
-        text: text.to_string(),
-        ast,
-        suite: CompiledSuite { plans, joins, interner },
-    })
+fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
+    let mut ast = DefinitionAst {
+        imports: Vec::new(),
+        source: None,
+        extra_sources: Vec::new(),
+        join_rules: Vec::new(),
+        tests: Vec::new(),
+        multi_tests: Vec::new(),
+    };
+    for file in files {
+        let local = file.ast;
+        for source in local.source.into_iter().chain(local.extra_sources) {
+            if ast.source.is_none() {
+                ast.source = Some(source);
+            } else {
+                ast.extra_sources.push(source);
+            }
+        }
+        ast.join_rules.extend(local.join_rules);
+        ast.tests.extend(local.tests);
+        ast.multi_tests.extend(local.multi_tests);
+    }
+    ast
 }
 
 fn format_span_error(path: &Path, source: &str, message: &str, span: Span) -> String {
     let pos = LineMap::new(source).position(source, span.start);
 
     format!("{}@{}:{} - {message}.", path.display(), pos.line, pos.column)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::load_definition_text;
-
-    #[test]
-    fn load_definition_text_parse_error_includes_line_and_column() {
-        // Arrange.
-        let source = "source txt from \"*.txt\" {\n  urgent R forbid \"x\" message \"m\"\n}";
-
-        // Act.
-        let err = load_definition_text(Path::new("rules.rspot"), source).err().unwrap();
-
-        // Assert.
-        assert!(err.starts_with("rules.rspot@2:3 - "));
-    }
-
-    #[test]
-    fn load_definition_text_lower_error_includes_line_and_column() {
-        // Arrange.
-        let source = "source txt from \"*.txt\" {\n  warn R forbid \"\" message \"m\"\n}";
-
-        // Act.
-        let err = load_definition_text(Path::new("rules.rspot"), source).err().unwrap();
-
-        // Assert.
-        assert!(err.starts_with("rules.rspot@2:17 - "));
-    }
 }

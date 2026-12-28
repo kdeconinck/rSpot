@@ -132,6 +132,20 @@ rspot analyze rules.rspot src --format json > findings.json
 rspot analyze rules.rspot src --format sarif > findings.sarif
 ```
 
+Compose suites with top-level imports, resolved relative to the file containing each import:
+
+```rspot
+import "rules/config.rspot"
+import "rules/application.rspot"
+```
+
+A file may contain only imports, or combine imports with local sources, joins, and tests. An optional `;` may follow
+an import. Dependencies load depth-first in import order before local declarations; each canonical file loads once,
+including shared dependencies. Source names must be unique across the suite. All sources are available to joins,
+and `rspot test` runs imported and local test blocks. File globs remain relative to the analyzed directory.
+Missing imports and cycles report the importing path and string location; syntax and lowering errors report the
+original definition file. Imported file changes invalidate cached analysis results.
+
 `analyze` caches per-file diagnostics and facts in `<dir>/.spot-cache/`, keyed by the definition, source plan,
 relative path, and file content. Cross-file uniqueness and joins are checked on every run. Use `--no-cache` to
 bypass cache reads and writes. Unreadable or corrupt entries trigger fresh analysis; the cache directory can be

@@ -16,6 +16,27 @@ not implemented yet. Every example below works with the current CLI.
 Color output is enabled automatically when stdout is a terminal, disabled when piped or when `NO_COLOR` is set, and
 always disabled with `-n` / `--no-color`.
 
+`analyze --show-snippets` adds source lines, caret underlines, and rule explanations to text findings.
+`analyze --format text|json|sarif` selects text (default), versioned JSON, or SARIF 2.1.0 output. JSON and SARIF emit
+one report without the banner or terminal formatting. See the [README](../README.md) for report fields and positions.
+
+## Composing Suites (`import`)
+
+```rspot
+import "rules/config.rspot"
+import "rules/application.rspot";
+```
+
+- Imports are top-level declarations; paths are relative to the file declaring the import, with optional `;`.
+- Files can contain just imports or mix imports with local sources, joins, and tests.
+- Dependencies load depth-first in import order before local declarations. Each canonical file loads once, so
+  repeated imports and shared dependencies do not duplicate rules or tests. Cycles are errors.
+- Source names must be unique across the complete suite; joins resolve after every source has been loaded.
+- Imported single-file and multi-file tests run with `rspot test`; every CLI command supports composed suites.
+- Source globs remain relative to the analyzed directory, independent of the definition file's directory.
+- Missing imports and cycles point to the import string. Syntax and lowering errors point to their original file.
+- Changing any imported file invalidates cached analysis results.
+
 ## File Selection (`source`, `from`, `excluding`)
 
 A `.rspot` file can contain one or more `source` blocks. Each `source` scans matching files in a single pass:
@@ -280,9 +301,7 @@ the dedented snippet.
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
-- Importing rules across `.rspot` files (`import`)
-- Source-snippet diagnostic rendering with underline carets
-- JSON, SARIF, and HTML report output (`--format json|sarif|html`)
+- HTML report output (`--format html`)
 - Bundled language presets (`preset json`, `preset csharp`, etc.)
 - Browser playground / WebAssembly build
 - Derived joins, `left join`, transitive dependency closure, `grouped by`, `within` / `parent.*`, lexical scoping,

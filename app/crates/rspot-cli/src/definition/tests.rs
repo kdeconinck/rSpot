@@ -1,0 +1,237 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Definition loading through the public loader API.
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::load_definition;
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+struct Workspace(PathBuf);
+
+impl Workspace {
+    fn new() -> Self {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("rspot_imports_{}_{id}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        Self(root)
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn load_definition_relative_imports_loads_dependencies_before_local_sources() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write(
+        "rules.rspot",
+        "import \"parts/first.rspot\" source Root from \"*.txt\" {}",
+    );
+    ws.write(
+        "parts/first.rspot",
+        "import \"../shared.rspot\" source First from \"*.txt\" {}",
+    );
+    ws.write("shared.rspot", "source Shared from \"*.txt\" {}");
+
+    // Act.
+    let loaded = load_definition(&root).unwrap();
+    let names = loaded
+        .suite
+        .plans
+        .iter()
+        .map(|plan| loaded.suite.interner.resolve(plan.name))
+        .collect::<Vec<_>>();
+
+    // Assert.
+    assert_eq!(names, ["Shared", "First", "Root"]);
+}
+
+#[test]
+fn load_definition_shared_import_loads_canonical_file_once() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write(
+        "rules.rspot",
+        "import \"a.rspot\" import \"b.rspot\" import \"./shared.rspot\"",
+    );
+    ws.write("a.rspot", "import \"shared.rspot\"");
+    ws.write("b.rspot", "import \"./shared.rspot\"");
+    ws.write("shared.rspot", "source Shared from \"*.txt\" {}");
+
+    // Act.
+    let loaded = load_definition(&root).unwrap();
+
+    // Assert.
+    assert_eq!(loaded.suite.plans.len(), 1);
+}
+
+#[test]
+fn load_definition_cycle_reports_closing_import_location() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"other.rspot\"");
+    let other = ws.write("other.rspot", "\nimport \"./rules.rspot\"");
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert!(error.starts_with(&format!("{}@2:8 - import cycle:", other.display())));
+}
+
+#[test]
+fn load_definition_self_import_reports_cycle() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"rules.rspot\"");
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert!(error.starts_with(&format!("{}@1:8 - import cycle:", root.display())));
+}
+
+#[test]
+fn load_definition_missing_import_reports_import_location() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "\nimport \"missing.rspot\"");
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert!(error.starts_with(&format!("{}@2:8 - Cannot read '", root.display())));
+}
+
+#[test]
+fn load_definition_imported_parse_error_reports_original_location() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"other.rspot\"");
+    let other = ws.write(
+        "other.rspot",
+        "source txt from \"*.txt\" {\n  urgent R forbid \"x\" message \"m\"\n}",
+    );
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert!(error.starts_with(&format!("{}@2:3 - ", other.display())));
+}
+
+#[test]
+fn load_definition_imported_lower_error_reports_original_location() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"other.rspot\"");
+    let other = ws.write(
+        "other.rspot",
+        "source txt from \"*.txt\" {\n  warn R forbid \"\" message \"m\"\n}",
+    );
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert!(error.starts_with(&format!("{}@2:17 - ", other.display())));
+}
+
+#[test]
+fn load_definition_duplicate_source_reports_second_declaration() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"other.rspot\"\nsource txt from \"*.txt\" {}");
+    ws.write("other.rspot", "source txt from \"*.txt\" {}");
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert_eq!(error, format!("{}@2:8 - duplicate source 'txt'.", root.display()));
+}
+
+#[test]
+fn load_definition_imported_join_error_reports_original_location() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"other.rspot\"");
+    let other = ws.write(
+        "other.rspot",
+        concat!(
+            "source Txt from \"*.txt\" { fact Item match name:ident }\n",
+            "warn R require Txt.Item matching Missing.Item on (name) message \"m\""
+        ),
+    );
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert!(error.starts_with(&format!("{}@2:34 - ", other.display())));
+}
+
+#[test]
+fn load_definition_imported_content_change_invalidates_cache_identity() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"shared.rspot\"");
+    ws.write("shared.rspot", "source txt from \"*.txt\" {}");
+    let before = load_definition(&root).unwrap();
+
+    // Act.
+    ws.write("shared.rspot", "source txt from \"*.txt\" {} // changed");
+    let after = load_definition(&root).unwrap();
+
+    // Assert.
+    assert_ne!(before.text, after.text);
+}
+
+#[cfg(unix)]
+#[test]
+fn load_definition_symlink_import_loads_canonical_file_once() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"shared.rspot\" import \"alias.rspot\"");
+    let shared = ws.write("shared.rspot", "source Shared from \"*.txt\" {}");
+    std::os::unix::fs::symlink(shared, ws.0.join("alias.rspot")).unwrap();
+
+    // Act.
+    let loaded = load_definition(&root).unwrap();
+
+    // Assert.
+    assert_eq!(loaded.suite.plans.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn load_definition_symlink_cycle_reports_import_location() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"alias.rspot\"");
+    std::os::unix::fs::symlink(&root, ws.0.join("alias.rspot")).unwrap();
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert!(error.starts_with(&format!("{}@1:8 - import cycle:", root.display())));
+}

@@ -100,7 +100,7 @@ test "Flags TODO" on txt """
         let parsed = parse_definition_file(SAMPLE).unwrap();
 
         // Act.
-        let compiled = CompiledDefinition::compile(&parsed.source).unwrap();
+        let compiled = CompiledDefinition::compile(parsed.source.as_ref().unwrap()).unwrap();
 
         // Assert.
         assert_eq!(compiled.source_name(), "txt");
@@ -110,7 +110,7 @@ test "Flags TODO" on txt """
     fn evaluate_matching_file_returns_diagnostic() {
         // Arrange.
         let parsed = parse_definition_file(SAMPLE).unwrap();
-        let compiled = CompiledDefinition::compile(&parsed.source).unwrap();
+        let compiled = CompiledDefinition::compile(parsed.source.as_ref().unwrap()).unwrap();
         let mut sources = SourceTable::new();
         let id = sources.add("notes.txt", "TODO");
 
@@ -125,7 +125,7 @@ test "Flags TODO" on txt """
     fn run_tests_uses_owning_interner_and_passes() {
         // Arrange.
         let parsed = parse_definition_file(SAMPLE).unwrap();
-        let compiled = CompiledDefinition::compile(&parsed.source).unwrap();
+        let compiled = CompiledDefinition::compile(parsed.source.as_ref().unwrap()).unwrap();
 
         // Act.
         let results = compiled.run_tests(&parsed.tests);
