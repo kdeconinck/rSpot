@@ -11,7 +11,7 @@ mod files;
 use std::io;
 use std::process::ExitCode;
 
-use commands::{AnalyzeCommand, TestCommand};
+use commands::{AnalyzeCommand, TestCommand, TokenizeCommand};
 use rspot_ansi::AnsiMode;
 use rspot_cmd::{CommandIo, Router};
 
@@ -40,4 +40,5 @@ fn build_router() -> Router {
     Router::new("rspot", "Fast, declarative, multi-language static analysis.")
         .register(AnalyzeCommand)
         .register(TestCommand)
+        .register(TokenizeCommand)
 }

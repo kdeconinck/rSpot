@@ -5,6 +5,8 @@
 //! CLI subcommand implementations.
 mod analyze;
 mod test;
+mod tokenize;
 
 pub use analyze::AnalyzeCommand;
 pub use test::TestCommand;
+pub use tokenize::TokenizeCommand;

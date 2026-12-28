@@ -177,7 +177,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 35: Explicit flat `...` skip**
   Skip tokens flatly up to the next anchor token without inferring a delimiter from the preceding token. Unit-test
   trailing commas and mixed punctuation inside skipped spans.
-- [ ] **Phase 36: CLI `rspot tokenize`**
+- [x] **Phase 36: CLI `rspot tokenize`**
   Register via `rspot-cmd` and print a vertically aligned token + unknown-span table using `rspot-output` even
   when rules are incomplete. Add CLI integration test.
 - [ ] **Phase 37: CLI `rspot parse`**
