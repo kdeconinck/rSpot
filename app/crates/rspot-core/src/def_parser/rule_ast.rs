@@ -5,7 +5,17 @@
 //! Parsed AST node for a single rule inside a `source` block.
 use crate::{Severity, Span};
 
-/// Parsed representation of a `warn|error|info <ID> forbid "<lit>" message "<text>"` rule.
+/// Single literal pattern token parsed inside a `forbid` sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiteralAst {
+    /// Unescaped literal text.
+    pub value: String,
+
+    /// Span covering the literal token in the definition file.
+    pub span: Span,
+}
+
+/// Parsed representation of a `warn|error|info <ID> forbid "<lit>"... message "<text>"` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleAst {
     /// Severity level declared for the rule.
@@ -17,11 +27,8 @@ pub struct RuleAst {
     /// Span covering the rule identifier.
     pub id_span: Span,
 
-    /// Unescaped literal pattern to forbid.
-    pub literal: String,
-
-    /// Span covering the literal token in the definition file.
-    pub literal_span: Span,
+    /// One or more unescaped literals forming the forbidden token sequence.
+    pub literals: Vec<LiteralAst>,
 
     /// Unescaped diagnostic message template.
     pub message: String,

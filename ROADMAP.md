@@ -141,7 +141,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 24: Alphanumeric word-boundary rule**
   Require alphanumeric literals to end on non-identifier boundaries so `"if"` never splits `iff` and `"type"`
   never splits `typedef`. Unit-test both symbol and keyword boundaries.
-- [ ] **Phase 25: Multi-token sequence patterns**
+- [x] **Phase 25: Multi-token sequence patterns**
   Support `forbid "console" "." "log"` emitting a single `Diagnostic` spanning first-to-last token. Unit-test
   exact matches, partial matches, and intervening whitespace.
 - [ ] **Phase 26: Glob matcher**

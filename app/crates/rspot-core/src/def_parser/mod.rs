@@ -14,6 +14,6 @@ mod test_ast;
 pub use definition_ast::DefinitionAst;
 pub use error::DefParseError;
 pub use parse::{parse_definition, parse_definition_file};
-pub use rule_ast::RuleAst;
+pub use rule_ast::{LiteralAst, RuleAst};
 pub use source_ast::SourceAst;
 pub use test_ast::{TestAst, TestExpectAst};

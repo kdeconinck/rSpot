@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
-use super::{DefParseError, DefinitionAst, RuleAst, SourceAst, TestAst, TestExpectAst};
+use super::{DefParseError, DefinitionAst, LiteralAst, RuleAst, SourceAst, TestAst, TestExpectAst};
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
 /// Parses a `.rspot` definition and returns its `source` block.
@@ -82,7 +82,7 @@ impl<'a> Parser<'a> {
         let severity = self.parse_severity()?;
         let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
         self.expect_keyword("forbid")?;
-        let literal = self.expect_string("a literal string to forbid")?;
+        let literals = self.parse_forbid_literals()?;
         self.expect_keyword("message")?;
         let message = self.expect_string("a message string")?;
 
@@ -90,10 +90,27 @@ impl<'a> Parser<'a> {
             severity,
             id: id_token.span.slice(self.source).to_string(),
             id_span: id_token.span,
-            literal: literal.value,
-            literal_span: literal.span,
+            literals,
             message: message.value,
         })
+    }
+
+    fn parse_forbid_literals(&mut self) -> Result<Vec<LiteralAst>, DefParseError> {
+        let first = self.expect_string("a literal string to forbid")?;
+        let mut literals = vec![LiteralAst {
+            value: first.value,
+            span: first.span,
+        }];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::String) {
+            let next = self.expect_string("a literal string to forbid")?;
+            literals.push(LiteralAst {
+                value: next.value,
+                span: next.span,
+            });
+        }
+
+        Ok(literals)
     }
 
     fn parse_severity(&mut self) -> Result<Severity, DefParseError> {
@@ -329,7 +346,21 @@ source txt from "**/*.txt" {
         let ast = parse_definition(source).unwrap();
 
         // Assert.
-        assert_eq!(ast.rules[0].literal, "TODO");
+        assert_eq!(ast.rules[0].literals[0].value, "TODO");
+    }
+
+    #[test]
+    fn parse_definition_sequence_forbid_parses_all_literals() {
+        // Arrange.
+        let source = r#"source js from "*.js" { warn NO_LOG forbid "console" "." "log" message "Avoid console.log." }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        let values: Vec<&str> = ast.rules[0].literals.iter().map(|lit| lit.value.as_str()).collect();
+
+        assert_eq!(values, vec!["console", ".", "log"]);
     }
 
     #[test]

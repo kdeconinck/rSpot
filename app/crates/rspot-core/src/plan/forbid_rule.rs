@@ -5,7 +5,7 @@
 //! Lowered single-token `forbid` rule inside a [`SourcePlan`](super::SourcePlan).
 use crate::{Severity, Symbol, TokenId};
 
-/// Rule that emits a diagnostic whenever `token_id` appears in a target file.
+/// Rule that emits a diagnostic whenever `token_ids` appears as a sequence in a target file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForbidRule {
     /// Interned rule identifier.
@@ -14,8 +14,8 @@ pub struct ForbidRule {
     /// Diagnostic severity emitted on each match.
     pub severity: Severity,
 
-    /// Token identifier forbidden by this rule.
-    pub token_id: TokenId,
+    /// Ordered sequence of token identifiers forbidden by this rule.
+    pub token_ids: Vec<TokenId>,
 
     /// Diagnostic message emitted on each match.
     pub message: String,

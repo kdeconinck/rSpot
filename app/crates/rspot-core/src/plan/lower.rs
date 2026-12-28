@@ -13,20 +13,22 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
     for rule in &ast.rules {
-        if rule.literal.is_empty() {
-            return Err(LowerError::new(
-                "forbidden literal must not be empty",
-                rule.literal_span,
-            ));
+        let mut token_ids = Vec::with_capacity(rule.literals.len());
+
+        for literal in &rule.literals {
+            if literal.value.is_empty() {
+                return Err(LowerError::new("forbidden literal must not be empty", literal.span));
+            }
+
+            token_ids.push(intern_token(&mut tokens, &literal.value));
         }
 
-        let token_id = intern_token(&mut tokens, &rule.literal);
         let id = interner.intern(&rule.id);
 
         rules.push(ForbidRule {
             id,
             severity: rule.severity,
-            token_id,
+            token_ids,
             message: rule.message.clone(),
         });
     }
@@ -121,10 +123,10 @@ source txt from "**/*.txt" {
             (
                 interner.resolve(rule.id),
                 rule.severity,
-                rule.token_id,
+                rule.token_ids.as_slice(),
                 rule.message.as_str()
             ),
-            ("NO_TODO", Severity::Warn, TokenId(0), "Remove TODO.")
+            ("NO_TODO", Severity::Warn, [TokenId(0)].as_slice(), "Remove TODO.")
         );
     }
 

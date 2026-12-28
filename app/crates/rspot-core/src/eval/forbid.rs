@@ -2,22 +2,44 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-//! Single-token `forbid` rule evaluator and source runner.
-use crate::{Diagnostic, ForbidRule, SourceFile, SourceId, SourcePlan, TokenStream, lex_literals};
+//! Token-sequence `forbid` rule evaluator and source runner.
+
+use crate::{Diagnostic, ForbidRule, SourceFile, SourcePlan, Span, Token, TokenStream, lex_literals};
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
-pub fn evaluate_forbid(rule: &ForbidRule, source: SourceId, stream: &TokenStream) -> Vec<Diagnostic> {
-    stream
-        .iter()
-        .filter(|token| token.id == rule.token_id)
-        .map(|token| Diagnostic {
-            rule_id: rule.id,
-            severity: rule.severity,
-            source,
-            span: token.span,
-            message: rule.message.clone(),
-        })
-        .collect()
+pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<Diagnostic> {
+    let pattern = &rule.token_ids;
+    let tokens = stream.tokens();
+
+    if pattern.is_empty() || tokens.len() < pattern.len() {
+        return Vec::new();
+    }
+
+    let mut diagnostics = Vec::new();
+    let mut index = 0;
+
+    while index + pattern.len() <= tokens.len() {
+        let slice = &tokens[index..index + pattern.len()];
+
+        if matches_sequence(slice, pattern, file.text()) {
+            let span = Span::new(slice[0].span.start, slice[slice.len() - 1].span.end);
+            diagnostics.push(Diagnostic {
+                rule_id: rule.id,
+                severity: rule.severity,
+                source: file.id(),
+                span,
+                message: rule.message.clone(),
+            });
+
+            index += pattern.len();
+
+            continue;
+        }
+
+        index += 1;
+    }
+
+    diagnostics
 }
 
 /// Lexes `file` once into a shared [`TokenStream`] and evaluates all lowered rules in source order.
@@ -26,12 +48,31 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
     let mut diagnostics = Vec::new();
 
     for rule in &plan.rules {
-        diagnostics.extend(evaluate_forbid(rule, file.id(), &stream));
+        diagnostics.extend(evaluate_forbid(rule, file, &stream));
     }
 
     diagnostics.sort_by_key(|diag| diag.span.start);
 
     diagnostics
+}
+
+// Adjacent sequence tokens may only be separated by whitespace.
+fn matches_sequence(tokens: &[Token], pattern: &[crate::TokenId], source: &str) -> bool {
+    for (token, &expected_id) in tokens.iter().zip(pattern.iter()) {
+        if token.id != expected_id {
+            return false;
+        }
+    }
+
+    for pair in tokens.windows(2) {
+        let gap = &source[pair[0].span.end as usize..pair[1].span.start as usize];
+
+        if !gap.chars().all(char::is_whitespace) {
+            return false;
+        }
+    }
+
+    true
 }
 
 #[cfg(test)]
@@ -42,14 +83,14 @@ mod tests {
         lower_source, parse_definition,
     };
 
-    fn make_rule(token_id: TokenId) -> ForbidRule {
+    fn make_rule(token_ids: Vec<TokenId>) -> ForbidRule {
         let mut interner = Interner::new();
         let id = interner.intern("NO_TODO");
 
         ForbidRule {
             id,
             severity: Severity::Warn,
-            token_id,
+            token_ids,
             message: "Remove TODO.".to_string(),
         }
     }
@@ -64,12 +105,14 @@ mod tests {
     #[test]
     fn evaluate_forbid_no_matching_tokens_returns_empty() {
         // Arrange.
-        let rule = make_rule(TokenId(0));
+        let rule = make_rule(vec![TokenId(0)]);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "x");
         let mut stream = TokenStream::new();
-        stream.push_token(Token::new(TokenId(1), Span::new(0, 4)));
+        stream.push_token(Token::new(TokenId(1), Span::new(0, 1)));
 
         // Act.
-        let diagnostics = evaluate_forbid(&rule, crate::SourceId(0), &stream);
+        let diagnostics = evaluate_forbid(&rule, sources.get(id), &stream);
 
         // Assert.
         assert!(diagnostics.is_empty());
@@ -78,14 +121,17 @@ mod tests {
     #[test]
     fn evaluate_forbid_multiple_hits_returns_all_diagnostics() {
         // Arrange.
-        let rule = make_rule(TokenId(0));
+        let rule = make_rule(vec![TokenId(0)]);
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "TODO ok TODO");
         let stream = lex_literal("TODO ok TODO", TokenId(0), "TODO");
 
         // Act.
-        let diagnostics = evaluate_forbid(&rule, crate::SourceId(0), &stream);
+        let diagnostics = evaluate_forbid(&rule, sources.get(id), &stream);
 
         // Assert.
         let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.span).collect();
+
         assert_eq!(spans, vec![Span::new(0, 4), Span::new(8, 12)]);
     }
 
@@ -102,6 +148,7 @@ mod tests {
 
         // Assert.
         let pos = file.position(diagnostics[0].span.start);
+
         assert_eq!(pos, LineCol { line: 2, column: 3 });
     }
 
@@ -151,5 +198,61 @@ source txt from "*.txt" {
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
 
         assert_eq!(messages, vec!["double"]);
+    }
+
+    #[test]
+    fn evaluate_source_exact_sequence_spans_first_to_last_token() {
+        // Arrange.
+        let plan = plan_for(r#"source js from "*.js" { warn NO_LOG forbid "console" "." "log" message "Avoid." }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.js", "console.log('hi')");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 11));
+    }
+
+    #[test]
+    fn evaluate_source_sequence_with_intervening_whitespace_matches() {
+        // Arrange.
+        let plan = plan_for(r#"source js from "*.js" { warn NO_LOG forbid "console" "." "log" message "Avoid." }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.js", "console  .\n  log('hi')");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(diagnostics[0].span, Span::new(0, 16));
+    }
+
+    #[test]
+    fn evaluate_source_sequence_with_non_whitespace_gap_does_not_match() {
+        // Arrange.
+        let plan = plan_for(r#"source js from "*.js" { warn NO_LOG forbid "console" "." "log" message "Avoid." }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.js", "console foo.log('hi')");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_partial_sequence_does_not_match() {
+        // Arrange.
+        let plan = plan_for(r#"source js from "*.js" { warn NO_LOG forbid "console" "." "log" message "Avoid." }"#);
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.js", "console.info('hi')");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert!(diagnostics.is_empty());
     }
 }
