@@ -168,7 +168,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 32: Built-in token classes**
   Add built-in `ident`, `int`, `str`, and `newline` usable inline inside patterns without declarations. Unit-test
   each class and longest-match interaction with keyword literals.
-- [ ] **Phase 33: Custom `token` char classes**
+- [x] **Phase 33: Custom `token` char classes**
   Parse and lex custom `token` definitions supporting ranges (`'a'..'z'`), negation (`~'\n'`), `|`, `?`, `*`, `+`.
   Unit-test character ranges and negated classes.
 - [ ] **Phase 34: Explicit paired delimiters (`parens`, `braces`, `brackets`)**

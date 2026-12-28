@@ -3,6 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Pattern variants matched by registered target lexer tokens.
+use super::TokenExpr;
 
 /// Matcher definition for a [`TokenDef`](super::TokenDef) scanned by the target lexer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,9 @@ pub enum TokenPattern {
 
     /// Built-in line terminator (`\r\n` or `\n`).
     Newline,
+
+    /// Custom token pattern declared via `token <name> = <expr>`.
+    Custom(TokenExpr),
 }
 
 impl TokenPattern {

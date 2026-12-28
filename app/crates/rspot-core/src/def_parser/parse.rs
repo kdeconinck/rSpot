@@ -6,7 +6,7 @@
 use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CommentSpecAst, DefParseError, DefinitionAst, InterpSpecAst, LiteralAst, PatternItemAst, RuleAst,
-    SourceAst, StringSpecAst, TestAst, TestExpectAst,
+    SourceAst, StringSpecAst, TestAst, TestExpectAst, TokenDeclAst, TokenExprAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -65,6 +65,7 @@ impl<'a> Parser<'a> {
         let mut comments = Vec::new();
         let mut strings = Vec::new();
         let mut interpolations = Vec::new();
+        let mut token_decls = Vec::new();
         let mut rules = Vec::new();
 
         while let Some(token) = self.peek() {
@@ -74,6 +75,11 @@ impl<'a> Parser<'a> {
 
             if self.peek_is_keyword("ignore") {
                 self.parse_ignore(&mut comments, &mut strings, &mut interpolations)?;
+                continue;
+            }
+
+            if self.peek_is_keyword("token") {
+                token_decls.push(self.parse_token_decl()?);
                 continue;
             }
 
@@ -90,7 +96,146 @@ impl<'a> Parser<'a> {
             comments,
             strings,
             interpolations,
+            token_decls,
             rules,
+        })
+    }
+
+    fn parse_token_decl(&mut self) -> Result<TokenDeclAst, DefParseError> {
+        self.expect_keyword("token")?;
+        let name_token = self.expect_kind(DefTokenKind::Ident, "a token name")?;
+        self.expect_kind(DefTokenKind::Equals, "'='")?;
+        let expr = self.parse_token_alt()?;
+
+        Ok(TokenDeclAst {
+            name: name_token.span.slice(self.source).to_string(),
+            name_span: name_token.span,
+            expr,
+        })
+    }
+
+    fn parse_token_alt(&mut self) -> Result<TokenExprAst, DefParseError> {
+        let mut branches = vec![self.parse_token_seq()?];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Pipe) {
+            self.expect_kind(DefTokenKind::Pipe, "'|'")?;
+            branches.push(self.parse_token_seq()?);
+        }
+
+        if branches.len() == 1 {
+            Ok(branches.pop().expect("len == 1"))
+        } else {
+            Ok(TokenExprAst::Alt(branches))
+        }
+    }
+
+    fn parse_token_seq(&mut self) -> Result<TokenExprAst, DefParseError> {
+        let mut items = vec![self.parse_token_rep()?];
+
+        while self.starts_token_atom() {
+            items.push(self.parse_token_rep()?);
+        }
+
+        if items.len() == 1 {
+            Ok(items.pop().expect("len == 1"))
+        } else {
+            Ok(TokenExprAst::Seq(items))
+        }
+    }
+
+    fn starts_token_atom(&self) -> bool {
+        self.peek().is_some_and(|token| {
+            matches!(
+                token.kind,
+                DefTokenKind::Char | DefTokenKind::String | DefTokenKind::OpenParen | DefTokenKind::Tilde
+            )
+        })
+    }
+
+    fn parse_token_rep(&mut self) -> Result<TokenExprAst, DefParseError> {
+        let atom = self.parse_token_atom()?;
+
+        match self.peek().map(|token| token.kind) {
+            Some(DefTokenKind::Question) => {
+                self.cursor += 1;
+                Ok(TokenExprAst::Optional(Box::new(atom)))
+            }
+            Some(DefTokenKind::Star) => {
+                self.cursor += 1;
+                Ok(TokenExprAst::ZeroOrMore(Box::new(atom)))
+            }
+            Some(DefTokenKind::Plus) => {
+                self.cursor += 1;
+                Ok(TokenExprAst::OneOrMore(Box::new(atom)))
+            }
+            _ => Ok(atom),
+        }
+    }
+
+    fn parse_token_atom(&mut self) -> Result<TokenExprAst, DefParseError> {
+        let Some(token) = self.peek().copied() else {
+            return Err(DefParseError::new(
+                "expected a token pattern expression, found end of input",
+                self.eof_span(),
+            ));
+        };
+
+        match token.kind {
+            DefTokenKind::OpenParen => {
+                self.cursor += 1;
+                let inner = self.parse_token_alt()?;
+                self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+                Ok(inner)
+            }
+            DefTokenKind::Tilde => {
+                self.cursor += 1;
+                let inner = self.parse_token_atom()?;
+                let end_span = self.tokens[self.cursor - 1].span;
+
+                Ok(TokenExprAst::Negated {
+                    inner: Box::new(inner),
+                    span: token.span.merge(end_span),
+                })
+            }
+            DefTokenKind::Char => self.parse_char_or_range(),
+            DefTokenKind::String => {
+                let lit = self.expect_literal("a string literal")?;
+
+                Ok(TokenExprAst::Literal {
+                    value: lit.value,
+                    span: lit.span,
+                })
+            }
+            _ => Err(DefParseError::new(
+                format!(
+                    "expected a token pattern expression, found '{}'",
+                    token.span.slice(self.source)
+                ),
+                token.span,
+            )),
+        }
+    }
+
+    fn parse_char_or_range(&mut self) -> Result<TokenExprAst, DefParseError> {
+        let start_tok = self.expect_kind(DefTokenKind::Char, "a character literal")?;
+        let start = unescape_char(start_tok.span.slice(self.source), start_tok.span)?;
+
+        if self.peek().is_some_and(|token| token.kind == DefTokenKind::DotDot) {
+            self.cursor += 1;
+            let end_tok = self.expect_kind(DefTokenKind::Char, "a character literal")?;
+            let end = unescape_char(end_tok.span.slice(self.source), end_tok.span)?;
+
+            return Ok(TokenExprAst::Range {
+                start,
+                end,
+                span: start_tok.span.merge(end_tok.span),
+            });
+        }
+
+        Ok(TokenExprAst::Char {
+            ch: start,
+            span: start_tok.span,
         })
     }
 
@@ -252,17 +397,38 @@ impl<'a> Parser<'a> {
         }
 
         if token.kind == DefTokenKind::Ident {
-            let kind = match token.span.slice(self.source) {
-                "ident" => BuiltinToken::Ident,
-                "int" => BuiltinToken::Int,
-                "str" => BuiltinToken::Str,
-                "newline" => BuiltinToken::Newline,
-                _ => return Ok(None),
-            };
+            let text = token.span.slice(self.source);
+
+            if matches!(text, "excluding" | "message") {
+                return Ok(None);
+            }
 
             self.cursor += 1;
 
-            return Ok(Some(PatternItemAst::Builtin { kind, span: token.span }));
+            let item = match text {
+                "ident" => PatternItemAst::Builtin {
+                    kind: BuiltinToken::Ident,
+                    span: token.span,
+                },
+                "int" => PatternItemAst::Builtin {
+                    kind: BuiltinToken::Int,
+                    span: token.span,
+                },
+                "str" => PatternItemAst::Builtin {
+                    kind: BuiltinToken::Str,
+                    span: token.span,
+                },
+                "newline" => PatternItemAst::Builtin {
+                    kind: BuiltinToken::Newline,
+                    span: token.span,
+                },
+                _ => PatternItemAst::Named {
+                    name: text.to_string(),
+                    span: token.span,
+                },
+            };
+
+            return Ok(Some(item));
         }
 
         Ok(None)
@@ -400,6 +566,19 @@ impl<'a> Parser<'a> {
         let eof = u32::try_from(self.source.len()).expect("definition file exceeds 4 GiB");
 
         Span::new(eof, eof)
+    }
+}
+
+fn unescape_char(raw: &str, span: Span) -> Result<char, DefParseError> {
+    let unescaped = unescape_string(raw);
+    let mut chars = unescaped.chars();
+
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) => Ok(ch),
+        _ => Err(DefParseError::new(
+            format!("character literal {raw} must contain exactly one character"),
+            span,
+        )),
     }
 }
 
@@ -644,7 +823,7 @@ source txt from "**/*.txt" {
             .iter()
             .filter_map(|item| match item {
                 crate::PatternItemAst::Literal(lit) => Some(lit.value.as_str()),
-                crate::PatternItemAst::Builtin { .. } => None,
+                crate::PatternItemAst::Builtin { .. } | crate::PatternItemAst::Named { .. } => None,
             })
             .collect();
 
@@ -665,7 +844,7 @@ source txt from "**/*.txt" {
             .iter()
             .filter_map(|item| match item {
                 crate::PatternItemAst::Builtin { kind, .. } => Some(*kind),
-                crate::PatternItemAst::Literal(_) => None,
+                crate::PatternItemAst::Literal(_) | crate::PatternItemAst::Named { .. } => None,
             })
             .collect();
 
@@ -691,6 +870,18 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(ast.rules[0].excludes, vec!["**/gen/**", "*.tmp"]);
+    }
+
+    #[test]
+    fn parse_definition_custom_token_parses_ranges_negation_and_quantifiers() {
+        // Arrange.
+        let source = r#"source x from "*.x" { token hex = ('0'..'9' | 'a'..'f')+ token rest = (~'\n')* }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(ast.token_decls.len(), 2);
     }
 
     #[test]

@@ -3,10 +3,16 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
+use std::collections::HashMap;
+
 use super::{
-    CommentSpec, ForbidRule, InterpSpec, LowerError, SourcePlan, StringEscape, StringSpec, TokenDef, TokenPattern,
+    CommentSpec, ForbidRule, InterpSpec, LowerError, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr,
+    TokenPattern,
 };
-use crate::{BuiltinToken, CommentSpecAst, Interner, InterpSpecAst, PatternItemAst, SourceAst, StringSpecAst, TokenId};
+use crate::{
+    BuiltinToken, CommentSpecAst, Interner, InterpSpecAst, PatternItemAst, SourceAst, StringSpecAst, TokenDeclAst,
+    TokenExprAst, TokenId,
+};
 
 /// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
 pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePlan, LowerError> {
@@ -14,6 +20,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let comments = lower_comments(&ast.comments)?;
     let strings = lower_strings(&ast.strings)?;
     let interpolations = lower_interpolations(&ast.interpolations)?;
+    let custom_tokens = lower_token_decls(&ast.token_decls)?;
     let mut tokens: Vec<TokenDef> = Vec::new();
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
@@ -35,6 +42,13 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
                     BuiltinToken::Str => TokenPattern::Str,
                     BuiltinToken::Newline => TokenPattern::Newline,
                 },
+                PatternItemAst::Named { name, span } => {
+                    let Some(expr) = custom_tokens.get(name) else {
+                        return Err(LowerError::new(format!("unknown token '{name}'"), *span));
+                    };
+
+                    TokenPattern::Custom(expr.clone())
+                }
             };
 
             token_ids.push(intern_token(&mut tokens, pattern));
@@ -141,6 +155,79 @@ fn lower_strings(specs: &[StringSpecAst]) -> Result<Vec<StringSpec>, LowerError>
     }
 
     Ok(lowered)
+}
+
+fn lower_token_decls(decls: &[TokenDeclAst]) -> Result<HashMap<String, TokenExpr>, LowerError> {
+    let mut lowered = HashMap::with_capacity(decls.len());
+
+    for decl in decls {
+        if lowered.contains_key(&decl.name) {
+            return Err(LowerError::new(
+                format!("duplicate token '{}'", decl.name),
+                decl.name_span,
+            ));
+        }
+
+        lowered.insert(decl.name.clone(), lower_token_expr(&decl.expr)?);
+    }
+
+    Ok(lowered)
+}
+
+fn lower_token_expr(ast: &TokenExprAst) -> Result<TokenExpr, LowerError> {
+    match ast {
+        TokenExprAst::Char { ch, .. } => Ok(TokenExpr::Char(*ch)),
+        TokenExprAst::Range { start, end, span } => {
+            if start > end {
+                return Err(LowerError::new(
+                    format!("character range '{start}'..'{end}' is reversed"),
+                    *span,
+                ));
+            }
+
+            Ok(TokenExpr::Range {
+                start: *start,
+                end: *end,
+            })
+        }
+        TokenExprAst::Literal { value, span } => {
+            if value.is_empty() {
+                return Err(LowerError::new("token literal must not be empty", *span));
+            }
+
+            Ok(TokenExpr::Literal(value.clone()))
+        }
+        TokenExprAst::Negated { inner, span } => {
+            let lowered = lower_token_expr(inner)?;
+
+            if !is_char_class(&lowered) {
+                return Err(LowerError::new(
+                    "negation '~' can only be applied to a single-character class",
+                    *span,
+                ));
+            }
+
+            Ok(TokenExpr::Negated(Box::new(lowered)))
+        }
+        TokenExprAst::Seq(items) => Ok(TokenExpr::Seq(
+            items.iter().map(lower_token_expr).collect::<Result<Vec<_>, _>>()?,
+        )),
+        TokenExprAst::Alt(items) => Ok(TokenExpr::Alt(
+            items.iter().map(lower_token_expr).collect::<Result<Vec<_>, _>>()?,
+        )),
+        TokenExprAst::Optional(inner) => Ok(TokenExpr::Optional(Box::new(lower_token_expr(inner)?))),
+        TokenExprAst::ZeroOrMore(inner) => Ok(TokenExpr::ZeroOrMore(Box::new(lower_token_expr(inner)?))),
+        TokenExprAst::OneOrMore(inner) => Ok(TokenExpr::OneOrMore(Box::new(lower_token_expr(inner)?))),
+    }
+}
+
+fn is_char_class(expr: &TokenExpr) -> bool {
+    match expr {
+        TokenExpr::Char(_) | TokenExpr::Range { .. } => true,
+        TokenExpr::Negated(inner) => is_char_class(inner),
+        TokenExpr::Alt(items) => items.iter().all(is_char_class),
+        _ => false,
+    }
 }
 
 fn lower_comments(specs: &[CommentSpecAst]) -> Result<Vec<CommentSpec>, LowerError> {
@@ -469,6 +556,34 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(plan.tokens[0].pattern, crate::TokenPattern::Ident);
+    }
+
+    #[test]
+    fn lower_source_unknown_custom_token_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid missing message "m" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown token 'missing'");
+    }
+
+    #[test]
+    fn lower_source_reversed_char_range_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { token bad = 'z'..'a' }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "character range 'z'..'a' is reversed");
     }
 
     #[test]

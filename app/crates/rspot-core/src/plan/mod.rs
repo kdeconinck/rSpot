@@ -12,6 +12,7 @@ mod lower;
 mod source_plan;
 mod string_spec;
 mod token_def;
+mod token_expr;
 mod token_pattern;
 
 pub use comment_spec::CommentSpec;
@@ -24,4 +25,5 @@ pub use lower::lower_source;
 pub use source_plan::SourcePlan;
 pub use string_spec::{StringEscape, StringSpec};
 pub use token_def::TokenDef;
+pub use token_expr::TokenExpr;
 pub use token_pattern::TokenPattern;

@@ -42,12 +42,21 @@ impl<'a> Scanner<'a> {
         let token = match ch {
             '{' => DefToken::new(DefTokenKind::OpenBrace, span(start, self.cursor)),
             '}' => DefToken::new(DefTokenKind::CloseBrace, span(start, self.cursor)),
+            '(' => DefToken::new(DefTokenKind::OpenParen, span(start, self.cursor)),
+            ')' => DefToken::new(DefTokenKind::CloseParen, span(start, self.cursor)),
             ',' => DefToken::new(DefTokenKind::Comma, span(start, self.cursor)),
+            '=' => DefToken::new(DefTokenKind::Equals, span(start, self.cursor)),
+            '|' => DefToken::new(DefTokenKind::Pipe, span(start, self.cursor)),
+            '~' => DefToken::new(DefTokenKind::Tilde, span(start, self.cursor)),
+            '?' => DefToken::new(DefTokenKind::Question, span(start, self.cursor)),
+            '*' => DefToken::new(DefTokenKind::Star, span(start, self.cursor)),
+            '+' => DefToken::new(DefTokenKind::Plus, span(start, self.cursor)),
             '.' if self.source[self.cursor..].starts_with('.') => {
                 self.cursor += 1;
 
                 DefToken::new(DefTokenKind::DotDot, span(start, self.cursor))
             }
+            '\'' => self.read_char(start)?,
             '"' if self.source[start..].starts_with("\"\"\"") => self.read_triple_string(start)?,
             '"' => self.read_string(start)?,
             ch if ch.is_ascii_digit() => self.read_number(start),
@@ -117,6 +126,23 @@ impl<'a> Scanner<'a> {
             }
 
             let _ = self.bump();
+        }
+
+        Err(DefLexError::UnterminatedString {
+            span: span(start, self.cursor),
+        })
+    }
+
+    fn read_char(&mut self, start: usize) -> Result<DefToken, DefLexError> {
+        while let Some(ch) = self.bump() {
+            if ch == '\\' {
+                let _ = self.bump();
+                continue;
+            }
+
+            if ch == '\'' {
+                return Ok(DefToken::new(DefTokenKind::Char, span(start, self.cursor)));
+            }
         }
 
         Err(DefLexError::UnterminatedString {
@@ -294,6 +320,34 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens[1], DefToken::new(DefTokenKind::DotDot, Span::new(4, 6)));
+    }
+
+    #[test]
+    fn lex_definition_char_class_operators_emit_expected_tokens() {
+        // Arrange.
+        let source = "('a'..'z' | ~'\\n')?*+";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+        let kinds: Vec<DefTokenKind> = tokens.iter().map(|tok| tok.kind).collect();
+
+        // Assert.
+        assert_eq!(
+            kinds,
+            vec![
+                DefTokenKind::OpenParen,
+                DefTokenKind::Char,
+                DefTokenKind::DotDot,
+                DefTokenKind::Char,
+                DefTokenKind::Pipe,
+                DefTokenKind::Tilde,
+                DefTokenKind::Char,
+                DefTokenKind::CloseParen,
+                DefTokenKind::Question,
+                DefTokenKind::Star,
+                DefTokenKind::Plus,
+            ]
+        );
     }
 
     #[test]

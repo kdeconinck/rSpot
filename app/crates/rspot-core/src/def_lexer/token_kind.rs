@@ -13,6 +13,9 @@ pub enum DefTokenKind {
     /// Double-quoted string literal (`"..."`).
     String,
 
+    /// Single-quoted character literal (`'a'`).
+    Char,
+
     /// Triple-quoted multiline string literal (`"""..."""`).
     TripleString,
 
@@ -25,9 +28,33 @@ pub enum DefTokenKind {
     /// Closing curly brace (`}`).
     CloseBrace,
 
+    /// Opening parenthesis (`(`).
+    OpenParen,
+
+    /// Closing parenthesis (`)`).
+    CloseParen,
+
     /// Comma separator (`,`).
     Comma,
 
     /// Range separator (`..`).
     DotDot,
+
+    /// Equals sign (`=`).
+    Equals,
+
+    /// Alternation bar (`|`).
+    Pipe,
+
+    /// Character class negation (`~`).
+    Tilde,
+
+    /// Optional quantifier (`?`).
+    Question,
+
+    /// Zero-or-more quantifier (`*`).
+    Star,
+
+    /// One-or-more quantifier (`+`).
+    Plus,
 }

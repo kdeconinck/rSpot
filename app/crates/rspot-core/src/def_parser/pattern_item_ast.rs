@@ -36,4 +36,13 @@ pub enum PatternItemAst {
         /// Span covering the keyword in the definition file.
         span: Span,
     },
+
+    /// Reference to a custom `token <name> = ...` declaration in the same source.
+    Named {
+        /// Referenced token name.
+        name: String,
+
+        /// Span covering the token name in the definition file.
+        span: Span,
+    },
 }

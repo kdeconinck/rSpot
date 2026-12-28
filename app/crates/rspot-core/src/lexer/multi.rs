@@ -306,6 +306,7 @@ fn match_pattern_len(source: &str, cursor: usize, pattern: &TokenPattern) -> Opt
         TokenPattern::Int => match_int_len(source, cursor),
         TokenPattern::Str => match_str_len(source, cursor),
         TokenPattern::Newline => match_newline_len(source, cursor),
+        TokenPattern::Custom(expr) => expr.match_prefix(&source[cursor..]),
     }
 }
 
@@ -1118,6 +1119,71 @@ mod tests {
             &[
                 Token::new(TokenId(0), Span::new(1, 3)),
                 Token::new(TokenId(0), Span::new(4, 5)),
+            ]
+        );
+    }
+
+    #[test]
+    fn lex_literals_custom_char_range_matches_hex_literal() {
+        // Arrange.
+        let expr = crate::TokenExpr::OneOrMore(Box::new(crate::TokenExpr::Alt(vec![
+            crate::TokenExpr::Range { start: '0', end: '9' },
+            crate::TokenExpr::Range { start: 'a', end: 'f' },
+        ])));
+        let tokens = [TokenDef {
+            id: TokenId(0),
+            pattern: crate::TokenPattern::Custom(expr),
+        }];
+
+        // Act.
+        let stream = lex_literals("  1a9f! ", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(2, 6))]);
+    }
+
+    #[test]
+    fn lex_literals_custom_negated_char_class_stops_at_excluded_char() {
+        // Arrange.
+        let expr = crate::TokenExpr::Seq(vec![
+            crate::TokenExpr::Char('#'),
+            crate::TokenExpr::ZeroOrMore(Box::new(crate::TokenExpr::Negated(Box::new(crate::TokenExpr::Char(
+                '\n',
+            ))))),
+        ]);
+        let tokens = [TokenDef {
+            id: TokenId(0),
+            pattern: crate::TokenPattern::Custom(expr),
+        }];
+
+        // Act.
+        let stream = lex_literals("# note\nnext", &tokens);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(0, 6))]);
+    }
+
+    #[test]
+    fn lex_literals_custom_optional_prefix_matches_with_and_without_sign() {
+        // Arrange.
+        let expr = crate::TokenExpr::Seq(vec![
+            crate::TokenExpr::Optional(Box::new(crate::TokenExpr::Char('-'))),
+            crate::TokenExpr::OneOrMore(Box::new(crate::TokenExpr::Range { start: '0', end: '9' })),
+        ]);
+        let tokens = [TokenDef {
+            id: TokenId(0),
+            pattern: crate::TokenPattern::Custom(expr),
+        }];
+
+        // Act.
+        let stream = lex_literals("-7 42", &tokens);
+
+        // Assert.
+        assert_eq!(
+            stream.tokens(),
+            &[
+                Token::new(TokenId(0), Span::new(0, 2)),
+                Token::new(TokenId(0), Span::new(3, 5)),
             ]
         );
     }

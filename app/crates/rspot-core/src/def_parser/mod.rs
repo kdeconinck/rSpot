@@ -14,6 +14,8 @@ mod rule_ast;
 mod source_ast;
 mod string_spec_ast;
 mod test_ast;
+mod token_decl_ast;
+mod token_expr_ast;
 
 pub use comment_spec_ast::CommentSpecAst;
 pub use definition_ast::DefinitionAst;
@@ -25,3 +27,5 @@ pub use rule_ast::{LiteralAst, RuleAst};
 pub use source_ast::SourceAst;
 pub use string_spec_ast::StringSpecAst;
 pub use test_ast::{TestAst, TestExpectAst};
+pub use token_decl_ast::TokenDeclAst;
+pub use token_expr_ast::TokenExprAst;
