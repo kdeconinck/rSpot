@@ -7,4 +7,4 @@ mod literal;
 mod multi;
 
 pub use literal::lex_literal;
-pub use multi::lex_literals;
+pub use multi::{lex_literals, lex_literals_with_comments};

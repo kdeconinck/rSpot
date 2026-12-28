@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
-use super::{DefParseError, DefinitionAst, LiteralAst, RuleAst, SourceAst, TestAst, TestExpectAst};
+use super::{CommentSpecAst, DefParseError, DefinitionAst, LiteralAst, RuleAst, SourceAst, TestAst, TestExpectAst};
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
 /// Parses a `.rspot` definition and returns its `source` block.
@@ -59,11 +59,17 @@ impl<'a> Parser<'a> {
         let excludes = self.parse_optional_excludes()?;
         self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
 
+        let mut comments = Vec::new();
         let mut rules = Vec::new();
 
         while let Some(token) = self.peek() {
             if token.kind == DefTokenKind::CloseBrace {
                 break;
+            }
+
+            if self.peek_is_keyword("ignore") {
+                comments.extend(self.parse_ignore_comments()?);
+                continue;
             }
 
             rules.push(self.parse_rule()?);
@@ -76,8 +82,47 @@ impl<'a> Parser<'a> {
             name_span: name_token.span,
             includes,
             excludes,
+            comments,
             rules,
         })
+    }
+
+    fn parse_ignore_comments(&mut self) -> Result<Vec<CommentSpecAst>, DefParseError> {
+        self.expect_keyword("ignore")?;
+        self.expect_keyword("comments")?;
+
+        let mut specs = vec![self.parse_comment_spec()?];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            specs.push(self.parse_comment_spec()?);
+        }
+
+        Ok(specs)
+    }
+
+    fn parse_comment_spec(&mut self) -> Result<CommentSpecAst, DefParseError> {
+        let start = self.expect_string("a comment marker string")?;
+        let start_lit = LiteralAst {
+            value: start.value,
+            span: start.span,
+        };
+
+        if self.peek().is_some_and(|token| token.kind == DefTokenKind::DotDot) {
+            self.expect_kind(DefTokenKind::DotDot, "'..'")?;
+            let end = self.expect_string("a closing comment marker string")?;
+            let end_lit = LiteralAst {
+                value: end.value,
+                span: end.span,
+            };
+
+            return Ok(CommentSpecAst::Block {
+                start: start_lit,
+                end: end_lit,
+            });
+        }
+
+        Ok(CommentSpecAst::Line { prefix: start_lit })
     }
 
     fn parse_string_list(&mut self, label: &str) -> Result<Vec<String>, DefParseError> {
@@ -359,6 +404,33 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(ast.excludes, vec!["**/gen/**", "**/tmp/**"]);
+    }
+
+    #[test]
+    fn parse_definition_ignore_comments_parses_line_and_block_specs() {
+        // Arrange.
+        let source = r##"source cs from "**/*.cs" { ignore comments "//", "#", "/*".."*/" }"##;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(ast.comments.len(), 3);
+    }
+
+    #[test]
+    fn parse_definition_ignore_comments_block_marker_preserves_delimiters() {
+        // Arrange.
+        let source = r#"source cs from "**/*.cs" { ignore comments "/*".."*/" }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            &ast.comments[0],
+            crate::CommentSpecAst::Block { start, end } if start.value == "/*" && end.value == "*/"
+        ));
     }
 
     #[test]

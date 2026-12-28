@@ -156,7 +156,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 
 ## Group F — Real-World Lexing, Skipping & Inspection
 
-- [ ] **Phase 29: `ignore comments`**
+- [x] **Phase 29: `ignore comments`**
   Support `ignore comments "//", "#", "/*".."*/"` inside `source`, skipping comment ranges cleanly with no emitted
   tokens. Unit-test line comments, block comments, EOF without newline, and nested markers.
 - [ ] **Phase 30: `ignore strings` with escapes**

@@ -3,12 +3,13 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
-use super::{ForbidRule, LowerError, SourcePlan, TokenDef};
-use crate::{Interner, SourceAst, TokenId};
+use super::{CommentSpec, ForbidRule, LowerError, SourcePlan, TokenDef};
+use crate::{CommentSpecAst, Interner, SourceAst, TokenId};
 
 /// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
 pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePlan, LowerError> {
     let name = interner.intern(&ast.name);
+    let comments = lower_comments(&ast.comments)?;
     let mut tokens: Vec<TokenDef> = Vec::new();
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
@@ -38,9 +39,44 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         name,
         includes: ast.includes.clone(),
         excludes: ast.excludes.clone(),
+        comments,
         tokens,
         rules,
     })
+}
+
+fn lower_comments(specs: &[CommentSpecAst]) -> Result<Vec<CommentSpec>, LowerError> {
+    let mut lowered = Vec::with_capacity(specs.len());
+
+    for spec in specs {
+        match spec {
+            CommentSpecAst::Line { prefix } => {
+                if prefix.value.is_empty() {
+                    return Err(LowerError::new("comment marker must not be empty", prefix.span));
+                }
+
+                lowered.push(CommentSpec::Line {
+                    prefix: prefix.value.clone(),
+                });
+            }
+            CommentSpecAst::Block { start, end } => {
+                if start.value.is_empty() {
+                    return Err(LowerError::new("comment start marker must not be empty", start.span));
+                }
+
+                if end.value.is_empty() {
+                    return Err(LowerError::new("comment end marker must not be empty", end.span));
+                }
+
+                lowered.push(CommentSpec::Block {
+                    start: start.value.clone(),
+                    end: end.value.clone(),
+                });
+            }
+        }
+    }
+
+    Ok(lowered)
 }
 
 fn intern_token(tokens: &mut Vec<TokenDef>, literal: &str) -> TokenId {
@@ -202,6 +238,34 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(plan.rules[0].excludes, vec!["**/gen/**"]);
+    }
+
+    #[test]
+    fn lower_source_preserves_comments() {
+        // Arrange.
+        let source = r#"source cs from "**/*.cs" { ignore comments "//", "/*".."*/" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(plan.comments.len(), 2);
+    }
+
+    #[test]
+    fn lower_source_empty_comment_marker_returns_error() {
+        // Arrange.
+        let source = r#"source cs from "**/*.cs" { ignore comments "" }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "comment marker must not be empty");
     }
 
     #[test]

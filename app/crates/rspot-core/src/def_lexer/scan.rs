@@ -43,6 +43,11 @@ impl<'a> Scanner<'a> {
             '{' => DefToken::new(DefTokenKind::OpenBrace, span(start, self.cursor)),
             '}' => DefToken::new(DefTokenKind::CloseBrace, span(start, self.cursor)),
             ',' => DefToken::new(DefTokenKind::Comma, span(start, self.cursor)),
+            '.' if self.source[self.cursor..].starts_with('.') => {
+                self.cursor += 1;
+
+                DefToken::new(DefTokenKind::DotDot, span(start, self.cursor))
+            }
             '"' if self.source[start..].starts_with("\"\"\"") => self.read_triple_string(start)?,
             '"' => self.read_string(start)?,
             ch if ch.is_ascii_digit() => self.read_number(start),
@@ -277,6 +282,18 @@ mod tests {
 
         // Assert.
         assert_eq!(tokens[1], DefToken::new(DefTokenKind::Comma, Span::new(3, 4)));
+    }
+
+    #[test]
+    fn lex_definition_dot_dot_emits_dot_dot_token() {
+        // Arrange.
+        let source = "\"/*\"..\"*/\"";
+
+        // Act.
+        let tokens = lex_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(tokens[1], DefToken::new(DefTokenKind::DotDot, Span::new(4, 6)));
     }
 
     #[test]

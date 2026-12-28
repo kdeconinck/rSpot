@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Parsed AST node for a `source` block in a `.rspot` definition.
-use super::RuleAst;
+use super::{CommentSpecAst, RuleAst};
 use crate::Span;
 
 /// Parsed representation of a `source <name> from "<glob>", ... [excluding "<glob>", ...] { ... }` block.
@@ -20,6 +20,9 @@ pub struct SourceAst {
 
     /// Unescaped glob patterns excluding target files.
     pub excludes: Vec<String>,
+
+    /// Comment markers skipped during target lexing.
+    pub comments: Vec<CommentSpecAst>,
 
     /// Rules declared inside the source block.
     pub rules: Vec<RuleAst>,

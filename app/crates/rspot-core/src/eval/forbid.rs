@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Token-sequence `forbid` rule evaluator and source runner.
 
-use crate::{Diagnostic, ForbidRule, SourceFile, SourcePlan, Span, Token, TokenStream, lex_literals};
+use crate::{Diagnostic, ForbidRule, SourceFile, SourcePlan, Span, Token, TokenStream, lex_literals_with_comments};
 
 /// Evaluates a single [`ForbidRule`] against `stream`, returning one [`Diagnostic`] per match.
 pub fn evaluate_forbid(rule: &ForbidRule, file: &SourceFile, stream: &TokenStream) -> Vec<Diagnostic> {
@@ -58,7 +58,7 @@ pub fn evaluate_source(plan: &SourcePlan, file: &SourceFile) -> Vec<Diagnostic> 
         return Vec::new();
     }
 
-    let stream = lex_literals(file.text(), &plan.tokens);
+    let stream = lex_literals_with_comments(file.text(), &plan.tokens, &plan.comments);
     let mut diagnostics = Vec::new();
 
     for rule in active_rules {
@@ -292,6 +292,30 @@ source txt from "**/*.txt" {
         let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
 
         assert_eq!(messages, vec!["fixme"]);
+    }
+
+    #[test]
+    fn evaluate_source_ignore_comments_skips_matches_inside_comments() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source cs from "**/*.cs" {
+  ignore comments "//", "/*".."*/"
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("app.cs", "// TODO\n/* TODO */\nTODO");
+        let file = sources.get(id);
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, file);
+
+        // Assert.
+        let pos = file.position(diagnostics[0].span.start);
+
+        assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 3, column: 1 }));
     }
 
     #[test]

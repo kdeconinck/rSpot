@@ -3,6 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Parser and AST types for `.rspot` rule definition files.
+mod comment_spec_ast;
 mod dedent;
 mod definition_ast;
 mod error;
@@ -11,6 +12,7 @@ mod rule_ast;
 mod source_ast;
 mod test_ast;
 
+pub use comment_spec_ast::CommentSpecAst;
 pub use definition_ast::DefinitionAst;
 pub use error::DefParseError;
 pub use parse::{parse_definition, parse_definition_file};

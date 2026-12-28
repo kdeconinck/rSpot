@@ -4,15 +4,27 @@
 // =====================================================================================================================
 //! Single-pass multi-literal target lexer with longest-match priority.
 
-use crate::{Span, Token, TokenDef, TokenStream};
+use crate::{CommentSpec, Span, Token, TokenDef, TokenStream};
 
 /// Scans `source` once against `tokens`, preferring the longest matching literal at each position.
 pub fn lex_literals(source: &str, tokens: &[TokenDef]) -> TokenStream {
+    lex_literals_with_comments(source, tokens, &[])
+}
+
+/// Scans `source` once against `tokens`, skipping ranges matched by `comments` with no emitted tokens.
+pub fn lex_literals_with_comments(source: &str, tokens: &[TokenDef], comments: &[CommentSpec]) -> TokenStream {
     let mut stream = TokenStream::new();
     let mut cursor = 0;
     let mut unknown_start = 0;
 
     while cursor < source.len() {
+        if let Some(comment) = find_longest_comment(source, cursor, comments) {
+            push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
+            cursor = skip_comment(source, cursor, comment);
+            unknown_start = cursor;
+            continue;
+        }
+
         if let Some(matched) = find_longest_match(source, cursor, tokens) {
             let match_end = cursor + matched.literal.len();
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
@@ -29,6 +41,53 @@ pub fn lex_literals(source: &str, tokens: &[TokenDef]) -> TokenStream {
     push_unknown_if_non_empty(&mut stream, unknown_start, source.len());
 
     stream
+}
+
+fn find_longest_comment<'a>(source: &str, cursor: usize, comments: &'a [CommentSpec]) -> Option<&'a CommentSpec> {
+    let mut best: Option<&CommentSpec> = None;
+
+    for spec in comments {
+        let marker = spec.start_marker();
+
+        if marker.is_empty() || !source[cursor..].starts_with(marker) {
+            continue;
+        }
+
+        if best.is_none_or(|current| marker.len() > current.start_marker().len()) {
+            best = Some(spec);
+        }
+    }
+
+    best
+}
+
+fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> usize {
+    match spec {
+        CommentSpec::Line { prefix } => {
+            let mut pos = cursor + prefix.len();
+
+            // Stop before the line break so line terminators remain intact for downstream rules.
+            while pos < source.len() {
+                let ch = source[pos..].chars().next().expect("pos < source.len()");
+
+                if ch == '\n' || ch == '\r' {
+                    break;
+                }
+
+                pos += ch.len_utf8();
+            }
+
+            pos
+        }
+        CommentSpec::Block { start, end } => {
+            let body_start = cursor + start.len();
+
+            match source[body_start..].find(end) {
+                Some(rel) => body_start + rel + end.len(),
+                None => source.len(),
+            }
+        }
+    }
 }
 
 fn find_longest_match<'a>(source: &str, cursor: usize, tokens: &'a [TokenDef]) -> Option<&'a TokenDef> {
@@ -248,5 +307,124 @@ mod tests {
 
         // Assert.
         assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(1, 3))]);
+    }
+
+    #[test]
+    fn lex_literals_with_comments_skips_line_comment_until_newline() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let comments = [crate::CommentSpec::Line {
+            prefix: "//".to_string(),
+        }];
+
+        // Act.
+        let stream = super::lex_literals_with_comments("// TODO\nTODO", &tokens, &comments);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(8, 12))]);
+    }
+
+    #[test]
+    fn lex_literals_with_comments_skips_line_comment_at_eof_without_newline() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let comments = [crate::CommentSpec::Line {
+            prefix: "#".to_string(),
+        }];
+
+        // Act.
+        let stream = super::lex_literals_with_comments("# TODO", &tokens, &comments);
+
+        // Assert.
+        assert!(stream.is_empty());
+    }
+
+    #[test]
+    fn lex_literals_with_comments_skips_block_comment_range() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let comments = [crate::CommentSpec::Block {
+            start: "/*".to_string(),
+            end: "*/".to_string(),
+        }];
+
+        // Act.
+        let stream = super::lex_literals_with_comments("/* TODO\nTODO */ TODO", &tokens, &comments);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(16, 20))]);
+    }
+
+    #[test]
+    fn lex_literals_with_comments_unterminated_block_comment_skips_to_eof() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let comments = [crate::CommentSpec::Block {
+            start: "/*".to_string(),
+            end: "*/".to_string(),
+        }];
+
+        // Act.
+        let stream = super::lex_literals_with_comments("/* TODO", &tokens, &comments);
+
+        // Assert.
+        assert!(stream.is_empty());
+    }
+
+    #[test]
+    fn lex_literals_with_comments_line_marker_inside_block_comment_is_ignored() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let comments = [
+            crate::CommentSpec::Line {
+                prefix: "//".to_string(),
+            },
+            crate::CommentSpec::Block {
+                start: "/*".to_string(),
+                end: "*/".to_string(),
+            },
+        ];
+
+        // Act.
+        let stream = super::lex_literals_with_comments("/* // TODO */ TODO", &tokens, &comments);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(14, 18))]);
+    }
+
+    #[test]
+    fn lex_literals_with_comments_block_marker_inside_line_comment_does_not_open_block() {
+        // Arrange.
+        let tokens = [def(0, "TODO")];
+        let comments = [
+            crate::CommentSpec::Line {
+                prefix: "//".to_string(),
+            },
+            crate::CommentSpec::Block {
+                start: "/*".to_string(),
+                end: "*/".to_string(),
+            },
+        ];
+
+        // Act.
+        let stream = super::lex_literals_with_comments("// /*\nTODO", &tokens, &comments);
+
+        // Assert.
+        assert_eq!(stream.tokens(), &[Token::new(TokenId(0), Span::new(6, 10))]);
+    }
+
+    #[test]
+    fn lex_literals_with_comments_prefers_comment_over_shorter_token() {
+        // Arrange.
+        let tokens = [def(0, "/")];
+        let comments = [crate::CommentSpec::Line {
+            prefix: "//".to_string(),
+        }];
+
+        // Act.
+        let stream = super::lex_literals_with_comments("// not slashes", &tokens, &comments);
+
+        // Assert.
+        assert!(stream.is_empty());
     }
 }

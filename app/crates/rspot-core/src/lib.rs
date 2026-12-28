@@ -19,16 +19,16 @@ mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
-    DefParseError, DefinitionAst, LiteralAst, RuleAst, SourceAst, TestAst, TestExpectAst, parse_definition,
-    parse_definition_file,
+    CommentSpecAst, DefParseError, DefinitionAst, LiteralAst, RuleAst, SourceAst, TestAst, TestExpectAst,
+    parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{evaluate_forbid, evaluate_source};
 pub use glob::glob_match;
 pub use interner::{Interner, Symbol};
-pub use lexer::{lex_literal, lex_literals};
+pub use lexer::{lex_literal, lex_literals, lex_literals_with_comments};
 pub use line_map::{LineCol, LineMap};
-pub use plan::{CompiledDefinition, ForbidRule, LowerError, SourcePlan, TokenDef, lower_source};
+pub use plan::{CommentSpec, CompiledDefinition, ForbidRule, LowerError, SourcePlan, TokenDef, lower_source};
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
 pub use test_runner::{TestFailure, TestOutcome, TestResult, run_tests};

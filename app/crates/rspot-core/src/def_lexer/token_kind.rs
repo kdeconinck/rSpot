@@ -27,4 +27,7 @@ pub enum DefTokenKind {
 
     /// Comma separator (`,`).
     Comma,
+
+    /// Range separator (`..`).
+    DotDot,
 }

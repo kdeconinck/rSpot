@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowered execution plan for a single `source` block.
-use super::{ForbidRule, TokenDef};
+use super::{CommentSpec, ForbidRule, TokenDef};
 use crate::{Symbol, glob_match};
 
 /// Inspectable execution plan produced by lowering a [`SourceAst`](crate::SourceAst).
@@ -17,6 +17,9 @@ pub struct SourcePlan {
 
     /// Exclude globs filtering out target files for this source.
     pub excludes: Vec<String>,
+
+    /// Comment syntax skipped during target lexing.
+    pub comments: Vec<CommentSpec>,
 
     /// Deduplicated token definitions to scan in target files.
     pub tokens: Vec<TokenDef>,
