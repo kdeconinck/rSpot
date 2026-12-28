@@ -14,7 +14,7 @@ an entire repository.
 Try the current testing release with Docker (Linux amd64):
 
 ```sh
-docker run --rm ghcr.io/kdeconinck/rspot:v0.2.0-beta1 --help
+docker run --rm ghcr.io/kdeconinck/rspot:v0.3.0-beta1 --help
 ```
 
 Follow the [Docker setup guide](https://kdeconinck.github.io/rSpot/installation/#start-with-docker) to run checks

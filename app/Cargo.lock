@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "rspot-ansi"
-version = "0.2.0-beta1"
+version = "0.3.0-beta1"
 
 [[package]]
 name = "rspot-cli"
-version = "0.2.0-beta1"
+version = "0.3.0-beta1"
 dependencies = [
  "rspot-ansi",
  "rspot-cmd",
@@ -18,7 +18,7 @@ dependencies = [
 
 [[package]]
 name = "rspot-cmd"
-version = "0.2.0-beta1"
+version = "0.3.0-beta1"
 dependencies = [
  "rspot-ansi",
  "rspot-output",
@@ -26,18 +26,18 @@ dependencies = [
 
 [[package]]
 name = "rspot-core"
-version = "0.2.0-beta1"
+version = "0.3.0-beta1"
 
 [[package]]
 name = "rspot-output"
-version = "0.2.0-beta1"
+version = "0.3.0-beta1"
 dependencies = [
  "rspot-ansi",
 ]
 
 [[package]]
 name = "rspot-wasm"
-version = "0.2.0-beta1"
+version = "0.3.0-beta1"
 dependencies = [
  "rspot-core",
 ]

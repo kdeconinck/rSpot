@@ -6,11 +6,11 @@ with `test`; enforce the policy across a directory with `analyze`.
 To try the current testing release with Docker:
 
 ```sh
-docker run --rm ghcr.io/kdeconinck/rspot:v0.2.0-beta1 --help
+docker run --rm ghcr.io/kdeconinck/rspot:v0.3.0-beta1 --help
 ```
 
 See [Start with Docker](installation.md#start-with-docker) to mount your files and run these commands against
-[your first policy](first-policy.md). Use `v0.2.0-beta1` explicitly; no `latest` tag is published.
+[your first policy](first-policy.md). Use `v0.3.0-beta1` explicitly; no `latest` tag is published.
 
 ## Analyze a directory
 

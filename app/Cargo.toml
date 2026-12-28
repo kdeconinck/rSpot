@@ -15,6 +15,6 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0-beta1"
+version = "0.3.0-beta1"
 edition = "2024"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
