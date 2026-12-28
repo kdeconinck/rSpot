@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::lower::{LowerCtx, fact_field_set, lower_expr};
 use super::lower_cross::validate_expr_cross_refs;
-use super::{ComputedField, DerivedKeyPair, DerivedRule, LowerError, MessageTemplate, QueryRule, SourcePlan};
+use super::{
+    ComputedField, DerivedKeyPair, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, MessageTemplate, QueryRule,
+    SourcePlan,
+};
 use crate::{DeriveRuleAst, FactRefAst, Interner, QueryRuleAst};
 
 const META_FIELDS: [&str; 7] = [
@@ -72,6 +75,17 @@ pub fn lower_derived_rules(
     plans: &[SourcePlan],
     interner: &Interner,
 ) -> Result<Vec<DerivedRule>, LowerError> {
+    lower_derived_rules_located(derive_asts, plans, interner)
+        .map(|(rules, _)| rules)
+        .map_err(|err| err.error)
+}
+
+/// Lowers `derive_asts` and returns `(rules, order)`, where `order[i]` indexes `derive_asts`.
+pub fn lower_derived_rules_located(
+    derive_asts: &[DeriveRuleAst],
+    plans: &[SourcePlan],
+    interner: &Interner,
+) -> Result<(Vec<DerivedRule>, Vec<usize>), LocatedLowerError> {
     let mut output_index: BTreeMap<(String, String), usize> = BTreeMap::new();
 
     for (idx, rule) in derive_asts.iter().enumerate() {
@@ -80,23 +94,29 @@ pub fn lower_derived_rules(
             .find(|plan| interner.resolve(plan.name) == rule.output.source_name)
             && plan.facts.iter().any(|def| def.name == rule.output.fact_name)
         {
-            return Err(LowerError::new(
-                format!(
-                    "derived fact '{}.{}' conflicts with source fact of the same name",
-                    rule.output.source_name, rule.output.fact_name
+            return Err(LocatedLowerError::new(
+                ErrorOrigin::Derive(idx),
+                LowerError::new(
+                    format!(
+                        "derived fact '{}.{}' conflicts with source fact of the same name",
+                        rule.output.source_name, rule.output.fact_name
+                    ),
+                    rule.output.span,
                 ),
-                rule.output.span,
             ));
         }
 
         let key = (rule.output.source_name.clone(), rule.output.fact_name.clone());
         if output_index.insert(key, idx).is_some() {
-            return Err(LowerError::new(
-                format!(
-                    "duplicate derived fact '{}.{}'",
-                    rule.output.source_name, rule.output.fact_name
+            return Err(LocatedLowerError::new(
+                ErrorOrigin::Derive(idx),
+                LowerError::new(
+                    format!(
+                        "duplicate derived fact '{}.{}'",
+                        rule.output.source_name, rule.output.fact_name
+                    ),
+                    rule.output.span,
                 ),
-                rule.output.span,
             ));
         }
     }
@@ -104,17 +124,19 @@ pub fn lower_derived_rules(
     let order = topo_sort_derives(derive_asts, &output_index)?;
     let mut lowered = Vec::with_capacity(derive_asts.len());
 
-    for idx in order {
-        lowered.push(lower_single_derive(&derive_asts[idx], plans, &lowered, interner)?);
+    for &idx in &order {
+        let rule = lower_single_derive(&derive_asts[idx], plans, &lowered, interner)
+            .map_err(|err| LocatedLowerError::new(ErrorOrigin::Derive(idx), err))?;
+        lowered.push(rule);
     }
 
-    Ok(lowered)
+    Ok((lowered, order))
 }
 
 fn topo_sort_derives(
     rules: &[DeriveRuleAst],
     output_index: &BTreeMap<(String, String), usize>,
-) -> Result<Vec<usize>, LowerError> {
+) -> Result<Vec<usize>, LocatedLowerError> {
     // 0 = unvisited, 1 = visiting, 2 = visited.
     let mut state = vec![0u8; rules.len()];
     let mut order = Vec::with_capacity(rules.len());
@@ -134,7 +156,7 @@ fn visit_derive(
     output_index: &BTreeMap<(String, String), usize>,
     state: &mut [u8],
     order: &mut Vec<usize>,
-) -> Result<(), LowerError> {
+) -> Result<(), LocatedLowerError> {
     state[idx] = 1;
     let rule = &rules[idx];
 
@@ -142,12 +164,15 @@ fn visit_derive(
         let key = (dep.source_name.clone(), dep.fact_name.clone());
         if let Some(&dep_idx) = output_index.get(&key) {
             if state[dep_idx] == 1 {
-                return Err(LowerError::new(
-                    format!(
-                        "cyclic derived fact dependency involving '{}.{}'",
-                        rule.output.source_name, rule.output.fact_name
+                return Err(LocatedLowerError::new(
+                    ErrorOrigin::Derive(idx),
+                    LowerError::new(
+                        format!(
+                            "cyclic derived fact dependency involving '{}.{}'",
+                            rule.output.source_name, rule.output.fact_name
+                        ),
+                        dep.span,
                     ),
-                    dep.span,
                 ));
             }
             if state[dep_idx] == 0 {

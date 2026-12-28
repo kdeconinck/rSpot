@@ -34,3 +34,38 @@ impl fmt::Display for LowerError {
 }
 
 impl std::error::Error for LowerError {}
+
+/// Identifies which source plan or derive rule produced a cross-file lowering error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorOrigin {
+    /// Error originated in the source plan at this index.
+    Source(usize),
+
+    /// Error originated in the derive rule at this index.
+    Derive(usize),
+}
+
+/// Lowering error paired with its originating source plan or derive rule index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocatedLowerError {
+    /// Underlying lowering error message and local span.
+    pub error: LowerError,
+
+    /// Originating source plan or derive rule index.
+    pub origin: ErrorOrigin,
+}
+
+impl LocatedLowerError {
+    /// Creates a located lowering error with the given origin and error.
+    pub fn new(origin: ErrorOrigin, error: LowerError) -> Self {
+        Self { error, origin }
+    }
+}
+
+impl fmt::Display for LocatedLowerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.error, formatter)
+    }
+}
+
+impl std::error::Error for LocatedLowerError {}

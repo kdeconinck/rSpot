@@ -13,9 +13,9 @@ use std::fmt::Write;
 use std::path::Path;
 
 use rspot_core::{
-    CrossEvalPlan, DefinitionAst, DerivedRule, GroupRule, Interner, JoinRule, LineMap, QueryRule, SourcePlan, Span,
-    lower_cross_fact_plan, lower_derived_rules, lower_group_rules_with_derived, lower_join_rules_with_derived,
-    lower_query_rules, lower_source,
+    CrossEvalPlan, DefinitionAst, DerivedRule, ErrorOrigin, GroupRule, Interner, JoinRule, LineMap, LocatedLowerError,
+    QueryRule, SourcePlan, Span, lower_cross_fact_plan_located, lower_derived_rules_located,
+    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
 };
 
 use imports::{DefinitionFile, load_files};
@@ -86,8 +86,9 @@ pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
 fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
     let mut interner = Interner::new();
     let mut plans = Vec::new();
+    let mut source_files = Vec::new();
     let mut names = BTreeSet::new();
-    for file in files {
+    for (file_idx, file) in files.iter().enumerate() {
         for source in file.ast.all_sources() {
             if !names.insert(&source.name) {
                 let message = format!("duplicate source '{}'", source.name);
@@ -96,16 +97,22 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
             let plan = lower_source(source, &mut interner)
                 .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
             plans.push(plan);
+            source_files.push(file_idx);
         }
     }
-    let all_derive_asts: Vec<_> = files
-        .iter()
-        .flat_map(|file| file.ast.derive_rules.iter().cloned())
-        .collect();
-    let derives = lower_derived_rules(&all_derive_asts, &plans, &interner)
-        .map_err(|err| format_derive_error(files, &err.message, err.span))?;
-    let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner)
-        .map_err(|err| format_derive_error(files, &err.message, err.span))?;
+    let mut all_derive_asts = Vec::new();
+    let mut derive_ast_files = Vec::new();
+    for (file_idx, file) in files.iter().enumerate() {
+        for rule in &file.ast.derive_rules {
+            all_derive_asts.push(rule.clone());
+            derive_ast_files.push(file_idx);
+        }
+    }
+    let (derives, derive_order) = lower_derived_rules_located(&all_derive_asts, &plans, &interner)
+        .map_err(|err| format_located_error(files, &source_files, &derive_ast_files, &err))?;
+    let derive_files: Vec<usize> = derive_order.into_iter().map(|idx| derive_ast_files[idx]).collect();
+    let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner)
+        .map_err(|err| format_located_error(files, &source_files, &derive_files, &err))?;
     let mut joins = Vec::new();
     let mut groups = Vec::new();
     let mut queries = Vec::new();
@@ -171,9 +178,18 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
     ast
 }
 
-fn format_derive_error(files: &[DefinitionFile], message: &str, span: Span) -> String {
-    let file = files.first().expect("at least one definition file");
-    format_span_error(&file.path, &file.text, message, span)
+fn format_located_error(
+    files: &[DefinitionFile],
+    source_files: &[usize],
+    derive_files: &[usize],
+    err: &LocatedLowerError,
+) -> String {
+    let file_idx = match err.origin {
+        ErrorOrigin::Source(idx) => source_files[idx],
+        ErrorOrigin::Derive(idx) => derive_files[idx],
+    };
+    let file = &files[file_idx];
+    format_span_error(&file.path, &file.text, &err.error.message, err.error.span)
 }
 
 fn format_span_error(path: &Path, source: &str, message: &str, span: Span) -> String {

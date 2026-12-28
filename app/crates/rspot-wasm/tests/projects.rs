@@ -262,3 +262,57 @@ fn execute_tests_imported_source_runs_entry_expectation() {
         r#"{"ok":true,"result":[{"name":"imported","passed":true,"failure":null}]}"#
     );
 }
+
+#[test]
+fn analyze_invalid_imported_derive_reports_originating_file() {
+    // Arrange.
+    // Depth-first import loading puts `left.rspot` at `files[0]`, before `rules.rspot`.
+    let definitions = [
+        (
+            "rules.rspot",
+            concat!(
+                "import \"left.rspot\"\n",
+                "derive Out.Row from Missing.Item join Left.Item on (name)",
+            ),
+        ),
+        (
+            "left.rspot",
+            "source Left from \"**/*.txt\" { fact Item match name:ident }",
+        ),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"rules.rspot""#) && response.contains("unknown source 'Missing'"));
+}
+
+#[test]
+fn analyze_invalid_imported_cross_fact_reports_originating_file() {
+    // Arrange.
+    // Depth-first import loading puts `base.rspot` at `files[0]`, before `rules.rspot`.
+    let definitions = [
+        (
+            "rules.rspot",
+            concat!(
+                "import \"base.rspot\"\n",
+                "source Extra from \"**/*.txt\" {\n",
+                "  fact Entry match name:ident {\n",
+                "    bad = exists matching Missing.Row on (name)\n",
+                "  }\n",
+                "}",
+            ),
+        ),
+        (
+            "base.rspot",
+            "source Base from \"**/*.txt\" { fact Item match name:ident }",
+        ),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"rules.rspot""#) && response.contains("unknown source 'Missing'"));
+}

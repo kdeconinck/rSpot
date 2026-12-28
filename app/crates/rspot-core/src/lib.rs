@@ -39,10 +39,11 @@ pub use lexer::{
 pub use line_map::{LineCol, LineMap};
 pub use plan::{
     CommentSpec, CompiledDefinition, ComputedField, CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery,
-    DerivedKeyPair, DerivedRule, EvalCtx, FactDef, FactRule, ForbidRule, GroupCountRef, GroupRule, InnerMatch,
-    InterpSpec, JoinExemption, JoinRule, LowerError, MessageTemplate, QueryRule, RuleStep, SourcePlan, StringEscape,
-    StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr, TokenPattern, UniqueRule, Value, WhereExpr,
-    lower_cross_fact_plan, lower_derived_rules, lower_group_rules, lower_group_rules_with_derived, lower_join_rules,
+    DerivedKeyPair, DerivedRule, ErrorOrigin, EvalCtx, FactDef, FactRule, ForbidRule, GroupCountRef, GroupRule,
+    InnerMatch, InterpSpec, JoinExemption, JoinRule, LocatedLowerError, LowerError, MessageTemplate, QueryRule,
+    RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr, TokenPattern,
+    UniqueRule, Value, WhereExpr, lower_cross_fact_plan, lower_cross_fact_plan_located, lower_derived_rules,
+    lower_derived_rules_located, lower_group_rules, lower_group_rules_with_derived, lower_join_rules,
     lower_join_rules_with_derived, lower_query_rules, lower_source,
 };
 pub use source::{SourceFile, SourceId, SourceTable};

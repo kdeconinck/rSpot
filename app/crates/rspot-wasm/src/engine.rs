@@ -6,12 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
-    CrossEvalPlan, CrossSourceRules, DerivedRule, EvalError, FactInstance, GroupRule, Interner, JoinRule,
-    MultiTestAst, QueryRule, SourcePlan, SourceTable, Span, TestAst, evaluate_cross_plan,
-    evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts,
-    evaluate_unique, lower_cross_fact_plan, lower_derived_rules, lower_group_rules_with_derived,
-    lower_join_rules_with_derived, lower_query_rules, lower_source, parse_definition_file, run_multi_tests_with_rules,
-    run_tests_on_plans,
+    CrossEvalPlan, CrossSourceRules, DerivedRule, ErrorOrigin, EvalError, FactInstance, GroupRule, Interner,
+    JoinRule, LocatedLowerError, MultiTestAst, QueryRule, SourcePlan, SourceTable, Span, TestAst,
+    evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
+    evaluate_source_with_facts, evaluate_unique, lower_cross_fact_plan_located, lower_derived_rules_located,
+    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
+    parse_definition_file, run_multi_tests_with_rules, run_tests_on_plans,
 };
 
 use crate::{DefinitionProject, definitions, json, report};
@@ -47,8 +47,9 @@ impl Engine {
     fn compile_files(files: Vec<definitions::DefinitionFile>) -> Result<Self, Vec<String>> {
         let mut interner = Interner::new();
         let mut plans = Vec::new();
+        let mut source_files = Vec::new();
         let mut names = BTreeSet::new();
-        for file in &files {
+        for (file_idx, file) in files.iter().enumerate() {
             for source in file.ast.all_sources() {
                 if !names.insert(source.name.clone()) {
                     return Err(definitions::error(
@@ -60,16 +61,22 @@ impl Engine {
                 let plan = lower_source(source, &mut interner)
                     .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?;
                 plans.push(plan);
+                source_files.push(file_idx);
             }
         }
-        let all_derives: Vec<_> = files
-            .iter()
-            .flat_map(|file| file.ast.derive_rules.iter().cloned())
-            .collect();
-        let derives = lower_derived_rules(&all_derives, &plans, &interner)
-            .map_err(|err| definitions::error(files[0].path.as_deref(), &err.message, Some(err.span)))?;
-        let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner)
-            .map_err(|err| definitions::error(files[0].path.as_deref(), &err.message, Some(err.span)))?;
+        let mut all_derives = Vec::new();
+        let mut derive_ast_files = Vec::new();
+        for (file_idx, file) in files.iter().enumerate() {
+            for rule in &file.ast.derive_rules {
+                all_derives.push(rule.clone());
+                derive_ast_files.push(file_idx);
+            }
+        }
+        let (derives, derive_order) = lower_derived_rules_located(&all_derives, &plans, &interner)
+            .map_err(|err| located_error(&files, &source_files, &derive_ast_files, &err))?;
+        let derive_files: Vec<usize> = derive_order.into_iter().map(|idx| derive_ast_files[idx]).collect();
+        let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner)
+            .map_err(|err| located_error(&files, &source_files, &derive_files, &err))?;
         let mut joins = Vec::new();
         let mut groups = Vec::new();
         let mut queries = Vec::new();
@@ -259,6 +266,19 @@ impl Engine {
 
 fn definition_error(message: &str, span: Span) -> Vec<String> {
     vec![report::error("definition", message, Some(span))]
+}
+
+fn located_error(
+    files: &[definitions::DefinitionFile],
+    source_files: &[usize],
+    derive_files: &[usize],
+    err: &LocatedLowerError,
+) -> Vec<String> {
+    let file_idx = match err.origin {
+        ErrorOrigin::Source(idx) => source_files[idx],
+        ErrorOrigin::Derive(idx) => derive_files[idx],
+    };
+    definitions::error(files[file_idx].path.as_deref(), &err.error.message, Some(err.error.span))
 }
 
 fn virtual_files(files: &[(&str, &str)]) -> Result<SourceTable, Vec<String>> {

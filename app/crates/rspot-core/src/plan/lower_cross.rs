@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lower_derive::find_fact_fields;
-use super::{CrossFactQuery, DerivedRule, LowerError, SourcePlan, WhereExpr};
+use super::{CrossFactQuery, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, SourcePlan, WhereExpr};
 use crate::{FactRefAst, Interner, Span};
 
 /// One evaluation step in the unified post-extraction cross-fact dependency graph.
@@ -55,12 +55,30 @@ struct NodeMeta {
     span: Span,
 }
 
+impl NodeMeta {
+    fn origin(&self) -> ErrorOrigin {
+        match self.step {
+            CrossEvalStep::FactField { source_index, .. } => ErrorOrigin::Source(source_index),
+            CrossEvalStep::Derive(idx) => ErrorOrigin::Derive(idx),
+        }
+    }
+}
+
 /// Validates every cross-fact reference across `plans` and `derives` and returns their evaluation order.
 pub fn lower_cross_fact_plan(
     plans: &[SourcePlan],
     derives: &[DerivedRule],
     interner: &Interner,
 ) -> Result<CrossEvalPlan, LowerError> {
+    lower_cross_fact_plan_located(plans, derives, interner).map_err(|err| err.error)
+}
+
+/// Validates cross-fact references and reports the originating source plan or derive rule on error.
+pub fn lower_cross_fact_plan_located(
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    interner: &Interner,
+) -> Result<CrossEvalPlan, LocatedLowerError> {
     let mut nodes: Vec<NodeMeta> = Vec::new();
     let mut deferred_index: BTreeMap<(String, String, String), usize> = BTreeMap::new();
     let mut derive_index: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -69,7 +87,8 @@ pub fn lower_cross_fact_plan(
         let source_name = interner.resolve(plan.name).to_string();
         for (fact_index, def) in plan.facts.iter().enumerate() {
             for (field_index, field) in def.deferred_computed.iter().enumerate() {
-                validate_expr_cross_refs(&field.expr, plans, derives, interner)?;
+                validate_expr_cross_refs(&field.expr, plans, derives, interner)
+                    .map_err(|err| LocatedLowerError::new(ErrorOrigin::Source(source_index), err))?;
                 let node_id = nodes.len();
                 let span = first_cross_span(&field.expr).unwrap_or(Span::new(0, 0));
                 deferred_index.insert((source_name.clone(), def.name.clone(), field.name.clone()), node_id);
@@ -89,17 +108,20 @@ pub fn lower_cross_fact_plan(
 
         for rule in &plan.fact_rules {
             if let Some(filter) = &rule.filter {
-                validate_expr_cross_refs(filter, plans, derives, interner)?;
+                validate_expr_cross_refs(filter, plans, derives, interner)
+                    .map_err(|err| LocatedLowerError::new(ErrorOrigin::Source(source_index), err))?;
             }
         }
     }
 
     for (idx, rule) in derives.iter().enumerate() {
         if let Some(filter) = &rule.filter {
-            validate_expr_cross_refs(filter, plans, derives, interner)?;
+            validate_expr_cross_refs(filter, plans, derives, interner)
+                .map_err(|err| LocatedLowerError::new(ErrorOrigin::Derive(idx), err))?;
         }
         for field in &rule.computed {
-            validate_expr_cross_refs(&field.expr, plans, derives, interner)?;
+            validate_expr_cross_refs(&field.expr, plans, derives, interner)
+                .map_err(|err| LocatedLowerError::new(ErrorOrigin::Derive(idx), err))?;
         }
 
         let node_id = nodes.len();
@@ -384,7 +406,7 @@ fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
     }
 }
 
-fn topo_sort_nodes(nodes: &[NodeMeta], deps: &[Vec<usize>]) -> Result<Vec<usize>, LowerError> {
+fn topo_sort_nodes(nodes: &[NodeMeta], deps: &[Vec<usize>]) -> Result<Vec<usize>, LocatedLowerError> {
     // 0 = unvisited, 1 = visiting, 2 = visited.
     let mut state = vec![0u8; nodes.len()];
     let mut order = Vec::with_capacity(nodes.len());
@@ -404,14 +426,17 @@ fn visit_node(
     deps: &[Vec<usize>],
     state: &mut [u8],
     order: &mut Vec<usize>,
-) -> Result<(), LowerError> {
+) -> Result<(), LocatedLowerError> {
     state[idx] = 1;
 
     for &dep in &deps[idx] {
         if state[dep] == 1 {
-            return Err(LowerError::new(
-                format!("cyclic cross-fact computed field dependency involving '{}'", nodes[idx].label),
-                nodes[idx].span,
+            return Err(LocatedLowerError::new(
+                nodes[idx].origin(),
+                LowerError::new(
+                    format!("cyclic cross-fact computed field dependency involving '{}'", nodes[idx].label),
+                    nodes[idx].span,
+                ),
             ));
         }
         if state[dep] == 0 {
