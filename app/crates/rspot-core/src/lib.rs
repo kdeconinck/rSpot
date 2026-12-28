@@ -19,17 +19,17 @@ mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
-    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, DeriveRuleAst,
-    DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst, InterpSpecAst,
-    JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst, PatternItemAst,
-    QuantifierKind, QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
-    TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst, parse_definition, parse_definition_file,
+    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefinitionAst,
+    DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst,
+    InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
+    PatternItemAst, QuantifierKind, QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst,
+    TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst, parse_definition, parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
-    EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, SourceEval, evaluate_derives, evaluate_forbid,
-    evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source, evaluate_source_with_facts, evaluate_unique,
-    extract_facts, parse_source,
+    EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, SourceEval, evaluate_cross_plan,
+    evaluate_deferred_fact_rules, evaluate_derives, evaluate_forbid, evaluate_groups, evaluate_joins, evaluate_queries,
+    evaluate_source, evaluate_source_with_facts, evaluate_unique, extract_facts, parse_source,
 };
 pub use glob::{glob_match, wildcard_match};
 pub use interner::{Interner, Symbol};
@@ -38,11 +38,12 @@ pub use lexer::{
 };
 pub use line_map::{LineCol, LineMap};
 pub use plan::{
-    CommentSpec, CompiledDefinition, ComputedField, DerivedKeyPair, DerivedRule, EvalCtx, FactDef, FactRule,
-    ForbidRule, GroupCountRef, GroupRule, InnerMatch, InterpSpec, JoinExemption, JoinRule, LowerError, MessageTemplate,
-    QueryRule, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr,
-    TokenPattern, UniqueRule, Value, WhereExpr, lower_derived_rules, lower_group_rules, lower_group_rules_with_derived,
-    lower_join_rules, lower_join_rules_with_derived, lower_query_rules, lower_source,
+    CommentSpec, CompiledDefinition, ComputedField, CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery,
+    DerivedKeyPair, DerivedRule, EvalCtx, FactDef, FactRule, ForbidRule, GroupCountRef, GroupRule, InnerMatch,
+    InterpSpec, JoinExemption, JoinRule, LowerError, MessageTemplate, QueryRule, RuleStep, SourcePlan, StringEscape,
+    StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr, TokenPattern, UniqueRule, Value, WhereExpr,
+    lower_cross_fact_plan, lower_derived_rules, lower_group_rules, lower_group_rules_with_derived, lower_join_rules,
+    lower_join_rules_with_derived, lower_query_rules, lower_source,
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;

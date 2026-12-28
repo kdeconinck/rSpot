@@ -8,14 +8,17 @@ use std::collections::BTreeMap;
 use super::run::check_expect;
 use super::{TestOutcome, TestResult};
 use crate::{
-    DerivedRule, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule, SourcePlan, SourceTable,
-    evaluate_derives, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source, evaluate_unique,
-    extract_facts,
+    CrossEvalPlan, DerivedRule, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule, SourcePlan,
+    SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_groups,
+    evaluate_joins, evaluate_queries, evaluate_source, evaluate_unique, extract_facts,
 };
 
 /// Cross-source rules evaluated after all sources finish extracting facts in a multi-file test.
 #[derive(Clone, Copy)]
 pub struct CrossSourceRules<'a> {
+    /// Unified topological plan for deferred cross-fact computed fields and `derive` rules.
+    pub cross_plan: Option<&'a CrossEvalPlan>,
+
     /// Lowered `derive` join rules evaluated in topological order.
     pub derives: &'a [DerivedRule],
 
@@ -38,6 +41,7 @@ pub fn run_multi_tests(
     interner: &Interner,
 ) -> Vec<TestResult> {
     let rules = CrossSourceRules {
+        cross_plan: None,
         derives: &[],
         joins,
         groups,
@@ -78,8 +82,16 @@ fn evaluate_multi_outcome(
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
-    let has_cross_source =
-        !rules.derives.is_empty() || !rules.joins.is_empty() || !rules.groups.is_empty() || !rules.queries.is_empty();
+    let has_cross_computed = plans.iter().any(SourcePlan::has_cross_computed);
+    let has_deferred_rules = plans
+        .iter()
+        .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
+    let has_cross_source = has_cross_computed
+        || has_deferred_rules
+        || !rules.derives.is_empty()
+        || !rules.joins.is_empty()
+        || !rules.groups.is_empty()
+        || !rules.queries.is_empty();
 
     for plan in plans {
         let source_name = interner.resolve(plan.name).to_string();
@@ -106,7 +118,7 @@ fn evaluate_multi_outcome(
             }
         }
 
-        if !plan.unique_rules.is_empty() {
+        if !has_cross_computed && !plan.unique_rules.is_empty() {
             match evaluate_unique(plan, &plan_facts) {
                 Ok(found) => diagnostics.extend(found),
                 Err(found) => errors.extend(found),
@@ -116,10 +128,37 @@ fn evaluate_multi_outcome(
         facts_by_source.insert(source_name, plan_facts);
     }
 
-    if !rules.derives.is_empty()
+    if let Some(cross_plan) = rules.cross_plan {
+        if !cross_plan.is_empty()
+            && let Err(found) = evaluate_cross_plan(cross_plan, plans, rules.derives, &mut facts_by_source)
+        {
+            errors.extend(found);
+        }
+    } else if !rules.derives.is_empty()
         && let Err(found) = evaluate_derives(rules.derives, &mut facts_by_source)
     {
         errors.extend(found);
+    }
+
+    if has_cross_computed {
+        for plan in plans {
+            if !plan.unique_rules.is_empty() {
+                let source_name = interner.resolve(plan.name);
+                if let Some(plan_facts) = facts_by_source.get(source_name) {
+                    match evaluate_unique(plan, plan_facts) {
+                        Ok(found) => diagnostics.extend(found),
+                        Err(found) => errors.extend(found),
+                    }
+                }
+            }
+        }
+    }
+
+    if has_deferred_rules {
+        match evaluate_deferred_fact_rules(plans, interner, &facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
     }
 
     if !rules.joins.is_empty() {
@@ -410,11 +449,62 @@ test "Flags route whose handler targets an unknown service" {
         let groups =
             crate::lower_group_rules_with_derived(&parsed.group_rules, &plans, &derives, &mut interner).unwrap();
         let queries = crate::lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap();
+        let cross_plan = crate::lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
         let rules = super::CrossSourceRules {
+            cross_plan: Some(&cross_plan),
             derives: &derives,
             joins: &joins,
             groups: &groups,
             queries: &queries,
+        };
+
+        // Act.
+        let results = super::run_multi_tests_with_rules(&plans, rules, &parsed.multi_tests, &interner);
+
+        // Assert.
+        assert_eq!(results[0].outcome, TestOutcome::Passed);
+    }
+
+    #[test]
+    fn run_multi_tests_with_rules_evaluates_cross_fact_computed_fields() {
+        // Arrange.
+        let def = r#"
+source Routes from "**/*.api" {
+  fact Route match verb:ident path:ident {
+    has_doc = exists matching Docs.Doc on (verb, path)
+    owner = lookup(matching Docs.Doc on (verb, path), owner)
+  }
+  warn UNDOCUMENTED for each r in Route where !r.has_doc message "Undocumented {r.verb} {r.path}."
+}
+source Docs from "**/*.md" {
+  fact Doc match verb:ident path:ident owner:ident
+}
+
+test "Flags route missing doc via cross-fact computed field" {
+  file "routes.api" = """
+    GET users
+    POST orders
+  """;
+  file "docs.md" = """
+    GET users teamA
+  """;
+  expect UNDOCUMENTED at 2
+}
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|source| lower_source(source, &mut interner).unwrap())
+            .collect();
+        let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = crate::lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+        let rules = super::CrossSourceRules {
+            cross_plan: Some(&cross_plan),
+            derives: &derives,
+            joins: &[],
+            groups: &[],
+            queries: &[],
         };
 
         // Act.

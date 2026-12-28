@@ -50,6 +50,7 @@ pub fn evaluate_groups(
                 source: "",
                 ignore: IgnoreRules::default(),
                 patterns: &[],
+                cross_facts: None,
             };
 
             match rule.filter.try_matches_with(ctx) {

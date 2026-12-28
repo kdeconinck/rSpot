@@ -106,6 +106,7 @@ fn condition_holds(
         source: "",
         ignore: IgnoreRules::default(),
         patterns: &[],
+        cross_facts: None,
     };
 
     expr.try_matches_with(ctx).unwrap_or_else(|message| {

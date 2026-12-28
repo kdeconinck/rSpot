@@ -32,4 +32,15 @@ pub struct FactDef {
 
     /// Derived fields computed in declaration order after captures are extracted.
     pub computed: Vec<ComputedField>,
+
+    /// Derived fields that read other facts (or depend on earlier deferred fields),
+    /// evaluated after all sources finish extraction.
+    pub deferred_computed: Vec<ComputedField>,
+}
+
+impl FactDef {
+    /// Returns `true` if this fact declares any cross-fact computed fields.
+    pub fn has_cross_computed(&self) -> bool {
+        !self.deferred_computed.is_empty()
+    }
 }

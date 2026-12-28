@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Parsed AST types for `where` filter expressions.
-use super::{FactRefAst, PatternItemAst};
+use super::{DerivedKeyPairAst, FactRefAst, JoinRelation, LiteralAst, PatternItemAst};
 use crate::Span;
 
 /// Comparison operator supported inside `where` expressions.
@@ -108,6 +108,19 @@ pub enum QuantifierKind {
 
     /// Holds when the predicate succeeds for no top-level item (`none`).
     None,
+}
+
+/// Relation query targeting another `Source.Fact` inside an expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossFactQueryAst {
+    /// Key-equality or positional relation tested against `target`.
+    pub relation: JoinRelation,
+
+    /// Qualified target fact reference (`Source.Fact`).
+    pub target: FactRefAst,
+
+    /// Equality key pairs for `matching ... on (...)` (empty for positional relations).
+    pub on: Vec<DerivedKeyPairAst>,
 }
 
 /// Parsed boolean or comparison expression used inside a rule's `where` clause.
@@ -271,5 +284,26 @@ pub enum ExprAst {
 
         /// Span covering the separator literal in the definition file.
         separator_span: Span,
+    },
+
+    /// Cross-fact existence check (`exists <relation> Source.Fact [on (...)]`).
+    ExistsFact {
+        /// Relation and target fact query.
+        query: CrossFactQueryAst,
+    },
+
+    /// Cross-fact match count (`count(<relation> Source.Fact [on (...)])`).
+    CountFact {
+        /// Relation and target fact query.
+        query: CrossFactQueryAst,
+    },
+
+    /// Cross-fact field lookup (`lookup(<relation> Source.Fact [on (...)], field)`).
+    LookupFact {
+        /// Relation and target fact query.
+        query: CrossFactQueryAst,
+
+        /// Dotted field name read from the first matching target fact.
+        field: LiteralAst,
     },
 }

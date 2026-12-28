@@ -15,7 +15,8 @@ use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
     Diagnostic, EvalError, FactInstance, Interner, Severity, SourceEval, SourceFile, SourcePlan, SourceTable,
-    evaluate_derives, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts, evaluate_unique,
+    evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
+    evaluate_source_with_facts, evaluate_unique,
 };
 use rspot_output::Table;
 
@@ -219,11 +220,17 @@ fn run_suite_with_workers(
 ) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
-    let has_derives = !suite.derives.is_empty();
+    let has_cross_computed = suite.plans.iter().any(SourcePlan::has_cross_computed);
+    let has_deferred_rules = suite
+        .plans
+        .iter()
+        .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
+    let has_cross_plan = !suite.cross_plan.is_empty();
     let has_joins = !suite.joins.is_empty();
     let has_groups = !suite.groups.is_empty();
     let has_queries = !suite.queries.is_empty();
-    let has_cross_source = has_derives || has_joins || has_groups || has_queries;
+    let has_cross_source =
+        has_cross_computed || has_deferred_rules || has_cross_plan || has_joins || has_groups || has_queries;
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
 
     for (plan_index, plan) in suite.plans.iter().enumerate() {
@@ -253,7 +260,7 @@ fn run_suite_with_workers(
             }
         }
 
-        if !plan.unique_rules.is_empty() {
+        if !has_cross_computed && !plan.unique_rules.is_empty() {
             match evaluate_unique(plan, &plan_facts) {
                 Ok(found) => diagnostics.extend(found),
                 Err(found) => errors.extend(found),
@@ -266,10 +273,31 @@ fn run_suite_with_workers(
         }
     }
 
-    if has_derives
-        && let Err(found) = evaluate_derives(&suite.derives, &mut facts_by_source)
+    if has_cross_plan
+        && let Err(found) = evaluate_cross_plan(&suite.cross_plan, &suite.plans, &suite.derives, &mut facts_by_source)
     {
         errors.extend(found);
+    }
+
+    if has_cross_computed {
+        for plan in &suite.plans {
+            if !plan.unique_rules.is_empty() {
+                let source_name = suite.interner.resolve(plan.name);
+                if let Some(plan_facts) = facts_by_source.get(source_name) {
+                    match evaluate_unique(plan, plan_facts) {
+                        Ok(found) => diagnostics.extend(found),
+                        Err(found) => errors.extend(found),
+                    }
+                }
+            }
+        }
+    }
+
+    if has_deferred_rules {
+        match evaluate_deferred_fact_rules(&suite.plans, &suite.interner, &facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
     }
 
     if has_joins {
@@ -597,8 +625,9 @@ mod tests {
     use std::time::Duration;
 
     use rspot_core::{
-        Diagnostic, Interner, Severity, SourceTable, Span, lower_derived_rules, lower_group_rules_with_derived,
-        lower_join_rules_with_derived, lower_query_rules, lower_source, parse_definition_file,
+        Diagnostic, Interner, Severity, SourceTable, Span, lower_cross_fact_plan, lower_derived_rules,
+        lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
+        parse_definition_file,
     };
 
     use super::{
@@ -617,6 +646,7 @@ mod tests {
         }
 
         let derives = lower_derived_rules(&ast.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
         let joins = lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).unwrap();
         let groups = lower_group_rules_with_derived(&ast.group_rules, &plans, &derives, &mut interner).unwrap();
         let queries = lower_query_rules(&ast.query_rules, &plans, &derives, &mut interner).unwrap();
@@ -624,6 +654,7 @@ mod tests {
         CompiledSuite {
             plans,
             derives,
+            cross_plan,
             joins,
             groups,
             queries,

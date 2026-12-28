@@ -5,10 +5,45 @@
 //! Lowered `where` filter expression and evaluator over captured values.
 use std::collections::BTreeMap;
 
-use super::{RuleStep, TokenDef};
-use crate::{CmpOp, IgnoreRules, QuantifierKind, Span, StringMethod, lex_literals_ignoring, wildcard_match};
+use super::{DerivedKeyPair, RuleStep, TokenDef};
 use crate::lexer::strip_outer_delimiters;
 use crate::split_top_level;
+use crate::{
+    CmpOp, FactInstance, IgnoreRules, JoinRelation, QuantifierKind, Span, StringMethod, lex_literals_ignoring,
+    wildcard_match,
+};
+
+/// Cross-fact lookup context passed when evaluating `exists`, `count`, or `lookup` expressions.
+#[derive(Clone, Copy)]
+pub struct CrossFactCtx<'a> {
+    /// All extracted and derived facts grouped by source name.
+    pub facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+
+    /// Source name owning the fact currently being evaluated.
+    pub current_source: &'a str,
+
+    /// Fact currently being evaluated (used for positional matching and self-exclusion).
+    pub current_fact: &'a FactInstance,
+}
+
+/// Compiled cross-fact relation query evaluated against [`CrossFactCtx::facts_by_source`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossFactQuery {
+    /// Key-equality or positional relation tested against the target fact set.
+    pub relation: JoinRelation,
+
+    /// Target source name.
+    pub source: String,
+
+    /// Target fact name within `source`.
+    pub fact: String,
+
+    /// Equality key pairs `(self_field, target_field)` for `matching ... on (...)`.
+    pub on: Vec<DerivedKeyPair>,
+
+    /// Source span covering the target `Source.Fact` reference in the definition file.
+    pub span: Span,
+}
 
 /// Context passed when evaluating [`WhereExpr`] predicates against a rule match.
 #[derive(Clone, Copy)]
@@ -27,6 +62,9 @@ pub struct EvalCtx<'a> {
 
     /// Reusable named patterns available inside scoped `contains` checks.
     pub patterns: &'a [RuleStep],
+
+    /// Optional cross-fact context for `exists`, `count`, and `lookup` relation expressions.
+    pub cross_facts: Option<CrossFactCtx<'a>>,
 }
 
 /// Runtime value produced when evaluating a [`WhereExpr`].
@@ -176,6 +214,30 @@ pub enum WhereExpr {
         /// Top-level separator string.
         separator: String,
     },
+
+    /// Cross-fact existence check (`exists <relation> Source.Fact [on (...)]`).
+    ExistsFact {
+        /// Relation and target fact query.
+        query: CrossFactQuery,
+    },
+
+    /// Cross-fact match count (`count(<relation> Source.Fact [on (...)])`).
+    CountFact {
+        /// Relation and target fact query.
+        query: CrossFactQuery,
+    },
+
+    /// Cross-fact field lookup (`lookup(<relation> Source.Fact [on (...)], field)`).
+    LookupFact {
+        /// Relation and target fact query.
+        query: CrossFactQuery,
+
+        /// Dotted field name read from the first matching target fact.
+        field: String,
+
+        /// Span covering the field name in the definition file.
+        field_span: Span,
+    },
 }
 
 impl WhereExpr {
@@ -187,6 +249,7 @@ impl WhereExpr {
             source,
             ignore: IgnoreRules::default(),
             patterns: &[],
+            cross_facts: None,
         })
     }
 
@@ -208,6 +271,7 @@ impl WhereExpr {
             source,
             ignore: IgnoreRules::default(),
             patterns: &[],
+            cross_facts: None,
         })
     }
 
@@ -344,6 +408,7 @@ impl WhereExpr {
                         source: ctx.source,
                         ignore: ctx.ignore,
                         patterns: ctx.patterns,
+                        cross_facts: ctx.cross_facts,
                     };
                     let matched = predicate.eval_with(item_ctx)?.into_bool()?;
 
@@ -382,6 +447,9 @@ impl WhereExpr {
 
                 Ok(Value::Int(count))
             }
+            Self::ExistsFact { query } => crate::eval::eval_cross_fact_exists(query, &ctx),
+            Self::CountFact { query } => crate::eval::eval_cross_fact_count(query, &ctx),
+            Self::LookupFact { query, field, .. } => crate::eval::eval_cross_fact_lookup(query, field, &ctx),
         }
     }
 }

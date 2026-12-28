@@ -52,4 +52,9 @@ impl SourcePlan {
         self.includes.iter().any(|pattern| glob_match(pattern, path))
             && !self.excludes.iter().any(|pattern| glob_match(pattern, path))
     }
+
+    /// Returns `true` if any fact in this source declares cross-fact computed fields.
+    pub fn has_cross_computed(&self) -> bool {
+        self.facts.iter().any(FactDef::has_cross_computed)
+    }
 }

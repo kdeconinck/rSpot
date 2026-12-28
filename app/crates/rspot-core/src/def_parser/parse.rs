@@ -5,11 +5,11 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, DefParseError, DefinitionAst, DeriveRuleAst,
-    DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst, InterpSpecAst,
-    JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst, PatternItemAst,
-    QuantifierKind, QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst,
-    TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
+    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefinitionAst,
+    DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst,
+    InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
+    PatternItemAst, QuantifierKind, QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst,
+    TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -713,6 +713,45 @@ impl<'a> Parser<'a> {
         Ok((JoinRelation::Matching, right, self.parse_dotted_key_list()?))
     }
 
+    fn parse_cross_fact_query(&mut self) -> Result<CrossFactQueryAst, DefParseError> {
+        let (relation, target) = if self.peek_is_keyword("within") {
+            self.expect_keyword("within")?;
+            (JoinRelation::Within, self.parse_fact_ref()?)
+        } else if self.peek_is_keyword("before") {
+            self.expect_keyword("before")?;
+            (JoinRelation::Before, self.parse_fact_ref()?)
+        } else if self.peek_is_keyword("after") {
+            self.expect_keyword("after")?;
+            (JoinRelation::After, self.parse_fact_ref()?)
+        } else if self.peek_is_keyword("same") {
+            self.expect_keyword("same")?;
+            self.expect_keyword("line")?;
+            self.expect_keyword("as")?;
+            (JoinRelation::SameLine, self.parse_fact_ref()?)
+        } else if self.peek_is_keyword("adjacent") {
+            self.expect_keyword("adjacent")?;
+            self.expect_keyword("to")?;
+            (JoinRelation::Adjacent, self.parse_fact_ref()?)
+        } else {
+            self.expect_keyword("matching")?;
+            let target = self.parse_fact_ref()?;
+            self.expect_keyword("on")?;
+            let on = self.parse_key_pair_list()?;
+
+            return Ok(CrossFactQueryAst {
+                relation: JoinRelation::Matching,
+                target,
+                on,
+            });
+        };
+
+        Ok(CrossFactQueryAst {
+            relation,
+            target,
+            on: Vec::new(),
+        })
+    }
+
     fn starts_join_relation(&self) -> bool {
         if self.peek_is_keyword("matching") {
             return true;
@@ -1111,6 +1150,14 @@ impl<'a> Parser<'a> {
                     "count" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
                         self.parse_count_expr(token.span)
                     }
+                    "exists" if self.starts_join_relation() => {
+                        Ok(ExprAst::ExistsFact {
+                            query: self.parse_cross_fact_query()?,
+                        })
+                    }
+                    "lookup" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
+                        self.parse_lookup_fact_expr()
+                    }
                     "all" | "any" | "none"
                         if self.peek_at_is_kind(0, DefTokenKind::Ident) && self.peek_at_is_keyword(1, "in") =>
                     {
@@ -1173,6 +1220,13 @@ impl<'a> Parser<'a> {
             return Ok(ExprAst::GroupCount { fact: None, span });
         }
 
+        if self.starts_join_relation() {
+            let query = self.parse_cross_fact_query()?;
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+            return Ok(ExprAst::CountFact { query });
+        }
+
         if self.peek_at_is_kind(0, DefTokenKind::Ident)
             && self.peek_at_is_kind(1, DefTokenKind::Dot)
             && self.peek_at_is_kind(2, DefTokenKind::Ident)
@@ -1200,6 +1254,16 @@ impl<'a> Parser<'a> {
             target_span: target_tok.span,
             pattern,
         })
+    }
+
+    fn parse_lookup_fact_expr(&mut self) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let query = self.parse_cross_fact_query()?;
+        self.expect_kind(DefTokenKind::Comma, "','")?;
+        let field = self.parse_dotted_key()?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::LookupFact { query, field })
     }
 
     fn parse_quantify_expr(&mut self, kind: QuantifierKind) -> Result<ExprAst, DefParseError> {

@@ -6,9 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
-    CrossSourceRules, DerivedRule, EvalError, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule,
-    SourcePlan, SourceTable, Span, TestAst, evaluate_derives, evaluate_groups, evaluate_joins, evaluate_queries,
-    evaluate_source_with_facts, evaluate_unique, lower_derived_rules, lower_group_rules_with_derived,
+    CrossEvalPlan, CrossSourceRules, DerivedRule, EvalError, FactInstance, GroupRule, Interner, JoinRule,
+    MultiTestAst, QueryRule, SourcePlan, SourceTable, Span, TestAst, evaluate_cross_plan,
+    evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts,
+    evaluate_unique, lower_cross_fact_plan, lower_derived_rules, lower_group_rules_with_derived,
     lower_join_rules_with_derived, lower_query_rules, lower_source, parse_definition_file, run_multi_tests_with_rules,
     run_tests_on_plans,
 };
@@ -20,6 +21,7 @@ pub(crate) struct Engine {
     multi_tests: Vec<MultiTestAst>,
     plans: Vec<SourcePlan>,
     derives: Vec<DerivedRule>,
+    cross_plan: CrossEvalPlan,
     joins: Vec<JoinRule>,
     groups: Vec<GroupRule>,
     queries: Vec<QueryRule>,
@@ -66,6 +68,8 @@ impl Engine {
             .collect();
         let derives = lower_derived_rules(&all_derives, &plans, &interner)
             .map_err(|err| definitions::error(files[0].path.as_deref(), &err.message, Some(err.span)))?;
+        let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner)
+            .map_err(|err| definitions::error(files[0].path.as_deref(), &err.message, Some(err.span)))?;
         let mut joins = Vec::new();
         let mut groups = Vec::new();
         let mut queries = Vec::new();
@@ -92,6 +96,7 @@ impl Engine {
             multi_tests,
             plans,
             derives,
+            cross_plan,
             joins,
             groups,
             queries,
@@ -140,6 +145,7 @@ impl Engine {
     fn tests(&self) -> String {
         let mut results = run_tests_on_plans(&self.plans, &self.tests, &self.interner);
         let rules = CrossSourceRules {
+            cross_plan: Some(&self.cross_plan),
             derives: &self.derives,
             joins: &self.joins,
             groups: &self.groups,
@@ -158,7 +164,14 @@ impl Engine {
         let mut diagnostics = Vec::new();
         let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
         let mut errors = Vec::new();
-        let has_cross_source = !self.derives.is_empty()
+        let has_cross_computed = self.plans.iter().any(SourcePlan::has_cross_computed);
+        let has_deferred_rules = self
+            .plans
+            .iter()
+            .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
+        let has_cross_source = has_cross_computed
+            || has_deferred_rules
+            || !self.cross_plan.is_empty()
             || !self.joins.is_empty()
             || !self.groups.is_empty()
             || !self.queries.is_empty();
@@ -173,13 +186,29 @@ impl Engine {
                     Err(found) => errors.extend(found),
                 }
             }
-            collect(evaluate_unique(plan, &facts), &mut diagnostics, &mut errors);
+            if !has_cross_computed {
+                collect(evaluate_unique(plan, &facts), &mut diagnostics, &mut errors);
+            }
             facts_by_source.insert(self.interner.resolve(plan.name).to_string(), facts);
         }
-        if !self.derives.is_empty()
-            && let Err(found) = evaluate_derives(&self.derives, &mut facts_by_source)
+        if !self.cross_plan.is_empty()
+            && let Err(found) = evaluate_cross_plan(&self.cross_plan, &self.plans, &self.derives, &mut facts_by_source)
         {
             errors.extend(found);
+        }
+        if has_cross_computed {
+            for plan in &self.plans {
+                if let Some(facts) = facts_by_source.get(self.interner.resolve(plan.name)) {
+                    collect(evaluate_unique(plan, facts), &mut diagnostics, &mut errors);
+                }
+            }
+        }
+        if has_deferred_rules {
+            collect(
+                evaluate_deferred_fact_rules(&self.plans, &self.interner, &facts_by_source),
+                &mut diagnostics,
+                &mut errors,
+            );
         }
         collect(
             evaluate_joins(&self.joins, &facts_by_source),

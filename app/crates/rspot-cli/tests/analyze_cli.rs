@@ -824,3 +824,55 @@ error BAD_ROUTE_SERVICE
             && stdout.contains("2 error(s), 0 warning(s), 0 info")
     );
 }
+
+#[test]
+fn analyze_cross_fact_computed_fields_reports_lookup_and_exists_findings() {
+    // Arrange.
+    let ws = TempWorkspace::new("cross_fact_computed");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Routes from "**/*.routes" {
+  fact Route match "route" path:ident handler:ident {
+    service = lookup(matching Handlers.Handler on (handler == name), service)
+    doc_count = count(matching Docs.Doc on (path))
+    has_doc = exists matching Docs.Doc on (path)
+    owner = lookup(matching Services.Service on (service == name), owner)
+  }
+  warn UNDOCUMENTED
+    for each r in Route
+    where !r.has_doc
+    message "Route '{r.path}' has {r.doc_count} docs."
+}
+source Handlers from "**/*.handlers" {
+  fact Handler match "handler" name:ident service:ident
+}
+source Services from "**/*.services" {
+  fact Service match "service" name:ident owner:ident
+}
+source Docs from "**/*.docs" {
+  fact Doc match "doc" path:ident
+}
+error LEGACY_ROUTE
+  for each r in Routes.Route
+  where r.owner == "legacy"
+  message "Route '{r.path}' uses legacy service '{r.service}'."
+"#,
+    );
+    ws.write("api.routes", "route users GetUsers\nroute billing Charge\n");
+    ws.write("api.handlers", "handler GetUsers UserSvc\nhandler Charge BillingSvc\n");
+    ws.write("api.services", "service UserSvc platform\nservice BillingSvc legacy\n");
+    ws.write("api.docs", "doc users\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "text"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        !output.status.success()
+            && stdout.contains("Route 'billing' has 0 docs.")
+            && stdout.contains("Route 'billing' uses legacy service 'BillingSvc'.")
+            && stdout.contains("1 error(s), 1 warning(s), 0 info")
+    );
+}

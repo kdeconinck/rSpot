@@ -43,6 +43,7 @@ impl Command for TestCommand {
 
         if !loaded.ast.multi_tests.is_empty() {
             let rules = CrossSourceRules {
+                cross_plan: Some(&suite.cross_plan),
                 derives: &suite.derives,
                 joins: &suite.joins,
                 groups: &suite.groups,

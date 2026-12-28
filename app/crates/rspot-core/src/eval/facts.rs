@@ -183,6 +183,7 @@ fn build_instance(
             source: file.text(),
             ignore,
             patterns: &plan.patterns,
+            cross_facts: None,
         };
 
         match computed.expr.eval_with(ctx) {

@@ -5,16 +5,16 @@
 //! Lowers a parsed [`SourceAst`] into an interned [`SourcePlan`].
 use std::collections::{BTreeSet, HashMap};
 
-use super::lower_derive::find_fact_fields;
+use super::lower_derive::{find_fact_fields, reject_scoped_pattern_ops};
 use super::{
-    CommentSpec, ComputedField, DerivedRule, FactDef, FactRule, ForbidRule, InnerMatch, InterpSpec, JoinExemption,
-    JoinRule, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef, TokenExpr,
-    TokenPattern, UniqueRule, WhereExpr,
+    CommentSpec, ComputedField, CrossFactQuery, DerivedKeyPair, DerivedRule, FactDef, FactRule, ForbidRule,
+    InnerMatch, InterpSpec, JoinExemption, JoinRule, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape,
+    StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule, WhereExpr,
 };
 use crate::{
-    BuiltinToken, CommentSpecAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, Interner, InterpSpecAst,
-    JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst, SourceAst, Span,
-    StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
+    BuiltinToken, CommentSpecAst, CrossFactQueryAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, Interner,
+    InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst,
+    SourceAst, Span, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
 };
 
 pub(super) struct LowerCtx<'a> {
@@ -76,7 +76,10 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             None => None,
         };
         let filter = match &rule.filter {
-            Some(expr) => Some(lower_expr(expr, &captures, &ctx)?),
+            Some(expr) => {
+                reject_cross_fact_ops(expr, "a 'forbid' rule")?;
+                Some(lower_expr(expr, &captures, &ctx)?)
+            }
             None => None,
         };
         let report = lower_report(rule, &captures)?;
@@ -251,6 +254,7 @@ fn lower_join_exemptions(
         .iter()
         .map(|exemption| match exemption {
             JoinExemptionAst::Condition(expr) => {
+                reject_cross_fact_ops(expr, "a join 'unless' condition")?;
                 Ok(JoinExemption::Condition(lower_expr(expr, &condition_fields, &ctx)?))
             }
             JoinExemptionAst::Related { relation, fact, on } => {
@@ -310,6 +314,7 @@ pub(super) fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
     .collect();
     fields.extend(def.fields.iter().cloned());
     fields.extend(def.computed.iter().map(|field| field.name.clone()));
+    fields.extend(def.deferred_computed.iter().map(|field| field.name.clone()));
 
     fields
 }
@@ -332,6 +337,7 @@ fn lower_unique_rule(
         .collect();
     known_fields.extend(def.fields.iter().cloned());
     known_fields.extend(def.computed.iter().map(|field| field.name.clone()));
+    known_fields.extend(def.deferred_computed.iter().map(|field| field.name.clone()));
 
     let mut keys = Vec::with_capacity(rule.keys.len());
 
@@ -391,6 +397,18 @@ fn lower_fact_rule(
         allowed.insert(format!("{}.{}", rule.var, computed.name));
     }
 
+    for computed in &def.deferred_computed {
+        allowed.insert(format!("{}.{}", rule.var, computed.name));
+    }
+
+    let filter_has_cross = rule.filter.as_ref().is_some_and(expr_has_cross_fact);
+    if filter_has_cross {
+        allowed.insert(format!("{}.end_line", rule.var));
+        if let Some(expr) = &rule.filter {
+            reject_scoped_pattern_ops(expr)?;
+        }
+    }
+
     let filter = match &rule.filter {
         Some(expr) => Some(lower_expr(expr, &allowed, ctx)?),
         None => None,
@@ -410,11 +428,23 @@ fn lower_fact_rule(
         excludes: rule.excludes.clone(),
         message,
         why,
+        deferred: def.has_cross_computed() || filter_has_cross,
     })
 }
 
 /// Implicit file metadata usable inside computed fact fields.
 pub(crate) const FILE_METADATA_KEYS: [&str; 4] = ["file.path", "file.dir", "file.name", "file.ext"];
+
+/// All implicit metadata keys exposed after extraction during cross-fact evaluation.
+const CROSS_META_KEYS: [&str; 7] = [
+    "file.path",
+    "file.dir",
+    "file.name",
+    "file.ext",
+    "line",
+    "end_line",
+    "span",
+];
 
 fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<TokenDef>) -> Result<FactDef, LowerError> {
     let mut known_fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
@@ -434,6 +464,8 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
     };
     let fields = known_fields.iter().cloned().collect();
     let mut computed = Vec::with_capacity(decl.computed.len());
+    let mut deferred_computed = Vec::new();
+    let mut deferred_names = BTreeSet::new();
 
     for field in &decl.computed {
         if known_fields.contains(&field.name) {
@@ -443,14 +475,28 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
             ));
         }
 
+        let is_deferred = expr_has_cross_fact(&field.expr) || expr_reads_any(&field.expr, &deferred_names);
         let mut scope = known_fields.clone();
-        scope.extend(FILE_METADATA_KEYS.iter().map(|key| (*key).to_string()));
-        let expr = lower_expr(&field.expr, &scope, ctx)?;
-        known_fields.insert(field.name.clone());
-        computed.push(ComputedField {
-            name: field.name.clone(),
-            expr,
-        });
+
+        if is_deferred {
+            reject_scoped_pattern_ops(&field.expr)?;
+            scope.extend(CROSS_META_KEYS.iter().map(|key| (*key).to_string()));
+            let expr = lower_expr(&field.expr, &scope, ctx)?;
+            known_fields.insert(field.name.clone());
+            deferred_names.insert(field.name.clone());
+            deferred_computed.push(ComputedField {
+                name: field.name.clone(),
+                expr,
+            });
+        } else {
+            scope.extend(FILE_METADATA_KEYS.iter().map(|key| (*key).to_string()));
+            let expr = lower_expr(&field.expr, &scope, ctx)?;
+            known_fields.insert(field.name.clone());
+            computed.push(ComputedField {
+                name: field.name.clone(),
+                expr,
+            });
+        }
     }
 
     Ok(FactDef {
@@ -459,6 +505,7 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
         inner_match,
         fields,
         computed,
+        deferred_computed,
     })
 }
 
@@ -645,6 +692,137 @@ pub(super) fn lower_expr(
                 separator: separator.clone(),
             })
         }
+        ExprAst::ExistsFact { query } => Ok(WhereExpr::ExistsFact {
+            query: lower_cross_fact_query(query, allowed)?,
+        }),
+        ExprAst::CountFact { query } => Ok(WhereExpr::CountFact {
+            query: lower_cross_fact_query(query, allowed)?,
+        }),
+        ExprAst::LookupFact { query, field } => Ok(WhereExpr::LookupFact {
+            query: lower_cross_fact_query(query, allowed)?,
+            field: field.value.clone(),
+            field_span: field.span,
+        }),
+    }
+}
+
+fn lower_cross_fact_query(query: &CrossFactQueryAst, allowed: &BTreeSet<String>) -> Result<CrossFactQuery, LowerError> {
+    let mut on = Vec::with_capacity(query.on.len());
+
+    for pair in &query.on {
+        if !allowed.contains(&pair.left.value) {
+            return Err(LowerError::new(
+                format!("unknown field '{}' in cross-fact join key", pair.left.value),
+                pair.left.span,
+            ));
+        }
+
+        on.push(DerivedKeyPair {
+            left: pair.left.value.clone(),
+            right: pair.right.value.clone(),
+        });
+    }
+
+    Ok(CrossFactQuery {
+        relation: query.relation,
+        source: query.target.source_name.clone(),
+        fact: query.target.fact_name.clone(),
+        on,
+        span: query.target.span,
+    })
+}
+
+fn expr_has_cross_fact(expr: &ExprAst) -> bool {
+    match expr {
+        ExprAst::ExistsFact { .. } | ExprAst::CountFact { .. } | ExprAst::LookupFact { .. } => true,
+        ExprAst::Not(inner) => expr_has_cross_fact(inner),
+        ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
+            expr_has_cross_fact(left) || expr_has_cross_fact(right)
+        }
+        ExprAst::In { value, items, .. } => expr_has_cross_fact(value) || items.iter().any(expr_has_cross_fact),
+        ExprAst::Call { receiver, args, .. } => expr_has_cross_fact(receiver) || args.iter().any(expr_has_cross_fact),
+        ExprAst::Quantify { predicate, .. } => expr_has_cross_fact(predicate),
+        ExprAst::Item { index, .. } => expr_has_cross_fact(index),
+        ExprAst::String(_)
+        | ExprAst::Int(_)
+        | ExprAst::Bool(_)
+        | ExprAst::Capture { .. }
+        | ExprAst::Contains { .. }
+        | ExprAst::Count { .. }
+        | ExprAst::GroupCount { .. }
+        | ExprAst::ItemCount { .. } => false,
+    }
+}
+
+fn expr_reads_any(expr: &ExprAst, names: &BTreeSet<String>) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+
+    match expr {
+        ExprAst::Capture { name, .. } => names.contains(name),
+        ExprAst::Not(inner) => expr_reads_any(inner, names),
+        ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
+            expr_reads_any(left, names) || expr_reads_any(right, names)
+        }
+        ExprAst::In { value, items, .. } => {
+            expr_reads_any(value, names) || items.iter().any(|item| expr_reads_any(item, names))
+        }
+        ExprAst::Call { receiver, args, .. } => {
+            expr_reads_any(receiver, names) || args.iter().any(|arg| expr_reads_any(arg, names))
+        }
+        ExprAst::Quantify { predicate, .. } => expr_reads_any(predicate, names),
+        ExprAst::Item { index, .. } => expr_reads_any(index, names),
+        ExprAst::String(_)
+        | ExprAst::Int(_)
+        | ExprAst::Bool(_)
+        | ExprAst::Contains { .. }
+        | ExprAst::Count { .. }
+        | ExprAst::GroupCount { .. }
+        | ExprAst::ItemCount { .. }
+        | ExprAst::ExistsFact { .. }
+        | ExprAst::CountFact { .. }
+        | ExprAst::LookupFact { .. } => false,
+    }
+}
+
+pub(super) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(), LowerError> {
+    match expr {
+        ExprAst::ExistsFact { query } | ExprAst::CountFact { query } | ExprAst::LookupFact { query, .. } => {
+            Err(LowerError::new(
+                format!("cross-fact expressions cannot be used in {context}"),
+                query.target.span,
+            ))
+        }
+        ExprAst::Not(inner) => reject_cross_fact_ops(inner, context),
+        ExprAst::Compare { left, right, .. } | ExprAst::And(left, right) | ExprAst::Or(left, right) => {
+            reject_cross_fact_ops(left, context)?;
+            reject_cross_fact_ops(right, context)
+        }
+        ExprAst::In { value, items, .. } => {
+            reject_cross_fact_ops(value, context)?;
+            for item in items {
+                reject_cross_fact_ops(item, context)?;
+            }
+            Ok(())
+        }
+        ExprAst::Call { receiver, args, .. } => {
+            reject_cross_fact_ops(receiver, context)?;
+            for arg in args {
+                reject_cross_fact_ops(arg, context)?;
+            }
+            Ok(())
+        }
+        ExprAst::Quantify { predicate, .. } => reject_cross_fact_ops(predicate, context),
+        ExprAst::Item { index, .. } => reject_cross_fact_ops(index, context),
+        ExprAst::String(_)
+        | ExprAst::Int(_)
+        | ExprAst::Bool(_)
+        | ExprAst::Capture { .. }
+        | ExprAst::Contains { .. }
+        | ExprAst::Count { .. }
+        | ExprAst::GroupCount { .. }
+        | ExprAst::ItemCount { .. } => Ok(()),
     }
 }
 

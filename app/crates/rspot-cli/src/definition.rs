@@ -13,9 +13,9 @@ use std::fmt::Write;
 use std::path::Path;
 
 use rspot_core::{
-    DefinitionAst, DerivedRule, GroupRule, Interner, JoinRule, LineMap, QueryRule, SourcePlan, Span,
-    lower_derived_rules, lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules,
-    lower_source,
+    CrossEvalPlan, DefinitionAst, DerivedRule, GroupRule, Interner, JoinRule, LineMap, QueryRule, SourcePlan, Span,
+    lower_cross_fact_plan, lower_derived_rules, lower_group_rules_with_derived, lower_join_rules_with_derived,
+    lower_query_rules, lower_source,
 };
 
 use imports::{DefinitionFile, load_files};
@@ -36,6 +36,8 @@ pub struct CompiledSuite {
     pub plans: Vec<SourcePlan>,
     /// Lowered top-level `derive` join rules in topological order.
     pub derives: Vec<DerivedRule>,
+    /// Unified topological plan for deferred cross-fact computed fields and `derive` rules.
+    pub cross_plan: CrossEvalPlan,
     /// Lowered top-level cross-file and cross-source join rules.
     pub joins: Vec<JoinRule>,
     /// Lowered top-level cross-file and cross-source group aggregation rules.
@@ -102,6 +104,8 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
         .collect();
     let derives = lower_derived_rules(&all_derive_asts, &plans, &interner)
         .map_err(|err| format_derive_error(files, &err.message, err.span))?;
+    let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner)
+        .map_err(|err| format_derive_error(files, &err.message, err.span))?;
     let mut joins = Vec::new();
     let mut groups = Vec::new();
     let mut queries = Vec::new();
@@ -119,6 +123,7 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
     Ok(CompiledSuite {
         plans,
         derives,
+        cross_plan,
         joins,
         groups,
         queries,

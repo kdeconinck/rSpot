@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::lower::{LowerCtx, fact_field_set, lower_expr};
+use super::lower_cross::validate_expr_cross_refs;
 use super::{ComputedField, DerivedKeyPair, DerivedRule, LowerError, MessageTemplate, QueryRule, SourcePlan};
 use crate::{DeriveRuleAst, FactRefAst, Interner, QueryRuleAst};
 
@@ -302,7 +303,9 @@ pub fn lower_query_rules(
         let filter = match &rule.filter {
             Some(expr) => {
                 reject_scoped_pattern_ops(expr)?;
-                Some(lower_expr(expr, &allowed, &ctx)?)
+                let lowered_expr = lower_expr(expr, &allowed, &ctx)?;
+                validate_expr_cross_refs(&lowered_expr, plans, derived, interner)?;
+                Some(lowered_expr)
             }
             None => None,
         };
@@ -327,7 +330,7 @@ pub fn lower_query_rules(
     Ok(lowered)
 }
 
-fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), LowerError> {
+pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), LowerError> {
     use crate::ExprAst;
 
     match expr {
@@ -374,6 +377,12 @@ fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), LowerError> {
             }
             Ok(())
         }
-        ExprAst::Capture { .. } | ExprAst::String(_) | ExprAst::Int(_) | ExprAst::Bool(_) => Ok(()),
+        ExprAst::Capture { .. }
+        | ExprAst::String(_)
+        | ExprAst::Int(_)
+        | ExprAst::Bool(_)
+        | ExprAst::ExistsFact { .. }
+        | ExprAst::CountFact { .. }
+        | ExprAst::LookupFact { .. } => Ok(()),
     }
 }

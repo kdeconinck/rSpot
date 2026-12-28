@@ -80,7 +80,7 @@ pub fn evaluate_source_with_facts(
     let active_fact_rules: Vec<&crate::FactRule> = plan
         .fact_rules
         .iter()
-        .filter(|rule| !rule.is_excluded(file.path()))
+        .filter(|rule| !rule.deferred && !rule.is_excluded(file.path()))
         .collect();
     let need_facts = !active_fact_rules.is_empty() || include_facts;
 
@@ -177,6 +177,7 @@ fn evaluate_fact_rule(
                 source: file.text(),
                 ignore,
                 patterns,
+                cross_facts: None,
             }) {
                 Ok(true) => {}
                 Ok(false) => continue,
@@ -418,6 +419,7 @@ fn collect_matches(
                     source: file.text(),
                     ignore,
                     patterns,
+                    cross_facts: None,
                 }) {
                     Ok(true) => {}
                     Ok(false) => {
@@ -513,6 +515,7 @@ fn collect_inner_matches(
                     source,
                     ignore,
                     patterns,
+                    cross_facts: None,
                 }) {
                     Ok(true) => {}
                     Ok(false) => {

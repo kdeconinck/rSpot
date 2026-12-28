@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
-use crate::{DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx, IgnoreRules, QueryRule, Value};
+use crate::{CrossFactCtx, DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx, IgnoreRules, QueryRule, Value};
 
 /// Evaluates `derived_rules` in topological order, appending derived facts into `facts_by_source`.
 pub fn evaluate_derives(
@@ -31,7 +31,7 @@ pub fn evaluate_derives(
     Ok(())
 }
 
-fn evaluate_single_derive(
+pub(super) fn evaluate_single_derive(
     rule: &DerivedRule,
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     errors: &mut Vec<EvalError>,
@@ -71,12 +71,12 @@ fn evaluate_single_derive(
 
         if let Some(matches) = right_index.get(&key) {
             for right in matches {
-                if let Some(instance) = build_derived_instance(rule, left, Some(right), errors) {
+                if let Some(instance) = build_derived_instance(rule, left, Some(right), facts_by_source, errors) {
                     produced.push(instance);
                 }
             }
         } else if rule.kind == DerivedJoinKind::Left
-            && let Some(instance) = build_derived_instance(rule, left, None, errors)
+            && let Some(instance) = build_derived_instance(rule, left, None, facts_by_source, errors)
         {
             produced.push(instance);
         }
@@ -89,6 +89,7 @@ fn build_derived_instance(
     rule: &DerivedRule,
     left: &FactInstance,
     right: Option<&FactInstance>,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
     let mut fields = left.fields.clone();
@@ -129,6 +130,11 @@ fn build_derived_instance(
             source: "",
             ignore: IgnoreRules::default(),
             patterns: &[],
+            cross_facts: Some(CrossFactCtx {
+                facts_by_source,
+                current_source: &rule.left_source,
+                current_fact: left,
+            }),
         };
         match filter.try_matches_with(ctx) {
             Ok(true) => {}
@@ -153,6 +159,11 @@ fn build_derived_instance(
             source: "",
             ignore: IgnoreRules::default(),
             patterns: &[],
+            cross_facts: Some(CrossFactCtx {
+                facts_by_source,
+                current_source: &rule.left_source,
+                current_fact: left,
+            }),
         };
         match computed.expr.eval_with(ctx) {
             Ok(val) => {
@@ -251,6 +262,11 @@ pub fn evaluate_queries(
                     source: "",
                     ignore: IgnoreRules::default(),
                     patterns: &[],
+                    cross_facts: Some(CrossFactCtx {
+                        facts_by_source,
+                        current_source: &rule.source,
+                        current_fact: fact,
+                    }),
                 };
                 match filter.try_matches_with(ctx) {
                     Ok(true) => {}

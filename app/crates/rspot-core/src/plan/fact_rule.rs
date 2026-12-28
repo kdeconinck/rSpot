@@ -32,6 +32,9 @@ pub struct FactRule {
 
     /// Optional compiled explanation (`why`) template.
     pub why: Option<MessageTemplate>,
+
+    /// `true` when this rule must run after cross-fact computed fields are evaluated.
+    pub deferred: bool,
 }
 
 impl FactRule {

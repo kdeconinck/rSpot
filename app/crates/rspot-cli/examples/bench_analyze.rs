@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use rspot_core::{
     Diagnostic, DerivedRule, FactInstance, GroupRule, Interner, JoinRule, QueryRule, SourcePlan, SourceTable,
-    evaluate_derives, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts, evaluate_unique,
-    lower_derived_rules, lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules,
-    lower_source, parse_definition_file,
+    CrossEvalPlan, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins,
+    evaluate_queries, evaluate_source_with_facts, evaluate_unique, lower_cross_fact_plan, lower_derived_rules,
+    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
+    parse_definition_file,
 };
 use rspot_output::{Column, Table};
 
@@ -44,6 +45,7 @@ struct GeneratedRepo {
 struct CompiledSuite {
     plans: Vec<SourcePlan>,
     derives: Vec<DerivedRule>,
+    cross_plan: CrossEvalPlan,
     joins: Vec<JoinRule>,
     groups: Vec<GroupRule>,
     queries: Vec<QueryRule>,
@@ -294,11 +296,17 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
     let io = io_start.elapsed();
 
     let mut diagnostics = Vec::new();
-    let has_derives = !suite.derives.is_empty();
+    let has_cross_computed = suite.plans.iter().any(SourcePlan::has_cross_computed);
+    let has_deferred_rules = suite
+        .plans
+        .iter()
+        .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
+    let has_cross_plan = !suite.cross_plan.is_empty();
     let has_joins = !suite.joins.is_empty();
     let has_groups = !suite.groups.is_empty();
     let has_queries = !suite.queries.is_empty();
-    let has_cross_source = has_derives || has_joins || has_groups || has_queries;
+    let has_cross_source =
+        has_cross_computed || has_deferred_rules || has_cross_plan || has_joins || has_groups || has_queries;
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
     let mut eval = Duration::ZERO;
     let mut cross = Duration::ZERO;
@@ -321,7 +329,7 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
         eval += eval_start.elapsed();
 
         let cross_start = Instant::now();
-        if !plan.unique_rules.is_empty() {
+        if !has_cross_computed && !plan.unique_rules.is_empty() {
             let found = evaluate_unique(plan, &plan_facts)
                 .map_err(|errs| format!("Unique eval failed with {} error(s).", errs.len()))?;
             diagnostics.extend(found);
@@ -336,9 +344,26 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
 
     if has_cross_source {
         let cross_start = Instant::now();
-        if has_derives {
-            evaluate_derives(&suite.derives, &mut facts_by_source)
-                .map_err(|errs| format!("Derive eval failed with {} error(s).", errs.len()))?;
+        if has_cross_plan {
+            evaluate_cross_plan(&suite.cross_plan, &suite.plans, &suite.derives, &mut facts_by_source)
+                .map_err(|errs| format!("Cross eval failed with {} error(s).", errs.len()))?;
+        }
+        if has_cross_computed {
+            for plan in &suite.plans {
+                if !plan.unique_rules.is_empty() {
+                    let name = suite.interner.resolve(plan.name);
+                    if let Some(plan_facts) = facts_by_source.get(name) {
+                        let found = evaluate_unique(plan, plan_facts)
+                            .map_err(|errs| format!("Unique eval failed with {} error(s).", errs.len()))?;
+                        diagnostics.extend(found);
+                    }
+                }
+            }
+        }
+        if has_deferred_rules {
+            let found = evaluate_deferred_fact_rules(&suite.plans, &suite.interner, &facts_by_source)
+                .map_err(|errs| format!("Fact rule eval failed with {} error(s).", errs.len()))?;
+            diagnostics.extend(found);
         }
         if has_joins {
             let found = evaluate_joins(&suite.joins, &facts_by_source)
@@ -382,6 +407,7 @@ fn compile_definition(path: &Path) -> Result<CompiledSuite, String> {
     }
 
     let derives = lower_derived_rules(&ast.derive_rules, &plans, &interner).map_err(|err| err.message)?;
+    let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).map_err(|err| err.message)?;
     let joins =
         lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
     let groups =
@@ -391,6 +417,7 @@ fn compile_definition(path: &Path) -> Result<CompiledSuite, String> {
     Ok(CompiledSuite {
         plans,
         derives,
+        cross_plan,
         joins,
         groups,
         queries,

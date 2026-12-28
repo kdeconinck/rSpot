@@ -206,6 +206,30 @@ fact Settings match "settings" braces {
 }
 ```
 
+Computed fields on `fact` and `derive` rules (and `where` clauses on `derive` and top-level `for each` rules) can
+also query other facts across files and sources using existing join relations (`matching ... on (...)`, `within`,
+`before`, `after`, `same line as`, `adjacent to`):
+
+```rspot
+fact Route match verb:ident path:ident handler:ident {
+  has_doc = exists matching Docs.Doc on (verb, path)
+  doc_count = count(matching Docs.Doc on (verb, path))
+  service = lookup(matching Handlers.Handler on (handler == name), service).lower()
+}
+```
+
+- `exists <relation> Source.Fact [on (...)]` returns `true` when at least one other fact matches.
+- `count(<relation> Source.Fact [on (...)])` returns the number of matching facts as an integer.
+- `lookup(<relation> Source.Fact [on (...)], <field>)` returns `<field>` from the first matching fact (innermost
+  for `within`, nearest following for `before`, nearest preceding for `after`, and sorted by `file.path` then
+  `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line` and `""` for other fields.
+- `matching ... on (...)` accepts shorthand `key` or `left_key == right_key` pairs, including dotted names.
+- When both sides refer to the same `Source.Fact`, a fact never matches itself.
+- Cross-fact computed fields are evaluated after extraction in topological order alongside `derive` rules; cycles,
+  unknown target facts, unknown join keys, and unknown lookup fields fail at compile time.
+- Cross-fact computed fields cannot use scoped pattern operators (`contains`, `count(target, pattern)`, `all`/`any`/
+  `none`, `item`, `item_count`). Single-file `rspot inspect` evaluates local computed fields only.
+
 A `fact` can also end with a nested `match` on its last balanced group. One fact is extracted per inner match, with
 the outer and inner captures as fields:
 
