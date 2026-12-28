@@ -30,8 +30,8 @@ pub use interner::{Interner, Symbol};
 pub use lexer::{IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, lex_literals_with_comments};
 pub use line_map::{LineCol, LineMap};
 pub use plan::{
-    CommentSpec, CompiledDefinition, ForbidRule, InterpSpec, LowerError, RuleStep, SourcePlan, StringEscape,
-    StringSpec, TokenDef, TokenExpr, TokenPattern, lower_source,
+    CommentSpec, CompiledDefinition, ForbidRule, InterpSpec, LowerError, MessageTemplate, RuleStep, SourcePlan,
+    StringEscape, StringSpec, TemplatePart, TokenDef, TokenExpr, TokenPattern, lower_source,
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;

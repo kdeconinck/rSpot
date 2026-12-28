@@ -29,7 +29,8 @@ fn evaluate_forbid_with_patterns(
             severity: matched.severity,
             source: file.id(),
             span: matched.span,
-            message: rule.message.clone(),
+            message: rule.message.render(&matched.captures, file.text()),
+            why: rule.why.as_ref().map(|tpl| tpl.render(&matched.captures, file.text())),
         })
         .collect()
 }
@@ -373,7 +374,8 @@ mod tests {
             steps: token_ids.into_iter().map(RuleStep::Token).collect(),
             captures: Vec::new(),
             excludes: Vec::new(),
-            message: "Remove TODO.".to_string(),
+            message: crate::MessageTemplate::literal("Remove TODO."),
+            why: None,
         }
     }
 
@@ -833,6 +835,32 @@ source x from "*.x" {
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_interpolates_message_and_why_with_escapes_and_brackets() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid target:ident "(" ... ")"
+    message "Avoid '{target}' [deprecated] {{literal}}."
+    why "Replace '{target}'."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "alert(1)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id));
+
+        // Assert.
+        assert_eq!(
+            (diagnostics[0].message.as_str(), diagnostics[0].why.as_deref()),
+            ("Avoid 'alert' [deprecated] {literal}.", Some("Replace 'alert'."))
+        );
     }
 
     #[test]

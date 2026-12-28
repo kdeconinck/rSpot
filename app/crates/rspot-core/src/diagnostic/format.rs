@@ -38,6 +38,7 @@ mod tests {
             source,
             span: Span::new(5, 9),
             message: message.to_string(),
+            why: None,
         };
 
         (diagnostic, sources)

@@ -367,7 +367,13 @@ impl<'a> Parser<'a> {
         let pattern = self.parse_forbid_pattern()?;
         let excludes = self.parse_optional_excludes()?;
         self.expect_keyword("message")?;
-        let message = self.expect_string("a message string")?;
+        let message = self.expect_literal("a message string")?;
+        let why = if self.peek_is_keyword("why") {
+            self.expect_keyword("why")?;
+            Some(self.expect_literal("a why explanation string")?)
+        } else {
+            None
+        };
 
         Ok(RuleAst {
             severity,
@@ -375,7 +381,8 @@ impl<'a> Parser<'a> {
             id_span: id_token.span,
             pattern,
             excludes,
-            message: message.value,
+            message,
+            why,
         })
     }
 
@@ -1009,6 +1016,22 @@ source txt from "**/*.txt" {
     }
 
     #[test]
+    fn parse_definition_why_clause_parses_optional_explanation() {
+        // Arrange.
+        let source =
+            r#"source x from "*.x" { warn R forbid target:ident message "Bad '{target}'." why "Avoid '{target}'." }"#;
+
+        // Act.
+        let ast = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(
+            ast.rules[0].why.as_ref().map(|lit| lit.value.as_str()),
+            Some("Avoid '{target}'.")
+        );
+    }
+
+    #[test]
     fn parse_definition_named_capture_parses_capture_node() {
         // Arrange.
         let source = r#"source x from "*.x" { warn R forbid target:ident message "m" }"#;
@@ -1118,7 +1141,7 @@ source txt from "**/*.txt" {
         let ast = parse_definition(source).unwrap();
 
         // Assert.
-        assert_eq!(ast.rules[0].message, "Say \"hi\"");
+        assert_eq!(ast.rules[0].message.value, "Say \"hi\"");
     }
 
     #[test]

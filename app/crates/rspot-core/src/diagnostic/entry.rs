@@ -23,4 +23,7 @@ pub struct Diagnostic {
 
     /// Human-readable diagnostic message.
     pub message: String,
+
+    /// Optional explanation describing why the rule fired or how to fix it.
+    pub why: Option<String>,
 }

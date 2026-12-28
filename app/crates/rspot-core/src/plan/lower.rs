@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    CommentSpec, ForbidRule, InterpSpec, LowerError, RuleStep, SourcePlan, StringEscape, StringSpec, TokenDef,
-    TokenExpr, TokenPattern,
+    CommentSpec, ForbidRule, InterpSpec, LowerError, MessageTemplate, RuleStep, SourcePlan, StringEscape, StringSpec,
+    TokenDef, TokenExpr, TokenPattern,
 };
 use crate::{
     BuiltinToken, CommentSpecAst, Interner, InterpSpecAst, PatternDeclAst, PatternItemAst, SourceAst, StringSpecAst,
@@ -43,6 +43,11 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     for rule in &ast.rules {
         let captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
         let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens)?;
+        let message = MessageTemplate::compile(&rule.message.value, &captures, rule.message.span)?;
+        let why = match &rule.why {
+            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &captures, why_lit.span)?),
+            None => None,
+        };
 
         let id = interner.intern(&rule.id);
 
@@ -52,7 +57,8 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             steps,
             captures: captures.into_iter().collect(),
             excludes: rule.excludes.clone(),
-            message: rule.message.clone(),
+            message,
+            why,
         });
     }
 
@@ -588,13 +594,13 @@ source txt from "**/*.txt" {
                 interner.resolve(rule.id),
                 rule.severity,
                 rule.steps.as_slice(),
-                rule.message.as_str()
+                rule.message.parts()
             ),
             (
                 "NO_TODO",
                 Severity::Warn,
                 [crate::RuleStep::Token(TokenId(0))].as_slice(),
-                "Remove TODO."
+                [crate::TemplatePart::Literal("Remove TODO.".to_string())].as_slice()
             )
         );
     }
@@ -775,6 +781,34 @@ source txt from "*.txt" {
 
         // Assert.
         assert_eq!(err.message, "character range 'z'..'a' is reversed");
+    }
+
+    #[test]
+    fn lower_source_unknown_message_placeholder_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid target:ident message "Bad '{missing}'." }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown placeholder '{missing}' in message template");
+    }
+
+    #[test]
+    fn lower_source_unknown_why_placeholder_returns_error() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid target:ident message "ok" why "See '{nope}'." }"#;
+        let ast = parse_definition(source).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err = lower_source(&ast, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown placeholder '{nope}' in message template");
     }
 
     #[test]

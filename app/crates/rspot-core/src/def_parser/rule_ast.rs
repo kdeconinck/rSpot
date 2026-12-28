@@ -16,7 +16,7 @@ pub struct LiteralAst {
     pub span: Span,
 }
 
-/// Parsed representation of a `warn|error|info <ID> forbid <item>... [excluding "<glob>", ...] message "<text>"` rule.
+/// Parsed representation of a rule with `forbid`, `message`, and optional `excluding` / `why` clauses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleAst {
     /// Severity level declared for the rule.
@@ -34,6 +34,9 @@ pub struct RuleAst {
     /// Unescaped glob patterns excluding this rule from matching files.
     pub excludes: Vec<String>,
 
-    /// Unescaped diagnostic message template.
-    pub message: String,
+    /// Unescaped diagnostic message template and span.
+    pub message: LiteralAst,
+
+    /// Optional unescaped explanation (`why`) template and span.
+    pub why: Option<LiteralAst>,
 }
