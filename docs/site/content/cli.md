@@ -6,7 +6,7 @@ with `test`; enforce the policy across a directory with `analyze`.
 To try the first testing release with Docker:
 
 ```sh
-docker run --rm ghcr.io/kdeconinck/rspot:v0.1.0-beta1 --help
+docker run -it --rm ghcr.io/kdeconinck/rspot:v0.1.0-beta1 --help
 ```
 
 See [Start with Docker](installation.md#start-with-docker) to mount your files and run these commands against

@@ -32,6 +32,6 @@ To build and test the container locally:
 
 ```sh
 docker build -t rspot:local .
-docker run --rm rspot:local --help
-docker run --rm -v "$PWD/examples:/work:ro" rspot:local test no-todo/rules.rspot
+docker run -it --rm rspot:local --help
+docker run -it --rm -v "$PWD/examples:/work:ro" rspot:local test no-todo/rules.rspot
 ```
