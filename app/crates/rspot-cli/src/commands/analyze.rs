@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
@@ -33,6 +34,7 @@ impl Command for AnalyzeCommand {
         let def_path = Path::new(&args.positionals()[0]);
         let target_dir = Path::new(&args.positionals()[1]);
 
+        let started = Instant::now();
         let mut interner = Interner::new();
         let plan = match load_plan(def_path, &mut interner) {
             Ok(plan) => plan,
@@ -54,8 +56,9 @@ impl Command for AnalyzeCommand {
 
         let diagnostics = run_plan(&plan, &files);
         let counts = count_severities(&diagnostics);
+        let elapsed = started.elapsed();
 
-        render_output(&diagnostics, &files, &counts, color, io);
+        render_output(&diagnostics, &files, &counts, elapsed, color, io);
 
         if counts.errors > 0 {
             ExitCode::FAILURE
@@ -132,6 +135,7 @@ fn render_output(
     diagnostics: &[Diagnostic],
     sources: &SourceTable,
     counts: &SeverityCounts,
+    elapsed: Duration,
     color: bool,
     io: &mut CommandIo<'_>,
 ) {
@@ -148,16 +152,17 @@ fn render_output(
             table.row([styled_badge, location, "-".to_string(), diagnostic.message.clone()]);
         }
 
-        let _ = writeln!(io.stdout, "{}", table.render());
+        let _ = writeln!(io.stdout, "{}\n", table.render());
     }
 
     let _ = writeln!(
         io.stdout,
-        "Analyzed {} file(s): {} error(s), {} warning(s), {} info.",
+        "Analyzed {} file(s): {} error(s), {} warning(s), {} info - Analysis took {:.3} seconds.",
         sources.len(),
         counts.errors,
         counts.warnings,
-        counts.info
+        counts.info,
+        elapsed.as_secs_f64()
     );
 }
 

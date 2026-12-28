@@ -125,7 +125,7 @@ fn analyze_no_matches_reports_zero_findings() {
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
 
-    assert_eq!(stdout, "Analyzed 1 file(s): 0 error(s), 0 warning(s), 0 info.\n");
+    assert!(stdout.contains("Analyzed 1 file(s): 0 error(s), 0 warning(s), 0 info - Analysis took "));
 }
 
 #[test]
@@ -145,5 +145,5 @@ fn analyze_ignores_non_matching_extension() {
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
 
-    assert_eq!(stdout, "Analyzed 0 file(s): 0 error(s), 0 warning(s), 0 info.\n");
+    assert!(stdout.contains("Analyzed 0 file(s): 0 error(s), 0 warning(s), 0 info - Analysis took "));
 }

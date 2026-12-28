@@ -14,7 +14,7 @@ pub fn format_help(command: &CommandSpec, command_path: &[&str], color: bool) ->
     let item_style = Style::new().fg(Color::Green);
     let mut sections = vec![
         format_header(command, command_path, heading_style, color),
-        format_usage(command, command_path, heading_style, color),
+        format_usage(command, command_path, color),
     ];
 
     if !command.subcommands.is_empty() {
@@ -35,7 +35,9 @@ fn format_header(command: &CommandSpec, command_path: &[&str], heading: Style, c
     format!("{path} - {}", command.summary)
 }
 
-fn format_usage(command: &CommandSpec, command_path: &[&str], heading: Style, color: bool) -> String {
+/// Renders the single-line `Usage: ...` string for `command` at `command_path`.
+pub fn format_usage(command: &CommandSpec, command_path: &[&str], color: bool) -> String {
+    let heading = Style::new().bold().fg(Color::Cyan);
     let mut parts = vec![command_path.join(" ")];
 
     if !command.subcommands.is_empty() {

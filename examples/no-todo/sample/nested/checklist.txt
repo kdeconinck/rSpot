@@ -1,0 +1,3 @@
+Checklist
+- Verify docs
+- TODO: run smoke test

@@ -1,0 +1,4 @@
+Release notes
+  TODO: finalize changelog
+Draft looks good otherwise.
+FIXME: update version number

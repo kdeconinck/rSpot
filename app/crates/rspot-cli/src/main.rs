@@ -4,6 +4,7 @@
 // =====================================================================================================================
 //! Command-line entry point for rSpot.
 
+mod banner;
 mod commands;
 mod files;
 
@@ -18,12 +19,18 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
-    let color = AnsiMode::Auto.is_enabled();
+    let no_color = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--no-color");
+    let color = AnsiMode::Auto.is_enabled() && !no_color;
     let mut io = CommandIo {
         stdout: &mut stdout,
         stderr: &mut stderr,
         color,
     };
+
+    let _ = writeln!(io.stdout, "{}\n", banner::format_banner(rspot_core::version(), color));
 
     build_router().dispatch(&args, &mut io)
 }

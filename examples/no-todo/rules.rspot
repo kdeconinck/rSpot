@@ -1,0 +1,10 @@
+// Flags leftover TODO and FIXME markers in plain-text notes.
+source txt from "**/*.txt" {
+  warn NO_TODO
+    forbid "TODO"
+    message "Remove 'TODO' before shipping."
+
+  error NO_FIXME
+    forbid "FIXME"
+    message "Resolve 'FIXME' before merging."
+}

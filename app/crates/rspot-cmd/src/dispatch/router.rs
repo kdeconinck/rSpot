@@ -6,7 +6,7 @@
 use std::process::ExitCode;
 
 use super::{Command, CommandIo};
-use crate::{CommandSpec, format_help, parse_args};
+use crate::{CommandSpec, format_help, format_usage, parse_args};
 
 /// Registers CLI subcommands, renders help, and dispatches invocations to handlers.
 pub struct Router {
@@ -54,6 +54,7 @@ impl Router {
         }
 
         let Some(handler) = self.find_command(&raw_args[0]) else {
+            let _ = writeln!(io.stderr, "{}\n", format_usage(&root_spec, &[self.name], io.color));
             io.write_error(&format!("Unknown command '{}'.", raw_args[0]));
 
             return ExitCode::FAILURE;
@@ -75,6 +76,11 @@ impl Router {
         let parsed = match parse_args(&root_spec, raw_args) {
             Ok(parsed) => parsed,
             Err(err) => {
+                let _ = writeln!(
+                    io.stderr,
+                    "{}\n",
+                    format_usage(&sub_spec, &[self.name, sub_spec.name], io.color)
+                );
                 io.write_error(&err.to_string());
 
                 return ExitCode::FAILURE;
@@ -249,7 +255,7 @@ mod tests {
         let (_, _, stderr) = run_router(&args);
 
         // Assert.
-        assert_eq!(stderr, "[Error]: Unknown command 'bogus'.\n");
+        assert_eq!(stderr, "Usage: rspot <COMMAND>\n\n[Error]: Unknown command 'bogus'.\n");
     }
 
     #[test]
@@ -261,7 +267,10 @@ mod tests {
         let (_, _, stderr) = run_router(&args);
 
         // Assert.
-        assert_eq!(stderr, "[Error]: Missing required argument '<text>'.\n");
+        assert_eq!(
+            stderr,
+            "Usage: rspot echo [OPTIONS] <text>\n\n[Error]: Missing required argument '<text>'.\n"
+        );
     }
 
     #[test]
@@ -283,9 +292,6 @@ mod tests {
 
         // Assert.
         let output = String::from_utf8(stderr).unwrap();
-        assert_eq!(
-            output,
-            "\x1b[1;31m[Error]\x1b[0m: Missing required argument '<text>'.\n"
-        );
+        assert!(output.ends_with("\n\n\x1b[1;31m[Error]\x1b[0m: Missing required argument '<text>'.\n"));
     }
 }

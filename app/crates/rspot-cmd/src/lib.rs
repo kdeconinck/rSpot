@@ -9,6 +9,6 @@ mod parser;
 mod spec;
 
 pub use dispatch::{Command, CommandIo, Router};
-pub use help::format_help;
+pub use help::{format_help, format_usage};
 pub use parser::{ParseError, ParsedArgs, parse_args};
 pub use spec::{ArgSpec, CommandSpec, FlagKind, FlagSpec};
