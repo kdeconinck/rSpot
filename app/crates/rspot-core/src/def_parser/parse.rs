@@ -716,6 +716,10 @@ impl<'a> Parser<'a> {
             });
         }
 
+        if let Some(negated) = self.try_parse_in_keyword()? {
+            return self.parse_in_items(left, negated);
+        }
+
         let op = match self.peek().map(|token| token.kind) {
             Some(DefTokenKind::EqEq) => CmpOp::Eq,
             Some(DefTokenKind::BangEq) => CmpOp::NotEq,
@@ -733,6 +737,41 @@ impl<'a> Parser<'a> {
             op,
             left: Box::new(left),
             right: Box::new(right),
+        })
+    }
+
+    fn try_parse_in_keyword(&mut self) -> Result<Option<bool>, DefParseError> {
+        if self.peek_is_keyword("in") {
+            self.cursor += 1;
+
+            return Ok(Some(false));
+        }
+
+        if self.peek_is_keyword("not") {
+            self.expect_keyword("not")?;
+            self.expect_keyword("in")?;
+
+            return Ok(Some(true));
+        }
+
+        Ok(None)
+    }
+
+    fn parse_in_items(&mut self, value: ExprAst, negated: bool) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let mut items = vec![self.parse_expr_unary()?];
+
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.cursor += 1;
+            items.push(self.parse_expr_unary()?);
+        }
+
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::In {
+            value: Box::new(value),
+            items,
+            negated,
         })
     }
 
@@ -1708,6 +1747,18 @@ source txt from "**/*.txt" {
 
         // Assert.
         assert_eq!(err.span, Span::new(26, 32));
+    }
+
+    #[test]
+    fn parse_definition_empty_in_list_reports_exact_span() {
+        // Arrange.
+        let source = r#"source x from "*.x" { warn R forbid p:ident where p in () message "m" }"#;
+
+        // Act.
+        let err = parse_definition(source).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.span, Span::new(56, 57));
     }
 
     #[test]

@@ -410,6 +410,14 @@ fn lower_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx<'_>) -> 
             left: Box::new(lower_expr(left, allowed, ctx)?),
             right: Box::new(lower_expr(right, allowed, ctx)?),
         }),
+        ExprAst::In { value, items, negated } => Ok(WhereExpr::In {
+            value: Box::new(lower_expr(value, allowed, ctx)?),
+            items: items
+                .iter()
+                .map(|item| lower_expr(item, allowed, ctx))
+                .collect::<Result<Vec<_>, _>>()?,
+            negated: *negated,
+        }),
         ExprAst::And(left, right) => Ok(WhereExpr::And(
             Box::new(lower_expr(left, allowed, ctx)?),
             Box::new(lower_expr(right, allowed, ctx)?),

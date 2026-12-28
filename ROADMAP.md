@@ -201,6 +201,9 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 - [x] **Phase 42: `where` comparison & boolean operators**
   Add `==`, `!=`, `<`, `<=`, `>`, `>=`, `!`, `&&`, `||` over captured strings/ints/bools. Unit-test precedence and
   short-circuit behavior.
+- [x] **Phase 42a: Set membership (`in` / `not in`)**
+  Add `value in ("a", "b")` and `value not in (...)` to `where` expressions. Unit-test strings, integers, helper
+  results, negation, and the empty-list parse error.
 - [x] **Phase 43: String helper methods**
   Add `.unquote()`, `.trim()`, `.lower()`, `.startsWith()`, and `.endsWith()` in `where` and interpolation.
   Unit-test each helper, including empty/quoted inputs.

@@ -79,6 +79,18 @@ pub enum WhereExpr {
         right: Box<WhereExpr>,
     },
 
+    /// Set membership (`value [not] in (a, b, ...)`).
+    In {
+        /// Value tested for membership.
+        value: Box<WhereExpr>,
+
+        /// Candidate expressions, compared with `==` in order.
+        items: Vec<WhereExpr>,
+
+        /// `true` for `not in`, `false` for `in`.
+        negated: bool,
+    },
+
     /// Short-circuit logical AND (`lhs && rhs`).
     And(Box<WhereExpr>, Box<WhereExpr>),
 
@@ -168,6 +180,20 @@ impl WhereExpr {
                 let rhs = right.eval_with(ctx)?;
 
                 eval_compare(*op, lhs, rhs).map(Value::Bool)
+            }
+            Self::In { value, items, negated } => {
+                let needle = value.eval_with(ctx)?;
+                let mut found = false;
+
+                for item in items {
+                    if eval_compare(CmpOp::Eq, needle.clone(), item.eval_with(ctx)?)? {
+                        found = true;
+
+                        break;
+                    }
+                }
+
+                Ok(Value::Bool(found != *negated))
             }
             Self::And(left, right) => {
                 if !left.eval_with(ctx)?.into_bool()? {

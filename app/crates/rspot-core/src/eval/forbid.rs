@@ -1935,6 +1935,181 @@ source x from "*.x" {
     }
 
     #[test]
+    fn evaluate_source_where_in_matches_listed_values() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p in ("alpha", "gamma")
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "alpha beta gamma");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["alpha", "gamma"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_not_in_matches_unlisted_values() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p not in ("alpha", "gamma")
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "alpha beta gamma");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["beta"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_in_single_item_list_matches_that_value() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p in ("beta")
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "alpha beta gamma");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["beta"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_in_accepts_helper_result_as_value() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p.first("_") in ("a", "c")
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "a_1 b_2 c_3");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["a_1", "c_3"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_in_compares_integers() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p.parts("_") in (1, 3)
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "a b_c d_e_f");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["a", "d_e_f"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_in_combines_with_boolean_operators() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where p in ("a", "b") && p != "b"
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "a b c");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["a"]);
+    }
+
+    #[test]
+    fn evaluate_source_where_negated_in_group_excludes_listed_values() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  warn R
+    forbid p:ident
+    where !(p in ("a"))
+    message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "a b");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["b"]);
+    }
+
+    #[test]
     fn evaluate_source_where_comparison_filters_matches() {
         // Arrange.
         let plan = plan_for(

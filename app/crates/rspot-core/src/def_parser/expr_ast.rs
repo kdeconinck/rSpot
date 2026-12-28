@@ -117,6 +117,18 @@ pub enum ExprAst {
         right: Box<ExprAst>,
     },
 
+    /// Set membership (`value [not] in (a, b, ...)`).
+    In {
+        /// Value tested for membership.
+        value: Box<ExprAst>,
+
+        /// Candidate expressions, compared with `==` in order.
+        items: Vec<ExprAst>,
+
+        /// `true` for `not in`, `false` for `in`.
+        negated: bool,
+    },
+
     /// Short-circuit logical AND (`lhs && rhs`).
     And(Box<ExprAst>, Box<ExprAst>),
 
