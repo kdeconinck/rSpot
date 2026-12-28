@@ -2308,6 +2308,58 @@ source x from "*.x" {
     }
 
     #[test]
+    fn evaluate_source_for_each_where_contains_searches_fact_field() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  fact Block match "block" name:ident body:braces
+  warn R
+    for each b in Block
+    where b.body contains ("shared" "." ident)
+    message "{b.name}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "block a { shared.x } block b { other.x }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["a"]);
+    }
+
+    #[test]
+    fn evaluate_source_for_each_where_does_not_contain_searches_fact_field() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  fact Block match "block" name:ident body:braces
+  warn R
+    for each b in Block
+    where b.body does not contain ("shared" "." ident)
+    message "{b.name}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "block a { shared.x } block b { other.x }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|diag| diag.message.as_str()).collect();
+
+        assert_eq!(messages, vec!["b"]);
+    }
+
+    #[test]
     fn evaluate_source_where_comparison_filters_matches() {
         // Arrange.
         let plan = plan_for(

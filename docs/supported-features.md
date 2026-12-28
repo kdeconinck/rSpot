@@ -216,6 +216,7 @@ any left-hand fact that *does* match a right-hand fact on the given key(s).
 - Set membership: `value in ("a", "b")` and `value not in ("a", "b")` compare with `==` against each item; items
   may be strings, integers, captures, or helper calls, and the list needs at least one item
 - Scoped pattern checks: `target contains <pattern>` and `target does not contain <pattern>`
+  (`target` may be a capture or, in `for each` rules, a fact field such as `r.body`)
 
 ### String Helper Methods
 

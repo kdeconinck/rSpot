@@ -227,11 +227,8 @@ impl WhereExpr {
                 tokens,
                 negated,
             } => {
-                let span = ctx
-                    .captures
-                    .get(target)
-                    .ok_or_else(|| format!("unbound capture '{target}'"))?;
-                let inner = strip_outer_delimiters(span.slice(ctx.source));
+                let text = contains_target_text(&ctx, target)?;
+                let inner = strip_outer_delimiters(&text);
                 let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
                 let found = (0..stream.len()).any(|start| {
                     let match_ctx = crate::eval::MatchCtx {
@@ -291,6 +288,18 @@ pub fn apply_string_method(method: StringMethod, text: &str, args: &[Value]) -> 
         StringMethod::Replace => replace_all(text, str_arg(args, 0, "replace")?, str_arg(args, 1, "replace")?),
         StringMethod::Matches => Ok(Value::Bool(wildcard_match(str_arg(args, 0, "matches")?, text))),
         StringMethod::Part => part_at(text, separator(args, "part")?, int_arg(args, 1, "part")?),
+    }
+}
+
+/// Resolves the text searched by `contains`: a rule capture, or a fact field value in `for each` rules.
+fn contains_target_text(ctx: &EvalCtx<'_>, target: &str) -> Result<String, String> {
+    if let Some(span) = ctx.captures.get(target) {
+        return Ok(span.slice(ctx.source).to_string());
+    }
+
+    match ctx.values.and_then(|values| values.get(target)) {
+        Some(Value::Str(text)) => Ok(text.clone()),
+        _ => Err(format!("unbound capture '{target}'")),
     }
 }
 
