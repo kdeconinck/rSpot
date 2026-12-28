@@ -81,5 +81,20 @@ Demonstrates multiple `source` blocks, top-level cross-source `require`/`forbid 
 cargo run -- test ../examples/multi-file-demo/rules.rspot
 ```
 
-> Note: `rspot analyze` currently evaluates the first `source` block only; cross-source joins are executed via
-> `rspot test`.
+## `json-config-suite` (`analyze` & `test`)
+
+Real-world JSON configuration suite checking for missing `appsettings.Development.json` companion files per directory
+and banned nested keys under `"Security"` across a multi-folder fixture repository:
+
+```sh
+cargo run -- analyze ../examples/json-config-suite/rules.rspot ../examples/json-config-suite/repo
+cargo run -- test ../examples/json-config-suite/rules.rspot
+```
+
+Expected behavior:
+
+- Analyzes 8 JSON files across 5 service directories (`auth`, `billing`, `catalog`, `notifications`, `orders`).
+- Flags missing companion files in `services/billing` and `services/notifications`.
+- Flags banned `"AllowPlainText"` nested under `"Security"` in `services/billing` and `services/orders`, while
+  ignoring the same key under `"Examples"` in `services/catalog`.
+- Exits with code `1` due to the 2 `BANNED_NESTED_KEY` errors.

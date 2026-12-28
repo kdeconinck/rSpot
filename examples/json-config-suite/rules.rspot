@@ -1,0 +1,87 @@
+// Real-world JSON configuration suite validating companion files per directory and banned nested keys.
+source AppSettings from "**/appsettings.json" {
+  fact Settings match braces
+
+  error BANNED_NESTED_KEY
+    forbid braces match (section:str ":" body:braces)
+    where section.unquote() == "Security" && body contains ("\"AllowPlainText\"" ":")
+    message "Banned key 'AllowPlainText' under '{section.unquote()}'."
+    why "Production settings must not enable plain-text transport."
+}
+
+source DevAppSettings from "**/appsettings.Development.json" {
+  fact DevSettings match braces
+}
+
+warn MISSING_DEV_SETTINGS
+  require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir)
+  message "Directory '{file.dir}' is missing 'appsettings.Development.json'."
+  why "Each service needs a development configuration companion file."
+
+test "Flags AllowPlainText directly under Security." on AppSettings """
+  {
+    "Logging": {
+      "Default": "Information"
+    },
+    "Security": {
+      "AllowPlainText": true
+    }
+  }
+""" expect BANNED_NESTED_KEY at 5
+
+test "Flags AllowPlainText nested deeper inside Security." on AppSettings """
+  {
+    "Security": {
+      "Tls": {
+        "AllowPlainText": true
+      }
+    }
+  }
+""" expect BANNED_NESTED_KEY at 2
+
+test "Allows AllowPlainText under a non-Security section." on AppSettings """
+  {
+    "Examples": {
+      "AllowPlainText": false
+    }
+  }
+""" expect none
+
+test "Allows a clean Security section." on AppSettings """
+  {
+    "Security": {
+      "RequireHttps": true
+    }
+  }
+""" expect none
+
+test "Allows escaped key text inside a string value." on AppSettings """
+  {
+    "Security": {
+      "Note": "Never set \"AllowPlainText\": true"
+    }
+  }
+""" expect none
+
+test "Flags directory missing appsettings.Development.json." {
+  file "services/auth/appsettings.json" = """
+    {}
+  """;
+  file "services/auth/appsettings.Development.json" = """
+    {}
+  """;
+  file "services/billing/appsettings.json" = """
+    {}
+  """;
+  expect MISSING_DEV_SETTINGS at 1
+}
+
+test "Passes when every service directory has its companion file." {
+  file "services/auth/appsettings.json" = """
+    {}
+  """;
+  file "services/auth/appsettings.Development.json" = """
+    {}
+  """;
+  expect none
+}

@@ -238,7 +238,7 @@ Goal: 1 literal token (`"TODO"`), 1 rule (`forbid`), 1 CLI command working end-t
 
 Prove the engine and syntax against realistic multi-file repositories across distinct languages.
 
-- [ ] **Phase 53: Config suite (JSON)**
+- [x] **Phase 53: Config suite (JSON)**
   Write a real-world JSON rule suite (missing companion file per directory + banned nested key) and test it on a
   multi-folder fixture repository.
 - [ ] **Phase 54: Policy suite (declarative DSL)**

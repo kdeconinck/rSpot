@@ -3,6 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Handler for the `rspot analyze <def> <dir>` subcommand.
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -10,10 +11,12 @@ use std::time::{Duration, Instant};
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{CompiledDefinition, Diagnostic, Severity, SourceTable};
+use rspot_core::{
+    Diagnostic, FactInstance, Severity, SourceTable, evaluate_joins, evaluate_source, evaluate_unique, extract_facts,
+};
 use rspot_output::Table;
 
-use crate::definition::load_definition;
+use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
 
 /// Runs a `.rspot` definition against every matching file in a directory.
@@ -43,7 +46,16 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let files = match load_sources(&loaded.compiled, target_dir) {
+        let suite = match loaded.compile_suite(def_path) {
+            Ok(suite) => suite,
+            Err(message) => {
+                io.write_error(&message);
+
+                return ExitCode::FAILURE;
+            }
+        };
+
+        let files = match load_sources(&suite, target_dir) {
             Ok(table) => table,
             Err(message) => {
                 io.write_error(&message);
@@ -52,7 +64,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let diagnostics = run_plan(&loaded.compiled, &files);
+        let diagnostics = run_suite(&suite, &files);
         let counts = count_severities(&diagnostics);
         let elapsed = started.elapsed();
 
@@ -72,8 +84,8 @@ struct SeverityCounts {
     info: usize,
 }
 
-fn load_sources(compiled: &CompiledDefinition, root: &Path) -> Result<SourceTable, String> {
-    let paths = collect_files_matching(root, |path| compiled.plan().matches_path(path))
+fn load_sources(suite: &CompiledSuite, root: &Path) -> Result<SourceTable, String> {
+    let paths = collect_files_matching(root, |path| suite.plans.iter().any(|plan| plan.matches_path(path)))
         .map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
 
     let mut table = SourceTable::new();
@@ -94,22 +106,49 @@ fn relative_display(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn run_plan(compiled: &CompiledDefinition, sources: &SourceTable) -> Vec<Diagnostic> {
+fn run_suite(suite: &CompiledSuite, sources: &SourceTable) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let has_unique = !compiled.plan().unique_rules.is_empty();
-    let mut all_facts = Vec::new();
+    let has_joins = !suite.joins.is_empty();
+    let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
 
-    for file in sources.iter() {
-        diagnostics.extend(compiled.evaluate(file));
+    for plan in &suite.plans {
+        let need_facts = has_joins || !plan.unique_rules.is_empty();
+        let mut plan_facts = Vec::new();
 
-        if has_unique {
-            all_facts.extend(compiled.extract_facts(file));
+        for file in sources.iter() {
+            if !plan.matches_path(file.path()) {
+                continue;
+            }
+
+            diagnostics.extend(evaluate_source(plan, file));
+
+            if need_facts {
+                plan_facts.extend(extract_facts(plan, file));
+            }
+        }
+
+        if !plan.unique_rules.is_empty() {
+            diagnostics.extend(evaluate_unique(plan, &plan_facts));
+        }
+
+        if has_joins {
+            let source_name = suite.interner.resolve(plan.name).to_string();
+            facts_by_source.insert(source_name, plan_facts);
         }
     }
 
-    if has_unique {
-        diagnostics.extend(compiled.evaluate_unique(&all_facts));
+    if has_joins {
+        diagnostics.extend(evaluate_joins(&suite.joins, &facts_by_source));
     }
+
+    diagnostics.sort_by(|a, b| {
+        sources
+            .get(a.source)
+            .path()
+            .cmp(sources.get(b.source).path())
+            .then_with(|| a.span.start.cmp(&b.span.start))
+            .then_with(|| suite.interner.resolve(a.rule_id).cmp(suite.interner.resolve(b.rule_id)))
+    });
 
     diagnostics
 }

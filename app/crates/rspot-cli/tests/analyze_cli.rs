@@ -190,3 +190,55 @@ fn analyze_multiple_from_and_excluding_filters_target_files() {
 
     assert!(stdout.contains("Analyzed 2 file(s): 1 error(s), 0 warning(s), 0 info - Analysis took "));
 }
+
+#[test]
+fn analyze_multi_source_join_reports_missing_companion_file() {
+    // Arrange.
+    let ws = TempWorkspace::new("multi_source_join");
+    ws.write(
+        "rules.rspot",
+        concat!(
+            "source AppSettings from \"**/appsettings.json\" { fact Settings match braces }\n",
+            "source DevAppSettings from \"**/appsettings.Development.json\" { fact DevSettings match braces }\n",
+            "warn MISSING_DEV require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir) ",
+            "message \"Missing dev settings in '{file.dir}'.\"",
+        ),
+    );
+    ws.write("svc-a/appsettings.json", "{}");
+    ws.write("svc-a/appsettings.Development.json", "{}");
+    ws.write("svc-b/appsettings.json", "{}");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("[Warn]: svc-b/appsettings.json@1:1 - Missing dev settings in 'svc-b'."));
+}
+
+#[test]
+fn analyze_multi_source_join_counts_all_matching_files() {
+    // Arrange.
+    let ws = TempWorkspace::new("multi_source_count");
+    ws.write(
+        "rules.rspot",
+        concat!(
+            "source AppSettings from \"**/appsettings.json\" { fact Settings match braces }\n",
+            "source DevAppSettings from \"**/appsettings.Development.json\" { fact DevSettings match braces }\n",
+            "warn MISSING_DEV require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir) ",
+            "message \"Missing dev settings in '{file.dir}'.\"",
+        ),
+    );
+    ws.write("svc-a/appsettings.json", "{}");
+    ws.write("svc-a/appsettings.Development.json", "{}");
+    ws.write("svc-b/appsettings.json", "{}");
+
+    // Act.
+    let output = ws.run_analyze("rules.rspot");
+
+    // Assert.
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("Analyzed 3 file(s): 0 error(s), 1 warning(s), 0 info - Analysis took "));
+}
