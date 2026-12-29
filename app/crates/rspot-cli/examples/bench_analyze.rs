@@ -12,11 +12,12 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use rspot_core::{
-    CrossEvalPlan, DerivedRule, Diagnostic, FactInstance, GroupRule, Interner, JoinRule, QueryRule, SourcePlan,
-    SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
-    evaluate_source_with_facts, evaluate_unique, lower_cross_fact_plan, lower_derived_rules,
-    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
-    parse_definition_file,
+    CrossEvalPlan, DefineEnv, DerivedRule, Diagnostic, FactInstance, FileSetEnv, GroupRule, Interner, JoinRule,
+    QueryRule, RequireAnyRule, SourcePlan, SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules,
+    evaluate_groups, evaluate_joins, evaluate_queries, evaluate_require_any, evaluate_source_with_facts,
+    evaluate_unique, lower_cross_fact_plan_located, lower_derived_rules_located_with_defines,
+    lower_group_rules_with_defines, lower_join_rules_with_defines, lower_query_rules_with_defines,
+    lower_require_any_rules, lower_source_with_defines, parse_definition_file,
 };
 use rspot_output::{Column, Table};
 
@@ -30,9 +31,14 @@ struct Config {
     bin_path: PathBuf,
 }
 
+enum SuiteRules {
+    File(PathBuf),
+    Generated(fn() -> &'static str),
+}
+
 struct SuiteSpec {
     name: &'static str,
-    rules_path: PathBuf,
+    rules: SuiteRules,
     generator: fn(&Path, usize) -> std::io::Result<GeneratedRepo>,
 }
 
@@ -40,6 +46,9 @@ struct GeneratedRepo {
     matched_files: usize,
     excluded_files: usize,
     total_bytes: u64,
+    touch_file: PathBuf,
+    touch_alt_a: String,
+    touch_alt_b: String,
 }
 
 struct CompiledSuite {
@@ -49,6 +58,7 @@ struct CompiledSuite {
     joins: Vec<JoinRule>,
     groups: Vec<GroupRule>,
     queries: Vec<QueryRule>,
+    require_any: Vec<RequireAnyRule>,
     interner: Interner,
 }
 
@@ -69,6 +79,8 @@ struct BenchResult {
     cli_min: Duration,
     cli_median: Duration,
     cli_max: Duration,
+    warm_median: Duration,
+    incr_median: Duration,
     def_median: Duration,
     io_median: Duration,
     eval_median: Duration,
@@ -116,18 +128,23 @@ fn main() -> Result<(), String> {
     let suites = [
         SuiteSpec {
             name: "json-config-suite",
-            rules_path: examples_dir.join("json-config-suite").join("rules.rspot"),
+            rules: SuiteRules::File(examples_dir.join("json-config-suite").join("rules.rspot")),
             generator: generate_json_repo,
         },
         SuiteSpec {
             name: "policy-suite",
-            rules_path: examples_dir.join("policy-suite").join("rules.rspot"),
+            rules: SuiteRules::File(examples_dir.join("policy-suite").join("rules.rspot")),
             generator: generate_policy_repo,
         },
         SuiteSpec {
             name: "app-code-suite",
-            rules_path: examples_dir.join("app-code-suite").join("rules.rspot"),
+            rules: SuiteRules::File(examples_dir.join("app-code-suite").join("rules.rspot")),
             generator: generate_csharp_repo,
+        },
+        SuiteSpec {
+            name: "cross-fact-suite",
+            rules: SuiteRules::Generated(cross_fact_rules),
+            generator: generate_cross_fact_repo,
         },
     ];
 
@@ -135,12 +152,22 @@ fn main() -> Result<(), String> {
     let mut results = Vec::with_capacity(suites.len());
 
     for suite in &suites {
-        let repo_dir = root.path.join(suite.name);
+        let suite_root = root.path.join(suite.name);
+        let repo_dir = suite_root.join("repo");
         fs::create_dir_all(&repo_dir).map_err(|err| format!("Cannot create '{}': {err}", repo_dir.display()))?;
+        let rules_path = match &suite.rules {
+            SuiteRules::File(path) => path.clone(),
+            SuiteRules::Generated(content) => {
+                let path = suite_root.join("rules.rspot");
+                fs::write(&path, content())
+                    .map_err(|err| format!("Cannot write '{}': {err}", path.display()))?;
+                path
+            }
+        };
         let generated =
             (suite.generator)(&repo_dir, config.files_per_suite).map_err(|err| format!("Generate failed: {err}"))?;
 
-        results.push(benchmark_suite(suite, &repo_dir, &generated, &config)?);
+        results.push(benchmark_suite(suite.name, &rules_path, &repo_dir, &generated, &config)?);
     }
 
     println!(
@@ -150,8 +177,11 @@ fn main() -> Result<(), String> {
         config.bin_path.display()
     );
     println!();
-    println!("End-to-end CLI (`rspot analyze --no-color`):");
+    println!("End-to-end CLI (`rspot analyze --no-color --no-cache`):");
     println!("{}", render_cli_table(&results));
+    println!();
+    println!("CLI cache comparison (median ms):");
+    println!("{}", render_cache_table(&results));
     println!();
     println!("In-process pipeline breakdown (median ms):");
     println!("{}", render_stage_table(&results));
@@ -213,28 +243,56 @@ fn default_binary_path() -> Result<PathBuf, String> {
 }
 
 fn benchmark_suite(
-    suite: &SuiteSpec,
+    name: &'static str,
+    rules_path: &Path,
     repo_dir: &Path,
     generated: &GeneratedRepo,
     config: &Config,
 ) -> Result<BenchResult, String> {
     for _ in 0..WARMUP_RUNS {
-        run_cli_once(&config.bin_path, &suite.rules_path, repo_dir)?;
-        run_inproc_once(&suite.rules_path, repo_dir)?;
+        run_cli_once(&config.bin_path, rules_path, repo_dir, false)?;
+        run_inproc_once(rules_path, repo_dir)?;
     }
 
     let mut cli_times = Vec::with_capacity(config.runs);
     let mut stage_samples = Vec::with_capacity(config.runs);
 
     for _ in 0..config.runs {
-        cli_times.push(run_cli_once(&config.bin_path, &suite.rules_path, repo_dir)?);
-        stage_samples.push(run_inproc_once(&suite.rules_path, repo_dir)?);
+        cli_times.push(run_cli_once(&config.bin_path, rules_path, repo_dir, false)?);
+        stage_samples.push(run_inproc_once(rules_path, repo_dir)?);
     }
+
+    // Populate `.spot-cache/` before timing warm-cache and 1-file-modified runs.
+    run_cli_once(&config.bin_path, rules_path, repo_dir, true)?;
+    for _ in 0..WARMUP_RUNS {
+        run_cli_once(&config.bin_path, rules_path, repo_dir, true)?;
+    }
+
+    let mut warm_times = Vec::with_capacity(config.runs);
+    for _ in 0..config.runs {
+        warm_times.push(run_cli_once(&config.bin_path, rules_path, repo_dir, true)?);
+    }
+
+    let mut incr_times = Vec::with_capacity(config.runs);
+    for run in 0..config.runs {
+        let next = if run % 2 == 0 {
+            &generated.touch_alt_b
+        } else {
+            &generated.touch_alt_a
+        };
+        fs::write(&generated.touch_file, next)
+            .map_err(|err| format!("Cannot update '{}': {err}", generated.touch_file.display()))?;
+        incr_times.push(run_cli_once(&config.bin_path, rules_path, repo_dir, true)?);
+    }
+    fs::write(&generated.touch_file, &generated.touch_alt_a)
+        .map_err(|err| format!("Cannot restore '{}': {err}", generated.touch_file.display()))?;
 
     cli_times.sort();
     let cli_min = cli_times[0];
     let cli_max = cli_times[cli_times.len() - 1];
     let cli_median = median(&mut cli_times);
+    let warm_median = median(&mut warm_times);
+    let incr_median = median(&mut incr_times);
 
     let mut defs: Vec<Duration> = stage_samples.iter().map(|s| s.def).collect();
     let mut ios: Vec<Duration> = stage_samples.iter().map(|s| s.io).collect();
@@ -244,13 +302,15 @@ fn benchmark_suite(
     let diagnostics = stage_samples[0].diagnostics;
 
     Ok(BenchResult {
-        name: suite.name,
+        name,
         matched_files: generated.matched_files,
         excluded_files: generated.excluded_files,
         total_bytes: generated.total_bytes,
         cli_min,
         cli_median,
         cli_max,
+        warm_median,
+        incr_median,
         def_median: median(&mut defs),
         io_median: median(&mut ios),
         eval_median: median(&mut evals),
@@ -260,10 +320,14 @@ fn benchmark_suite(
     })
 }
 
-fn run_cli_once(bin_path: &Path, rules_path: &Path, repo_dir: &Path) -> Result<Duration, String> {
+fn run_cli_once(bin_path: &Path, rules_path: &Path, repo_dir: &Path, use_cache: bool) -> Result<Duration, String> {
+    let mut cmd = Command::new(bin_path);
+    cmd.args(["analyze", "--no-color"]);
+    if !use_cache {
+        cmd.arg("--no-cache");
+    }
     let start = Instant::now();
-    let output = Command::new(bin_path)
-        .args(["analyze", "--no-color", "--no-cache"])
+    let output = cmd
         .arg(rules_path)
         .arg(repo_dir)
         .output()
@@ -305,8 +369,14 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
     let has_joins = !suite.joins.is_empty();
     let has_groups = !suite.groups.is_empty();
     let has_queries = !suite.queries.is_empty();
-    let has_cross_source =
-        has_cross_computed || has_deferred_rules || has_cross_plan || has_joins || has_groups || has_queries;
+    let has_require_any = !suite.require_any.is_empty();
+    let has_cross_source = has_cross_computed
+        || has_deferred_rules
+        || has_cross_plan
+        || has_joins
+        || has_groups
+        || has_queries
+        || has_require_any;
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
     let mut eval = Duration::ZERO;
     let mut cross = Duration::ZERO;
@@ -380,6 +450,10 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
                 .map_err(|errs| format!("Query eval failed with {} error(s).", errs.len()))?;
             diagnostics.extend(found);
         }
+        if has_require_any {
+            let found = evaluate_require_any(&suite.require_any, &facts_by_source);
+            diagnostics.extend(found);
+        }
         cross += cross_start.elapsed();
     }
 
@@ -399,20 +473,27 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
 fn compile_definition(path: &Path) -> Result<CompiledSuite, String> {
     let text = fs::read_to_string(path).map_err(|err| format!("Cannot read '{}': {err}", path.display()))?;
     let ast = parse_definition_file(&text).map_err(|err| err.message)?;
+    let defines = DefineEnv::compile(&ast.defines).map_err(|err| err.error.message)?;
+    let file_sets = FileSetEnv::compile(&ast.file_sets).map_err(|err| err.error.message)?;
     let mut interner = Interner::new();
     let mut plans = Vec::new();
 
     for source_ast in ast.all_sources() {
-        plans.push(lower_source(source_ast, &mut interner).map_err(|err| err.message)?);
+        let resolved = file_sets.resolve_source(source_ast).map_err(|err| err.message)?;
+        plans.push(lower_source_with_defines(&resolved, &defines, &mut interner).map_err(|err| err.message)?);
     }
 
-    let derives = lower_derived_rules(&ast.derive_rules, &plans, &interner).map_err(|err| err.message)?;
-    let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).map_err(|err| err.message)?;
-    let joins =
-        lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
-    let groups =
-        lower_group_rules_with_derived(&ast.group_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
-    let queries = lower_query_rules(&ast.query_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
+    let (derives, _) = lower_derived_rules_located_with_defines(&ast.derive_rules, &plans, &defines, &interner)
+        .map_err(|err| err.error.message)?;
+    let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner).map_err(|err| err.error.message)?;
+    let joins = lower_join_rules_with_defines(&ast.join_rules, &plans, &derives, &defines, &mut interner)
+        .map_err(|err| err.message)?;
+    let groups = lower_group_rules_with_defines(&ast.group_rules, &plans, &derives, &defines, &mut interner)
+        .map_err(|err| err.message)?;
+    let queries = lower_query_rules_with_defines(&ast.query_rules, &plans, &derives, &defines, &mut interner)
+        .map_err(|err| err.message)?;
+    let require_any = lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner)
+        .map_err(|err| err.message)?;
 
     Ok(CompiledSuite {
         plans,
@@ -421,6 +502,7 @@ fn compile_definition(path: &Path) -> Result<CompiledSuite, String> {
         joins,
         groups,
         queries,
+        require_any,
         interner,
     })
 }
@@ -533,6 +615,41 @@ fn render_cli_table(results: &[BenchResult]) -> String {
     table.render()
 }
 
+fn render_cache_table(results: &[BenchResult]) -> String {
+    let mut table = Table::new().columns([
+        Column::left("Suite"),
+        Column::right("Cold ms"),
+        Column::right("Warm ms"),
+        Column::right("Warm x"),
+        Column::right("1-file ms"),
+        Column::right("1-file x"),
+    ]);
+
+    for r in results {
+        let warm_speedup = speedup(r.cli_median, r.warm_median);
+        let incr_speedup = speedup(r.cli_median, r.incr_median);
+
+        table.row([
+            r.name.to_string(),
+            format_ms(r.cli_median),
+            format_ms(r.warm_median),
+            format!("{warm_speedup:.2}x"),
+            format_ms(r.incr_median),
+            format!("{incr_speedup:.2}x"),
+        ]);
+    }
+
+    table.render()
+}
+
+fn speedup(baseline: Duration, candidate: Duration) -> f64 {
+    if candidate.is_zero() {
+        0.0
+    } else {
+        baseline.as_secs_f64() / candidate.as_secs_f64()
+    }
+}
+
 fn render_stage_table(results: &[BenchResult]) -> String {
     let mut table = Table::new().columns([
         Column::left("Suite"),
@@ -585,11 +702,21 @@ fn generate_json_repo(root: &Path, target_files: usize) -> std::io::Result<Gener
     let mut total_bytes = 0;
     let mut service_idx = 0;
 
+    let mut touch_file = PathBuf::new();
+    let mut touch_alt_a = String::new();
+    let mut touch_alt_b = String::new();
+
     while matched < target_files {
         let dir = root.join("services").join(format!("service_{service_idx:03}"));
         let allow_plain = service_idx % 15 == 0;
         let base_json = build_appsettings_json(service_idx, allow_plain);
-        write_counted(&dir.join("appsettings.json"), &base_json, &mut total_bytes)?;
+        let base_path = dir.join("appsettings.json");
+        write_counted(&base_path, &base_json, &mut total_bytes)?;
+        if matched == 0 {
+            touch_file = base_path;
+            touch_alt_b = format!("{base_json}\n");
+            touch_alt_a = base_json;
+        }
         matched += 1;
 
         if matched < target_files && service_idx % 10 != 0 {
@@ -605,6 +732,9 @@ fn generate_json_repo(root: &Path, target_files: usize) -> std::io::Result<Gener
         matched_files: matched,
         excluded_files: 0,
         total_bytes,
+        touch_file,
+        touch_alt_a,
+        touch_alt_b,
     })
 }
 
@@ -643,6 +773,10 @@ fn generate_policy_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
     let mut total_bytes = 0;
     let files_per_pkg = 6;
 
+    let mut touch_file = PathBuf::new();
+    let mut touch_alt_a = String::new();
+    let mut touch_alt_b = String::new();
+
     while matched < target_files {
         let pkg_idx = matched / files_per_pkg;
         let file_idx = matched % files_per_pkg;
@@ -655,6 +789,11 @@ fn generate_policy_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
         let content = build_policy_file(pkg_idx, file_idx);
         let path = root.join("policies").join(format!("pkg_{pkg_idx:03}")).join(filename);
         write_counted(&path, &content, &mut total_bytes)?;
+        if matched == 0 {
+            touch_file = path;
+            touch_alt_b = format!("{content}// bench dirty\n");
+            touch_alt_a = content;
+        }
         matched += 1;
     }
 
@@ -662,6 +801,9 @@ fn generate_policy_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
         matched_files: matched,
         excluded_files: 0,
         total_bytes,
+        touch_file,
+        touch_alt_a,
+        touch_alt_b,
     })
 }
 
@@ -705,6 +847,10 @@ fn generate_csharp_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
     let mut total_bytes = 0;
     let files_per_mod = 10;
 
+    let mut touch_file = PathBuf::new();
+    let mut touch_alt_a = String::new();
+    let mut touch_alt_b = String::new();
+
     while matched < target_files {
         let mod_idx = matched / files_per_mod;
         let file_idx = matched % files_per_mod;
@@ -714,6 +860,11 @@ fn generate_csharp_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
             .join(format!("Mod{mod_idx:02}"))
             .join(format!("Endpoints{file_idx:02}.cs"));
         write_counted(&path, &content, &mut total_bytes)?;
+        if matched == 0 {
+            touch_file = path;
+            touch_alt_b = format!("{content}// bench dirty\n");
+            touch_alt_a = content;
+        }
         matched += 1;
     }
 
@@ -732,6 +883,9 @@ fn generate_csharp_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
         matched_files: matched,
         excluded_files: excluded_count,
         total_bytes,
+        touch_file,
+        touch_alt_a,
+        touch_alt_b,
     })
 }
 
@@ -800,11 +954,192 @@ fn build_csharp_file(mod_idx: usize, file_idx: usize) -> String {
     out
 }
 
+fn cross_fact_rules() -> &'static str {
+    r#"files ServiceFiles = "**/*.svc"
+define norm(text) = text.lower().trim()
+
+source License from "**/LICENSE" {
+  fact File per file
+}
+
+source Services from ServiceFiles {
+  ignore comments "//"
+
+  fact Endpoint match "endpoint" name:ident handler:ident weight:int route:str {
+    norm_name = norm(name)
+    resolved_route = resolve(route.unquote(), matching Tokens.Token on (key), value)
+    has_doc = exists matching Docs.Doc on (name)
+    doc_count = count(matching Docs.Doc on (name))
+    owner = lookup(matching Handlers.Handler on (handler == name), owner).lower()
+  }
+
+  fact Webhook match "webhook" name:ident handler:ident weight:int route:str {
+    norm_name = norm(name)
+    resolved_route = resolve(route.unquote(), matching Tokens.Token on (key), value)
+    has_doc = exists matching Docs.Doc on (name)
+    doc_count = count(matching Docs.Doc on (name))
+    owner = lookup(matching Handlers.Handler on (handler == name), owner).lower()
+  }
+}
+
+source Handlers from ServiceFiles {
+  ignore comments "//"
+  fact Handler match "handler" name:ident owner:ident service:ident
+}
+
+source Tokens from "**/*.tok" {
+  ignore comments "//"
+  fact Token match "token" key:ident value:str
+}
+
+source Docs from "**/*.doc" {
+  ignore comments "//"
+  fact Doc match "doc" name:ident
+}
+
+source Graph from "**/*.dep" {
+  ignore comments "//"
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Flow.EndpointHandler from Services.Endpoint
+  join Handlers.Handler as h on (handler == name) {
+    service = h.service
+  }
+
+derive Flow.EndpointService from Flow.EndpointHandler
+  left join Handlers.Handler as target on (service == name)
+
+derive All.Entry from Services.Endpoint
+  union Services.Webhook
+
+derive Dep.Cycles from Graph.Edge
+  transitive on (to == from) as end
+  max depth 6
+  where from == end.to
+
+error MISSING_LICENSE
+  require any License.File
+  message "Repository is missing a LICENSE file."
+
+warn ENDPOINT_UNDOCUMENTED
+  for each e in All.Entry
+  where !e.has_doc
+  message "Entry '{e.norm_name}' ({e.resolved_route}) has no doc."
+
+warn HANDLER_MISSING_TARGET
+  for each r in Flow.EndpointService
+  where !r.target.matched
+  message "Endpoint '{r.name}' points to unmatched service '{r.service}'."
+
+warn HEAVY_MODULE
+  group Services.Endpoint by (file.dir)
+  where sum(weight) > 20
+  message "Module '{file.dir}' exceeds endpoint weight budget ({sum(weight)})."
+
+error CIRCULAR_DEP
+  for each c in Dep.Cycles
+  message "Cycle on '{c.from}' ({c.depth} hop(s))."
+"#
+}
+
+fn generate_cross_fact_repo(root: &Path, target_files: usize) -> std::io::Result<GeneratedRepo> {
+    let mut matched = 0;
+    let mut total_bytes = 0;
+    let mut touch_file = PathBuf::new();
+    let mut touch_alt_a = String::new();
+    let mut touch_alt_b = String::new();
+
+    write_counted(&root.join("LICENSE"), "Benchmark license.\n", &mut total_bytes)?;
+    matched += 1;
+
+    let cluster_size = 8;
+    let mut svc_idx = 0;
+
+    while matched < target_files {
+        let cluster = svc_idx / cluster_size;
+        let slot = svc_idx % cluster_size;
+        let dir = root.join("clusters").join(format!("c{cluster:03}"));
+
+        let svc_content = build_cross_service_file(cluster, slot);
+        let svc_path = dir.join(format!("svc_{slot:02}.svc"));
+        write_counted(&svc_path, &svc_content, &mut total_bytes)?;
+        if touch_file.as_os_str().is_empty() {
+            touch_file = svc_path;
+            touch_alt_b = format!("{svc_content}// bench dirty\n");
+            touch_alt_a = svc_content;
+        }
+        matched += 1;
+
+        if matched < target_files {
+            let tok_content = format!("// Tokens for c{cluster:03}.\ntoken base_{cluster}_{slot} \"/v1/c{cluster}\"\n");
+            write_counted(&dir.join(format!("tok_{slot:02}.tok")), &tok_content, &mut total_bytes)?;
+            matched += 1;
+        }
+
+        if matched < target_files {
+            let doc_content = if slot % 4 == 0 {
+                format!("// No doc for entry_{cluster}_{slot}.\n")
+            } else {
+                format!("// Docs.\ndoc entry_{cluster}_{slot}\n")
+            };
+            write_counted(&dir.join(format!("doc_{slot:02}.doc")), &doc_content, &mut total_bytes)?;
+            matched += 1;
+        }
+
+        if matched < target_files {
+            let next_slot = if slot == cluster_size - 1 { 0 } else { slot + 1 };
+            let dep_content = if slot == cluster_size - 1 && cluster % 6 != 0 {
+                format!("// Leaf node.\nedge n_{cluster}_{slot} -> leaf_{cluster}\n")
+            } else {
+                format!("// Cluster edge.\nedge n_{cluster}_{slot} -> n_{cluster}_{next_slot}\n")
+            };
+            write_counted(&dir.join(format!("dep_{slot:02}.dep")), &dep_content, &mut total_bytes)?;
+            matched += 1;
+        }
+
+        svc_idx += 1;
+    }
+
+    Ok(GeneratedRepo {
+        matched_files: matched,
+        excluded_files: 0,
+        total_bytes,
+        touch_file,
+        touch_alt_a,
+        touch_alt_b,
+    })
+}
+
+fn build_cross_service_file(cluster: usize, slot: usize) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "// Service cluster {cluster}, slot {slot}.");
+    let _ = writeln!(
+        out,
+        "handler h_{cluster}_{slot} Team{} h_{cluster}_{}",
+        slot % 3,
+        (slot + 1) % 8
+    );
+    let weight = if slot == 0 { 10 } else { 4 };
+    let _ = writeln!(
+        out,
+        "endpoint entry_{cluster}_{slot} h_{cluster}_{slot} {weight} \"{{base_{cluster}_{slot}}}/items/{slot}\""
+    );
+    let _ = writeln!(
+        out,
+        "webhook hook_{cluster}_{slot} h_{cluster}_{slot} 2 \"{{base_{cluster}_{slot}}}/hooks/{slot}\""
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use super::{TempDir, generate_csharp_repo, generate_json_repo, generate_policy_repo, median};
+    use super::{
+        TempDir, generate_cross_fact_repo, generate_csharp_repo, generate_json_repo, generate_policy_repo, median,
+        speedup,
+    };
 
     #[test]
     fn median_odd_sample_count_returns_middle_value() {
@@ -873,5 +1208,30 @@ mod tests {
 
         // Assert.
         assert_eq!((repo.matched_files, repo.excluded_files), (20, 2));
+    }
+
+    #[test]
+    fn generate_cross_fact_repo_creates_requested_file_count() {
+        // Arrange.
+        let dir = TempDir::new("unit_cross_fact").unwrap();
+
+        // Act.
+        let repo = generate_cross_fact_repo(&dir.path, 21).unwrap();
+
+        // Assert.
+        assert_eq!(repo.matched_files, 21);
+    }
+
+    #[test]
+    fn speedup_positive_durations_returns_ratio() {
+        // Arrange.
+        let baseline = Duration::from_millis(40);
+        let candidate = Duration::from_millis(10);
+
+        // Act.
+        let ratio = speedup(baseline, candidate);
+
+        // Assert.
+        assert_eq!(ratio, 4.0);
     }
 }
