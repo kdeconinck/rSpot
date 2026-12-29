@@ -25,7 +25,7 @@ use crate::cache::{AnalysisCache, CacheOptions};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
 use crate::filter::RuleFilter;
-use crate::machine_output::{OutputFormat, ReportOptions, format_html, format_json, format_sarif};
+use crate::machine_output::{OutputFormat, ReportOptions, format_github, format_html, format_json, format_sarif};
 use crate::snippet::format_snippet;
 
 /// Runs a `.rspot` definition against every matching file in a directory.
@@ -38,7 +38,7 @@ impl Command for AnalyzeCommand {
             .arg(ArgSpec::required("dir", "Target directory to analyze."))
             .flag(FlagSpec::option(
                 "format",
-                "Output format: text (default), json, sarif, or html.",
+                "Output format: text (default), json, sarif, html, or github.",
             ))
             .flag(FlagSpec::option("group-by", "Group text findings by 'file' (default) or 'diagnostic'.").short('g'))
             .flag(FlagSpec::flag(
@@ -200,6 +200,18 @@ impl Command for AnalyzeCommand {
                 },
                 io,
             );
+        } else if format == OutputFormat::Github {
+            let workspace = std::env::var_os("GITHUB_WORKSPACE");
+            let prefix = github_path_prefix(workspace.as_deref().map(Path::new), target_dir);
+            let report = format_github(&diagnostics, &files, &suite.interner, prefix.as_deref());
+            if !report.is_empty() {
+                let _ = writeln!(io.stdout, "{report}");
+            }
+            let _ = writeln!(
+                io.stdout,
+                "{}",
+                format_summary(files.len(), &counts, SummaryNotes { suppressed, baselined }, elapsed, false)
+            );
         } else {
             let options = ReportOptions {
                 show_snippets: args.has_flag("show-snippets"),
@@ -208,7 +220,7 @@ impl Command for AnalyzeCommand {
                 OutputFormat::Json => format_json(&diagnostics, &files, &suite.interner),
                 OutputFormat::Sarif => format_sarif(&diagnostics, &files, &suite.interner, options),
                 OutputFormat::Html => format_html(&diagnostics, &files, &suite.interner, options),
-                OutputFormat::Text => unreachable!(),
+                OutputFormat::Text | OutputFormat::Github => unreachable!(),
             };
             let _ = writeln!(io.stdout, "{report}");
         }
@@ -269,6 +281,18 @@ fn relative_display(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+fn github_path_prefix(workspace: Option<&Path>, target_dir: &Path) -> Option<String> {
+    let workspace = workspace.filter(|path| !path.as_os_str().is_empty())?;
+    let workspace = fs::canonicalize(workspace).ok()?;
+    let target = fs::canonicalize(target_dir).ok()?;
+    let relative = target.strip_prefix(&workspace).ok()?;
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+
+    Some(relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// Minimum matching files before spawning worker threads for a source plan.

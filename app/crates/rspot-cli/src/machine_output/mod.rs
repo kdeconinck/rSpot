@@ -3,6 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Deterministic analysis reports without terminal formatting.
+mod github;
 mod html;
 mod json;
 mod sarif;
@@ -14,6 +15,7 @@ mod tests;
 
 use rspot_core::{Diagnostic, Interner, Severity, SourceTable};
 
+pub use github::format_github;
 pub use html::format_html;
 use json::{array, object, string};
 pub use sarif::format_sarif;
@@ -36,6 +38,8 @@ pub enum OutputFormat {
     Sarif,
     /// Self-contained dashboard with local SARIF imports.
     Html,
+    /// GitHub Actions workflow command annotations with a plain summary.
+    Github,
 }
 
 impl OutputFormat {
@@ -46,8 +50,9 @@ impl OutputFormat {
             Some("json") => Ok(Self::Json),
             Some("sarif") => Ok(Self::Sarif),
             Some("html") => Ok(Self::Html),
+            Some("github") => Ok(Self::Github),
             Some(other) => Err(format!(
-                "Invalid value for '--format': '{other}'. Expected 'text', 'json', 'sarif', or 'html'."
+                "Invalid value for '--format': '{other}'. Expected 'text', 'json', 'sarif', 'html', or 'github'."
             )),
         }
     }

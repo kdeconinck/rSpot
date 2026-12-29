@@ -650,7 +650,7 @@ fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
 fn analyze_machine_formats_error_findings_exits_with_failure() {
     // Arrange.
     let ws = report_workspace("report_error_exit", "TODO FIXME");
-    let formats = ["json", "sarif", "html"];
+    let formats = ["json", "sarif", "html", "github"];
 
     // Act.
     let codes = formats.map(|format| {
@@ -660,14 +660,14 @@ fn analyze_machine_formats_error_findings_exits_with_failure() {
     });
 
     // Assert.
-    assert_eq!(codes, [Some(1), Some(1), Some(1)]);
+    assert_eq!(codes, [Some(1), Some(1), Some(1), Some(1)]);
 }
 
 #[test]
 fn analyze_machine_formats_warning_findings_exits_with_success() {
     // Arrange.
     let ws = report_workspace("report_warn_exit", "TODO");
-    let formats = ["json", "sarif", "html"];
+    let formats = ["json", "sarif", "html", "github"];
 
     // Act.
     let codes = formats.map(|format| {
@@ -677,7 +677,7 @@ fn analyze_machine_formats_warning_findings_exits_with_success() {
     });
 
     // Assert.
-    assert_eq!(codes, [Some(0), Some(0), Some(0)]);
+    assert_eq!(codes, [Some(0), Some(0), Some(0), Some(0)]);
 }
 
 #[test]
@@ -692,7 +692,7 @@ fn analyze_invalid_format_reports_expected_values() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("Invalid value for '--format': 'xml'. Expected 'text', 'json', 'sarif', or 'html'.")
+            .contains("Invalid value for '--format': 'xml'. Expected 'text', 'json', 'sarif', 'html', or 'github'.")
     );
 }
 
@@ -701,13 +701,182 @@ fn analyze_machine_formats_invalid_definition_keeps_stdout_empty() {
     // Arrange.
     let ws = TempWorkspace::new("report_invalid_definition");
     ws.write("rules.rspot", "invalid");
-    let formats = ["json", "sarif", "html"];
+    let formats = ["json", "sarif", "html", "github"];
 
     // Act.
     let outputs = formats.map(|format| ws.run_analyze_with_flags("rules.rspot", &["--format", format]).stdout);
 
     // Assert.
-    assert_eq!(outputs, [Vec::<u8>::new(), Vec::<u8>::new(), Vec::<u8>::new()]);
+    assert_eq!(
+        outputs,
+        [
+            Vec::<u8>::new(),
+            Vec::<u8>::new(),
+            Vec::<u8>::new(),
+            Vec::<u8>::new()
+        ]
+    );
+}
+
+#[test]
+fn analyze_github_findings_emits_annotations_and_plain_summary() {
+    // Arrange.
+    let ws = report_workspace("github_report", "é TODO\r\nFIXME");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "github"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<&str> = stdout.lines().collect();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(1)
+            && !stdout.contains("Version:    ")
+            && !stdout.contains('\u{1b}')
+            && lines.len() == 4
+            && lines[0]
+                == concat!(
+                    "::warning file=nested/a #é.txt,line=1,endLine=1,title=WARN::",
+                    "é \"quote\"\\path%0A\t%0ABecause."
+                )
+            && lines[1] == "::error file=nested/a #é.txt,line=1,endLine=2,title=ERR::Remove both."
+            && lines[2] == "::notice file=nested/a #é.txt,line=2,endLine=2,title=INFO::Info."
+            && lines[3].starts_with("Analyzed 1 file(s): 1 error(s), 1 warning(s), 1 info - Analysis took ")
+    );
+}
+
+#[test]
+fn analyze_github_clean_file_prints_only_summary() {
+    // Arrange.
+    let ws = report_workspace("github_clean", "clean");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "github"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<&str> = stdout.lines().collect();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(0)
+            && !stdout.contains('\u{1b}')
+            && lines.len() == 1
+            && lines[0].starts_with("Analyzed 1 file(s): 0 error(s), 0 warning(s), 0 info - Analysis took ")
+    );
+}
+
+#[test]
+fn analyze_github_suppression_and_baseline_reports_both_counts() {
+    // Arrange.
+    let ws = TempWorkspace::new("github_counts");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Code from "**/*.cs" {
+  ignore comments "//"
+  error NO_TODO forbid "TODO" message "Remove TODO."
+  warn NO_FIXME forbid "FIXME" message "Remove FIXME."
+}
+"#,
+    );
+    ws.write("a.cs", "FIXME\n");
+    let baseline_path = ws.root.join("baseline.json");
+    let baseline_arg = baseline_path.to_str().unwrap();
+    let write_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--write-baseline", baseline_arg]);
+    assert_eq!(write_out.status.code(), Some(0));
+    ws.write("a.cs", "// spot:ignore NO_TODO\nTODO\nFIXME\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags(
+        "rules.rspot",
+        &["--no-cache", "--format", "github", "--baseline", baseline_arg],
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(0)
+            && stdout.starts_with(
+                "Analyzed 1 file(s): 0 error(s), 0 warning(s), 0 info (1 suppressed, 1 baselined) - Analysis took "
+            )
+    );
+}
+
+#[test]
+fn analyze_github_workspace_containing_target_prefixes_paths() {
+    // Arrange.
+    let ws = TempWorkspace::new("github_workspace_prefix");
+    ws.write(
+        "rules.rspot",
+        r#"source cs from "**/*.cs" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("src/sub/a.cs", "TODO\n");
+    let def_path = ws.root.join("rules.rspot");
+    let target_dir = ws.root.join("src");
+
+    // Act.
+    let output = Command::new(env!("CARGO_BIN_EXE_rspot"))
+        .env("GITHUB_WORKSPACE", &ws.root)
+        .args(["analyze", "--format", "github", "--no-cache"])
+        .arg(def_path)
+        .arg(target_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(stdout.starts_with("::warning file=src/sub/a.cs,line=1,endLine=1,title=NO_TODO::Remove TODO.\n"));
+}
+
+#[test]
+fn analyze_github_workspace_outside_target_leaves_paths_unchanged() {
+    // Arrange.
+    let ws = TempWorkspace::new("github_workspace_outside");
+    let other = TempWorkspace::new("github_workspace_other");
+    ws.write(
+        "rules.rspot",
+        r#"source cs from "**/*.cs" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("src/a.cs", "TODO\n");
+    let def_path = ws.root.join("rules.rspot");
+    let target_dir = ws.root.join("src");
+
+    // Act.
+    let output = Command::new(env!("CARGO_BIN_EXE_rspot"))
+        .env("GITHUB_WORKSPACE", &other.root)
+        .args(["analyze", "--format", "github", "--no-cache"])
+        .arg(def_path)
+        .arg(target_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(stdout.starts_with("::warning file=a.cs,line=1,endLine=1,title=NO_TODO::Remove TODO.\n"));
+}
+
+#[test]
+fn analyze_github_workspace_equal_to_target_leaves_paths_unchanged() {
+    // Arrange.
+    let ws = TempWorkspace::new("github_workspace_equal");
+    ws.write(
+        "rules.rspot",
+        r#"source cs from "**/*.cs" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("src/a.cs", "TODO\n");
+    let def_path = ws.root.join("rules.rspot");
+
+    // Act.
+    let output = Command::new(env!("CARGO_BIN_EXE_rspot"))
+        .env("GITHUB_WORKSPACE", &ws.root)
+        .args(["analyze", "--format", "github", "--no-cache"])
+        .arg(def_path)
+        .arg(&ws.root)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(stdout.starts_with("::warning file=src/a.cs,line=1,endLine=1,title=NO_TODO::Remove TODO.\n"));
 }
 
 #[test]
