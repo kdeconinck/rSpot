@@ -46,6 +46,9 @@ pub struct DerivedRule {
     /// Composite key equality clauses.
     pub on: Vec<DerivedKeyPair>,
 
+    /// Optional maximum hop count for `transitive` derive rules (must be at least 1).
+    pub max_depth: Option<u32>,
+
     /// Optional `where` filter evaluated on each joined row.
     pub filter: Option<WhereExpr>,
 

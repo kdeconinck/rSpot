@@ -396,6 +396,7 @@ violations:
 ```rspot
 derive Dep.Cycles from Dep.Edge
   transitive on (to == from) as end
+  max depth 8
   where from == end.to
 
 error CIRCULAR_DEP
@@ -405,6 +406,8 @@ error CIRCULAR_DEP
 
 - `transitive` accepts either `transitive on (<keys>) [as <alias>]` or `transitive [as <alias>] on (<keys>)`
   (default alias: `right`).
+- Optional `max depth <N>` (positive integer `>= 1`, placed before `where` / `{`) caps BFS traversal at `N` hops
+  (`max depth 1` emits only direct edges).
 - Left-hand fields and metadata (`file.*`, `line`, `end_line`, `span`) come from the starting edge; reached-edge
   fields and metadata are exposed as `<alias>.<field>`; `depth` records the shortest hop count (`1` for direct
   edges, `2+` for indirect paths).
@@ -658,6 +661,6 @@ from disk with no server or network access. Workspaces stay in memory; export a 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
-- Numeric aggregations (`min`, `max`, `sum`) and `max depth` limits on `derive ... transitive`
+- Numeric aggregations (`min`, `max`, `sum`)
 
 For the full list of planned phases, see [ROADMAP.md](../ROADMAP.md).

@@ -53,6 +53,9 @@ pub struct DeriveRuleAst {
     /// Equality key clauses forming the join condition.
     pub on: Vec<DerivedKeyPairAst>,
 
+    /// Optional maximum hop count for `transitive` derive rules (must be at least 1).
+    pub max_depth: Option<u32>,
+
     /// Optional boolean filter expression evaluated per joined row (`where <expr>`).
     pub filter: Option<ExprAst>,
 

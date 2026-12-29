@@ -315,6 +315,7 @@ fn lower_single_derive(
         right_fact: rule.right.fact_name.clone(),
         alias: rule.alias.clone(),
         on,
+        max_depth: rule.max_depth,
         filter,
         computed,
         right_fields: right_fields.into_iter().collect(),

@@ -153,6 +153,10 @@ fn evaluate_transitive_derive(
                 produced.push(instance);
             }
 
+            if rule.max_depth.is_some_and(|limit| depth >= i64::from(limit)) {
+                continue;
+            }
+
             let Some(curr_target) = &edge_out_keys[curr_idx] else {
                 continue;
             };
@@ -1025,5 +1029,148 @@ test "Detects cross-file cycle" {
 
         // Assert.
         assert_eq!(results[0].outcome, crate::TestOutcome::Passed);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_max_depth_one_emits_direct_edges_only() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Dep.Reachable from Dep.Edge
+  transitive on (to == from) as end
+  max depth 1
+
+info REACH
+  for each r in Dep.Reachable
+  where r.from == "A"
+  message "{r.from}->{r.end.to}:{r.depth}"
+"#;
+        let files = [("Dep", [("a.dep", "edge A -> B\nedge B -> C")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["A->B:1"]);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_max_depth_caps_reachability_and_cycles() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Dep.Reachable from Dep.Edge
+  transitive on (to == from) as end
+  max depth 2
+
+info REACH
+  for each r in Dep.Reachable
+  where r.from == "A"
+  message "{r.from}->{r.end.to}:{r.depth}"
+"#;
+        let files = [("Dep", [("a.dep", "edge A -> B\nedge B -> C\nedge C -> A")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["A->B:1", "A->C:2"]);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_max_depth_reports_cycle_at_exact_limit() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Dep.Cycles from Dep.Edge
+  transitive on (to == from) as end
+  max depth 3
+  where from == end.to
+
+error CYCLE
+  for each r in Dep.Cycles
+  where r.from == "A"
+  message "{r.from}:{r.depth}"
+"#;
+        let files = [("Dep", [("a.dep", "edge A -> B\nedge B -> C\nedge C -> A")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["A:3"]);
+    }
+
+    #[test]
+    fn parse_derive_transitive_max_depth_rejects_zero() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident to:ident
+}
+
+derive Dep.Reachable from Dep.Edge
+  transitive on (to == from)
+  max depth 0
+"#;
+
+        // Act.
+        let err = parse_definition_file(def).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("max depth must be at least 1"));
+    }
+
+    #[test]
+    fn parse_derive_transitive_max_depth_rejects_negative_value() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident to:ident
+}
+
+derive Dep.Reachable from Dep.Edge
+  transitive on (to == from)
+  max depth -2
+"#;
+
+        // Act.
+        let err = parse_definition_file(def).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("max depth must be at least 1"));
+    }
+
+    #[test]
+    fn parse_derive_max_depth_rejects_non_transitive_join() {
+        // Arrange.
+        let def = r#"
+source App from "**/*.app" {
+  fact A match "a" id:ident
+  fact B match "b" id:ident
+}
+
+derive Flow.AB from App.A
+  join App.B as b on (id)
+  max depth 2
+"#;
+
+        // Act.
+        let err = parse_definition_file(def).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("only be used on 'transitive' derive rules"));
     }
 }

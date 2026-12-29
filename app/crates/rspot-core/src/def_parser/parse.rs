@@ -554,6 +554,7 @@ impl<'a> Parser<'a> {
         }
 
         let (alias, alias_span) = alias.unwrap_or_else(|| ("right".to_string(), right.span));
+        let max_depth = self.parse_optional_max_depth(kind)?;
         let filter = self.parse_optional_where()?;
         let computed = self.parse_optional_computed_fields()?;
 
@@ -565,6 +566,7 @@ impl<'a> Parser<'a> {
             alias,
             alias_span,
             on,
+            max_depth,
             filter,
             computed,
         })
@@ -574,6 +576,39 @@ impl<'a> Parser<'a> {
         self.expect_keyword("as")?;
         let alias_tok = self.expect_kind(DefTokenKind::Ident, "an alias name")?;
         Ok((alias_tok.span.slice(self.source).to_string(), alias_tok.span))
+    }
+
+    fn parse_optional_max_depth(&mut self, kind: DerivedJoinKind) -> Result<Option<u32>, DefParseError> {
+        if !self.peek_is_keyword("max") {
+            return Ok(None);
+        }
+
+        let max_span = self.expect_keyword("max")?;
+        if kind != DerivedJoinKind::Transitive {
+            return Err(DefParseError::new(
+                "'max depth' can only be used on 'transitive' derive rules",
+                max_span,
+            ));
+        }
+
+        self.expect_keyword("depth")?;
+        let token = self.expect_kind(DefTokenKind::Number, "a positive integer max depth")?;
+        let raw = token.span.slice(self.source);
+        let value = raw
+            .parse::<i64>()
+            .map_err(|_| DefParseError::new(format!("invalid max depth '{raw}'"), token.span))?;
+
+        if value < 1 {
+            return Err(DefParseError::new(
+                format!("max depth must be at least 1, got '{raw}'"),
+                token.span,
+            ));
+        }
+
+        let depth =
+            u32::try_from(value).map_err(|_| DefParseError::new(format!("invalid max depth '{raw}'"), token.span))?;
+
+        Ok(Some(depth))
     }
 
     fn parse_key_pair_list(&mut self) -> Result<Vec<DerivedKeyPairAst>, DefParseError> {
