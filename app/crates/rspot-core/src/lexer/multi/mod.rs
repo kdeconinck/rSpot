@@ -86,6 +86,7 @@ fn lex_inner(
         skip_starts: build_skip_starts(ignore),
         dispatch: TokenDispatch::new(tokens),
         has_str_token: tokens.iter().any(|def| def.pattern == TokenPattern::Str),
+        has_doc_comment_token: tokens.iter().any(|def| def.pattern == TokenPattern::DocComment),
         stream: TokenStream::new(),
         interp_stack: Vec::new(),
         cursor: 0,
@@ -108,6 +109,7 @@ struct LexState<'a, 's> {
     skip_starts: ByteSet,
     dispatch: TokenDispatch,
     has_str_token: bool,
+    has_doc_comment_token: bool,
     stream: TokenStream,
     interp_stack: Vec<InterpFrame<'a>>,
     cursor: usize,
@@ -152,7 +154,11 @@ impl LexState<'_, '_> {
         let skip = find_longest_skip(self.source, self.cursor, self.ignore)?;
         let allow_str_token =
             self.has_str_token && matches!(skip, SkipMatch::String(spec) if spec.start == "\"" && spec.end == "\"");
-        if allow_str_token {
+        let allow_doc_comment = self.has_doc_comment_token
+            && matches!(skip, SkipMatch::Comment(CommentSpec::Line { prefix }) if prefix == "//")
+            && self.source[self.cursor..].starts_with("///")
+            && !self.source[self.cursor..].starts_with("////");
+        if allow_str_token || allow_doc_comment {
             return None;
         }
 
@@ -238,6 +244,7 @@ fn for_each_first_byte(pattern: &TokenPattern, mut add: impl FnMut(u8)) {
         TokenPattern::Ident => add_ident_bytes(&mut add),
         TokenPattern::Int => add_byte_range(b'0', b'9', &mut add),
         TokenPattern::Str => add(b'"'),
+        TokenPattern::DocComment => add(b'/'),
         TokenPattern::Newline => {
             add(b'\n');
             add(b'\r');

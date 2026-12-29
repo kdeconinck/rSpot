@@ -93,7 +93,7 @@ impl<'a> StreamCache<'a> {
 fn is_isolated_token(pattern: &TokenPattern) -> bool {
     matches!(
         pattern,
-        TokenPattern::Custom(_) | TokenPattern::Newline | TokenPattern::Str
+        TokenPattern::Custom(_) | TokenPattern::Newline | TokenPattern::Str | TokenPattern::DocComment
     )
 }
 

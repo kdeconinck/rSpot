@@ -870,3 +870,47 @@ fn lex_literals_ignoring_str_token_still_matches_when_strings_ignored() {
     // Assert.
     assert_eq!(stream.tokens(), &[Token::new(TokenId(1), Span::new(0, 6))]);
 }
+
+#[test]
+fn lex_literals_ignoring_doc_comment_still_matches_when_line_comments_ignored() {
+    // Arrange.
+    let tokens = [
+        def(0, ","),
+        TokenDef {
+            id: TokenId(1),
+            pattern: crate::TokenPattern::DocComment,
+        },
+    ];
+    let comments = [crate::CommentSpec::Line {
+        prefix: "//".to_string(),
+    }];
+    let ignore = crate::IgnoreRules {
+        comments: &comments,
+        ..crate::IgnoreRules::default()
+    };
+
+    // Act.
+    let stream = super::lex_literals_ignoring("/// first,\n// second,\n//// banner\n", &tokens, ignore);
+
+    // Assert.
+    assert_eq!(stream.tokens(), &[Token::new(TokenId(1), Span::new(0, 10))]);
+}
+
+#[test]
+fn lex_literals_ignoring_skips_doc_comment_when_not_referenced() {
+    // Arrange.
+    let tokens = [def(0, ",")];
+    let comments = [crate::CommentSpec::Line {
+        prefix: "//".to_string(),
+    }];
+    let ignore = crate::IgnoreRules {
+        comments: &comments,
+        ..crate::IgnoreRules::default()
+    };
+
+    // Act.
+    let stream = super::lex_literals_ignoring("/// first,\n", &tokens, ignore);
+
+    // Assert.
+    assert!(stream.tokens().is_empty());
+}

@@ -32,6 +32,7 @@ pub(super) fn pattern_item_from_ident(text: &str, span: Span) -> PatternItemAst 
         "ident" => BuiltinToken::Ident,
         "int" => BuiltinToken::Int,
         "str" => BuiltinToken::Str,
+        "doc_comment" => BuiltinToken::DocComment,
         "newline" => BuiltinToken::Newline,
         "parens" => BuiltinToken::Parens,
         "braces" => BuiltinToken::Braces,

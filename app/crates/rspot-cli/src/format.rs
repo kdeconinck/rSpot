@@ -12,6 +12,7 @@ pub fn format_pattern(pattern: &TokenPattern) -> String {
         TokenPattern::Ident => "ident".to_string(),
         TokenPattern::Int => "int".to_string(),
         TokenPattern::Str => "str".to_string(),
+        TokenPattern::DocComment => "doc_comment".to_string(),
         TokenPattern::Newline => "newline".to_string(),
         TokenPattern::Parens => "parens".to_string(),
         TokenPattern::Braces => "braces".to_string(),

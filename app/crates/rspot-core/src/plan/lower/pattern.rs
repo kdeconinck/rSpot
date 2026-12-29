@@ -239,6 +239,7 @@ fn lower_builtin_pattern(kind: BuiltinToken, tokens: &mut Vec<TokenDef>) -> Rule
         BuiltinToken::Ident => TokenPattern::Ident,
         BuiltinToken::Int => TokenPattern::Int,
         BuiltinToken::Str => TokenPattern::Str,
+        BuiltinToken::DocComment => TokenPattern::DocComment,
         BuiltinToken::Newline => TokenPattern::Newline,
         BuiltinToken::Parens => return register_delim_step("(", ")", tokens),
         BuiltinToken::Braces => return register_delim_step("{", "}", tokens),

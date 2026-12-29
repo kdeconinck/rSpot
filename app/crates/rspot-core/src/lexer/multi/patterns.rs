@@ -98,6 +98,7 @@ fn match_pattern_len_with_skips(scan: PatternScan<'_>, pattern: &TokenPattern) -
         TokenPattern::Ident => match_ident_len(scan.source, scan.cursor),
         TokenPattern::Int => match_int_len(scan.source, scan.cursor),
         TokenPattern::Str => match_str_len(scan.source, scan.cursor),
+        TokenPattern::DocComment => match_doc_comment_len(scan.source, scan.cursor),
         TokenPattern::Newline => match_newline_len(scan.source, scan.cursor),
         TokenPattern::Parens => match_paired_len(scan, b'(', b')'),
         TokenPattern::Braces => match_paired_len(scan, b'{', b'}'),
@@ -225,6 +226,20 @@ fn step_str_escape(rest: &str, pos: usize) -> Option<usize> {
         return None;
     }
     Some(next + step_utf8(rest, next, bytes[next]))
+}
+
+fn match_doc_comment_len(source: &str, cursor: usize) -> Option<usize> {
+    let rest = &source.as_bytes()[cursor..];
+    if !rest.starts_with(b"///") || rest.starts_with(b"////") {
+        return None;
+    }
+
+    let len = rest
+        .iter()
+        .position(|&byte| byte == b'\n' || byte == b'\r')
+        .unwrap_or(rest.len());
+
+    Some(len)
 }
 
 fn match_newline_len(source: &str, cursor: usize) -> Option<usize> {

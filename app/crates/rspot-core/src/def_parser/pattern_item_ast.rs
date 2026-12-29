@@ -18,6 +18,9 @@ pub enum BuiltinToken {
     /// Double-quoted string literal with backslash escapes.
     Str,
 
+    /// Whole-line `///` doc comment (excluding `////` and the trailing line break).
+    DocComment,
+
     /// Line terminator (`\r\n` or `\n`).
     Newline,
 

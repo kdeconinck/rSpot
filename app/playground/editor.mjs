@@ -6,8 +6,8 @@
 const keywords = new Set(("import source from excluding preset ignore comments strings except fact match warn error "
   + "info forbid require unique matching on by for each in where message why fix delete with tags report unless within "
   + "before after same line adjacent to group derive join left as transitive max depth followed preceded test expect "
-  + "none at token pattern ident int str newline parens braces brackets contains does not contain exists count lookup "
-  + "resolve format all any item item_count true false").split(" "));
+  + "none at token pattern ident int str doc_comment newline parens braces brackets contains does not contain exists "
+  + "count lookup resolve format all any item item_count true false").split(" "));
 const syntax = /\/\/[^\n]*|#[^\n]*|"""[^]*?"""|"(?:\\[^]|[^"\\])*"|'(?:\\.|[^'\\])*'|\d+\b|\b\w+\b|[{}():.=|!*+<>-]/gu;
 
 /** Returns text-preserving highlight segments, including incomplete strings during editing. */

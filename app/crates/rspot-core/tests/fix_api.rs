@@ -404,3 +404,59 @@ source s from "*.s" {
     assert_eq!(outcome.content, "  rule A {}\n\n  rule B {}\n");
     assert_eq!(outcome.status, FixStatus::Converged);
 }
+
+#[test]
+fn apply_fixes_to_source_doc_comment_blank_line_ignores_prose_commas() {
+    // Arrange.
+    let (plan, interner) = compile(
+        r#"
+source Rust from "**/*.rs" {
+  ignore comments "//", "/*".."*/"
+  ignore strings "\""
+
+  warn BLANK_LINE_BEFORE_DOC_MEMBER
+    forbid "," nl:newline not followed by newline doc:doc_comment
+    report doc
+    message "Add a blank line before documented member."
+    fix after nl "\n"
+}
+"#,
+    );
+    let source = concat!(
+        "/// First line,\n",
+        "/// second line.\n",
+        "pub enum Color {\n",
+        "    /// Standard black,\n",
+        "    Black,\n",
+        "    /// Standard red.\n",
+        "    Red,\n",
+        "    // regular note,\n",
+        "    /// Standard blue.\n",
+        "    Blue,\n",
+        "}\n",
+    );
+
+    // Act.
+    let outcome = apply_fixes_to_source(&plan, "color.rs", source, &interner, FixOptions::default()).unwrap();
+
+    // Assert.
+    assert_eq!(
+        outcome.content,
+        concat!(
+            "/// First line,\n",
+            "/// second line.\n",
+            "pub enum Color {\n",
+            "    /// Standard black,\n",
+            "    Black,\n",
+            "\n",
+            "    /// Standard red.\n",
+            "    Red,\n",
+            "    // regular note,\n",
+            "    /// Standard blue.\n",
+            "    Blue,\n",
+            "}\n",
+        )
+    );
+    assert_eq!(outcome.applied_count, 1);
+    assert_eq!(outcome.status, FixStatus::Converged);
+}
