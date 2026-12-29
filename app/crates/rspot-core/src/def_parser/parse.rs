@@ -528,26 +528,32 @@ impl<'a> Parser<'a> {
         self.expect_keyword("from")?;
         let left = self.parse_fact_ref()?;
 
-        let kind = if self.peek_is_keyword("left") {
+        let (kind, right) = if self.peek_is_keyword("transitive") {
+            self.expect_keyword("transitive")?;
+            (DerivedJoinKind::Transitive, left.clone())
+        } else if self.peek_is_keyword("left") {
             self.expect_keyword("left")?;
             self.expect_keyword("join")?;
-            DerivedJoinKind::Left
+            (DerivedJoinKind::Left, self.parse_fact_ref()?)
         } else {
             self.expect_keyword("join")?;
-            DerivedJoinKind::Inner
+            (DerivedJoinKind::Inner, self.parse_fact_ref()?)
         };
 
-        let right = self.parse_fact_ref()?;
-        let (alias, alias_span) = if self.peek_is_keyword("as") {
-            self.expect_keyword("as")?;
-            let alias_tok = self.expect_kind(DefTokenKind::Ident, "an alias name")?;
-            (alias_tok.span.slice(self.source).to_string(), alias_tok.span)
+        let mut alias = if self.peek_is_keyword("as") {
+            Some(self.parse_derive_alias()?)
         } else {
-            ("right".to_string(), right.span)
+            None
         };
 
         self.expect_keyword("on")?;
         let on = self.parse_key_pair_list()?;
+
+        if kind == DerivedJoinKind::Transitive && alias.is_none() && self.peek_is_keyword("as") {
+            alias = Some(self.parse_derive_alias()?);
+        }
+
+        let (alias, alias_span) = alias.unwrap_or_else(|| ("right".to_string(), right.span));
         let filter = self.parse_optional_where()?;
         let computed = self.parse_optional_computed_fields()?;
 
@@ -562,6 +568,12 @@ impl<'a> Parser<'a> {
             filter,
             computed,
         })
+    }
+
+    fn parse_derive_alias(&mut self) -> Result<(String, Span), DefParseError> {
+        self.expect_keyword("as")?;
+        let alias_tok = self.expect_kind(DefTokenKind::Ident, "an alias name")?;
+        Ok((alias_tok.span.slice(self.source).to_string(), alias_tok.span))
     }
 
     fn parse_key_pair_list(&mut self) -> Result<Vec<DerivedKeyPairAst>, DefParseError> {

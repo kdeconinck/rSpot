@@ -390,6 +390,31 @@ error BAD_ROUTE_SERVICE
 - Derived `Source.Fact` records can feed downstream `derive`, `require` / `forbid` joins, `unless`,
   `group ... by (...)`, and top-level `for each <var> in <Source>.<Fact>` rules.
 
+Use `transitive` to compute cycle-safe reachability (1+ hops) over a fact set for cycle detection and indirect layer
+violations:
+
+```rspot
+derive Dep.Cycles from Dep.Edge
+  transitive on (to == from) as end
+  where from == end.to
+
+error CIRCULAR_DEP
+  for each r in Dep.Cycles
+  message "Circular dependency involving '{r.from}' ({r.depth} hop(s))."
+```
+
+- `transitive` accepts either `transitive on (<keys>) [as <alias>]` or `transitive [as <alias>] on (<keys>)`
+  (default alias: `right`).
+- Left-hand fields and metadata (`file.*`, `line`, `end_line`, `span`) come from the starting edge; reached-edge
+  fields and metadata are exposed as `<alias>.<field>`; `depth` records the shortest hop count (`1` for direct
+  edges, `2+` for indirect paths).
+- Runs cycle-safe BFS per starting edge, deduplicating reached target keys so cycles terminate cleanly and diamond
+  graphs emit one shortest-depth path per `(start edge, reached target key)`.
+- `where` filters emitted rows without stopping intermediate edge traversal. Existing `depth` fields on the source
+  fact fail at compile time with a collision error.
+- `transitive` chains cleanly after `join`/`left join` derives (for example, enriching edges with layer metadata
+  before computing reachability).
+
 ## Expressions (`where`, Computed Fields, Templates)
 
 ### Operators
@@ -633,6 +658,6 @@ from disk with no server or network access. Workspaces stay in memory; export a 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
-- Transitive dependency closure and numeric aggregations (`min`, `max`, `sum`)
+- Numeric aggregations (`min`, `max`, `sum`) and `max depth` limits on `derive ... transitive`
 
 For the full list of planned phases, see [ROADMAP.md](../ROADMAP.md).

@@ -11,7 +11,7 @@ use super::{
     ComputedField, DerivedKeyPair, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, MessageTemplate, QueryRule,
     SourcePlan,
 };
-use crate::{DeriveRuleAst, FactRefAst, Interner, QueryRuleAst};
+use crate::{DeriveRuleAst, DerivedJoinKind, FactRefAst, Interner, QueryRuleAst};
 
 const META_FIELDS: [&str; 7] = [
     "file.path",
@@ -160,7 +160,13 @@ fn visit_derive(
     state[idx] = 1;
     let rule = &rules[idx];
 
-    for dep in [&rule.left, &rule.right] {
+    let deps: Vec<&FactRefAst> = if rule.kind == DerivedJoinKind::Transitive {
+        vec![&rule.left]
+    } else {
+        vec![&rule.left, &rule.right]
+    };
+
+    for dep in deps {
         let key = (dep.source_name.clone(), dep.fact_name.clone());
         if let Some(&dep_idx) = output_index.get(&key) {
             if state[dep_idx] == 1 {
@@ -203,15 +209,30 @@ fn lower_single_derive(
         ));
     }
 
-    let matched_key = format!("{}.matched", rule.alias);
-    if left_fields.contains(&matched_key) {
-        return Err(LowerError::new(
-            format!(
-                "derive alias '{}' collides with existing field '{matched_key}'; choose another alias with 'as'",
-                rule.alias
-            ),
-            rule.alias_span,
-        ));
+    let mut row_fields = left_fields.clone();
+    if rule.kind == DerivedJoinKind::Transitive {
+        if left_fields.contains("depth") {
+            return Err(LowerError::new(
+                format!(
+                    "transitive derive field 'depth' collides with existing field 'depth' on '{}.{}'",
+                    rule.left.source_name, rule.left.fact_name
+                ),
+                rule.output.span,
+            ));
+        }
+        row_fields.insert("depth".to_string());
+    } else {
+        let matched_key = format!("{}.matched", rule.alias);
+        if left_fields.contains(&matched_key) {
+            return Err(LowerError::new(
+                format!(
+                    "derive alias '{}' collides with existing field '{matched_key}'; choose another alias with 'as'",
+                    rule.alias
+                ),
+                rule.alias_span,
+            ));
+        }
+        row_fields.insert(matched_key);
     }
 
     let mut on = Vec::with_capacity(rule.on.len());
@@ -240,8 +261,6 @@ fn lower_single_derive(
         });
     }
 
-    let mut row_fields = left_fields.clone();
-    row_fields.insert(matched_key);
     for field in &right_fields {
         row_fields.insert(format!("{}.{field}", rule.alias));
     }

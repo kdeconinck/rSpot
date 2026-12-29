@@ -326,7 +326,9 @@ fn build_derive_deps(
         if let Some(&dep) = derive_index.get(&(rule.left_source.clone(), rule.left_fact.clone())) {
             deps[node_id].push(dep);
         }
-        if let Some(&dep) = derive_index.get(&(rule.right_source.clone(), rule.right_fact.clone())) {
+        if rule.kind != crate::DerivedJoinKind::Transitive
+            && let Some(&dep) = derive_index.get(&(rule.right_source.clone(), rule.right_fact.clone()))
+        {
             deps[node_id].push(dep);
         }
 

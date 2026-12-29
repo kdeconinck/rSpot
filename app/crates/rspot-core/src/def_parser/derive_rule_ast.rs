@@ -14,6 +14,9 @@ pub enum DerivedJoinKind {
 
     /// Emits matching `(left, right)` pairs plus unmatched left facts (`left join`).
     Left,
+
+    /// Computes cycle-safe transitive closure over `left` (1+ hops) following `on` edges.
+    Transitive,
 }
 
 /// One equality key clause inside a `derive` rule's `on (...)` list.

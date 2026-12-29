@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Evaluates top-level `derive` joins (inner and left outer) and cross-source `for each` query rules.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use super::cross_fact_cache::CrossFactCache;
 use super::join::META_FIELDS;
@@ -37,6 +37,10 @@ pub(super) fn evaluate_single_derive(
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     errors: &mut Vec<EvalError>,
 ) -> Vec<FactInstance> {
+    if rule.kind == DerivedJoinKind::Transitive {
+        return evaluate_transitive_derive(rule, facts_by_source, errors);
+    }
+
     let Some(left_all) = facts_by_source.get(&rule.left_source) else {
         return Vec::new();
     };
@@ -73,15 +77,97 @@ pub(super) fn evaluate_single_derive(
 
         if let Some(matches) = right_index.get(&key) {
             for right in matches {
-                if let Some(instance) = build_derived_instance(rule, left, Some(right), facts_by_source, &cache, errors)
+                if let Some(instance) =
+                    build_derived_instance(rule, left, Some(right), None, facts_by_source, &cache, errors)
                 {
                     produced.push(instance);
                 }
             }
         } else if rule.kind == DerivedJoinKind::Left
-            && let Some(instance) = build_derived_instance(rule, left, None, facts_by_source, &cache, errors)
+            && let Some(instance) = build_derived_instance(rule, left, None, None, facts_by_source, &cache, errors)
         {
             produced.push(instance);
+        }
+    }
+
+    produced
+}
+
+fn evaluate_transitive_derive(
+    rule: &DerivedRule,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    errors: &mut Vec<EvalError>,
+) -> Vec<FactInstance> {
+    let Some(all_facts) = facts_by_source.get(&rule.left_source) else {
+        return Vec::new();
+    };
+
+    let mut edges: Vec<&FactInstance> = all_facts
+        .iter()
+        .filter(|fact| fact.fact_name == rule.left_fact)
+        .collect();
+    edges.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
+
+    let out_keys: Vec<&str> = rule.on.iter().map(|pair| pair.left.as_str()).collect();
+    let in_keys: Vec<&str> = rule.on.iter().map(|pair| pair.right.as_str()).collect();
+    let mut incoming: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
+    let mut edge_out_keys: Vec<Option<Vec<String>>> = Vec::with_capacity(edges.len());
+
+    for (idx, edge) in edges.iter().enumerate() {
+        if let Some(in_key) = extract_key_values(edge, &in_keys, rule, errors) {
+            incoming.entry(in_key).or_default().push(idx);
+        }
+        edge_out_keys.push(extract_key_values(edge, &out_keys, rule, errors));
+    }
+
+    let mut produced = Vec::new();
+    let cache = CrossFactCache::new();
+
+    // Run cycle-safe BFS per starting edge, deduplicating reached target keys so cycles terminate
+    // and diamond graphs emit one shortest-depth path per (start edge, reached target key).
+    for (start_idx, start_edge) in edges.iter().enumerate() {
+        let Some(start_target) = &edge_out_keys[start_idx] else {
+            continue;
+        };
+
+        let mut visited: HashSet<&Vec<String>> = HashSet::new();
+        visited.insert(start_target);
+        let mut queue: VecDeque<(usize, i64)> = VecDeque::new();
+        queue.push_back((start_idx, 1));
+
+        while let Some((curr_idx, depth)) = queue.pop_front() {
+            let curr_edge = edges[curr_idx];
+            if let Some(instance) = build_derived_instance(
+                rule,
+                start_edge,
+                Some(curr_edge),
+                Some(depth),
+                facts_by_source,
+                &cache,
+                errors,
+            ) {
+                produced.push(instance);
+            }
+
+            let Some(curr_target) = &edge_out_keys[curr_idx] else {
+                continue;
+            };
+            let Some(next_indices) = incoming.get(curr_target) else {
+                continue;
+            };
+
+            for &next_idx in next_indices {
+                let Some(next_target) = &edge_out_keys[next_idx] else {
+                    continue;
+                };
+                if visited.insert(next_target) {
+                    queue.push_back((next_idx, depth + 1));
+                }
+            }
         }
     }
 
@@ -92,12 +178,17 @@ fn build_derived_instance(
     rule: &DerivedRule,
     left: &FactInstance,
     right: Option<&FactInstance>,
+    depth: Option<i64>,
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     cache: &CrossFactCache,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
     let mut fields = left.fields.clone();
-    fields.insert(format!("{}.matched", rule.alias), Value::Bool(right.is_some()));
+    if let Some(hops) = depth {
+        fields.insert("depth".to_string(), Value::Int(hops));
+    } else {
+        fields.insert(format!("{}.matched", rule.alias), Value::Bool(right.is_some()));
+    }
 
     if let Some(rhs) = right {
         for meta in META_FIELDS {
@@ -651,5 +742,288 @@ info ACTIVE
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, vec!["x"]);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_computes_reachability_and_depth() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Dep.Reachable from Dep.Edge
+  transitive on (to == from) as end
+
+info REACH
+  for each r in Dep.Reachable
+  where r.from == "A"
+  message "{r.from}->{r.end.to}:{r.depth}"
+"#;
+        let files = [("Dep", [("a.dep", "edge A -> B\nedge B -> C\nedge C -> D")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["A->B:1", "A->C:2", "A->D:3"]);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_detects_cycles_and_terminates() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Dep.Cycles from Dep.Edge
+  transitive on (to == from) as end
+  where from == end.to
+
+error CYCLE
+  for each r in Dep.Cycles
+  message "{r.from}:{r.depth}"
+"#;
+        let files = [("Dep", [("a.dep", "edge A -> B\nedge B -> C\nedge C -> A")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["A:3", "B:3", "C:3"]);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_detects_self_loop_at_depth_one() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Dep.Cycles from Dep.Edge
+  transitive as end on (to == from)
+  where from == end.to
+
+error SELF_LOOP
+  for each r in Dep.Cycles
+  message "{r.from}:{r.depth}"
+"#;
+        let files = [("Dep", [("a.dep", "edge A -> A")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["A:1"]);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_deduplicates_diamond_to_shortest_depth() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Dep.Reachable from Dep.Edge
+  transitive on (to == from) as end
+
+info REACH
+  for each r in Dep.Reachable
+  where r.from == "S" && r.end.to == "D"
+  message "{r.from}->{r.end.to}:{r.depth}"
+"#;
+        let files = [(
+            "Dep",
+            [(
+                "a.dep",
+                "edge S -> A\nedge A -> B\nedge A -> C\nedge B -> D\nedge C -> D",
+            )]
+            .as_slice(),
+        )];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["S->D:3"]);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_detects_indirect_layer_violation_after_join() {
+        // Arrange.
+        let def = r#"
+source Arch from "**/*.arch" {
+  fact Module match "module" name:ident layer:ident
+  fact Edge match "dep" from:ident "->" to:ident
+}
+
+derive Arch.EdgeFrom from Arch.Edge
+  join Arch.Module as src on (from == name)
+
+derive Arch.LayeredEdge from Arch.EdgeFrom
+  join Arch.Module as dst on (to == name)
+
+derive Arch.Reachable from Arch.LayeredEdge
+  transitive on (to == from) as end
+
+error UI_REACHES_DB
+  for each r in Arch.Reachable
+  where r.src.layer == "UI" && r.end.dst.layer == "DB"
+  message "{r.from}->{r.end.to}:{r.depth}"
+"#;
+        let files = [(
+            "Arch",
+            [(
+                "arch.arch",
+                "module Web UI\nmodule Api Service\nmodule Repo DB\ndep Web -> Api\ndep Api -> Repo",
+            )]
+            .as_slice(),
+        )];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["Web->Repo:2"]);
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_supports_composite_keys_and_cross_file_edges() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" fp:ident fm:ident "->" tp:ident tm:ident
+}
+
+derive Dep.Cycles from Dep.Edge
+  transitive on (tp == fp, tm == fm)
+  where fp == right.tp && fm == right.tm
+
+error CYCLE
+  for each r in Dep.Cycles
+  message "{r.file.path}:{r.fp}.{r.fm}:{r.depth}"
+"#;
+        let files = [(
+            "Dep",
+            [
+                ("a.dep", "edge p a -> p b\nedge p a -> q b"),
+                ("b.dep", "edge p b -> p a"),
+            ]
+            .as_slice(),
+        )];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["a.dep:p.a:2", "b.dep:p.b:2"]);
+    }
+
+    #[test]
+    fn lower_derived_rules_rejects_transitive_depth_field_collision() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident to:ident depth:ident
+}
+
+derive Dep.Reachable from Dep.Edge
+  transitive on (to == from) as end
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("collides with existing field 'depth'"));
+    }
+
+    #[test]
+    fn lower_derived_rules_rejects_transitive_self_output_cycle() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident to:ident
+}
+
+derive Dep.Edge from Dep.Edge
+  transitive on (to == from) as end
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("conflicts with source fact"));
+    }
+
+    #[test]
+    fn evaluate_derives_transitive_passes_multi_file_inline_test() {
+        // Arrange.
+        let def = r#"
+source Dep from "**/*.dep" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+derive Dep.Cycles from Dep.Edge
+  transitive on (to == from) as end
+  where from == end.to
+
+error CYCLE
+  for each r in Dep.Cycles
+  where r.from == "A"
+  message "Cycle on {r.from} ({r.depth} hops)."
+
+test "Detects cross-file cycle" {
+  file "a.dep" = """
+    edge A -> B
+  """;
+  file "b.dep" = """
+    edge B -> A
+  """;
+  expect CYCLE at 1
+}
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let rules = crate::CrossSourceRules {
+            cross_plan: None,
+            derives: &derives,
+            joins: &[],
+            groups: &[],
+            queries: &lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap(),
+        };
+
+        // Act.
+        let results = crate::run_multi_tests_with_rules(&plans, rules, &parsed.multi_tests, &interner);
+
+        // Assert.
+        assert_eq!(results[0].outcome, crate::TestOutcome::Passed);
     }
 }
