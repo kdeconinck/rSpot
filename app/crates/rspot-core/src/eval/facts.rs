@@ -67,7 +67,7 @@ pub(crate) fn extract_facts_with_cache(
             {
                 let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
 
-                for hit in fact_hits(plan, def, &state, outer_span, file, ignore) {
+                for hit in fact_hits(def, &state, outer_span, file, ignore) {
                     facts.push(build_instance(plan, def, file, ignore, hit, &mut errors));
                 }
 
@@ -90,7 +90,6 @@ pub(crate) fn extract_facts_with_cache(
 
 /// Resolves the occurrences produced by one outer match: itself, or one per inner match.
 fn fact_hits(
-    plan: &SourcePlan,
     def: &FactDef,
     outer: &MatchState,
     outer_span: Span,
@@ -116,7 +115,7 @@ fn fact_hits(
         let match_ctx = MatchCtx {
             tokens,
             token_defs: &inner.tokens,
-            patterns: &plan.patterns,
+            patterns: &inner.patterns,
             ignore,
             source: inner_text,
         };
@@ -529,5 +528,51 @@ source s from "*.s" {
                 Some(Value::Bool(true)),
             )
         );
+    }
+
+    #[test]
+    fn extract_facts_nested_match_supports_named_and_recursive_patterns() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern generic = "<" (ident | "," | generic)* ">"
+  pattern param = ident generic name:ident
+  fact Param match "fn" parens match (param)
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "fn (Map<string, List<int>> items, int count)");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let names: Vec<_> = facts.iter().map(|fact| fact.get("name")).collect();
+        assert_eq!(names, vec![Some(Value::Str("items".to_string()))]);
+    }
+
+    #[test]
+    fn extract_facts_computed_field_counts_recursive_pattern() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern generic = "<" (ident | "," | generic)* ">"
+  fact Call match name:ident args:parens {
+    generics = count(args, generic)
+  }
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "F(A<B<C<int>>> x, D<E> y)");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(facts[0].get("generics"), Some(Value::Int(2)));
     }
 }

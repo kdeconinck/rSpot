@@ -13,4 +13,7 @@ pub struct InnerMatch {
 
     /// Token definitions local to this inner pattern (isolated from `SourcePlan::tokens`).
     pub tokens: Vec<TokenDef>,
+
+    /// Reusable pattern bodies local to this inner pattern (indexed by [`RuleStep::Pattern`]).
+    pub patterns: Vec<RuleStep>,
 }

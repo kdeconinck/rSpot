@@ -488,7 +488,7 @@ fn collect_inner_matches(
         let match_ctx = MatchCtx {
             tokens: inner_tokens,
             token_defs: &inner.tokens,
-            patterns,
+            patterns: &inner.patterns,
             ignore,
             source: inner_text,
         };
@@ -3693,5 +3693,186 @@ source cs from "**/*.cs" {
 
         // Assert.
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn evaluate_source_count_recursive_generic_parameters_flags_excess_count() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source Methods from "**/*.cs" {
+  preset csharp
+  pattern generic = "<" (ident | "." | "," | "?" | brackets | parens | generic)* ">"
+  pattern type = (ident ("." ident)* generic? | parens) ("?" | brackets)*
+  pattern parameter = type ident
+
+  warn TOO_MANY_PARAMETERS
+    forbid "public" type name:ident parameters:parens
+    where count(parameters, parameter) > 5
+    message "'{name}' has more than 5 parameters."
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add(
+            "Service.cs",
+            concat!(
+                "public void Ok(Dictionary<string, List<int>> a, int b, int c, int d, int e) {}\n",
+                "public void TooMany(",
+                "Dictionary<string, List<Func<int, (string, bool?)[]>>> a, ",
+                "System.Collections.Generic.IEnumerable<int?> b, ",
+                "int c, string[] d, bool e, (int, int) f) {}"
+            ),
+        );
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["'TooMany' has more than 5 parameters."]
+        );
+    }
+
+    #[test]
+    fn evaluate_source_count_mutually_recursive_patterns_matches_nested_input() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern a = "(" b ")" | "x"
+  pattern b = "[" a "]" | a
+  warn R forbid body:braces where count(body, a) == 2 message "matched"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "{ ([(x)]) x }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_contains_named_pattern_matches_in_forbid() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern flat = "<" (ident | ",")* ">"
+  warn R forbid all:parens where all contains (flat) message "matched"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "(A<int> x) (y)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_does_not_contain_named_pattern_skips_matching_group() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern flat = "<" (ident | ",")* ">"
+  warn R forbid all:parens where all does not contain (flat) message "missing"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "(A<int> x) (y)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            diagnostics
+                .iter()
+                .map(|d| d.span.slice(sources.get(id).text()))
+                .collect::<Vec<_>>(),
+            vec!["(y)"]
+        );
+    }
+
+    #[test]
+    fn evaluate_source_contains_recursive_pattern_matches_in_for_each() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern generic = "<" (ident | "," | generic)* ">"
+  fact Sig match name:ident args:parens
+  warn R for each s in Sig where s.args contains (generic) message "{s.name}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "Hit(A<B<C<int>>> x) Miss(int y)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["Hit"]
+        );
+    }
+
+    #[test]
+    fn evaluate_source_forbid_nested_match_supports_named_and_recursive_patterns() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern generic = "<" (ident | "," | generic)* ">"
+  pattern param = ident generic ident
+  warn R forbid "fn" braces match (p:param) message "{p}"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "fn { Map<string, List<int>> items; int plain }");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["Map<string, List<int>> items"]
+        );
+    }
+
+    #[test]
+    fn evaluate_source_count_deeply_nested_recursive_pattern_matches_all_levels() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source x from "*.x" {
+  pattern generic = "<" (ident | "," | generic)* ">"
+  warn R forbid all:parens where count(all, generic) == 2 message "ok"
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.x", "(<<<<<<<<<<int>>>>>>>>>> <a, <b, <c>>>)");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
     }
 }

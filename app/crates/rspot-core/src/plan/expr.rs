@@ -164,6 +164,9 @@ pub enum WhereExpr {
         /// Token definitions local to the sub-pattern (kept separate from `SourcePlan::tokens`).
         tokens: Vec<TokenDef>,
 
+        /// Reusable pattern bodies local to the sub-pattern (indexed by [`RuleStep::Pattern`]).
+        patterns: Vec<RuleStep>,
+
         /// `true` for `does not contain`, `false` for `contains`.
         negated: bool,
     },
@@ -178,6 +181,9 @@ pub enum WhereExpr {
 
         /// Token definitions local to the sub-pattern (kept separate from `SourcePlan::tokens`).
         tokens: Vec<TokenDef>,
+
+        /// Reusable pattern bodies local to the sub-pattern (indexed by [`RuleStep::Pattern`]).
+        patterns: Vec<RuleStep>,
     },
 
     /// Quantifier over top-level items inside a balanced delimiter group.
@@ -392,6 +398,7 @@ impl WhereExpr {
                 target,
                 steps,
                 tokens,
+                patterns,
                 negated,
             } => {
                 let text = contains_target_text(&ctx, target)?;
@@ -401,7 +408,7 @@ impl WhereExpr {
                     let match_ctx = crate::eval::MatchCtx {
                         tokens: stream.tokens(),
                         token_defs: tokens,
-                        patterns: ctx.patterns,
+                        patterns,
                         ignore: ctx.ignore,
                         source: inner,
                     };
@@ -411,14 +418,19 @@ impl WhereExpr {
 
                 Ok(Value::Bool(if *negated { !found } else { found }))
             }
-            Self::Count { target, steps, tokens } => {
+            Self::Count {
+                target,
+                steps,
+                tokens,
+                patterns,
+            } => {
                 let text = contains_target_text(&ctx, target)?;
                 let inner = strip_outer_delimiters(&text);
                 let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
                 let match_ctx = crate::eval::MatchCtx {
                     tokens: stream.tokens(),
                     token_defs: tokens,
-                    patterns: ctx.patterns,
+                    patterns,
                     ignore: ctx.ignore,
                     source: inner,
                 };

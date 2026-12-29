@@ -376,8 +376,9 @@ error BAD_ROUTE_SERVICE
 - Scoped pattern checks: `target contains <pattern>` and `target does not contain <pattern>`
 - Scoped pattern counting: `count(target, <pattern>)` counts non-overlapping matches of `<pattern>` inside a capture
   or fact field as an integer, stripping outer `()`/`{}`/`[]` and honoring `ignore comments` / `ignore strings`.
-  Works in `forbid` and `for each` `where` clauses and computed `fact` fields. Non-recursive named `pattern`
-  declarations are expanded inline; recursive patterns and unknown captures fail at compile time.
+  Works in `forbid` and `for each` `where` clauses and computed `fact` fields. Named and recursive `pattern`
+  declarations are supported via each sub-pattern's own local token and pattern tables; unknown captures fail at
+  compile time.
 - Balanced-group iteration & indexing (honoring nested delimiters, ignored comments, ignored strings, and
   interpolations after stripping outer `()`/`{}`/`[]`):
   - `all <var> in <target> by "<sep>" (<expr>)`, `any <var> in <target> by "<sep>" (<expr>)`, and

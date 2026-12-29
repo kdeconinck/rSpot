@@ -40,7 +40,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let mut patterns = Vec::with_capacity(ast.pattern_decls.len());
 
     for decl in &ast.pattern_decls {
-        patterns.push(lower_pattern_item(&decl.body, &ctx, &mut tokens)?);
+        patterns.push(lower_pattern_item(&decl.body, &ctx, &mut tokens, None)?);
     }
 
     let mut facts = Vec::with_capacity(ast.fact_decls.len());
@@ -61,16 +61,16 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
 
     for rule in &ast.rules {
         let mut captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
-        let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens)?;
+        let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens, None)?;
         let inner_match = match &rule.inner_match {
             Some(inner_items) => {
                 captures.extend(validate_guaranteed_captures(inner_items, rule.id_span)?);
-                let mut local_tokens = Vec::new();
-                let inner_steps = lower_rule_steps(inner_items, &ctx, &mut local_tokens)?;
+                let sub = lower_subpattern(inner_items, &ctx)?;
 
                 Some(InnerMatch {
-                    steps: inner_steps,
-                    tokens: local_tokens,
+                    steps: sub.steps,
+                    tokens: sub.tokens,
+                    patterns: sub.patterns,
                 })
             }
             None => None,
@@ -452,16 +452,16 @@ const CROSS_META_KEYS: [&str; 7] = [
 
 fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<TokenDef>) -> Result<FactDef, LowerError> {
     let mut known_fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
-    let steps = lower_rule_steps(&decl.pattern, ctx, tokens)?;
+    let steps = lower_rule_steps(&decl.pattern, ctx, tokens, None)?;
     let inner_match = match &decl.inner_match {
         Some(items) => {
             known_fields.extend(validate_guaranteed_captures(items, decl.name_span)?);
-            let mut local_tokens = Vec::new();
-            let inner_steps = lower_rule_steps(items, ctx, &mut local_tokens)?;
+            let sub = lower_subpattern(items, ctx)?;
 
             Some(InnerMatch {
-                steps: inner_steps,
-                tokens: local_tokens,
+                steps: sub.steps,
+                tokens: sub.tokens,
+                patterns: sub.patterns,
             })
         }
         None => None,
@@ -608,13 +608,13 @@ pub(super) fn lower_expr(
                 ));
             }
 
-            let mut local_tokens = Vec::new();
-            let steps = lower_rule_steps(pattern, ctx, &mut local_tokens)?;
+            let sub = lower_subpattern(pattern, ctx)?;
 
             Ok(WhereExpr::Contains {
                 target: target.clone(),
-                steps,
-                tokens: local_tokens,
+                steps: sub.steps,
+                tokens: sub.tokens,
+                patterns: sub.patterns,
                 negated: *negated,
             })
         }
@@ -630,14 +630,13 @@ pub(super) fn lower_expr(
                 ));
             }
 
-            let mut local_tokens = Vec::new();
-            let mut visiting = BTreeSet::new();
-            let steps = lower_inline_rule_steps(pattern, ctx, &mut local_tokens, &mut visiting)?;
+            let sub = lower_subpattern(pattern, ctx)?;
 
             Ok(WhereExpr::Count {
                 target: target.clone(),
-                steps,
-                tokens: local_tokens,
+                steps: sub.steps,
+                tokens: sub.tokens,
+                patterns: sub.patterns,
             })
         }
         ExprAst::GroupCount { span, .. } => Err(LowerError::new(
@@ -914,96 +913,58 @@ fn check_non_empty_separator(separator: &str, span: Span) -> Result<(), LowerErr
     Err(LowerError::new("separator must not be empty", span))
 }
 
-/// Lowers a sub-pattern into self-contained `tokens`, expanding named patterns inline.
-fn lower_inline_rule_steps(
-    items: &[PatternItemAst],
-    ctx: &LowerCtx<'_>,
-    tokens: &mut Vec<TokenDef>,
-    visiting: &mut BTreeSet<usize>,
-) -> Result<Vec<RuleStep>, LowerError> {
-    let mut steps = Vec::with_capacity(items.len());
-
-    for (index, item) in items.iter().enumerate() {
-        if let PatternItemAst::Ellipsis { span } = item {
-            if index == 0 {
-                return Err(LowerError::new("'...' cannot start a pattern", *span));
-            }
-
-            if index + 1 == items.len() {
-                return Err(LowerError::new("'...' must be followed by an anchor token", *span));
-            }
-
-            if matches!(steps.last(), Some(RuleStep::Skip)) {
-                return Err(LowerError::new("consecutive '...' skips are not allowed", *span));
-            }
-
-            steps.push(RuleStep::Skip);
-            continue;
-        }
-
-        steps.push(lower_inline_pattern_item(item, ctx, tokens, visiting)?);
-    }
-
-    Ok(steps)
+/// Remaps global pattern indices to a sub-pattern's own local pattern table.
+struct LocalPatterns {
+    bodies: Vec<RuleStep>,
+    indices: HashMap<usize, usize>,
 }
 
-fn lower_inline_pattern_item(
-    item: &PatternItemAst,
+/// Self-contained sub-pattern whose steps and pattern bodies reference only its own tables.
+struct LoweredSubPattern {
+    steps: Vec<RuleStep>,
+    tokens: Vec<TokenDef>,
+    patterns: Vec<RuleStep>,
+}
+
+/// Lowers a sub-pattern into self-contained `steps`, `tokens`, and `patterns`.
+fn lower_subpattern(items: &[PatternItemAst], ctx: &LowerCtx<'_>) -> Result<LoweredSubPattern, LowerError> {
+    let mut tokens = Vec::new();
+    let mut local = LocalPatterns {
+        bodies: Vec::new(),
+        indices: HashMap::new(),
+    };
+    let steps = lower_rule_steps(items, ctx, &mut tokens, Some(&mut local))?;
+
+    Ok(LoweredSubPattern {
+        steps,
+        tokens,
+        patterns: local.bodies,
+    })
+}
+
+/// Lowers a reference to a named pattern, registering its body locally when lowering a sub-pattern.
+fn lower_named_pattern(
+    global_idx: usize,
     ctx: &LowerCtx<'_>,
     tokens: &mut Vec<TokenDef>,
-    visiting: &mut BTreeSet<usize>,
+    local: Option<&mut LocalPatterns>,
 ) -> Result<RuleStep, LowerError> {
-    match item {
-        PatternItemAst::Named { name, span } if !ctx.custom_tokens.contains_key(name) => {
-            let Some(&idx) = ctx.pattern_indices.get(name) else {
-                return Err(LowerError::new(format!("unknown token or pattern '{name}'"), *span));
-            };
+    let Some(local) = local else {
+        return Ok(RuleStep::Pattern(global_idx));
+    };
 
-            if !visiting.insert(idx) {
-                return Err(LowerError::new(
-                    format!("recursive pattern '{name}' cannot be used inside 'count(...)'"),
-                    *span,
-                ));
-            }
-
-            let expanded = lower_inline_pattern_item(&ctx.pattern_decls[idx].body, ctx, tokens, visiting)?;
-            visiting.remove(&idx);
-
-            Ok(expanded)
-        }
-        PatternItemAst::Seq(items) => Ok(RuleStep::Seq(lower_inline_rule_steps(items, ctx, tokens, visiting)?)),
-        PatternItemAst::Alt(branches) => {
-            let mut lowered = Vec::with_capacity(branches.len());
-
-            for branch in branches {
-                lowered.push(lower_inline_pattern_item(branch, ctx, tokens, visiting)?);
-            }
-
-            Ok(RuleStep::Alt(lowered))
-        }
-        PatternItemAst::Optional(inner) => Ok(RuleStep::Optional(Box::new(lower_inline_pattern_item(
-            inner, ctx, tokens, visiting,
-        )?))),
-        PatternItemAst::ZeroOrMore(inner) => Ok(RuleStep::ZeroOrMore(Box::new(lower_inline_pattern_item(
-            inner, ctx, tokens, visiting,
-        )?))),
-        PatternItemAst::OneOrMore(inner) => Ok(RuleStep::OneOrMore(Box::new(lower_inline_pattern_item(
-            inner, ctx, tokens, visiting,
-        )?))),
-        PatternItemAst::Capture { name, inner, .. } => Ok(RuleStep::Capture {
-            name: name.clone(),
-            inner: Box::new(lower_inline_pattern_item(inner, ctx, tokens, visiting)?),
-        }),
-        PatternItemAst::Lookahead { negated, inner, .. } => Ok(RuleStep::Lookahead {
-            negated: *negated,
-            inner: Box::new(lower_inline_pattern_item(inner, ctx, tokens, visiting)?),
-        }),
-        PatternItemAst::Lookbehind { negated, inner, .. } => Ok(RuleStep::Lookbehind {
-            negated: *negated,
-            inner: Box::new(lower_inline_pattern_item(inner, ctx, tokens, visiting)?),
-        }),
-        other => lower_pattern_item(other, ctx, tokens),
+    if let Some(&local_idx) = local.indices.get(&global_idx) {
+        return Ok(RuleStep::Pattern(local_idx));
     }
+
+    // Reserve the slot before recursing so direct and mutual recursion terminate.
+    let local_idx = local.bodies.len();
+    local.bodies.push(RuleStep::Seq(Vec::new()));
+    local.indices.insert(global_idx, local_idx);
+    let body = lower_pattern_item(&ctx.pattern_decls[global_idx].body, ctx, tokens, Some(local))?;
+    local.bodies[local_idx] = body;
+
+    Ok(RuleStep::Pattern(local_idx))
 }
 
 fn validate_guaranteed_captures(
@@ -1089,6 +1050,7 @@ fn lower_rule_steps(
     items: &[PatternItemAst],
     ctx: &LowerCtx<'_>,
     tokens: &mut Vec<TokenDef>,
+    mut local: Option<&mut LocalPatterns>,
 ) -> Result<Vec<RuleStep>, LowerError> {
     let mut steps = Vec::with_capacity(items.len());
 
@@ -1110,7 +1072,7 @@ fn lower_rule_steps(
             continue;
         }
 
-        steps.push(lower_pattern_item(item, ctx, tokens)?);
+        steps.push(lower_pattern_item(item, ctx, tokens, local.as_deref_mut())?);
     }
 
     Ok(steps)
@@ -1260,6 +1222,7 @@ fn lower_pattern_item(
     item: &PatternItemAst,
     ctx: &LowerCtx<'_>,
     tokens: &mut Vec<TokenDef>,
+    mut local: Option<&mut LocalPatterns>,
 ) -> Result<RuleStep, LowerError> {
     let pattern = match item {
         PatternItemAst::Literal(literal) => {
@@ -1288,7 +1251,7 @@ fn lower_pattern_item(
             if let Some(expr) = ctx.custom_tokens.get(name) {
                 TokenPattern::Custom(expr.clone())
             } else if let Some(&idx) = ctx.pattern_indices.get(name) {
-                return Ok(RuleStep::Pattern(idx));
+                return lower_named_pattern(idx, ctx, tokens, local);
             } else {
                 return Err(LowerError::new(format!("unknown token or pattern '{name}'"), *span));
             }
@@ -1300,42 +1263,48 @@ fn lower_pattern_item(
             ));
         }
         PatternItemAst::Seq(items) => {
-            return Ok(RuleStep::Seq(lower_rule_steps(items, ctx, tokens)?));
+            return Ok(RuleStep::Seq(lower_rule_steps(items, ctx, tokens, local)?));
         }
         PatternItemAst::Alt(branches) => {
             let mut lowered = Vec::with_capacity(branches.len());
 
             for branch in branches {
-                lowered.push(lower_pattern_item(branch, ctx, tokens)?);
+                lowered.push(lower_pattern_item(branch, ctx, tokens, local.as_deref_mut())?);
             }
 
             return Ok(RuleStep::Alt(lowered));
         }
         PatternItemAst::Optional(inner) => {
-            return Ok(RuleStep::Optional(Box::new(lower_pattern_item(inner, ctx, tokens)?)));
+            return Ok(RuleStep::Optional(Box::new(lower_pattern_item(
+                inner, ctx, tokens, local,
+            )?)));
         }
         PatternItemAst::ZeroOrMore(inner) => {
-            return Ok(RuleStep::ZeroOrMore(Box::new(lower_pattern_item(inner, ctx, tokens)?)));
+            return Ok(RuleStep::ZeroOrMore(Box::new(lower_pattern_item(
+                inner, ctx, tokens, local,
+            )?)));
         }
         PatternItemAst::OneOrMore(inner) => {
-            return Ok(RuleStep::OneOrMore(Box::new(lower_pattern_item(inner, ctx, tokens)?)));
+            return Ok(RuleStep::OneOrMore(Box::new(lower_pattern_item(
+                inner, ctx, tokens, local,
+            )?)));
         }
         PatternItemAst::Capture { name, inner, .. } => {
             return Ok(RuleStep::Capture {
                 name: name.clone(),
-                inner: Box::new(lower_pattern_item(inner, ctx, tokens)?),
+                inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
             });
         }
         PatternItemAst::Lookahead { negated, inner, .. } => {
             return Ok(RuleStep::Lookahead {
                 negated: *negated,
-                inner: Box::new(lower_pattern_item(inner, ctx, tokens)?),
+                inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
             });
         }
         PatternItemAst::Lookbehind { negated, inner, .. } => {
             return Ok(RuleStep::Lookbehind {
                 negated: *negated,
-                inner: Box::new(lower_pattern_item(inner, ctx, tokens)?),
+                inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
             });
         }
     };
@@ -2104,11 +2073,12 @@ source cs from "*.cs" {
     }
 
     #[test]
-    fn lower_source_count_recursive_pattern_returns_error() {
+    fn lower_source_count_recursive_pattern_stores_local_pattern_table() {
         // Arrange.
         let ast = parse_definition(
             r#"
 source x from "*.x" {
+  pattern unused = "u"
   pattern p = "(" p ")" | "a"
   warn R forbid body:braces where count(body, p) > 0 message "m"
 }
@@ -2118,10 +2088,80 @@ source x from "*.x" {
         let mut interner = Interner::new();
 
         // Act.
-        let err = lower_source(&ast, &mut interner).unwrap_err();
+        let plan = lower_source(&ast, &mut interner).unwrap();
+        let Some(crate::WhereExpr::Compare { left, .. }) = &plan.rules[0].filter else {
+            panic!("expected comparison filter");
+        };
+        let crate::WhereExpr::Count {
+            steps,
+            tokens,
+            patterns,
+            ..
+        } = left.as_ref()
+        else {
+            panic!("expected count expression");
+        };
 
         // Assert.
-        assert!(err.message.contains("recursive pattern 'p'"));
+        assert!(matches!(steps.as_slice(), [crate::RuleStep::Pattern(0)]) && patterns.len() == 1 && tokens.len() == 3);
+    }
+
+    #[test]
+    fn lower_source_contains_named_pattern_stores_local_pattern_table() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"
+source x from "*.x" {
+  pattern unused = "u"
+  pattern flat = "<" ident ">"
+  warn R forbid all:parens where all contains (flat) message "m"
+}
+"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+        let Some(crate::WhereExpr::Contains {
+            steps,
+            tokens,
+            patterns,
+            ..
+        }) = &plan.rules[0].filter
+        else {
+            panic!("expected contains expression");
+        };
+
+        // Assert.
+        assert!(matches!(steps.as_slice(), [crate::RuleStep::Pattern(0)]) && patterns.len() == 1 && tokens.len() == 3);
+    }
+
+    #[test]
+    fn lower_source_forbid_inner_match_named_pattern_stores_local_pattern_table() {
+        // Arrange.
+        let ast = parse_definition(
+            r#"
+source x from "*.x" {
+  pattern unused = "u"
+  pattern p = "(" p ")" | "a"
+  warn R forbid braces match (p) message "m"
+}
+"#,
+        )
+        .unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = lower_source(&ast, &mut interner).unwrap();
+        let inner = plan.rules[0].inner_match.as_ref().expect("expected inner match");
+
+        // Assert.
+        assert!(
+            matches!(inner.steps.as_slice(), [crate::RuleStep::Pattern(0)])
+                && inner.patterns.len() == 1
+                && inner.tokens.len() == 3
+        );
     }
 
     #[test]
