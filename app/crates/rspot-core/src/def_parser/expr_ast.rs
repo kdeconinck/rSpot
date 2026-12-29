@@ -323,8 +323,11 @@ pub enum ExprAst {
         query: CrossFactQueryAst,
     },
 
-    /// String concatenation (`lhs + rhs`).
+    /// String concatenation or integer addition (`lhs + rhs`).
     Concat(Box<ExprAst>, Box<ExprAst>),
+
+    /// Integer subtraction (`lhs - rhs`).
+    Sub(Box<ExprAst>, Box<ExprAst>),
 
     /// Formatted string template (`format("{a}/{b}")`), using `message` template syntax.
     Format {

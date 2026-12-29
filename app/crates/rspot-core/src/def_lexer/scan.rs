@@ -96,6 +96,7 @@ impl<'a> Scanner<'a> {
             '"' => self.read_string(start)?,
             ch if ch.is_ascii_digit() => self.read_number(start),
             '-' if self.peek().is_some_and(|next| next.is_ascii_digit()) => self.read_number(start),
+            '-' => DefToken::new(DefTokenKind::Minus, span(start, self.cursor)),
             ch if is_ident_start(ch) => self.read_ident(start),
             other => {
                 return Err(DefLexError::UnexpectedChar {
@@ -347,15 +348,15 @@ mod tests {
     }
 
     #[test]
-    fn lex_definition_minus_without_digit_reports_unexpected_character() {
+    fn lex_definition_minus_without_digit_emits_minus_token() {
         // Arrange.
-        let source = "at -x";
+        let source = "a - x";
 
         // Act.
-        let result = lex_definition(source);
+        let tokens = lex_definition(source).unwrap();
 
         // Assert.
-        assert!(matches!(result, Err(DefLexError::UnexpectedChar { ch: '-', .. })));
+        assert_eq!(tokens[1], DefToken::new(DefTokenKind::Minus, Span::new(2, 3)));
     }
 
     #[test]

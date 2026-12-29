@@ -94,6 +94,9 @@ pub enum DefTokenKind {
     /// Zero-or-more quantifier (`*`).
     Star,
 
-    /// One-or-more quantifier (`+`).
+    /// One-or-more quantifier or addition/concatenation operator (`+`).
     Plus,
+
+    /// Subtraction operator (`-`).
+    Minus,
 }

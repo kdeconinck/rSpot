@@ -459,8 +459,10 @@ error CIRCULAR_DEP
 ### Operators
 
 - Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`
-- String concatenation: `a + b` joins two strings (fails on non-string operands; binds tighter than comparisons and
-  looser than `!` and `.method(...)`).
+- Addition, subtraction, and string concatenation: `a + b` adds two integers (checked; overflow is an evaluation
+  error) or joins two strings; `a - b` subtracts two integers (checked). Mixed types fail. Both are
+  left-associative, bind tighter than comparisons and looser than `!` and `.method(...)`. `*`, `/`, and `%` are not
+  supported.
 - Formatted templates: `format("{prefix}/{path}")` uses the same `{expr}`, chained string helpers, `{{`/`}}`
   escapes, and compile-time placeholder checks as `message` and `why`, failing loudly on unbound placeholders or
   invalid calls at runtime. Plain `"..."` strings remain literal so `{...}` segments (such as route parameters) are

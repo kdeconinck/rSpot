@@ -1139,10 +1139,30 @@ impl<'a> Parser<'a> {
     fn parse_expr_concat(&mut self) -> Result<ExprAst, DefParseError> {
         let mut left = self.parse_expr_unary()?;
 
-        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Plus) {
-            self.cursor += 1;
-            let right = self.parse_expr_unary()?;
-            left = ExprAst::Concat(Box::new(left), Box::new(right));
+        while let Some(token) = self.peek().copied() {
+            match token.kind {
+                DefTokenKind::Plus => {
+                    self.cursor += 1;
+                    let right = self.parse_expr_unary()?;
+                    left = ExprAst::Concat(Box::new(left), Box::new(right));
+                }
+                DefTokenKind::Minus => {
+                    self.cursor += 1;
+                    let right = self.parse_expr_unary()?;
+                    left = ExprAst::Sub(Box::new(left), Box::new(right));
+                }
+                // The lexer attaches '-' to immediately following digits, so `a -1` and `a-1`
+                // arrive as `[Ident("a"), Number("-1")]` rather than `[Ident, Minus, Number]`.
+                DefTokenKind::Number if token.span.slice(self.source).starts_with('-') => {
+                    let raw = token.span.slice(self.source);
+                    let magnitude = raw[1..]
+                        .parse::<i64>()
+                        .map_err(|_| DefParseError::new(format!("invalid integer literal '{raw}'"), token.span))?;
+                    self.cursor += 1;
+                    left = ExprAst::Sub(Box::new(left), Box::new(ExprAst::Int(magnitude)));
+                }
+                _ => break,
+            }
         }
 
         Ok(left)

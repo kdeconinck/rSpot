@@ -408,7 +408,8 @@ pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), Low
         ExprAst::Compare { left, right, .. }
         | ExprAst::And(left, right)
         | ExprAst::Or(left, right)
-        | ExprAst::Concat(left, right) => {
+        | ExprAst::Concat(left, right)
+        | ExprAst::Sub(left, right) => {
             reject_scoped_pattern_ops(left)?;
             reject_scoped_pattern_ops(right)
         }

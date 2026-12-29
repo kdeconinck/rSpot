@@ -160,6 +160,10 @@ fn lower_group_expr(
             Box::new(lower_group_expr(left, ctx, counts)?),
             Box::new(lower_group_expr(right, ctx, counts)?),
         )),
+        ExprAst::Sub(left, right) => Ok(WhereExpr::Sub(
+            Box::new(lower_group_expr(left, ctx, counts)?),
+            Box::new(lower_group_expr(right, ctx, counts)?),
+        )),
         ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_group_expr(inner, ctx, counts)?))),
         ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
             op: *op,

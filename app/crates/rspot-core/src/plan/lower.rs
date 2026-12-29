@@ -717,6 +717,10 @@ pub(super) fn lower_expr(
             Box::new(lower_expr(left, allowed, ctx)?),
             Box::new(lower_expr(right, allowed, ctx)?),
         )),
+        ExprAst::Sub(left, right) => Ok(WhereExpr::Sub(
+            Box::new(lower_expr(left, allowed, ctx)?),
+            Box::new(lower_expr(right, allowed, ctx)?),
+        )),
         ExprAst::Format { template } => Ok(WhereExpr::Format(MessageTemplate::compile(
             &template.value,
             allowed,
@@ -799,7 +803,8 @@ fn expr_has_cross_fact(expr: &ExprAst) -> bool {
         ExprAst::Compare { left, right, .. }
         | ExprAst::And(left, right)
         | ExprAst::Or(left, right)
-        | ExprAst::Concat(left, right) => expr_has_cross_fact(left) || expr_has_cross_fact(right),
+        | ExprAst::Concat(left, right)
+        | ExprAst::Sub(left, right) => expr_has_cross_fact(left) || expr_has_cross_fact(right),
         ExprAst::In { value, items, .. } => expr_has_cross_fact(value) || items.iter().any(expr_has_cross_fact),
         ExprAst::Call { receiver, args, .. } => expr_has_cross_fact(receiver) || args.iter().any(expr_has_cross_fact),
         ExprAst::Quantify { predicate, .. } => expr_has_cross_fact(predicate),
@@ -827,7 +832,8 @@ fn expr_reads_any(expr: &ExprAst, names: &BTreeSet<String>) -> bool {
         ExprAst::Compare { left, right, .. }
         | ExprAst::And(left, right)
         | ExprAst::Or(left, right)
-        | ExprAst::Concat(left, right) => expr_reads_any(left, names) || expr_reads_any(right, names),
+        | ExprAst::Concat(left, right)
+        | ExprAst::Sub(left, right) => expr_reads_any(left, names) || expr_reads_any(right, names),
         ExprAst::In { value, items, .. } => {
             expr_reads_any(value, names) || items.iter().any(|item| expr_reads_any(item, names))
         }
@@ -869,7 +875,8 @@ pub(super) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(),
         ExprAst::Compare { left, right, .. }
         | ExprAst::And(left, right)
         | ExprAst::Or(left, right)
-        | ExprAst::Concat(left, right) => {
+        | ExprAst::Concat(left, right)
+        | ExprAst::Sub(left, right) => {
             reject_cross_fact_ops(left, context)?;
             reject_cross_fact_ops(right, context)
         }

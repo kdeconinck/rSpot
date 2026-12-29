@@ -213,7 +213,8 @@ pub(super) fn validate_expr_cross_refs(
         WhereExpr::Compare { left, right, .. }
         | WhereExpr::And(left, right)
         | WhereExpr::Or(left, right)
-        | WhereExpr::Concat(left, right) => {
+        | WhereExpr::Concat(left, right)
+        | WhereExpr::Sub(left, right) => {
             validate_expr_cross_refs(left, plans, derives, interner)?;
             validate_expr_cross_refs(right, plans, derives, interner)
         }
@@ -436,7 +437,8 @@ fn collect_expr_deps<'a>(
         WhereExpr::Compare { left, right, .. }
         | WhereExpr::And(left, right)
         | WhereExpr::Or(left, right)
-        | WhereExpr::Concat(left, right) => {
+        | WhereExpr::Concat(left, right)
+        | WhereExpr::Sub(left, right) => {
             collect_expr_deps(left, captures, queries, resolves);
             collect_expr_deps(right, captures, queries, resolves);
         }
@@ -473,7 +475,8 @@ fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
         WhereExpr::Compare { left, right, .. }
         | WhereExpr::And(left, right)
         | WhereExpr::Or(left, right)
-        | WhereExpr::Concat(left, right) => first_cross_span(left).or_else(|| first_cross_span(right)),
+        | WhereExpr::Concat(left, right)
+        | WhereExpr::Sub(left, right) => first_cross_span(left).or_else(|| first_cross_span(right)),
         WhereExpr::In { value, items, .. } => {
             first_cross_span(value).or_else(|| items.iter().find_map(first_cross_span))
         }
