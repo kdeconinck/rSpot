@@ -362,6 +362,134 @@ test("collapse_source_folder_hides_its_files", async t => {
   assert.equal(await page.locator('#file-tree button[title="routes/users.api"]').isVisible(), false);
 });
 
+test("render_long_input_path_stays_single_line_with_full_tooltip", async t => {
+  // Arrange.
+  const folder = "services/authentication/internal/very/deeply/nested/folder";
+  const path = `${folder}/extremely_long_source_file_name_for_truncation_check.txt`;
+  const page = await openPage(t);
+  // Act.
+  await importProject(page, { definition: 'source txt from "**/*.txt" {}', files: [{ path, text: "a" }] });
+  const metrics = await page.evaluate(fullPath => {
+    const toggle = document.querySelector("#file-tree .folder-label");
+    const file = document.querySelector(`#file-tree button[title="${fullPath}"]`);
+    const folderText = toggle.querySelector(".file-path");
+    const fileText = file.querySelector(".file-path");
+    return {
+      folderTitle: toggle.title,
+      fileTitle: file.title,
+      folderHeight: toggle.getBoundingClientRect().height,
+      folderLine: getComputedStyle(folderText).whiteSpace,
+      folderOverflow: getComputedStyle(folderText).textOverflow,
+      fileHeight: file.getBoundingClientRect().height,
+      fileLine: getComputedStyle(fileText).whiteSpace,
+      fileOverflow: getComputedStyle(fileText).textOverflow,
+    };
+  }, path);
+  // Assert.
+  assert.deepEqual(
+    [metrics.folderTitle, metrics.fileTitle, metrics.folderLine, metrics.folderOverflow,
+      metrics.fileLine, metrics.fileOverflow],
+    [folder, path, "nowrap", "ellipsis", "nowrap", "ellipsis"],
+  );
+  assert.ok(metrics.folderHeight < 40 && metrics.fileHeight < 40);
+});
+
+test("scroll_file_tree_many_files_stays_above_add_file_form", async t => {
+  // Arrange.
+  const files = Array.from({ length: 30 }, (_, index) => ({ path: `dir_${index}/file_${index}.txt`, text: "a" }));
+  const page = await openPage(t, { width: 1440, height: 900 });
+  await importProject(page, { definition: 'source txt from "**/*.txt" {}', files });
+  // Act.
+  await page.locator("#new-file").click();
+  const layout = await page.evaluate(() => {
+    const tree = document.getElementById("file-tree");
+    const form = document.getElementById("add-file");
+    return {
+      overflowY: getComputedStyle(tree).overflowY,
+      scrolls: tree.scrollHeight > tree.clientHeight,
+      treeBottom: tree.getBoundingClientRect().bottom,
+      formTop: form.getBoundingClientRect().top,
+    };
+  });
+  // Assert.
+  assert.ok(layout.overflowY === "auto" && layout.scrolls && layout.treeBottom <= layout.formTop + 0.5);
+});
+
+test("select_long_input_file_keeps_rename_and_delete_on_one_line", async t => {
+  // Arrange.
+  const path = "services/authentication/internal/very/deeply/nested/folder/extremely_long_filename_here.txt";
+  const page = await openPage(t, { width: 1024, height: 900 });
+  // Act.
+  await importProject(page, { definition: 'source txt from "**/*.txt" {}', files: [{ path, text: "a" }] });
+  await page.locator("#source-tabs button").first().click();
+  const toolbar = await page.evaluate(() => {
+    const breadcrumb = document.getElementById("editor-breadcrumb");
+    const rename = document.getElementById("rename-file").getBoundingClientRect();
+    const remove = document.getElementById("remove").getBoundingClientRect();
+    return {
+      title: breadcrumb.title,
+      truncated: breadcrumb.scrollWidth > breadcrumb.clientWidth,
+      sameRow: Math.abs(rename.top - remove.top) < 1,
+      nonOverlapping: rename.right <= remove.left + 0.5,
+    };
+  });
+  // Assert.
+  assert.deepEqual([toolbar.title, toolbar.truncated, toolbar.sameRow, toolbar.nonOverlapping],
+    [path, true, true, true]);
+});
+
+test("close_and_reopen_source_tab_preserves_workspace_file", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  await page.locator('#source-tabs button[title="routes/users.api"]').click();
+  // Act.
+  await page.getByRole("button", { name: "Close routes/users.api", exact: true }).click();
+  const closed = await page.locator('#source-tabs button[title="routes/users.api"]').count();
+  await page.locator('#file-tree button[title="routes/users.api"]').click();
+  // Assert.
+  assert.deepEqual([closed, await page.locator('#source-tabs button[title="routes/users.api"]').count(),
+    await page.locator("#editor-breadcrumb").innerText()], [0, 1, "routes/users.api"]);
+});
+
+test("scroll_editor_tabs_many_files_shows_scrollbar_and_scrolls_horizontally", async t => {
+  // Arrange.
+  const files = Array.from({ length: 20 }, (_, index) => ({ path: `module_${index}/source_file_${index}.txt`,
+    text: "a" }));
+  const page = await openPage(t, { width: 1280, height: 900 });
+  await importProject(page, { definition: 'source txt from "**/*.txt" {}', files });
+  // Act.
+  const state = await page.evaluate(() => {
+    const tabs = document.getElementById("editor-tabs");
+    tabs.dispatchEvent(new WheelEvent("wheel", { deltaY: 200, cancelable: true }));
+    return {
+      overflowX: getComputedStyle(tabs).overflowX,
+      scrollbarWidth: getComputedStyle(tabs).scrollbarWidth,
+      scrolls: tabs.scrollWidth > tabs.clientWidth,
+      scrollLeft: tabs.scrollLeft,
+    };
+  });
+  // Assert.
+  assert.ok(state.overflowX === "auto" && state.scrollbarWidth !== "none" && state.scrolls && state.scrollLeft > 0);
+});
+
+test("render_long_diagnostic_path_stays_within_card_bounds", async t => {
+  // Arrange.
+  const path = "services/authentication/internal/very/deeply/nested/extremely_long_filename_with_violation.txt";
+  const page = await openPage(t, { width: 1280, height: 900 });
+  // Act.
+  await importProject(page, {
+    definition: 'source txt from "**/*.txt" { warn TODO forbid "TODO" message "Remove TODO" }',
+    files: [{ path, text: "TODO\n" }],
+  });
+  const fits = await page.evaluate(() => {
+    const card = document.querySelector(".diagnostic").getBoundingClientRect();
+    const location = document.querySelector(".diagnostic-location").getBoundingClientRect();
+    return location.right <= card.right + 0.5;
+  });
+  // Assert.
+  assert.equal(fits, true);
+});
+
 test("rename_source_duplicate_path_keeps_original_workspace", async t => {
   // Arrange.
   const page = await openPage(t);

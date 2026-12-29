@@ -167,7 +167,7 @@
       </aside>
       <section id="workbench" class="workbench" aria-label="Code and analysis">
         <section id="editors" class="editors" aria-label="Code editor">
-          <nav class="editor-tabs" aria-label="Open files">
+          <nav id="editor-tabs" class="editor-tabs" aria-label="Open files">
             <button id="definition-tab" aria-pressed="true">
               <span class="file-icon rule-icon">r</span> rules.rspot</button>
             <div id="definition-tabs"></div>
@@ -230,7 +230,7 @@
             <div class="filter-controls">
               <label id="ignored-toggle" class="inline-toggle" hidden>
                 <input id="show-ignored" type="checkbox"> Ignored</label>
-              <label id="suppressed-toggle" class="inline-toggle">
+              <label id="suppressed-toggle" class="inline-toggle" hidden>
                 <input id="show-suppressed" type="checkbox"> Suppressed</label>
               <select id="severity" aria-label="Filter severity">
               <option value="all">All severities</option><option value="error">Errors</option>

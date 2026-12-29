@@ -116,6 +116,23 @@ test("load_bundle_offline_starter_renders_diagnostic", async () => {
   assert.match(output, /registered twice.*DUPLICATE_ROUTE.*routes\/users.api:6:1/);
 });
 
+test("load_routes_example_hides_suppressed_toggle_when_none_exist", async () => {
+  // Arrange.
+  // Act.
+  const { get } = await loadUI();
+  // Assert.
+  assert.equal(get("suppressed-toggle").hidden, true);
+});
+
+test("load_inline_suppressions_example_shows_suppressed_toggle", async () => {
+  // Arrange.
+  const location = { search: "?example=inline_suppressions" };
+  // Act.
+  const { get } = await loadUI({ location });
+  // Assert.
+  assert.equal(get("suppressed-toggle").hidden, false);
+});
+
 for (const [operation, expected] of [
   ["plan", /1\. Scan & extract.*api.*DUPLICATE_ROUTE/],
   ["tokenize", /Ident.*GET/], ["parse", /ROUTE_MISSING_TAG.*capture|ROUTE_MISSING_TAG.*match/],
@@ -226,6 +243,92 @@ test("add_file_edit_and_switch_preserves_both_buffers", async () => {
   await get("file-tree").children.find(node => node.title === "new.txt").click();
   // Assert.
   assert.equal(get("source").value, "New contents");
+});
+
+test("render_long_folder_path_sets_tooltip_and_single_line_label", async () => {
+  // Arrange.
+  const folder = "services/authentication/internal/very/deeply/nested/folder";
+  const { get } = await loadUI();
+  // Act.
+  get("path").value = `${folder}/long_source_file_name.txt`;
+  await get("add-file").fire("submit");
+  const toggle = get("file-tree").children.find(node => node.className === "folder-label" && node.title === folder);
+  // Assert.
+  assert.deepEqual([toggle?.title, toggle?.children.at(-1).className, toggle?.children.at(-1).textContent],
+    [folder, "file-path", folder]);
+});
+
+test("select_long_input_file_sets_breadcrumb_tooltip", async () => {
+  // Arrange.
+  const path = "services/authentication/internal/very/deeply/nested/folder/long_source_file_name.txt";
+  const { get } = await loadUI();
+  // Act.
+  get("path").value = path;
+  await get("add-file").fire("submit");
+  // Assert.
+  assert.deepEqual([get("editor-breadcrumb").textContent, get("editor-breadcrumb").title], [path, path]);
+});
+
+test("close_source_tab_hides_tab_and_keeps_file_in_workspace", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  const tab = get("source-tabs").children.find(node => node.children[0].title === "routes/users.api");
+  // Act.
+  await tab.children[1].click();
+  // Assert.
+  assert.deepEqual([
+    get("source-tabs").children.some(node => node.children[0].title === "routes/users.api"),
+    get("file-tree").children.some(node => node.title === "routes/users.api"),
+  ], [false, true]);
+});
+
+test("close_active_source_tab_switches_to_remaining_open_tab", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  await get("file-tree").children.find(node => node.title === "routes/users.api").click();
+  const tab = get("source-tabs").children.find(node => node.children[0].title === "routes/users.api");
+  // Act.
+  await tab.children[1].click();
+  // Assert.
+  assert.equal(get("editor-breadcrumb").textContent, "routes/orders.api");
+});
+
+test("close_last_source_tab_falls_back_to_rules_entry", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  await get("file-tree").children.find(node => node.title === "routes/users.api").click();
+  // Act.
+  while (get("source-tabs").children.length) await get("source-tabs").children[0].children[1].click();
+  // Assert.
+  assert.equal(get("editor-breadcrumb").textContent, "rules.rspot");
+});
+
+test("reopen_closed_source_tab_from_explorer_restores_tab", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  const tab = get("source-tabs").children.find(node => node.children[0].title === "routes/users.api");
+  await tab.children[1].click();
+  // Act.
+  await get("file-tree").children.find(node => node.title === "routes/users.api").click();
+  // Assert.
+  assert.equal(get("source-tabs").children.some(node => node.children[0].title === "routes/users.api"), true);
+});
+
+test("close_active_definition_tab_switches_to_rules_entry", async () => {
+  // Arrange.
+  const { get } = await loadUI();
+  await get("new-definition").click();
+  get("path").value = "extra.rspot";
+  await get("add-file").fire("submit");
+  const tab = get("definition-tabs").children.find(node => node.children[0].title === "extra.rspot");
+  // Act.
+  await tab.children[1].click();
+  // Assert.
+  assert.deepEqual([
+    get("editor-breadcrumb").textContent,
+    get("definition-tabs").children.length,
+    get("additional-definitions").children.some(node => node.title === "extra.rspot"),
+  ], ["rules.rspot", 0, true]);
 });
 
 test("remove_last_file_disables_editor", async () => {

@@ -32,6 +32,7 @@ export function wireDefinitionImport(app) {
       app.workspace.definition = staged.definition;
       if (staged.definitions.length) app.workspace.definitions = staged.definitions;
       app.changed();
+      for (const file of definitions) if (file !== entry) app.openDefinitions?.add(file.path);
       app.selectDefinition(entry ? "rules.rspot" : definitions.at(-1).path);
       app.status(`Imported ${definitions.length} definition file(s).`);
     } catch (error) { app.status(error.message, true); }

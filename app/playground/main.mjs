@@ -10,7 +10,7 @@ import { createPlaygroundEngine } from "./transport.mjs";
 import { emptyResults, renderResponse } from "./render.mjs";
 import { fileLanguage, wireProject } from "./project.mjs";
 import { wireLayout } from "./layout.mjs";
-import { showEditor } from "./tabs.mjs";
+import { resetOpenTabs, showEditor } from "./tabs.mjs";
 import { createOverview } from "./overview.mjs";
 
 function initialExample() {
@@ -25,6 +25,7 @@ const get = id => document.getElementById(id);
 const startExample = initialExample();
 const app = { workspace: exampleWorkspace(startExample), selected: 0, dirty: false, activeEditor: "definition" };
 app.definitionPath = "rules.rspot";
+resetOpenTabs(app);
 let operation = "analyze";
 let representation = "visual";
 let engine;
@@ -100,7 +101,7 @@ function scope() {
     : operation === "plan" ? "Definition suite"
       : operation === "test" ? "Inline rule tests" : `Entire workspace · ${app.workspace.files.length} files`;
   get("severity").hidden = operation !== "analyze";
-  get("suppressed-toggle").hidden = operation !== "analyze";
+  get("suppressed-toggle").hidden = operation !== "analyze" || !lastSuppressed.length;
   get("ignored-toggle").hidden = operation !== "tokenize";
   get("representation").hidden = !["parse", "inspectAll", "plan"].includes(operation);
   get("search").disabled = representation === "raw" && ["parse", "inspectAll", "plan"].includes(operation);
@@ -190,6 +191,7 @@ function select(index) {
   app.selected = index;
   if (previous !== index) overview.targetChanged();
   const file = app.workspace.files[index];
+  if (file) app.openFiles.add(file.path);
   if (file?.path.includes("/")) app.collapsedFolders?.delete(file.path.slice(0, file.path.lastIndexOf("/")));
   if (previous !== index || get("source").value !== (file?.text ?? "")) sourceEditor.set(file?.text ?? "");
   get("source").disabled = !file;
@@ -210,6 +212,7 @@ function select(index) {
 function selectDefinition(path) {
   const file = definitionFiles(app.workspace).find(file => file.path === path);
   if (!file) return;
+  if (path !== "rules.rspot") app.openDefinitions.add(path);
   const previous = app.definitionPath;
   app.definitionPath = path;
   if (previous !== path || get("definition").value !== file.text) ruleEditor.set(file.text);
@@ -238,6 +241,7 @@ function replace(workspace) {
   app.workspace = workspace;
   app.definitionPath = "rules.rspot";
   app.dirty = false;
+  resetOpenTabs(app);
   lastResponse = null;
   lastSuppressed = [];
   overview.invalidate();
@@ -311,6 +315,7 @@ get("views").querySelectorAll("button").forEach(button => button.addEventListene
   get("views").querySelectorAll("button").forEach(tab => tab.setAttribute("aria-pressed", String(tab === button)));
   get("search").value = "";
   lastResponse = null;
+  scope();
   return openView();
 }));
 document.addEventListener("keydown", event => {

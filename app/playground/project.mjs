@@ -29,9 +29,12 @@ export function renderExplorer(app) {
     const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
     if (folder && folder !== directory) {
       const collapsed = app.collapsedFolders.has(folder);
-      const toggle = dom("button", `${collapsed ? "▸" : "▾"}  ${folder}`, "folder-label");
+      const toggle = dom("button", undefined, "folder-label");
+      toggle.title = folder;
       toggle.setAttribute("aria-expanded", String(!collapsed));
       toggle.setAttribute("aria-label", `Toggle folder ${folder}`);
+      toggle.append(dom("span", collapsed ? "▸" : "▾", "folder-icon"));
+      toggle.append(dom("span", folder, "file-path"));
       toggle.addEventListener("click", () => {
         if (collapsed) app.collapsedFolders.delete(folder);
         else app.collapsedFolders.add(folder);
@@ -114,7 +117,10 @@ function wireRename(app) {
       if (definition && (!normalized.endsWith(".rspot") || normalized.startsWith("files/"))) {
         throw new Error("Use a .rspot path outside the reserved files/ directory.");
       }
+      const oldPath = file.path;
       file.path = normalized;
+      const open = definition ? app.openDefinitions : app.openFiles;
+      if (open?.delete(oldPath)) open.add(normalized);
       app.changed();
       if (definition) app.selectDefinition(normalized);
       else app.select(app.selected);
@@ -151,12 +157,14 @@ export function wireProject(app) {
   document.getElementById("remove").addEventListener("click", () => {
     if (app.activeEditor === "definition") {
       if (app.definitionPath === "rules.rspot") return;
+      app.openDefinitions?.delete(app.definitionPath);
       app.workspace.definitions = app.workspace.definitions?.filter(file => file.path !== app.definitionPath) ?? [];
       app.changed();
       app.selectDefinition("rules.rspot");
       return;
     }
-    app.workspace.files.splice(app.selected, 1);
+    const removed = app.workspace.files.splice(app.selected, 1)[0];
+    if (removed) app.openFiles?.delete(removed.path);
     app.changed();
     app.select(Math.max(0, app.selected - 1));
   });

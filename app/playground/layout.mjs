@@ -48,4 +48,10 @@ export function wireLayout() {
     theme.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
     theme.title = dark ? "Switch to light theme" : "Switch to dark theme";
   });
+  const tabs = document.getElementById("editor-tabs");
+  tabs.addEventListener("wheel", event => {
+    if (!event.deltaY || event.deltaX || tabs.scrollWidth <= tabs.clientWidth) return;
+    event.preventDefault();
+    tabs.scrollLeft += event.deltaY;
+  }, { passive: false });
 }
