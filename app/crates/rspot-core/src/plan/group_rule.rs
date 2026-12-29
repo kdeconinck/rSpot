@@ -19,6 +19,16 @@ pub struct GroupCountRef {
     pub key: String,
 }
 
+/// Integer field sum referenced by a [`GroupRule`]'s `where` expression or message template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupSumRef {
+    /// Dotted field name summed across all facts in the group.
+    pub field: String,
+
+    /// Key used in evaluation and template value maps (e.g. `sum(weight)`).
+    pub key: String,
+}
+
 /// Compiled `group ... by (...)` rule executed after all referenced sources finish extracting facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupRule {
@@ -39,6 +49,9 @@ pub struct GroupRule {
 
     /// Referenced `count(Source.Fact)` aggregates matched on `by`.
     pub counts: Vec<GroupCountRef>,
+
+    /// Referenced `sum(field)` aggregates computed over grouped target facts.
+    pub sums: Vec<GroupSumRef>,
 
     /// Predicate evaluated per group over keys, representative metadata, and counts.
     pub filter: WhereExpr,

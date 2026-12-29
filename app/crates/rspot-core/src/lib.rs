@@ -50,7 +50,7 @@ pub use plan::{
     DerivedKeyPair, DerivedRule, ErrorOrigin, EvalCtx, FactDef, FactRule, ForbidRule, GroupCountRef, GroupRule,
     InnerMatch, InterpSpec, JoinExemption, JoinRule, LocatedLowerError, LowerError, MessageTemplate, QueryRule,
     RequireAnyRule, ResolveQuery, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart,
-    TokenDef, TokenExpr,
+    TokenDef, TokenExpr, GroupSumRef,
     TokenPattern, UniqueRule, Value, WhereExpr, lower_cross_fact_plan, lower_cross_fact_plan_located,
     lower_derived_rules, lower_derived_rules_located, lower_group_rules, lower_group_rules_with_derived,
     lower_join_rules, lower_join_rules_with_derived, lower_query_rules, lower_require_any_rules, lower_source,

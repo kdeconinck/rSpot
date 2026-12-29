@@ -237,6 +237,18 @@ pub enum WhereExpr {
         query: CrossFactQuery,
     },
 
+    /// Cross-fact integer sum (`sum(<relation> Source.Fact [on (...)], field)`).
+    SumFact {
+        /// Relation and target fact query.
+        query: CrossFactQuery,
+
+        /// Dotted integer field name summed across matching target facts.
+        field: String,
+
+        /// Span covering the field name in the definition file.
+        field_span: Span,
+    },
+
     /// Cross-fact field lookup (`lookup(<relation> Source.Fact [on (...)], field)`).
     LookupFact {
         /// Relation and target fact query.
@@ -511,6 +523,7 @@ impl WhereExpr {
             }
             Self::ExistsFact { query } => crate::eval::eval_cross_fact_exists(query, &ctx),
             Self::CountFact { query } => crate::eval::eval_cross_fact_count(query, &ctx),
+            Self::SumFact { query, field, .. } => crate::eval::eval_cross_fact_sum(query, field, &ctx),
             Self::LookupFact { query, field, .. } => crate::eval::eval_cross_fact_lookup(query, field, &ctx),
             Self::Concat(left, right) => match (left.eval_with(ctx)?, right.eval_with(ctx)?) {
                 (Value::Str(lhs), Value::Str(rhs)) => Ok(Value::Str(format!("{lhs}{rhs}"))),

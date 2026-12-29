@@ -22,7 +22,9 @@ mod rule_match;
 mod suppression;
 mod unique;
 
-pub(crate) use cross_fact::{eval_cross_fact_count, eval_cross_fact_exists, eval_cross_fact_lookup, eval_resolve};
+pub(crate) use cross_fact::{
+    eval_cross_fact_count, eval_cross_fact_exists, eval_cross_fact_lookup, eval_cross_fact_sum, eval_resolve,
+};
 pub use cross_fact::{evaluate_cross_plan, evaluate_deferred_fact_rules};
 pub(crate) use cross_fact_cache::CrossFactCache;
 pub use derive::{evaluate_derives, evaluate_queries};

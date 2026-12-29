@@ -646,6 +646,10 @@ pub(super) fn lower_expr(
                 patterns: sub.patterns,
             })
         }
+        ExprAst::GroupSum { span, .. } => Err(LowerError::new(
+            "group 'sum(field)' can only be used in a 'group' rule",
+            *span,
+        )),
         ExprAst::GroupCount { span, .. } => Err(LowerError::new(
             "group 'count(...)' can only be used in a 'group' rule",
             *span,
@@ -707,6 +711,11 @@ pub(super) fn lower_expr(
         }),
         ExprAst::CountFact { query } => Ok(WhereExpr::CountFact {
             query: lower_cross_fact_query(query, allowed)?,
+        }),
+        ExprAst::SumFact { query, field } => Ok(WhereExpr::SumFact {
+            query: lower_cross_fact_query(query, allowed)?,
+            field: field.value.clone(),
+            field_span: field.span,
         }),
         ExprAst::LookupFact { query, field } => Ok(WhereExpr::LookupFact {
             query: lower_cross_fact_query(query, allowed)?,
@@ -797,6 +806,7 @@ fn expr_has_cross_fact(expr: &ExprAst) -> bool {
     match expr {
         ExprAst::ExistsFact { .. }
         | ExprAst::CountFact { .. }
+        | ExprAst::SumFact { .. }
         | ExprAst::LookupFact { .. }
         | ExprAst::Resolve { .. } => true,
         ExprAst::Not(inner) => expr_has_cross_fact(inner),
@@ -816,6 +826,7 @@ fn expr_has_cross_fact(expr: &ExprAst) -> bool {
         | ExprAst::Contains { .. }
         | ExprAst::Count { .. }
         | ExprAst::GroupCount { .. }
+        | ExprAst::GroupSum { .. }
         | ExprAst::ItemCount { .. }
         | ExprAst::Format { .. } => false,
     }
@@ -852,16 +863,21 @@ fn expr_reads_any(expr: &ExprAst, names: &BTreeSet<String>) -> bool {
         | ExprAst::Contains { .. }
         | ExprAst::Count { .. }
         | ExprAst::GroupCount { .. }
+        | ExprAst::GroupSum { .. }
         | ExprAst::ItemCount { .. }
         | ExprAst::ExistsFact { .. }
         | ExprAst::CountFact { .. }
+        | ExprAst::SumFact { .. }
         | ExprAst::LookupFact { .. } => false,
     }
 }
 
 pub(super) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(), LowerError> {
     match expr {
-        ExprAst::ExistsFact { query } | ExprAst::CountFact { query } | ExprAst::LookupFact { query, .. } => {
+        ExprAst::ExistsFact { query }
+        | ExprAst::CountFact { query }
+        | ExprAst::SumFact { query, .. }
+        | ExprAst::LookupFact { query, .. } => {
             Err(LowerError::new(
                 format!("cross-fact expressions cannot be used in {context}"),
                 query.target.span,
@@ -903,6 +919,7 @@ pub(super) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(),
         | ExprAst::Contains { .. }
         | ExprAst::Count { .. }
         | ExprAst::GroupCount { .. }
+        | ExprAst::GroupSum { .. }
         | ExprAst::ItemCount { .. }
         | ExprAst::Format { .. } => Ok(()),
     }

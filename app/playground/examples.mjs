@@ -35,6 +35,7 @@ import { enrichEndpointsExampleWorkspace } from "./examples/enrich-endpoints.mjs
 import { expandPlaceholdersExampleWorkspace } from "./examples/expand-placeholders.mjs";
 import { resolvePathExampleWorkspace } from "./examples/resolve-path.mjs";
 import { perFileFactsExampleWorkspace } from "./examples/per-file-facts.mjs";
+import { poolWeightsExampleWorkspace } from "./examples/pool-weights.mjs";
 import { requireAnyExampleWorkspace } from "./examples/require-any.mjs";
 import { inlineSuppressionsExampleWorkspace } from "./examples/inline-suppressions.mjs";
 import { ruleTagsExampleWorkspace } from "./examples/rule-tags.mjs";
@@ -76,6 +77,7 @@ export const exampleDescriptions = {
   expand_placeholders: "Recursively expand nested config placeholders with resolve().",
   resolve_path: "Resolve relative '../' module references against file.dir with .resolvePath().",
   per_file_facts: "Emit one fact per file (even empty or comment-only files) for existence checks.",
+  pool_weights: "Total integer fields across groups and matching facts with sum().",
   require_any: "Report once under Repository when a fact has zero instances anywhere.",
   inline_suppressions: "Silence approved exceptions in source comments using spot:ignore.",
   rule_tags: "Categorize rules by error, warn, info, and tags for selective CLI/CI filtering.",
@@ -255,6 +257,7 @@ GET "/health".WithGroupName("v1")
   expand_placeholders: expandPlaceholdersExampleWorkspace,
   resolve_path: resolvePathExampleWorkspace,
   per_file_facts: perFileFactsExampleWorkspace,
+  pool_weights: poolWeightsExampleWorkspace,
   require_any: requireAnyExampleWorkspace,
   inline_suppressions: inlineSuppressionsExampleWorkspace,
   rule_tags: ruleTagsExampleWorkspace,

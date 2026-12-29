@@ -208,6 +208,10 @@ fact Route match verb:ident path:ident handler:ident {
 
 - `exists <relation> Source.Fact [on (...)]` returns `true` when at least one other fact matches.
 - `count(<relation> Source.Fact [on (...)])` returns the number of matching facts as an integer.
+- `sum(<relation> Source.Fact [on (...)], <field>)` returns the checked integer total of `<field>` across matching
+  facts (`0` when none match; non-integer values and overflow fail with an evaluation error). Excludes self when both
+  sides refer to the same `Source.Fact`, like `count`. `sum` remains usable as a capture name when not followed by
+  `(`.
 - `lookup(<relation> Source.Fact [on (...)], <field>)` returns `<field>` from the first matching fact (innermost
   for `within`, nearest following for `before`, nearest preceding for `after`, and sorted by `file.path` then
   `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line` and `""` for other fields (including
@@ -335,11 +339,14 @@ warn TOO_MANY_ALLOWS
   the group's first target fact (ordered by `file.path`, then `span.start`).
 - `count()` returns the number of target facts in the group. `count(Source.Fact)` returns the number of facts from
   `Source.Fact` whose `by (...)` key fields match the group (returning `0` when none match).
+- `sum(<field>)` returns the checked integer total of `<field>` across target facts in the group. Fields may be
+  integers or strict integer capture strings; any non-integer value or overflow fails with an evaluation error at the
+  offending fact's location.
 - Every `by (...)` key field must exist on both the target fact and every counted `Source.Fact`.
 - `where` is required on `group` rules. `count(target, <pattern>)` and `contains` cannot be used inside `group`.
 - `message` and `why` templates can use group key fields, representative fact metadata (`file.*`, `line`, `end_line`,
-  `span`), `{count}` (when no key field is named `count`), `{count()}`, and any `{count(Source.Fact)}` used in
-  `where`.
+  `span`), `{count}` (when no key field is named `count`), `{count()}`, any `{count(Source.Fact)}`, and any
+  `{sum(<field>)}` used in `where`.
 
 ### 6. Repository-level Presence (`require any`)
 
@@ -456,10 +463,10 @@ error CIRCULAR_DEP
   - `item(<target>, "<sep>", <index>)` returns the 0-based top-level item (negative counts from the end; `""` if
     out of range).
   - `item_count(<target>, "<sep>")` returns the count of non-empty top-level items as an integer.
-- Cross-fact lookup & expansion: `exists`, `count(<relation> ...)`, `lookup(...)`, and bounded `resolve(...)`
-  (see [`fact` & `for each`](#2-fact-for-each-structured-extraction-rules)). `format` and `resolve` remain valid
-  capture names when not followed by `(`.
-- Group counting (in `group` rule `where` clauses only): `count()` and `count(Source.Fact)`.
+- Cross-fact lookup & expansion: `exists`, `count(<relation> ...)`, `sum(<relation> ..., field)`, `lookup(...)`,
+  and bounded `resolve(...)` (see [`fact` & `for each`](#2-fact-for-each-structured-extraction-rules)). `format`,
+  `resolve`, and `sum` remain valid capture names when not followed by `(`.
+- Group aggregation (in `group` rule `where` clauses only): `count()`, `count(Source.Fact)`, and `sum(field)`.
 
 Precedence (highest to lowest):
 

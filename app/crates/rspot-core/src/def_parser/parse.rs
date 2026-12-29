@@ -1306,6 +1306,9 @@ impl<'a> Parser<'a> {
                     "count" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
                         self.parse_count_expr(token.span)
                     }
+                    "sum" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
+                        self.parse_sum_expr(token.span)
+                    }
                     "exists" if self.starts_join_relation() => Ok(ExprAst::ExistsFact {
                         query: self.parse_cross_fact_query()?,
                     }),
@@ -1414,6 +1417,24 @@ impl<'a> Parser<'a> {
             target_span: target_tok.span,
             pattern,
         })
+    }
+
+    fn parse_sum_expr(&mut self, span: Span) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
+        if self.starts_join_relation() {
+            let query = self.parse_cross_fact_query()?;
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            let field = self.parse_dotted_key()?;
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+            return Ok(ExprAst::SumFact { query, field });
+        }
+
+        let field = self.parse_dotted_key()?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::GroupSum { field, span })
     }
 
     fn parse_lookup_fact_expr(&mut self) -> Result<ExprAst, DefParseError> {

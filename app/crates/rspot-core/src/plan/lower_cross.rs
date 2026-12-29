@@ -173,7 +173,12 @@ pub(super) fn validate_expr_cross_refs(
             validate_query_target(query, plans, derives, interner)?;
             Ok(())
         }
-        WhereExpr::LookupFact {
+        WhereExpr::SumFact {
+            query,
+            field,
+            field_span,
+        }
+        | WhereExpr::LookupFact {
             query,
             field,
             field_span,
@@ -421,7 +426,7 @@ fn collect_expr_deps<'a>(
         WhereExpr::ExistsFact { query } | WhereExpr::CountFact { query } => {
             queries.push((query, None));
         }
-        WhereExpr::LookupFact { query, field, .. } => {
+        WhereExpr::SumFact { query, field, .. } | WhereExpr::LookupFact { query, field, .. } => {
             queries.push((query, Some(field.as_str())));
         }
         WhereExpr::Resolve { text, query } => {
@@ -467,7 +472,10 @@ fn collect_expr_deps<'a>(
 
 fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
     match expr {
-        WhereExpr::ExistsFact { query } | WhereExpr::CountFact { query } | WhereExpr::LookupFact { query, .. } => {
+        WhereExpr::ExistsFact { query }
+        | WhereExpr::CountFact { query }
+        | WhereExpr::SumFact { query, .. }
+        | WhereExpr::LookupFact { query, .. } => {
             Some(query.span)
         }
         WhereExpr::Resolve { query, .. } => Some(query.span),

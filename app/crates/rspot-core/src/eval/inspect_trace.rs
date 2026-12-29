@@ -5,7 +5,7 @@
 //! Inspection traces for `unique`, `group ... by (...)`, and `require` / `forbid` join rules.
 use std::collections::BTreeMap;
 
-use super::group::{build_group_values, build_groups, collect_secondary_counts};
+use super::group::{build_group_values, build_groups, collect_secondary_counts, compute_group_sums};
 use super::join::RightFacts;
 use super::join_exemption::Exemptions;
 use super::{EvalError, FactInstance};
@@ -160,7 +160,11 @@ pub fn trace_groups(
         let empty_caps = BTreeMap::new();
 
         for (key, group) in groups {
-            let values = build_group_values(rule, group.representative, group.count, &key, &secondary_counts);
+            let Some(group_sums) = compute_group_sums(rule, &group.members, &mut errors) else {
+                continue;
+            };
+            let count = group.members.len() as i64;
+            let values = build_group_values(rule, group.representative, count, &key, &secondary_counts, &group_sums);
             let ctx = EvalCtx {
                 captures: &empty_caps,
                 values: Some(&values),
@@ -192,7 +196,7 @@ pub fn trace_groups(
                 target_fact: rule.target_fact.clone(),
                 by: rule.by.clone(),
                 key,
-                count: group.count,
+                count,
                 secondary_counts: sec,
                 representative: group.representative.clone(),
                 violated,

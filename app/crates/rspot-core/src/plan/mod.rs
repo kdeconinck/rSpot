@@ -39,7 +39,7 @@ pub use expr::{CrossFactCtx, CrossFactQuery, EvalCtx, ResolveQuery, Value, Where
 pub use fact_def::{ComputedField, FactDef};
 pub use fact_rule::FactRule;
 pub use forbid_rule::ForbidRule;
-pub use group_rule::{GroupCountRef, GroupRule};
+pub use group_rule::{GroupCountRef, GroupRule, GroupSumRef};
 pub use inner_match::InnerMatch;
 pub use interp_spec::InterpSpec;
 pub use join_rule::{JoinExemption, JoinRule};

@@ -253,6 +253,15 @@ pub enum ExprAst {
         span: Span,
     },
 
+    /// Sum of an integer field across facts in the current group (`sum(field)`).
+    GroupSum {
+        /// Dotted field name summed on each grouped target fact.
+        field: LiteralAst,
+
+        /// Span covering `sum` in the definition file.
+        span: Span,
+    },
+
     /// Quantifier over top-level items inside a balanced group
     /// (`all|any|none var in target by "sep" (predicate)`).
     Quantify {
@@ -355,6 +364,15 @@ pub enum ExprAst {
 
         /// Optional closing delimiter (defaults to `"}"`).
         close: Option<LiteralAst>,
+    },
+
+    /// Cross-fact integer sum (`sum(<relation> Source.Fact [on (...)], field)`).
+    SumFact {
+        /// Relation and target fact query.
+        query: CrossFactQueryAst,
+
+        /// Dotted integer field name summed across matching target facts.
+        field: LiteralAst,
     },
 
     /// Cross-fact field lookup (`lookup(<relation> Source.Fact [on (...)], field)`).

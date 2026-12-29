@@ -36,6 +36,64 @@ pub(crate) fn eval_cross_fact_exists(query: &CrossFactQuery, ctx: &EvalCtx<'_>) 
     Ok(Value::Bool(found.unwrap_or(false)))
 }
 
+/// Parses a value as a strict signed decimal integer (matching both `Value::Int` and `int` capture strings).
+pub(crate) fn parse_strict_int(value: &Value, field: &str) -> Result<i64, String> {
+    match value {
+        Value::Int(num) => Ok(*num),
+        Value::Str(text) => {
+            let digits = text.strip_prefix('-').unwrap_or(text);
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(format!("field '{field}' must be an integer for sum, got '{text}'"));
+            }
+            text.parse::<i64>()
+                .map_err(|_| format!("integer overflow parsing field '{field}' ('{text}')"))
+        }
+        Value::Bool(flag) => Err(format!("field '{field}' must be an integer for sum, got '{flag}'")),
+    }
+}
+
+/// Evaluates `sum(<relation> Source.Fact [on (...)], field)` as a checked integer total.
+///
+/// Excludes self when both sides refer to the same `Source.Fact` (matching `count` and `lookup`).
+pub(crate) fn eval_cross_fact_sum(query: &CrossFactQuery, field: &str, ctx: &EvalCtx<'_>) -> Result<Value, String> {
+    let total = query_matches(query, ctx, |target_all, bucket, relation, current, same_kind| {
+        let mut acc: i64 = 0;
+
+        for &idx in bucket {
+            let cand = &target_all[idx];
+            if relation == JoinRelation::Matching {
+                if same_kind && is_same_fact(current, cand) {
+                    continue;
+                }
+            } else if (same_kind && cand.span == current.span) || !positional_matches(relation, current, cand) {
+                continue;
+            }
+
+            let val = cand.get(field).ok_or_else(|| {
+                format!(
+                    "missing field '{field}' on '{}.{}' ({}@line {})",
+                    query.source, query.fact, cand.file_path, cand.line
+                )
+            })?;
+            let num = parse_strict_int(&val, field)
+                .map_err(|msg| format!("{msg} ({}@line {})", cand.file_path, cand.line))?;
+            acc = acc.checked_add(num).ok_or_else(|| {
+                format!(
+                    "integer overflow summing '{field}' on '{}.{}' ({}@line {})",
+                    query.source, query.fact, cand.file_path, cand.line
+                )
+            })?;
+        }
+
+        Ok::<i64, String>(acc)
+    })?;
+
+    match total {
+        Some(res) => res.map(Value::Int),
+        None => Ok(Value::Int(0)),
+    }
+}
+
 /// Evaluates `count(<relation> Source.Fact [on (...)])` as an integer value.
 pub(crate) fn eval_cross_fact_count(query: &CrossFactQuery, ctx: &EvalCtx<'_>) -> Result<Value, String> {
     let total = query_matches(query, ctx, |target_all, bucket, relation, current, same_kind| {
@@ -1743,5 +1801,154 @@ source Code from "**/*.txt" {
             err.contains("cyclic cross-fact computed field dependency"),
             "got: {err}"
         );
+    }
+
+    #[test]
+    fn evaluate_cross_plan_sum_matching_totals_across_sources_and_defaults_to_zero() {
+        // Arrange.
+        let def = r#"
+source Pools from "**/*.pool" {
+  fact Pool match "pool" name:ident {
+    total = sum(matching Routing.Backend on (name == pool), weight)
+  }
+}
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" pool:ident weight:int
+}
+"#;
+
+        // Act.
+        let out = run_suite(
+            def,
+            &[
+                ("pools.pool", "pool api\npool empty"),
+                ("backends.cfg", "backend api 60\nbackend api 40"),
+            ],
+        );
+        let pools = &out.facts["Pools"];
+
+        // Assert.
+        assert_eq!(
+            (pools[0].get("total"), pools[1].get("total")),
+            (Some(Value::Int(100)), Some(Value::Int(0)))
+        );
+    }
+
+    #[test]
+    fn evaluate_cross_plan_sum_same_fact_excludes_current_fact() {
+        // Arrange.
+        let def = r#"
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" pool:ident weight:int {
+    other_weight = sum(matching Routing.Backend on (pool), weight)
+  }
+}
+"#;
+
+        // Act.
+        let out = run_suite(def, &[("a.cfg", "backend api 30\nbackend api 70\nbackend web 50")]);
+        let backends = &out.facts["Routing"];
+
+        // Assert.
+        assert_eq!(
+            (
+                backends[0].get("other_weight"),
+                backends[1].get("other_weight"),
+                backends[2].get("other_weight"),
+            ),
+            (Some(Value::Int(70)), Some(Value::Int(30)), Some(Value::Int(0)))
+        );
+    }
+
+    #[test]
+    fn evaluate_cross_plan_sum_rejects_non_integer_and_overflow() {
+        // Arrange.
+        let bad_def = r#"
+source Pools from "**/*.pool" {
+  fact Pool match "pool" name:ident {
+    total = sum(matching Routing.Backend on (name == pool), weight)
+  }
+}
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" pool:ident weight:ident
+}
+"#;
+        let parsed = parse_definition_file(bad_def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+        let mut sources = SourceTable::new();
+        let p = sources.add("pools.pool", "pool api");
+        let b = sources.add("backends.cfg", "backend api abc");
+        let mut facts = BTreeMap::from([
+            ("Pools".to_string(), extract_facts(&plans[0], sources.get(p)).unwrap()),
+            ("Routing".to_string(), extract_facts(&plans[1], sources.get(b)).unwrap()),
+        ]);
+
+        // Act.
+        let errors = evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap_err();
+
+        // Assert.
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("must be an integer for sum"));
+        assert!(errors[0].message.contains("backends.cfg@line 1"));
+    }
+
+    #[test]
+    fn evaluate_cross_plan_sum_overflow_returns_eval_error() {
+        // Arrange.
+        let def = r#"
+source Pools from "**/*.pool" {
+  fact Pool match "pool" name:ident {
+    total = sum(matching Routing.Backend on (name == pool), weight)
+  }
+}
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" pool:ident weight:int
+}
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+        let mut sources = SourceTable::new();
+        let p = sources.add("pools.pool", "pool api");
+        let b = sources.add("backends.cfg", "backend api 9223372036854775807\nbackend api 1");
+        let mut facts = BTreeMap::from([
+            ("Pools".to_string(), extract_facts(&plans[0], sources.get(p)).unwrap()),
+            ("Routing".to_string(), extract_facts(&plans[1], sources.get(b)).unwrap()),
+        ]);
+
+        // Act.
+        let errors = evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap_err();
+
+        // Assert.
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("integer overflow"));
+    }
+
+    #[test]
+    fn lower_source_rejects_group_sum_outside_group_rule() {
+        // Arrange.
+        let def = r#"
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" weight:int
+  warn BAD for each b in Backend where sum(weight) > 0 message "bad"
+}
+"#;
+
+        // Act.
+        let err = compile_err(def);
+
+        // Assert.
+        assert!(err.contains("group 'sum(field)' can only be used in a 'group' rule"));
     }
 }

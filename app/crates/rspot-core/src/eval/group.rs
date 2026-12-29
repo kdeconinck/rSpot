@@ -5,14 +5,15 @@
 //! Evaluator for cross-file and cross-source `group ... by (...)` aggregation rules.
 use std::collections::{BTreeMap, HashMap};
 
+use super::cross_fact::parse_strict_int;
 use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
 use crate::{Diagnostic, EvalCtx, GroupCountRef, GroupRule, IgnoreRules, Value};
 
-/// Representative fact and member count for one composite key group.
+/// Representative fact, member list, and count for one composite key group.
 pub(super) struct FactGroup<'a> {
     pub(super) representative: &'a FactInstance,
-    pub(super) count: i64,
+    pub(super) members: Vec<&'a FactInstance>,
 }
 
 /// Evaluates all `group_rules` after every referenced source has finished extracting its facts.
@@ -43,7 +44,17 @@ pub fn evaluate_groups(
         let empty_caps = BTreeMap::new();
 
         for (key, group) in groups {
-            let values = build_group_values(rule, group.representative, group.count, &key, &secondary_counts);
+            let Some(group_sums) = compute_group_sums(rule, &group.members, &mut errors) else {
+                continue;
+            };
+            let values = build_group_values(
+                rule,
+                group.representative,
+                group.members.len() as i64,
+                &key,
+                &secondary_counts,
+                &group_sums,
+            );
             let ctx = EvalCtx {
                 captures: &empty_caps,
                 values: Some(&values),
@@ -96,10 +107,10 @@ pub(super) fn build_groups<'a>(
 
         groups
             .entry(key)
-            .and_modify(|group| group.count += 1)
+            .and_modify(|group| group.members.push(fact))
             .or_insert(FactGroup {
                 representative: fact,
-                count: 1,
+                members: vec![fact],
             });
     }
 
@@ -160,12 +171,60 @@ fn extract_key(
     (key.len() == fields.len()).then_some(key)
 }
 
+pub(super) fn compute_group_sums(
+    rule: &GroupRule,
+    members: &[&FactInstance],
+    errors: &mut Vec<EvalError>,
+) -> Option<Vec<(String, i64)>> {
+    let mut results = Vec::with_capacity(rule.sums.len());
+
+    for sum_ref in &rule.sums {
+        let mut total: i64 = 0;
+
+        for member in members {
+            let Some(val) = member.get(&sum_ref.field) else {
+                errors.push(EvalError::for_rule(
+                    member.file_path.clone(),
+                    member.span,
+                    rule.id,
+                    format!("missing field '{}' on fact '{}'", sum_ref.field, member.fact_name),
+                ));
+                return None;
+            };
+            let num = match parse_strict_int(&val, &sum_ref.field) {
+                Ok(num) => num,
+                Err(message) => {
+                    errors.push(EvalError::for_rule(member.file_path.clone(), member.span, rule.id, message));
+                    return None;
+                }
+            };
+            total = match total.checked_add(num) {
+                Some(next) => next,
+                None => {
+                    errors.push(EvalError::for_rule(
+                        member.file_path.clone(),
+                        member.span,
+                        rule.id,
+                        format!("integer overflow summing '{}'", sum_ref.field),
+                    ));
+                    return None;
+                }
+            };
+        }
+
+        results.push((sum_ref.key.clone(), total));
+    }
+
+    Some(results)
+}
+
 pub(super) fn build_group_values(
     rule: &GroupRule,
     representative: &FactInstance,
     left_count: i64,
     key: &[String],
     secondary_counts: &[(String, HashMap<Vec<String>, i64>)],
+    group_sums: &[(String, i64)],
 ) -> BTreeMap<String, Value> {
     let mut values = BTreeMap::new();
 
@@ -189,6 +248,10 @@ pub(super) fn build_group_values(
     for (count_key, map) in secondary_counts {
         let total = map.get(key).copied().unwrap_or(0);
         values.insert(count_key.clone(), Value::Int(total));
+    }
+
+    for (sum_key, total) in group_sums {
+        values.insert(sum_key.clone(), Value::Int(*total));
     }
 
     values
@@ -424,5 +487,125 @@ warn BAD_COUNT
 
         // Assert.
         assert!(err.message.contains("cannot be used in a 'group' rule"));
+    }
+
+    #[test]
+    fn evaluate_groups_sum_flags_invalid_total_and_interpolates_message() {
+        // Arrange.
+        let def = r#"
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" pool:ident weight:int
+}
+
+error BAD_POOL_WEIGHT
+  group Routing.Backend by (file.path, pool)
+  where sum(weight) != 100
+  message "Pool '{pool}' sums to {sum(weight)}, expected 100."
+"#;
+        let files = [(
+            "Routing",
+            [("a.cfg", "backend api 60\nbackend api 40\nbackend web 70\nbackend web 20")].as_slice(),
+        )];
+
+        // Act.
+        let (diagnostics, _) = run_group_def(def, &files);
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].message, "Pool 'web' sums to 90, expected 100.");
+    }
+
+    #[test]
+    fn evaluate_groups_sum_non_integer_reports_error_at_offending_fact() {
+        // Arrange.
+        let def = r#"
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" pool:ident weight:ident
+}
+
+error BAD_POOL_WEIGHT
+  group Routing.Backend by (pool)
+  where sum(weight) != 100
+  message "Bad."
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
+        let mut sources = SourceTable::new();
+        let a = sources.add("ok.cfg", "backend api 50");
+        let b = sources.add("bad.cfg", "backend api abc");
+        let mut facts = extract_facts(&plan, sources.get(a)).unwrap();
+        facts.extend(extract_facts(&plan, sources.get(b)).unwrap());
+        let groups = lower_group_rules(&parsed.group_rules, &[plan], &mut interner).unwrap();
+        let facts_by_source = BTreeMap::from([("Routing".to_string(), facts)]);
+
+        // Act.
+        let errors = evaluate_groups(&groups, &facts_by_source).unwrap_err();
+
+        // Assert.
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file_path, "bad.cfg");
+        assert!(errors[0].message.contains("must be an integer for sum"));
+    }
+
+    #[test]
+    fn evaluate_groups_sum_overflow_reports_error_at_fact() {
+        // Arrange.
+        let def = r#"
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" pool:ident weight:int
+}
+
+error BAD_POOL_WEIGHT
+  group Routing.Backend by (pool)
+  where sum(weight) != 0
+  message "Bad."
+"#;
+        let files = [(
+            "Routing",
+            [("big.cfg", "backend api 9223372036854775807\nbackend api 1")].as_slice(),
+        )];
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
+        let mut sources = SourceTable::new();
+        let mut facts = Vec::new();
+        for &(path, text) in files[0].1 {
+            let id = sources.add(path, text);
+            facts.extend(extract_facts(&plan, sources.get(id)).unwrap());
+        }
+        let groups = lower_group_rules(&parsed.group_rules, &[plan], &mut interner).unwrap();
+        let facts_by_source = BTreeMap::from([("Routing".to_string(), facts)]);
+
+        // Act.
+        let errors = evaluate_groups(&groups, &facts_by_source).unwrap_err();
+
+        // Assert.
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file_path, "big.cfg");
+        assert!(errors[0].message.contains("integer overflow"));
+    }
+
+    #[test]
+    fn evaluate_groups_sum_remains_usable_as_capture_name() {
+        // Arrange.
+        let def = r#"
+source Routing from "**/*.cfg" {
+  fact Backend match "backend" pool:ident sum:int
+}
+
+error BAD_SUM
+  group Routing.Backend by (pool)
+  where sum(sum) != 100
+  message "Total {sum(sum)}."
+"#;
+        let files = [("Routing", [("a.cfg", "backend api 40\nbackend api 50")].as_slice())];
+
+        // Act.
+        let (diagnostics, _) = run_group_def(def, &files);
+
+        // Assert.
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].message, "Total 90.");
     }
 }

@@ -388,6 +388,10 @@ pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), Low
             "pattern 'count(target, pattern)' cannot be used in a top-level 'derive' or 'for each' rule",
             *target_span,
         )),
+        ExprAst::GroupSum { span, .. } => Err(LowerError::new(
+            "group 'sum(field)' can only be used in a 'group' rule",
+            *span,
+        )),
         ExprAst::GroupCount { span, .. } => Err(LowerError::new(
             "group 'count()' can only be used in a 'group' rule",
             *span,
@@ -435,6 +439,7 @@ pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), Low
         | ExprAst::Format { .. }
         | ExprAst::ExistsFact { .. }
         | ExprAst::CountFact { .. }
+        | ExprAst::SumFact { .. }
         | ExprAst::LookupFact { .. } => Ok(()),
     }
 }
