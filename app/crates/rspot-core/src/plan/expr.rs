@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Lowered `where` filter expression and evaluator over captured values.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{DerivedKeyPair, MessageTemplate, RuleStep, TokenDef};
 use crate::eval::CrossFactCache;
@@ -315,6 +315,53 @@ pub struct ResolveQuery {
 }
 
 impl WhereExpr {
+    /// Collects capture/field names read by this expression; returns `false` if references are dynamic.
+    pub(crate) fn collect_referenced_captures(&self, out: &mut BTreeSet<String>) -> bool {
+        match self {
+            Self::String(_) | Self::Int(_) | Self::Bool(_) => true,
+            Self::Capture(name) => {
+                out.insert(name.clone());
+                true
+            }
+            Self::Not(inner) => inner.collect_referenced_captures(out),
+            Self::Compare { left, right, .. }
+            | Self::And(left, right)
+            | Self::Or(left, right)
+            | Self::Concat(left, right)
+            | Self::Sub(left, right) => {
+                left.collect_referenced_captures(out) && right.collect_referenced_captures(out)
+            }
+            Self::In { value, items, .. } => {
+                value.collect_referenced_captures(out)
+                    && items.iter().all(|item| item.collect_referenced_captures(out))
+            }
+            Self::Call { receiver, args, .. } => {
+                receiver.collect_referenced_captures(out)
+                    && args.iter().all(|arg| arg.collect_referenced_captures(out))
+            }
+            Self::Contains { target, .. }
+            | Self::Count { target, .. }
+            | Self::ItemCount { target, .. } => {
+                out.insert(target.clone());
+                true
+            }
+            Self::Quantify { target, predicate, .. } => {
+                out.insert(target.clone());
+                predicate.collect_referenced_captures(out)
+            }
+            Self::Item { target, index, .. } => {
+                out.insert(target.clone());
+                index.collect_referenced_captures(out)
+            }
+            Self::Resolve { text, .. } => text.collect_referenced_captures(out),
+            Self::ExistsFact { .. }
+            | Self::CountFact { .. }
+            | Self::SumFact { .. }
+            | Self::LookupFact { .. }
+            | Self::Format(_) => false,
+        }
+    }
+
     /// Evaluates this expression as a boolean predicate, returning `false` on type errors.
     pub fn matches(&self, captures: &BTreeMap<String, Span>, source: &str) -> bool {
         self.matches_with(EvalCtx {

@@ -158,33 +158,31 @@ fn evaluate_fact_rule(
 ) -> Vec<Diagnostic> {
     let empty_caps = BTreeMap::new();
     let mut diagnostics = Vec::new();
+    let filter_keys = rule.filter.as_ref().and_then(|filter| fact_filter_keys(&rule.var, filter));
+    let mut filter_values = BTreeMap::new();
+    let mut full_values = BTreeMap::new();
 
     for fact in facts.iter().filter(|fact| fact.fact_name == rule.fact_name) {
-        let mut values = BTreeMap::new();
-
-        for meta in [
-            "file.path",
-            "file.dir",
-            "file.name",
-            "file.ext",
-            "line",
-            "start",
-            "end",
-            "span",
-        ] {
-            if let Some(val) = fact.get(meta) {
-                values.insert(format!("{}.{meta}", rule.var), val);
-            }
-        }
-
-        for (name, val) in &fact.fields {
-            values.insert(format!("{}.{name}", rule.var), val.clone());
-        }
-
         if let Some(filter) = &rule.filter {
+            let values = match &filter_keys {
+                Some(keys) => {
+                    filter_values.clear();
+                    for (prefixed, field) in keys {
+                        if let Some(val) = fact.get(field) {
+                            filter_values.insert(prefixed.clone(), val);
+                        }
+                    }
+                    &filter_values
+                }
+                None => {
+                    populate_fact_values(&rule.var, fact, &mut full_values);
+                    &full_values
+                }
+            };
+
             match filter.try_matches_with(EvalCtx {
                 captures: &empty_caps,
-                values: Some(&values),
+                values: Some(values),
                 source: file.text(),
                 ignore,
                 patterns,
@@ -204,6 +202,11 @@ fn evaluate_fact_rule(
             }
         }
 
+        // Only populate all metadata and fields when a diagnostic is actually emitted.
+        if rule.filter.is_none() || filter_keys.is_some() {
+            populate_fact_values(&rule.var, fact, &mut full_values);
+        }
+
         diagnostics.push(Diagnostic {
             rule_id: rule.id,
             severity: rule.severity,
@@ -211,12 +214,51 @@ fn evaluate_fact_rule(
                 source: file.id(),
                 span: fact.span,
             }),
-            message: rule.message.render_values(&values),
-            why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+            message: rule.message.render_values(&full_values),
+            why: rule.why.as_ref().map(|tpl| tpl.render_values(&full_values)),
         });
     }
 
     diagnostics
+}
+
+fn fact_filter_keys(var: &str, filter: &crate::WhereExpr) -> Option<Vec<(String, String)>> {
+    let mut refs = BTreeSet::new();
+    if !filter.collect_referenced_captures(&mut refs) {
+        return None;
+    }
+
+    let prefix = format!("{var}.");
+    let mut keys = Vec::with_capacity(refs.len());
+    for name in refs {
+        let field = name.strip_prefix(&prefix)?;
+        keys.push((name.clone(), field.to_string()));
+    }
+
+    Some(keys)
+}
+
+fn populate_fact_values(var: &str, fact: &crate::FactInstance, values: &mut BTreeMap<String, Value>) {
+    values.clear();
+
+    for meta in [
+        "file.path",
+        "file.dir",
+        "file.name",
+        "file.ext",
+        "line",
+        "start",
+        "end",
+        "span",
+    ] {
+        if let Some(val) = fact.get(meta) {
+            values.insert(format!("{var}.{meta}"), val);
+        }
+    }
+
+    for (name, val) in &fact.fields {
+        values.insert(format!("{var}.{name}"), val.clone());
+    }
 }
 
 /// Lexes and evaluates `file`, returning the token stream and detailed rule match trees.
