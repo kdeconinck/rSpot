@@ -333,6 +333,8 @@ source cs from "**/*.cs" {
                 fact.get("file.ext"),
                 fact.get("line"),
                 fact.get("end_line"),
+                fact.get("start"),
+                fact.get("end"),
                 fact.get("span"),
             ),
             (
@@ -342,6 +344,8 @@ source cs from "**/*.cs" {
                 Some(Value::Str("cs".to_string())),
                 Some(Value::Int(2)),
                 Some(Value::Int(2)),
+                Some(Value::Int(10)),
+                Some(Value::Int(15)),
                 Some(Value::Str("10..15".to_string())),
             )
         );

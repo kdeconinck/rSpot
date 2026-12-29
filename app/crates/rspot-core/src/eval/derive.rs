@@ -250,7 +250,7 @@ fn build_derived_instance(
         }
     } else {
         for name in &rule.right_fields {
-            let default = if matches!(name.as_str(), "line" | "end_line") {
+            let default = if matches!(name.as_str(), "line" | "end_line" | "start" | "end") {
                 Value::Int(0)
             } else {
                 Value::Str(String::new())
@@ -1571,5 +1571,59 @@ info SEEN
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn evaluate_derives_start_and_end_compare_numerically_on_same_line() {
+        // Arrange.
+        let def = r#"
+source S from "**/*.s" {
+  fact A match "a" ":" name:ident
+  fact B match "b" ":" name:ident
+}
+
+derive Pair.After from S.A
+  join S.B as r on (file.path)
+  where r.start > start
+
+info ORDERED
+  for each p in Pair.After
+  message "{p.name}({p.start}..{p.end})<{p.r.name}({p.r.start}..{p.r.end})"
+"#;
+        // "xxxxxx a:first b:second" -> a:first at 7..14, b:second at 15..23
+        let files = [("S", [("x.s", "xxxxxx a:first b:second")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["first(7..14)<second(15..23)"]);
+    }
+
+    #[test]
+    fn evaluate_derives_left_join_defaults_unmatched_start_and_end_to_zero() {
+        // Arrange.
+        let def = r#"
+source S from "**/*.s" {
+  fact A match "a" id:ident
+  fact B match "b" id:ident
+}
+
+derive Pair.AB from S.A
+  left join S.B as r on (id)
+
+info UNMATCHED
+  for each p in Pair.AB
+  message "{p.r.start}..{p.r.end}"
+"#;
+        let files = [("S", [("x.s", "a one")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["0..0"]);
     }
 }

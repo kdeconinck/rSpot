@@ -2,7 +2,7 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-//! Extracted typed fact record carrying implicit `file.*`, `line`, `end_line`, and `span` metadata.
+//! Extracted typed fact record carrying implicit `file.*`, `line`, `end_line`, `start`, `end`, and `span` metadata.
 use std::collections::BTreeMap;
 
 use crate::{SourceId, Span, Value};
@@ -43,7 +43,7 @@ pub struct FactInstance {
 
 impl FactInstance {
     /// Looks up either an implicit metadata key (`file.path`, `file.dir`, `file.name`,
-    /// `file.ext`, `line`, `end_line`, `span`) or a declared field value.
+    /// `file.ext`, `line`, `end_line`, `start`, `end`, `span`) or a declared field value.
     pub fn get(&self, name: &str) -> Option<Value> {
         match name {
             "file.path" => Some(Value::Str(self.file_path.clone())),
@@ -52,6 +52,8 @@ impl FactInstance {
             "file.ext" => Some(Value::Str(self.file_ext.clone())),
             "line" => Some(Value::Int(i64::from(self.line))),
             "end_line" => Some(Value::Int(i64::from(self.end_line))),
+            "start" => Some(Value::Int(i64::from(self.span.start))),
+            "end" => Some(Value::Int(i64::from(self.span.end))),
             "span" => Some(Value::Str(format!("{}..{}", self.span.start, self.span.end))),
             _ => self.fields.get(name).cloned(),
         }

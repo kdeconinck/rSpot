@@ -97,8 +97,8 @@ You should find two facts:
 
 `verb`, `path`, and `body` are captured text. `is_public` is a computed boolean. The quoted path remains quoted in
 the stored capture; `.unquote()` is a transformation you apply when a rule or message needs its contents.
-Each fact also has `file.path`, `file.dir`, `file.name`, `file.ext`, `line`, and `span` metadata (plus `end_line` in
-top-level joins, `group`, `derive`, top-level `for each`, and deferred cross-fact computed fields).
+Each fact also has `file.path`, `file.dir`, `file.name`, `file.ext`, `line`, `start`, `end`, and `span` metadata
+(plus `end_line` in top-level joins, `group`, `derive`, top-level `for each`, and deferred cross-fact computed fields).
 
 **Checkpoint:** inspect the boolean value, not just the presence of the record. Change one body's flag and confirm
 that only the corresponding fact changes. If a record is missing, simplify the matching pattern before writing a

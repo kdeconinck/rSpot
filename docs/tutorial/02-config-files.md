@@ -65,8 +65,8 @@ source DevAppSettings from "**/appsettings.Development.json" {
 ```
 
 Notice we did not have to extract a directory field manually — every `fact` automatically carries `file.path`,
-`file.dir`, `file.name`, `file.ext`, `line`, and `span` (plus `end_line` in top-level joins, `group`, `derive`,
-top-level `for each`, and deferred cross-fact computed fields).
+`file.dir`, `file.name`, `file.ext`, `line`, `start`, `end`, and `span` (plus `end_line` in top-level joins, `group`,
+`derive`, top-level `for each`, and deferred cross-fact computed fields).
 
 Now add a **top-level join rule** outside both `source` blocks:
 

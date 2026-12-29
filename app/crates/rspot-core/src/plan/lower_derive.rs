@@ -13,13 +13,15 @@ use super::{
 };
 use crate::{DeriveRuleAst, DerivedJoinKind, FactRefAst, Interner, QueryRuleAst};
 
-const META_FIELDS: [&str; 7] = [
+const META_FIELDS: [&str; 9] = [
     "file.path",
     "file.dir",
     "file.name",
     "file.ext",
     "line",
     "end_line",
+    "start",
+    "end",
     "span",
 ];
 

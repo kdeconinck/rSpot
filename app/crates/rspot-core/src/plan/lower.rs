@@ -166,6 +166,8 @@ pub fn lower_join_rules_with_derived(
             "file.ext",
             "line",
             "end_line",
+            "start",
+            "end",
             "span",
         ]
         .into_iter()
@@ -310,6 +312,8 @@ pub(super) fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
         "file.ext",
         "line",
         "end_line",
+        "start",
+        "end",
         "span",
     ]
     .into_iter()
@@ -334,7 +338,16 @@ fn lower_unique_rule(
         ));
     };
 
-    let mut known_fields: BTreeSet<String> = ["file.path", "file.dir", "file.name", "file.ext", "line", "span"]
+    let mut known_fields: BTreeSet<String> = [
+        "file.path",
+        "file.dir",
+        "file.name",
+        "file.ext",
+        "line",
+        "start",
+        "end",
+        "span",
+    ]
         .into_iter()
         .map(str::to_string)
         .collect();
@@ -389,7 +402,16 @@ fn lower_fact_rule(
 
     let mut allowed = BTreeSet::new();
 
-    for meta in ["file.path", "file.dir", "file.name", "file.ext", "line", "span"] {
+    for meta in [
+        "file.path",
+        "file.dir",
+        "file.name",
+        "file.ext",
+        "line",
+        "start",
+        "end",
+        "span",
+    ] {
         allowed.insert(format!("{}.{meta}", rule.var));
     }
 
@@ -441,13 +463,15 @@ fn lower_fact_rule(
 pub(crate) const FILE_METADATA_KEYS: [&str; 4] = ["file.path", "file.dir", "file.name", "file.ext"];
 
 /// All implicit metadata keys exposed after extraction during cross-fact evaluation.
-const CROSS_META_KEYS: [&str; 7] = [
+const CROSS_META_KEYS: [&str; 9] = [
     "file.path",
     "file.dir",
     "file.name",
     "file.ext",
     "line",
     "end_line",
+    "start",
+    "end",
     "span",
 ];
 

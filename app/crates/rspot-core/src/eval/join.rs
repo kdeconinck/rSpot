@@ -10,13 +10,15 @@ use super::{EvalError, FactInstance};
 use crate::{Diagnostic, JoinKind, JoinRelation, JoinRule, Value};
 
 /// Implicit metadata keys exposed on every fact in join templates and `unless` conditions.
-pub(super) const META_FIELDS: [&str; 7] = [
+pub(super) const META_FIELDS: [&str; 9] = [
     "file.path",
     "file.dir",
     "file.name",
     "file.ext",
     "line",
     "end_line",
+    "start",
+    "end",
     "span",
 ];
 

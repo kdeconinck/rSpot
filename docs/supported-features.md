@@ -201,10 +201,12 @@ Every extracted fact automatically carries these implicit metadata fields:
 | `file.ext` | File extension without the leading dot |
 | `line` | 1-based line number where the fact starts |
 | `end_line` | 1-based inclusive line number where the fact ends (see availability note below) |
-| `span` | Byte range (`start..end`) |
+| `start` | 0-based byte offset where the fact starts (integer) |
+| `end` | 0-based exclusive byte offset where the fact ends (integer) |
+| `span` | Byte range (`start..end`) as text |
 
 Implicit metadata availability varies by context: top-level `join`, `group`, `derive`, top-level `for each`, and
-deferred cross-fact computed fields expose all 7 fields. `unique` rules do not expose `end_line`, source-scoped
+deferred cross-fact computed fields expose all 9 fields. `unique` rules do not expose `end_line`, source-scoped
 `for each` rules expose `end_line` only when their `where` filter uses cross-fact expressions, and local computed
 fields only expose `file.path`, `file.dir`, `file.name`, and `file.ext`.
 
@@ -235,8 +237,8 @@ fact Route match verb:ident path:ident handler:ident {
   the same `Source.Fact`, like `count`. `sum` remains usable as a capture name when not followed by `(`.
 - `lookup(<relation> Source.Fact [on (...)], <field>)` returns `<field>` from the first matching fact (innermost
   for `within`, nearest following for `before`, nearest preceding for `after`, and sorted by `file.path` then
-  `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line` and `""` for other fields (including
-  booleans).
+  `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line`/`start`/`end` and `""` for other fields
+  (including booleans).
 - `resolve(text, matching Source.Fact on (key), value[, open, close])` recursively expands delimiter-wrapped holes
   in `text` by matching each trimmed hole name against `key` on `Source.Fact` and substituting `value`.
   - Default delimiters are `"{"` and `"}"`; optional `open` and `close` string literals must be non-empty.
@@ -421,8 +423,9 @@ error BAD_ROUTE_SERVICE
 - `as <alias>` prefixes right-hand fields as `<alias>.<field>` (including `<alias>.file.*`, `<alias>.line`,
   `<alias>.end_line`, and `<alias>.span`) and sets `<alias>.matched` to `true` when matched or `false` on unmatched
   `left join` rows. If omitted, the alias defaults to `right`.
-- On unmatched `left join` rows, missing right-hand `line` and `end_line` default to `0` and other right-hand fields
-  (including booleans) default to `""`. Alias `file` is rejected to avoid shadowing implicit `file.*` metadata.
+- On unmatched `left join` rows, missing right-hand `line`, `end_line`, `start`, and `end` default to `0` and other
+  right-hand fields (including booleans) default to `""`. Alias `file` is rejected to avoid shadowing implicit
+  `file.*` metadata.
 - Left-hand fields and metadata (`file.*`, `line`, `end_line`, `span`) carry through unchanged, so diagnostics on
   derived facts point back to the originating left fact.
 - Optional `where <expr>` filters emitted rows before optional `{ field = expr }` computed fields are evaluated.

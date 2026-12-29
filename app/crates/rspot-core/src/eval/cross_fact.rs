@@ -306,7 +306,7 @@ fn resolve_text<'a>(
 }
 
 fn default_field_value(field: &str) -> Value {
-    if matches!(field, "line" | "end_line") {
+    if matches!(field, "line" | "end_line" | "start" | "end") {
         Value::Int(0)
     } else {
         Value::Str(String::new())
@@ -1950,5 +1950,44 @@ source Routing from "**/*.cfg" {
 
         // Assert.
         assert!(err.contains("group 'sum(field)' can only be used in a 'group' rule"));
+    }
+
+    #[test]
+    fn evaluate_cross_plan_unmatched_lookup_defaults_start_and_end_to_zero() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.a" {
+  fact Item match "item" id:ident {
+    other_start = lookup(matching B.Other on (id), start)
+    other_end = lookup(matching B.Other on (id), end)
+  }
+}
+
+source B from "**/*.b" {
+  fact Other match "other" id:ident
+}
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+        let mut sources = SourceTable::new();
+        let a = sources.add("a.a", "item one");
+        let mut facts = BTreeMap::from([
+            ("A".to_string(), extract_facts(&plans[0], sources.get(a)).unwrap()),
+            ("B".to_string(), Vec::new()),
+        ]);
+
+        // Act.
+        evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap();
+
+        // Assert.
+        let item = &facts["A"][0];
+        assert_eq!(item.get("other_start"), Some(Value::Int(0)));
+        assert_eq!(item.get("other_end"), Some(Value::Int(0)));
     }
 }

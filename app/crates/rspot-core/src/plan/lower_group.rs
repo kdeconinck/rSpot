@@ -10,13 +10,15 @@ use super::lower_derive::find_fact_fields;
 use super::{DerivedRule, GroupCountRef, GroupRule, GroupSumRef, LowerError, MessageTemplate, SourcePlan, WhereExpr};
 use crate::{ExprAst, FactRefAst, GroupRuleAst, Interner, LiteralAst};
 
-const META_FIELDS: [&str; 7] = [
+const META_FIELDS: [&str; 9] = [
     "file.path",
     "file.dir",
     "file.name",
     "file.ext",
     "line",
     "end_line",
+    "start",
+    "end",
     "span",
 ];
 

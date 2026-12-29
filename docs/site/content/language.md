@@ -179,10 +179,12 @@ Every extracted fact automatically carries these implicit metadata fields:
 | `file.ext` | File extension without the leading dot |
 | `line` | 1-based line number where the fact starts |
 | `end_line` | 1-based inclusive line number where the fact ends (see availability note below) |
-| `span` | Byte range (`start..end`) |
+| `start` | 0-based byte offset where the fact starts (integer) |
+| `end` | 0-based exclusive byte offset where the fact ends (integer) |
+| `span` | Byte range (`start..end`) as text |
 
 Implicit metadata availability varies by context: top-level `join`, `group`, `derive`, top-level `for each`, and
-deferred cross-fact computed fields expose all 7 fields. `unique` rules do not expose `end_line`, source-scoped
+deferred cross-fact computed fields expose all 9 fields. `unique` rules do not expose `end_line`, source-scoped
 `for each` rules expose `end_line` only when their `where` filter uses cross-fact expressions, and local computed
 fields only expose `file.path`, `file.dir`, `file.name`, and `file.ext`.
 
@@ -214,8 +216,8 @@ fact Route match verb:ident path:ident handler:ident {
   `(`.
 - `lookup(<relation> Source.Fact [on (...)], <field>)` returns `<field>` from the first matching fact (innermost
   for `within`, nearest following for `before`, nearest preceding for `after`, and sorted by `file.path` then
-  `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line` and `""` for other fields (including
-  booleans).
+  `span.start` otherwise). Unmatched lookups return `0` for `line`/`end_line`/`start`/`end` and `""` for other fields
+  (including booleans).
 - `resolve(text, matching Source.Fact on (key), value[, open, close])` recursively expands delimiter-wrapped holes
   in `text` by matching each trimmed hole name against `key` on `Source.Fact` and substituting `value`.
   - Default delimiters are `"{"` and `"}"`; optional `open` and `close` string literals must be non-empty.
@@ -395,8 +397,8 @@ error BAD_ROUTE_SERVICE
 - `on (...)` accepts shorthand `key` or `left_key == right_key` pairs, including dotted field names.
 - `as <alias>` prefixes right-hand fields as `<alias>.<field>` (plus metadata) and sets `<alias>.matched` to `true`
   or `false`; omitting `as` defaults the alias to `right`. Alias `file` is rejected because it conflicts with
-  implicit `file.*` metadata. Unmatched `left join` rows default missing right-hand `line`/`end_line` to `0` and
-  other fields (including booleans) to `""`.
+  implicit `file.*` metadata. Unmatched `left join` rows default missing right-hand `line`/`end_line`/`start`/`end` to
+  `0` and other fields (including booleans) to `""`.
 - Left-hand fields and metadata carry through unchanged, so diagnostics anchor on the originating left fact.
 - Optional `where <expr>` filters rows before optional `{ field = expr }` computed fields are evaluated. Derived
   facts cannot use scoped pattern operators (`contains`, `count(target, pattern)`, `all`/`any`/`none`, `item`,

@@ -162,7 +162,16 @@ fn evaluate_fact_rule(
     for fact in facts.iter().filter(|fact| fact.fact_name == rule.fact_name) {
         let mut values = BTreeMap::new();
 
-        for meta in ["file.path", "file.dir", "file.name", "file.ext", "line", "span"] {
+        for meta in [
+            "file.path",
+            "file.dir",
+            "file.name",
+            "file.ext",
+            "line",
+            "start",
+            "end",
+            "span",
+        ] {
             if let Some(val) = fact.get(meta) {
                 values.insert(format!("{}.{meta}", rule.var), val);
             }
@@ -3878,5 +3887,31 @@ source x from "*.x" {
 
         // Assert.
         assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn evaluate_source_fact_rule_exposes_integer_start_and_end_metadata() {
+        // Arrange.
+        let def = r#"
+source txt from "**/*.txt" {
+  fact Tag match "tag" ":" name:ident
+  info TAG
+    for each t in Tag
+    where t.start > 0 && t.end > t.start
+    message "{t.name}:{t.start}..{t.end}"
+}
+"#;
+        let ast = parse_definition(def).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(&ast, &mut interner).unwrap();
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "xx tag:one");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["one:3..10"]);
     }
 }

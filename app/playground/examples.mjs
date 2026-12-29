@@ -26,6 +26,7 @@ import { deprecatedHelpersExampleWorkspace } from "./examples/deprecated-helpers
 import { helpersInAllowExampleWorkspace } from "./examples/helpers-in-allow.mjs";
 import { declarationOrderExampleWorkspace } from "./examples/declaration-order.mjs";
 import { auditAnnotationsExampleWorkspace } from "./examples/audit-annotations.mjs";
+import { sameLineOrderExampleWorkspace } from "./examples/same-line-order.mjs";
 import { ruleExemptionsExampleWorkspace } from "./examples/rule-exemptions.mjs";
 import { packageQuotasExampleWorkspace } from "./examples/package-quotas.mjs";
 import { routeToServiceExampleWorkspace } from "./examples/route-to-service.mjs";
@@ -69,6 +70,7 @@ export const exampleDescriptions = {
   helpers_in_allow: "Flag helpers inside allow blocks using within and parent.<field>.",
   declaration_order: "Enforce file declaration order using positional before and after relations.",
   audit_annotations: "Check line placement using same line as and adjacent to relations.",
+  same_line_order: "Compare same-line fact order with integer start and end byte offsets.",
   rule_exemptions: "Exempt specific facts with expression, matching, and positional unless clauses.",
   package_quotas: "Aggregate and count facts per directory using group ... by and count().",
   route_to_service: "Chain three sources together using derive ... join and top-level for each.",
@@ -250,6 +252,7 @@ GET "/health".WithGroupName("v1")
   helpers_in_allow: helpersInAllowExampleWorkspace,
   declaration_order: declarationOrderExampleWorkspace,
   audit_annotations: auditAnnotationsExampleWorkspace,
+  same_line_order: sameLineOrderExampleWorkspace,
   rule_exemptions: ruleExemptionsExampleWorkspace,
   package_quotas: packageQuotasExampleWorkspace,
   route_to_service: routeToServiceExampleWorkspace,
