@@ -19,30 +19,30 @@ Verify the download against `SHA256SUMS`, extract the archive, and place `rspot`
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf rspot-v1.0.0-beta1-x86_64-unknown-linux-musl.tar.gz
-./rspot-v1.0.0-beta1-x86_64-unknown-linux-musl/rspot --help
+tar -xzf rspot-v1.0.0-x86_64-unknown-linux-musl.tar.gz
+./rspot-v1.0.0-x86_64-unknown-linux-musl/rspot --help
 ```
 
-Each archive includes `LICENSE` alongside the executable. Because prerelease binaries are currently unsigned,
+Each archive includes `LICENSE` alongside the executable. Because release binaries are currently unsigned,
 macOS Gatekeeper and Windows SmartScreen may show a warning on first run.
 
 ## Start with Docker
 
-The current testing release is `v1.0.0-beta1`. With Docker installed, show the available commands:
+The current release is `v1.0.0`. With Docker installed, show the available commands:
 
 ```sh
-docker run --rm ghcr.io/kdeconinck/rspot:v1.0.0-beta1 --help
+docker run --rm ghcr.io/kdeconinck/rspot:v1.0.0 --help
 ```
 
-This prerelease image runs on Linux amd64 as non-root (`65532:65532`) and includes the CLI. Use the explicit version
+This image runs on Linux amd64 as non-root (`65532:65532`) and includes the CLI. Use the explicit version
 tag; no `latest` tag is published. Docker Desktop can run Linux containers on macOS and Windows; the mount examples
 below use a POSIX shell such as Bash or Zsh.
 
 Create the files from [your first policy](first-policy.md), then run from the `my-policy/` directory:
 
 ```sh
-docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.0.0-beta1 test rules.rspot
-docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.0.0-beta1 analyze rules.rspot sample --no-cache
+docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.0.0 test rules.rspot
+docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.0.0 analyze rules.rspot sample --no-cache
 ```
 
 The mount makes your current directory available at `/work`, the container's working directory. Paths passed to
@@ -53,11 +53,11 @@ The first policy's tests pass, and its analysis deliberately exits `1` for the u
 Explore the [CLI reference](cli.md) for all six commands, or request command-specific help:
 
 ```sh
-docker run --rm ghcr.io/kdeconinck/rspot:v1.0.0-beta1 analyze --help
+docker run --rm ghcr.io/kdeconinck/rspot:v1.0.0 analyze --help
 ```
 
 In documentation examples, replace the leading `rspot` with
-`docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.0.0-beta1` to use the container.
+`docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.0.0` to use the container.
 Add `--no-cache` to `analyze` commands using the read-only mount.
 
 ## Build from source
