@@ -67,6 +67,7 @@ impl CompiledDefinition {
             &self.plan.tokens,
             IgnoreRules {
                 comments: &self.plan.comments,
+                comment_exceptions: &self.plan.comment_exceptions,
                 strings: &self.plan.strings,
                 interpolations: &self.plan.interpolations,
             },

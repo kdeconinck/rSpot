@@ -13,7 +13,8 @@ use crate::{CommentSpec, IgnoreRules, Span, Token, TokenDef, TokenPattern, Token
 pub(crate) use patterns::match_pattern_len;
 use patterns::{PatternScan, find_longest_match_dispatch};
 pub(crate) use skip::{
-    CommentSpan, InterpFrame, SkipMatch, apply_skip, find_longest_skip, scan_comments, skip_comment, try_step_interp,
+    CommentSpan, InterpFrame, SkipMatch, apply_skip, find_longest_comment_exception, find_longest_skip, scan_comments,
+    skip_comment, try_step_interp,
 };
 
 /// Scans `source` once against `tokens`, preferring the longest matching literal at each position.
@@ -84,7 +85,7 @@ fn lex_inner(
         tokens,
         ignore,
         skip_starts: build_skip_starts(ignore),
-        dispatch: TokenDispatch::new(tokens),
+        dispatch: TokenDispatch::new(tokens, ignore.comment_exceptions),
         has_str_token: tokens.iter().any(|def| def.pattern == TokenPattern::Str),
         has_doc_comment_token: tokens.iter().any(|def| def.pattern == TokenPattern::DocComment),
         stream: TokenStream::new(),
@@ -155,9 +156,8 @@ impl LexState<'_, '_> {
         let allow_str_token =
             self.has_str_token && matches!(skip, SkipMatch::String(spec) if spec.start == "\"" && spec.end == "\"");
         let allow_doc_comment = self.has_doc_comment_token
-            && matches!(skip, SkipMatch::Comment(CommentSpec::Line { prefix }) if prefix == "//")
-            && self.source[self.cursor..].starts_with("///")
-            && !self.source[self.cursor..].starts_with("////");
+            && matches!(skip, SkipMatch::Comment(_))
+            && find_longest_comment_exception(self.source, self.cursor, self.ignore.comment_exceptions).is_some();
         if allow_str_token || allow_doc_comment {
             return None;
         }
@@ -210,41 +210,45 @@ pub(super) enum TokenDispatch {
 }
 
 impl TokenDispatch {
-    pub(super) fn new(tokens: &[TokenDef]) -> Self {
+    pub(super) fn new(tokens: &[TokenDef], comment_exceptions: &[CommentSpec]) -> Self {
         if tokens.len() <= 64 {
-            build_small_dispatch(tokens)
+            build_small_dispatch(tokens, comment_exceptions)
         } else {
-            build_large_dispatch(tokens)
+            build_large_dispatch(tokens, comment_exceptions)
         }
     }
 }
 
-fn build_small_dispatch(tokens: &[TokenDef]) -> TokenDispatch {
+fn build_small_dispatch(tokens: &[TokenDef], comment_exceptions: &[CommentSpec]) -> TokenDispatch {
     let mut table = [0u64; 256];
     for (idx, def) in tokens.iter().enumerate() {
         let bit = 1u64 << idx;
-        for_each_first_byte(&def.pattern, |byte| {
+        for_each_first_byte(&def.pattern, comment_exceptions, |byte| {
             table[byte as usize] |= bit;
         });
     }
     TokenDispatch::Small(table)
 }
 
-fn build_large_dispatch(tokens: &[TokenDef]) -> TokenDispatch {
+fn build_large_dispatch(tokens: &[TokenDef], comment_exceptions: &[CommentSpec]) -> TokenDispatch {
     let mut starts = ByteSet::EMPTY;
     for def in tokens {
-        for_each_first_byte(&def.pattern, |byte| starts.insert(byte));
+        for_each_first_byte(&def.pattern, comment_exceptions, |byte| starts.insert(byte));
     }
     TokenDispatch::Large(starts)
 }
 
-fn for_each_first_byte(pattern: &TokenPattern, mut add: impl FnMut(u8)) {
+fn for_each_first_byte(pattern: &TokenPattern, comment_exceptions: &[CommentSpec], mut add: impl FnMut(u8)) {
     match pattern {
         TokenPattern::Literal(lit) => add_slice_first_byte(lit.as_bytes(), &mut add),
         TokenPattern::Ident => add_ident_bytes(&mut add),
         TokenPattern::Int => add_byte_range(b'0', b'9', &mut add),
         TokenPattern::Str => add(b'"'),
-        TokenPattern::DocComment => add(b'/'),
+        TokenPattern::DocComment => {
+            for spec in comment_exceptions {
+                add_slice_first_byte(spec.start_marker().as_bytes(), &mut add);
+            }
+        }
         TokenPattern::Newline => {
             add(b'\n');
             add(b'\r');

@@ -174,6 +174,7 @@ fn collect_suppressions_comment_inside_interpolation_hole_is_honored() {
     }];
     let ignore = IgnoreRules {
         comments: &comments,
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &interps,
     };

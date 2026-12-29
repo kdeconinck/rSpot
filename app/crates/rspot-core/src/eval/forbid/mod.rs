@@ -130,6 +130,7 @@ pub fn evaluate_source_with_facts(
 
     let ignore = IgnoreRules {
         comments: &plan.comments,
+        comment_exceptions: &plan.comment_exceptions,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
@@ -409,6 +410,7 @@ fn populate_fact_values(var: &str, fact: &crate::FactInstance, values: &mut BTre
 pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport, Vec<EvalError>> {
     let ignore = IgnoreRules {
         comments: &plan.comments,
+        comment_exceptions: &plan.comment_exceptions,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };

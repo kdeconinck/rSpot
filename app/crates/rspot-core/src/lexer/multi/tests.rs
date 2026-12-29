@@ -296,6 +296,7 @@ fn lex_literals_ignoring_skips_escaped_quote_inside_double_quoted_string() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &[],
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
@@ -318,6 +319,7 @@ fn lex_literals_ignoring_escaped_backslash_does_not_escape_closing_quote() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &[],
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
@@ -340,6 +342,7 @@ fn lex_literals_ignoring_skips_multiline_verbatim_string_with_doubled_quotes() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &[],
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
@@ -362,6 +365,7 @@ fn lex_literals_ignoring_verbatim_string_treats_backslash_as_literal() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &[],
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
@@ -384,6 +388,7 @@ fn lex_literals_ignoring_skips_backtick_string_with_literal_backslash() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &[],
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
@@ -409,6 +414,7 @@ fn lex_literals_ignoring_comment_marker_inside_string_is_ignored() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &comments,
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
@@ -434,6 +440,7 @@ fn lex_literals_ignoring_string_marker_inside_comment_is_ignored() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &comments,
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
@@ -464,6 +471,7 @@ fn lex_literals_ignoring_interpolated_string_exposes_expression_hole() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &[],
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &interpolations,
     };
@@ -518,6 +526,7 @@ fn lex_literals_ignoring_template_literal_overrides_plain_backtick_rule() {
     }];
     let ignore = crate::IgnoreRules {
         comments: &[],
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &interpolations,
     };
@@ -806,6 +815,7 @@ fn lex_literals_ignoring_paired_parens_ignores_delimiters_in_comments_and_string
     }];
     let ignore = crate::IgnoreRules {
         comments: &comments,
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
@@ -872,7 +882,54 @@ fn lex_literals_ignoring_str_token_still_matches_when_strings_ignored() {
 }
 
 #[test]
-fn lex_literals_ignoring_doc_comment_still_matches_when_line_comments_ignored() {
+fn lex_literals_ignoring_doc_comment_emits_declared_line_and_block_exceptions() {
+    // Arrange.
+    let tokens = [
+        def(0, ","),
+        TokenDef {
+            id: TokenId(1),
+            pattern: crate::TokenPattern::DocComment,
+        },
+    ];
+    let comments = [
+        crate::CommentSpec::Line {
+            prefix: "//".to_string(),
+        },
+        crate::CommentSpec::Block {
+            start: "/*".to_string(),
+            end: "*/".to_string(),
+        },
+    ];
+    let exceptions = [
+        crate::CommentSpec::Line {
+            prefix: "///".to_string(),
+        },
+        crate::CommentSpec::Block {
+            start: "/**".to_string(),
+            end: "*/".to_string(),
+        },
+    ];
+    let ignore = crate::IgnoreRules {
+        comments: &comments,
+        comment_exceptions: &exceptions,
+        ..crate::IgnoreRules::default()
+    };
+
+    // Act.
+    let stream = super::lex_literals_ignoring("/// first,\n// second,\n/** block, */\n", &tokens, ignore);
+
+    // Assert.
+    assert_eq!(
+        stream.tokens(),
+        &[
+            Token::new(TokenId(1), Span::new(0, 10)),
+            Token::new(TokenId(1), Span::new(22, 35)),
+        ]
+    );
+}
+
+#[test]
+fn lex_literals_ignoring_doc_comment_supports_custom_dsl_marker() {
     // Arrange.
     let tokens = [
         def(0, ","),
@@ -882,18 +939,22 @@ fn lex_literals_ignoring_doc_comment_still_matches_when_line_comments_ignored() 
         },
     ];
     let comments = [crate::CommentSpec::Line {
-        prefix: "//".to_string(),
+        prefix: "--".to_string(),
+    }];
+    let exceptions = [crate::CommentSpec::Line {
+        prefix: "---".to_string(),
     }];
     let ignore = crate::IgnoreRules {
         comments: &comments,
+        comment_exceptions: &exceptions,
         ..crate::IgnoreRules::default()
     };
 
     // Act.
-    let stream = super::lex_literals_ignoring("/// first,\n// second,\n//// banner\n", &tokens, ignore);
+    let stream = super::lex_literals_ignoring("--- sql doc,\n-- plain,\n", &tokens, ignore);
 
     // Assert.
-    assert_eq!(stream.tokens(), &[Token::new(TokenId(1), Span::new(0, 10))]);
+    assert_eq!(stream.tokens(), &[Token::new(TokenId(1), Span::new(0, 12))]);
 }
 
 #[test]
@@ -903,8 +964,12 @@ fn lex_literals_ignoring_skips_doc_comment_when_not_referenced() {
     let comments = [crate::CommentSpec::Line {
         prefix: "//".to_string(),
     }];
+    let exceptions = [crate::CommentSpec::Line {
+        prefix: "///".to_string(),
+    }];
     let ignore = crate::IgnoreRules {
         comments: &comments,
+        comment_exceptions: &exceptions,
         ..crate::IgnoreRules::default()
     };
 

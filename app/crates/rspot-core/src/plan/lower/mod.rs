@@ -55,6 +55,7 @@ pub fn lower_source_with_defines(
     }
     let name = interner.intern(&ast.name);
     let comments = lower_comments(&ast.comments)?;
+    let comment_exceptions = lower_comments(&ast.comment_exceptions)?;
     let strings = lower_strings(&ast.strings)?;
     let interpolations = lower_interpolations(&ast.interpolations)?;
     let custom_tokens = lower_token_decls(&ast.token_decls)?;
@@ -80,6 +81,7 @@ pub fn lower_source_with_defines(
         excludes: ast.excludes.clone(),
         presets: ast.presets.clone(),
         comments,
+        comment_exceptions,
         strings,
         interpolations,
         tokens,

@@ -27,6 +27,9 @@ pub struct SourcePlan {
     /// Comment syntax skipped during target lexing.
     pub comments: Vec<CommentSpec>,
 
+    /// Comment syntax kept visible as whole-comment `doc_comment` tokens (`ignore comments ... except ...`).
+    pub comment_exceptions: Vec<CommentSpec>,
+
     /// String literal syntax skipped during target lexing.
     pub strings: Vec<StringSpec>,
 

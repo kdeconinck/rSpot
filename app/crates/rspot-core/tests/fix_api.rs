@@ -411,7 +411,7 @@ fn apply_fixes_to_source_doc_comment_blank_line_ignores_prose_commas() {
     let (plan, interner) = compile(
         r#"
 source Rust from "**/*.rs" {
-  ignore comments "//", "/*".."*/"
+  ignore comments "//", "/*".."*/" except "///"
   ignore strings "\""
 
   warn BLANK_LINE_BEFORE_DOC_MEMBER

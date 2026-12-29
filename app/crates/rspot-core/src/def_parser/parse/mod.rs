@@ -145,6 +145,7 @@ pub(super) enum ParsedRule {
 pub(super) struct SourceBody {
     presets: Vec<String>,
     pub(super) comments: Vec<CommentSpecAst>,
+    pub(super) comment_exceptions: Vec<CommentSpecAst>,
     pub(super) strings: Vec<StringSpecAst>,
     pub(super) interpolations: Vec<InterpSpecAst>,
     pub(super) token_decls: Vec<TokenDeclAst>,

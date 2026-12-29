@@ -97,6 +97,7 @@ fn tokenize_with_plan(
         &plan.tokens,
         IgnoreRules {
             comments: &plan.comments,
+            comment_exceptions: &plan.comment_exceptions,
             strings: &plan.strings,
             interpolations: &plan.interpolations,
         },

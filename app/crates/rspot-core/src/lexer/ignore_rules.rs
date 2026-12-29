@@ -11,6 +11,9 @@ pub struct IgnoreRules<'a> {
     /// Comment syntaxes skipped with no emitted tokens.
     pub comments: &'a [CommentSpec],
 
+    /// Comment syntaxes kept visible as whole-comment `doc_comment` tokens when referenced.
+    pub comment_exceptions: &'a [CommentSpec],
+
     /// String literal syntaxes skipped with no emitted tokens.
     pub strings: &'a [StringSpec],
 

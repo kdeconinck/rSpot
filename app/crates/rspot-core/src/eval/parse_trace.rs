@@ -82,6 +82,7 @@ pub struct ParseTrace {
 pub fn parse_source_trace(plan: &SourcePlan, file: &SourceFile) -> Result<ParseTrace, Vec<EvalError>> {
     let ignore = IgnoreRules {
         comments: &plan.comments,
+        comment_exceptions: &plan.comment_exceptions,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };

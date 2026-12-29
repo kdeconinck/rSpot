@@ -18,6 +18,7 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactIns
 
     let ignore = IgnoreRules {
         comments: &plan.comments,
+        comment_exceptions: &plan.comment_exceptions,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
@@ -44,6 +45,7 @@ pub(crate) fn extract_facts_with_cache(
 
     let ignore = IgnoreRules {
         comments: &plan.comments,
+        comment_exceptions: &plan.comment_exceptions,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };

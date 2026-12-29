@@ -62,6 +62,27 @@ impl SkipMatch<'_> {
     }
 }
 
+pub(crate) fn find_longest_comment_exception<'a>(
+    source: &str,
+    cursor: usize,
+    exceptions: &'a [CommentSpec],
+) -> Option<&'a CommentSpec> {
+    let rest = &source[cursor..];
+    let mut best: Option<&'a CommentSpec> = None;
+
+    for spec in exceptions {
+        let marker = spec.start_marker();
+        if !marker.is_empty()
+            && rest.starts_with(marker)
+            && best.is_none_or(|current| marker.len() > current.start_marker().len())
+        {
+            best = Some(spec);
+        }
+    }
+
+    best
+}
+
 pub(crate) fn find_longest_skip<'a>(source: &str, cursor: usize, ignore: IgnoreRules<'a>) -> Option<SkipMatch<'a>> {
     let rest = &source[cursor..];
     let mut best: Option<SkipMatch<'a>> = None;

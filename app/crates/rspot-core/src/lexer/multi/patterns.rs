@@ -3,9 +3,9 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Longest-match token pattern scanners.
-use super::skip::{InterpFrame, apply_skip, find_longest_skip, try_step_interp};
+use super::skip::{InterpFrame, apply_skip, find_longest_comment_exception, find_longest_skip, try_step_interp};
 use super::{ByteSet, TokenDispatch, build_skip_starts, step_utf8};
-use crate::{IgnoreRules, TokenDef, TokenPattern};
+use crate::{CommentSpec, IgnoreRules, TokenDef, TokenPattern};
 
 #[derive(Clone, Copy)]
 pub(super) struct PatternScan<'a> {
@@ -98,7 +98,7 @@ fn match_pattern_len_with_skips(scan: PatternScan<'_>, pattern: &TokenPattern) -
         TokenPattern::Ident => match_ident_len(scan.source, scan.cursor),
         TokenPattern::Int => match_int_len(scan.source, scan.cursor),
         TokenPattern::Str => match_str_len(scan.source, scan.cursor),
-        TokenPattern::DocComment => match_doc_comment_len(scan.source, scan.cursor),
+        TokenPattern::DocComment => match_doc_comment_len(scan.source, scan.cursor, scan.ignore.comment_exceptions),
         TokenPattern::Newline => match_newline_len(scan.source, scan.cursor),
         TokenPattern::Parens => match_paired_len(scan, b'(', b')'),
         TokenPattern::Braces => match_paired_len(scan, b'{', b'}'),
@@ -228,18 +228,27 @@ fn step_str_escape(rest: &str, pos: usize) -> Option<usize> {
     Some(next + step_utf8(rest, next, bytes[next]))
 }
 
-fn match_doc_comment_len(source: &str, cursor: usize) -> Option<usize> {
+fn match_doc_comment_len(source: &str, cursor: usize, exceptions: &[CommentSpec]) -> Option<usize> {
+    let spec = find_longest_comment_exception(source, cursor, exceptions)?;
     let rest = &source.as_bytes()[cursor..];
-    if !rest.starts_with(b"///") || rest.starts_with(b"////") {
-        return None;
+
+    match spec {
+        CommentSpec::Line { .. } => {
+            let len = rest
+                .iter()
+                .position(|&byte| byte == b'\n' || byte == b'\r')
+                .unwrap_or(rest.len());
+            Some(len)
+        }
+        CommentSpec::Block { start, end } => {
+            let after_start = start.len();
+            let close_offset = source[cursor + after_start..].find(end.as_str());
+            let len = close_offset
+                .map(|offset| after_start + offset + end.len())
+                .unwrap_or(rest.len());
+            Some(len)
+        }
     }
-
-    let len = rest
-        .iter()
-        .position(|&byte| byte == b'\n' || byte == b'\r')
-        .unwrap_or(rest.len());
-
-    Some(len)
 }
 
 fn match_newline_len(source: &str, cursor: usize) -> Option<usize> {

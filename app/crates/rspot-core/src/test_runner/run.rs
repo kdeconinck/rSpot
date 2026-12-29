@@ -72,6 +72,7 @@ fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> T
 
     let ignore = IgnoreRules {
         comments: &plan.comments,
+        comment_exceptions: &plan.comment_exceptions,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };

@@ -103,6 +103,7 @@ impl<'a> Parser<'a> {
             excludes,
             presets: body.presets,
             comments: body.comments,
+            comment_exceptions: body.comment_exceptions,
             strings: body.strings,
             interpolations: body.interpolations,
             token_decls: body.token_decls,
@@ -126,7 +127,7 @@ impl<'a> Parser<'a> {
             return self.parse_preset_directive(seen_presets, body);
         }
         if self.peek_is_keyword("ignore") {
-            return self.parse_ignore(&mut body.comments, &mut body.strings, &mut body.interpolations);
+            return self.parse_ignore(body);
         }
         if self.peek_is_keyword("token") {
             body.token_decls.push(self.parse_token_decl()?);
@@ -413,18 +414,13 @@ impl<'a> Parser<'a> {
         })
     }
 
-    pub(super) fn parse_ignore(
-        &mut self,
-        comments: &mut Vec<CommentSpecAst>,
-        strings: &mut Vec<StringSpecAst>,
-        interpolations: &mut Vec<InterpSpecAst>,
-    ) -> Result<(), DefParseError> {
+    pub(super) fn parse_ignore(&mut self, body: &mut SourceBody) -> Result<(), DefParseError> {
         self.expect_keyword("ignore")?;
         let target = self.expect_kind(DefTokenKind::Ident, "'comments' or 'strings'")?;
 
         match target.span.slice(self.source) {
-            "comments" => self.parse_ignore_comments(comments),
-            "strings" => self.parse_ignore_strings(strings, interpolations),
+            "comments" => self.parse_ignore_comments(&mut body.comments, &mut body.comment_exceptions),
+            "strings" => self.parse_ignore_strings(&mut body.strings, &mut body.interpolations),
             other => Err(DefParseError::new(
                 format!("expected 'comments' or 'strings', found '{other}'"),
                 target.span,
@@ -432,11 +428,24 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_ignore_comments(&mut self, comments: &mut Vec<CommentSpecAst>) -> Result<(), DefParseError> {
+    fn parse_ignore_comments(
+        &mut self,
+        comments: &mut Vec<CommentSpecAst>,
+        exceptions: &mut Vec<CommentSpecAst>,
+    ) -> Result<(), DefParseError> {
         comments.push(self.parse_comment_spec()?);
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
             self.expect_kind(DefTokenKind::Comma, "','")?;
             comments.push(self.parse_comment_spec()?);
+        }
+        if !self.peek_is_keyword("except") {
+            return Ok(());
+        }
+        self.expect_keyword("except")?;
+        exceptions.push(self.parse_comment_spec()?);
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            exceptions.push(self.parse_comment_spec()?);
         }
         Ok(())
     }

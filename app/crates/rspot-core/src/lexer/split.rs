@@ -119,6 +119,7 @@ mod tests {
     ) -> IgnoreRules<'a> {
         IgnoreRules {
             comments,
+            comment_exceptions: &[],
             strings,
             interpolations,
         }

@@ -33,6 +33,9 @@ pub struct SourceAst {
     /// Comment markers skipped during target lexing.
     pub comments: Vec<CommentSpecAst>,
 
+    /// Comment markers kept visible as whole-comment `doc_comment` tokens (`ignore comments ... except ...`).
+    pub comment_exceptions: Vec<CommentSpecAst>,
+
     /// String delimiters skipped during target lexing.
     pub strings: Vec<StringSpecAst>,
 

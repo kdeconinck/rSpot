@@ -140,7 +140,7 @@ Inside a `source` block, you can mix inline literals with built-in classes, cust
 | `ident` | Identifiers (letters, digits, `_`) |
 | `int` | Integer literals |
 | `str` | Quoted string literals |
-| `doc_comment` | Whole-line `///` doc comment (excluding `////` and the trailing line break) |
+| `doc_comment` | Whole comment matching an exception declared in `ignore comments ... except ...` |
 | `newline` | Line break |
 | `parens` | Balanced `(...)` group (ignoring comments/strings inside) |
 | `braces` | Balanced `{...}` group (ignoring comments/strings inside) |

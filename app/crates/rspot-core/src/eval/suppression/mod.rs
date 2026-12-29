@@ -200,6 +200,7 @@ fn collect_source_suppressions(file: &SourceFile, plans: &[SourcePlan]) -> Vec<S
     for plan in plans.iter().filter(|plan| plan.matches_path(file.path())) {
         let ignore = IgnoreRules {
             comments: &plan.comments,
+            comment_exceptions: &plan.comment_exceptions,
             strings: &plan.strings,
             interpolations: &plan.interpolations,
         };

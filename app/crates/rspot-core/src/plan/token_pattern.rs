@@ -20,7 +20,7 @@ pub enum TokenPattern {
     /// Built-in double-quoted string literal with backslash escapes.
     Str,
 
-    /// Built-in whole-line `///` doc comment (excluding `////` and the trailing line break).
+    /// Built-in whole comment matching an exception declared in `ignore comments ... except ...`.
     DocComment,
 
     /// Built-in line terminator (`\r\n` or `\n`).

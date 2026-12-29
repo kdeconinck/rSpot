@@ -135,6 +135,7 @@ source txt from "*.txt" {
     let mut diagnostics = eval.diagnostics;
     let ignore = IgnoreRules {
         comments: &plan.comments,
+        comment_exceptions: &plan.comment_exceptions,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };

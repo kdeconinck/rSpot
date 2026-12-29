@@ -90,6 +90,27 @@ fn parse_definition_ignore_comments_block_marker_preserves_delimiters() {
 }
 
 #[test]
+fn parse_definition_ignore_comments_except_parses_line_and_block_exceptions() {
+    // Arrange.
+    let source = r#"source rs from "**/*.rs" { ignore comments "//", "/*".."*/" except "///", "/**".."*/" }"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+
+    // Assert.
+    assert_eq!(ast.comments.len(), 2);
+    assert_eq!(ast.comment_exceptions.len(), 2);
+    assert!(matches!(
+        &ast.comment_exceptions[0],
+        crate::CommentSpecAst::Line { prefix } if prefix.value == "///"
+    ));
+    assert!(matches!(
+        &ast.comment_exceptions[1],
+        crate::CommentSpecAst::Block { start, end } if start.value == "/**" && end.value == "*/"
+    ));
+}
+
+#[test]
 fn parse_definition_ignore_strings_parses_single_and_paired_delimiters() {
     // Arrange.
     let source = r#"source cs from "**/*.cs" { ignore strings "\"", "@\"".."\"", "`" }"#;

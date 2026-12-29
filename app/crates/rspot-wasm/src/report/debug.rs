@@ -43,6 +43,7 @@ fn debug_tokenize(plan: &SourcePlan, file: &SourceFile) -> String {
         &plan.tokens,
         IgnoreRules {
             comments: &plan.comments,
+            comment_exceptions: &plan.comment_exceptions,
             strings: &plan.strings,
             interpolations: &plan.interpolations,
         },

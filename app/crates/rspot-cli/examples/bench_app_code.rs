@@ -210,6 +210,7 @@ fn main() -> Result<(), String> {
 fn ignore_rules(plan: &SourcePlan) -> IgnoreRules<'_> {
     IgnoreRules {
         comments: &plan.comments,
+        comment_exceptions: &plan.comment_exceptions,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     }

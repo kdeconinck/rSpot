@@ -130,6 +130,7 @@ fn lex_literals_with_comments_and_skipped_classifies_comments_and_strings() {
     let with_comments = lex_literals_with_comments(source, &defs, &comments);
     let ignore = IgnoreRules {
         comments: &comments,
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &interp,
     };
@@ -156,6 +157,7 @@ fn split_top_level_respects_nested_delimiters_and_quotes() {
     }];
     let ignore = IgnoreRules {
         comments: &[],
+        comment_exceptions: &[],
         strings: &strings,
         interpolations: &[],
     };
