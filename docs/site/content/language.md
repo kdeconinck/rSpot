@@ -111,17 +111,17 @@ parenthesized grouping, and quantifiers (`?`, `*`, `+`).
 
 | Feature | Example | Notes | Playground |
 | --- | --- | --- | --- |
-| Sequence | `"console" "." "log"` | Tokens in order, skipping whitespace | [Try][pg-routes] |
-| Alternation | `"MapGet" \| "MapPost"` | First succeeding branch | [Try][pg-nested-calls] |
-| Grouping | `("A" \| "B")` | Groups alternation or quantifiers | [Try][pg-nested-calls] |
-| Optional | `str?` | Zero or one | [Try][pg-nested-calls] |
-| Zero or more | `("." ident parens)*` | Repeats with backtracking | [Try][pg-routes] |
-| One or more | `ident+` | One or more (custom token `+` shown) | [Try][pg-hex-secrets] |
-| Flat skip | `"(" ... ")"` | Flat skip to anchor (not balanced) | [Try][pg-shell-true] |
-| Lookahead | `[not] followed by "if"` | Zero-width forward; no captures | [Try][pg-unclosed-files] |
-| Lookbehind | `[not] preceded by "unsafe"` | Zero-width backward; no captures | [Try][pg-unclosed-files] |
-| Named capture | `name:ident`, `args:parens` | Span for `where`, templates, `fact` | [Try][pg-highlight-offender] |
-| Reusable pattern | `pattern verb = "GET" \| "POST"` | Reusable; supports recursion | [Try][pg-nested-calls] |
+| Sequence | `"console" "." "log"` | Tokens in order, skipping whitespace | [Try it →][pg-routes] |
+| Alternation | `"MapGet" \| "MapPost"` | First succeeding branch | [Try it →][pg-nested-calls] |
+| Grouping | `("A" \| "B")` | Groups alternation or quantifiers | [Try it →][pg-nested-calls] |
+| Optional | `str?` | Zero or one | [Try it →][pg-nested-calls] |
+| Zero or more | `("." ident parens)*` | Repeats with backtracking | [Try it →][pg-routes] |
+| One or more | `ident+` | One or more (custom token `+` shown) | [Try it →][pg-hex-secrets] |
+| Flat skip | `"(" ... ")"` | Flat skip to anchor (not balanced) | [Try it →][pg-shell-true] |
+| Lookahead | `[not] followed by "if"` | Zero-width forward; no captures | [Try it →][pg-unclosed-files] |
+| Lookbehind | `[not] preceded by "unsafe"` | Zero-width backward; no captures | [Try it →][pg-unclosed-files] |
+| Named capture | `name:ident`, `args:parens` | Span for `where`, templates, `fact` | [Try it →][pg-report] |
+| Reusable pattern | `pattern verb = "GET" \| "POST"` | Reusable; supports recursion | [Try it →][pg-nested-calls] |
 
 If a named capture appears in only *some* branches of an alternation (`(a:ident | "none")`), rSpot reports a
 compile-time error so messages and conditions can never read an unbound variable.
@@ -140,7 +140,7 @@ Supported rule forms:
 
 **When to use it:** Flag a self-contained banned pattern inside one file without storing cross-file records. Add a
 nested `match` to inspect inside balanced delimiters, or `report <capture>` to underline only the offending token.
-[First rule →][pg-todo] · [Nested `match` →][pg-empty-justifications] · [`report` →][pg-highlight-offender]
+[First rule →][pg-todo] · [Nested `match` →][pg-empty-justifications] · [`report` →][pg-report]
 
 ```rspot
 warn NO_CONSOLE_LOG
@@ -336,11 +336,11 @@ proximity (`same line as`/`adjacent to`) between two constructs in the same file
 
 | Relation | Matches when (same `file.path`) | Playground |
 | --- | --- | --- |
-| `within <Right>` | `right.span.start <= left.span.start && left.span.end <= right.span.end` | [Try][pg-allow] |
-| `before <Right>` | `left.span.end <= right.span.start` | [Try][pg-order] |
-| `after <Right>` | `right.span.end <= left.span.start` | [Try][pg-order] |
-| `same line as <Right>` | `left.line <= right.end_line && right.line <= left.end_line` | [Try][pg-audit] |
-| `adjacent to <Right>` | `left.end_line + 1 == right.line` or `right.end_line + 1 == left.line` | [Try][pg-audit] |
+| `within <Right>` | `right.span.start <= left.span.start && left.span.end <= right.span.end` | [Try it →][pg-allow] |
+| `before <Right>` | `left.span.end <= right.span.start` | [Try it →][pg-order] |
+| `after <Right>` | `right.span.end <= left.span.start` | [Try it →][pg-order] |
+| `same line as <Right>` | `left.line <= right.end_line && right.line <= left.end_line` | [Try it →][pg-line] |
+| `adjacent to <Right>` | `left.end_line + 1 == right.line` or `right.end_line + 1 == left.line` | [Try it →][pg-line] |
 
 ```rspot
 info SHARED_IN_ALLOW
@@ -620,21 +620,21 @@ Choose the right operator for the task:
 
 | Method | Behavior | When to use it | Playground |
 | --- | --- | --- | --- |
-| `.unquote()` | Strips matching `"`, `'`, or `` ` `` | Strip JSON quotes | [Try][pg-endpoint-naming] |
-| `.trim()` | Trims surrounding whitespace | Clean keys and params | [Try][pg-endpoint-naming] |
-| `.lower()` | Converts text to lowercase | Case-insensitive checks | [Try][pg-endpoint-naming] |
-| `.startsWith("p")` | True if text starts with `"p"` | Match `object ` params | [Try][pg-method-parameters] |
-| `.endsWith("s")` | True if text ends with `"s"` | Flag trailing `/` URLs | [Try][pg-endpoint-naming] |
-| `.compact()` | Removes whitespace | Match empty `[]`/`{}` | [Try][pg-timeout-limits] |
-| `.first("sep")` | Text before first separator | Extract key domain | [Try][pg-endpoint-naming] |
-| `.last("sep")` | Text after last separator | Extract key action | [Try][pg-endpoint-naming] |
-| `.parts("sep")` | Counts delimited segments | Require 3-part keys | [Try][pg-endpoint-naming] |
-| `.part("sep", n)` | `n`-th part (negative from end) | Read middle/last part | [Try][pg-endpoint-naming] |
-| `.includes("t")` | True if `"t"` appears anywhere | Detect `rawsql` params | [Try][pg-method-parameters] |
-| `.length()` | Character count (not bytes) | Report URL length | [Try][pg-endpoint-naming] |
-| `.replace("a", "b")` | Replaces `"a"` with `"b"` | Suggest `https://` fix | [Try][pg-endpoint-naming] |
-| `.matches("pat")` | Glob match (`*` incl. `/`, `?`) | Require `https://*` | [Try][pg-endpoint-naming] |
-| `.resolvePath(base)` | Resolves path vs `base` with `/` | Resolve `../mods/m.t` | [Try][pg-resolve-path] |
+| `.unquote()` | Strips matching `"`, `'`, or `` ` `` | Strip JSON quotes | [Try it →][pg-endpoint-naming] |
+| `.trim()` | Trims surrounding whitespace | Clean keys and params | [Try it →][pg-endpoint-naming] |
+| `.lower()` | Converts text to lowercase | Case-insensitive checks | [Try it →][pg-endpoint-naming] |
+| `.startsWith("p")` | True if text starts with `"p"` | Match `object ` params | [Try it →][pg-method-parameters] |
+| `.endsWith("s")` | True if text ends with `"s"` | Flag trailing `/` URLs | [Try it →][pg-endpoint-naming] |
+| `.compact()` | Removes whitespace | Match empty `[]`/`{}` | [Try it →][pg-timeout-limits] |
+| `.first("sep")` | Text before first separator | Extract key domain | [Try it →][pg-endpoint-naming] |
+| `.last("sep")` | Text after last separator | Extract key action | [Try it →][pg-endpoint-naming] |
+| `.parts("sep")` | Counts delimited segments | Require 3-part keys | [Try it →][pg-endpoint-naming] |
+| `.part("sep", n)` | `n`-th part (negative from end) | Read middle/last part | [Try it →][pg-endpoint-naming] |
+| `.includes("t")` | True if `"t"` appears anywhere | Detect `rawsql` params | [Try it →][pg-method-parameters] |
+| `.length()` | Character count (not bytes) | Report URL length | [Try it →][pg-endpoint-naming] |
+| `.replace("a", "b")` | Replaces `"a"` with `"b"` | Suggest `https://` fix | [Try it →][pg-endpoint-naming] |
+| `.matches("pat")` | Glob match (`*` incl. `/`, `?`) | Require `https://*` | [Try it →][pg-endpoint-naming] |
+| `.resolvePath(base)` | Resolves path vs `base` with `/` | Resolve `../mods/m.t` | [Try it →][pg-resolve-path] |
 
 For a capture such as `ref:(ident ("." ident)*)`, `ref.compact()` removes spacing around dots before comparisons.
 `ref.first(".")`, `ref.last(".")`, `ref.part(".", 1)`, and `ref.parts(".")` expose its segments. Integer literals
@@ -806,7 +806,6 @@ when your input needs a different boundary.
 [pg-allow]: playground/?example=helpers_in_allow
 [pg-allowed-regions]: playground/?example=allowed_regions
 [pg-async-without-await]: playground/?example=async_without_await
-[pg-audit]: playground/?example=audit_annotations
 [pg-block-length]: playground/?example=block_length
 [pg-booleans]: playground/?example=booleans
 [pg-circular-deps]: playground/?example=circular_deps
@@ -820,9 +819,9 @@ when your input needs a different boundary.
 [pg-exclude-generated]: playground/?example=exclude_generated
 [pg-expand-placeholders]: playground/?example=expand_placeholders
 [pg-hex-secrets]: playground/?example=hex_secrets
-[pg-highlight-offender]: playground/?example=highlight_offender
 [pg-ignore-strings]: playground/?example=ignore_strings
 [pg-inline-suppressions]: playground/?example=inline_suppressions
+[pg-line]: playground/?example=audit_annotations
 [pg-method-parameters]: playground/?example=method_parameters
 [pg-missing-handlers]: playground/?example=missing_handlers
 [pg-modular]: playground/?example=modular
@@ -832,6 +831,7 @@ when your input needs a different boundary.
 [pg-per-file-facts]: playground/?example=per_file_facts
 [pg-pool-weights]: playground/?example=pool_weights
 [pg-presets]: playground/?example=presets
+[pg-report]: playground/?example=highlight_offender
 [pg-require-any]: playground/?example=require_any
 [pg-resolve-path]: playground/?example=resolve_path
 [pg-route-labels]: playground/?example=route_labels
