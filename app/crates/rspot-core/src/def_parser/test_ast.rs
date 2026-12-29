@@ -53,4 +53,7 @@ pub struct TestAst {
 
     /// Expected outcome assertion.
     pub expect: TestExpectAst,
+
+    /// Optional expected file content after applying fixes (`fix """..."""`).
+    pub expected_fix: Option<String>,
 }

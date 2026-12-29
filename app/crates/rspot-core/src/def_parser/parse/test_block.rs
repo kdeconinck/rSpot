@@ -22,6 +22,7 @@ impl<'a> Parser<'a> {
         let triple = self.expect_kind(DefTokenKind::TripleString, "a triple-quoted snippet")?;
         let input = dedent_triple_string(triple.span.slice(self.source));
         let expect = self.parse_expect()?;
+        let expected_fix = self.parse_optional_expected_fix(&expect)?;
 
         Ok(ParsedTest::Single(TestAst {
             name: name.value,
@@ -29,7 +30,22 @@ impl<'a> Parser<'a> {
             source_span: source_token.span,
             input,
             expect,
+            expected_fix,
         }))
+    }
+
+    fn parse_optional_expected_fix(&mut self, expect: &TestExpectAst) -> Result<Option<String>, DefParseError> {
+        if !self.peek_is_keyword("fix") {
+            return Ok(None);
+        }
+
+        let span = self.expect_keyword("fix")?;
+        if matches!(expect, TestExpectAst::None) {
+            return Err(DefParseError::new("'fix' cannot be combined with 'expect none'", span));
+        }
+        let expected = self.expect_template_literal("an expected fixed snippet")?;
+
+        Ok(Some(expected.value))
     }
 
     pub(super) fn parse_multi_test(&mut self, name: String) -> Result<MultiTestAst, DefParseError> {

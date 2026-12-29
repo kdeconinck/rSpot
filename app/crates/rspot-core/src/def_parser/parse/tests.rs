@@ -1272,3 +1272,32 @@ source s from "*.s" {
     // Assert.
     assert_eq!(err.message, "expected 'error', 'warn', or 'info', found 'fix'");
 }
+
+#[test]
+fn parse_definition_file_test_expect_fix_parses_expected_snippet() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" { warn R forbid "a" message "m" fix "b" }
+test "t" on s """a""" expect R at 1 fix """
+  b
+"""
+"#;
+
+    // Act.
+    let parsed = super::parse_definition_file(source).unwrap();
+
+    // Assert.
+    assert_eq!(parsed.tests[0].expected_fix.as_deref(), Some("b"));
+}
+
+#[test]
+fn parse_definition_file_test_expect_none_with_fix_reports_error() {
+    // Arrange.
+    let source = "source s from \"*.s\" {}\ntest \"t\" on s \"\"\"a\"\"\" expect none fix \"\"\"b\"\"\"";
+
+    // Act.
+    let err = super::parse_definition_file(source).unwrap_err();
+
+    // Assert.
+    assert_eq!(err.message, "'fix' cannot be combined with 'expect none'");
+}

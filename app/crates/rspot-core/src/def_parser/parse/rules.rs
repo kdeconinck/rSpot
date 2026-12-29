@@ -676,7 +676,7 @@ impl<'a> Parser<'a> {
             .is_some_and(|token| matches!(token.kind, DefTokenKind::String | DefTokenKind::TripleString))
     }
 
-    fn expect_template_literal(&mut self, label: &str) -> Result<LiteralAst, DefParseError> {
+    pub(super) fn expect_template_literal(&mut self, label: &str) -> Result<LiteralAst, DefParseError> {
         if self.peek().is_some_and(|token| token.kind == DefTokenKind::TripleString) {
             let token = self.expect_kind(DefTokenKind::TripleString, label)?;
             return Ok(LiteralAst {

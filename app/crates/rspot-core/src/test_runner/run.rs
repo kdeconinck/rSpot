@@ -5,7 +5,10 @@
 //! Executes inline `test` blocks in memory against a lowered [`SourcePlan`].
 use super::{TestFailure, TestOutcome, TestResult};
 use crate::eval::filter_file_suppressions;
-use crate::{Diagnostic, IgnoreRules, Interner, SourcePlan, SourceTable, TestAst, TestExpectAst, evaluate_source};
+use crate::{
+    Diagnostic, FixOptions, FixStatus, IgnoreRules, Interner, SourcePlan, SourceTable, TestAst, TestExpectAst,
+    apply_fixes_to_source, evaluate_source,
+};
 
 /// Executes each test in `tests` against `plan` using an in-memory [`SourceTable`].
 pub fn run_tests(plan: &SourcePlan, tests: &[TestAst], interner: &Interner) -> Vec<TestResult> {
@@ -74,7 +77,66 @@ fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> T
     };
     filter_file_suppressions(&mut diagnostics, sources.get(id), ignore, interner);
 
-    check_expect(&diagnostics, &sources, interner, &test.expect)
+    let outcome = check_expect(&diagnostics, &sources, interner, &test.expect);
+    if outcome != TestOutcome::Passed {
+        return outcome;
+    }
+
+    let Some(expected) = &test.expected_fix else {
+        return TestOutcome::Passed;
+    };
+
+    check_expected_fix(plan, test, &diagnostics, interner, expected)
+}
+
+fn check_expected_fix(
+    plan: &SourcePlan,
+    test: &TestAst,
+    diagnostics: &[Diagnostic],
+    interner: &Interner,
+    expected: &str,
+) -> TestOutcome {
+    let rule_id = interner.resolve(diagnostics[0].rule_id).to_string();
+    if diagnostics[0].fix.is_none() {
+        return TestOutcome::Failed(TestFailure::MissingFix { rule_id });
+    }
+
+    let outcome = match apply_fixes_to_source(plan, "test_input", &test.input, interner, FixOptions::default()) {
+        Ok(outcome) => outcome,
+        Err(errors) => {
+            let formatted = errors
+                .iter()
+                .map(|err| format!("{}: {}", err.display_subject(interner), err.message))
+                .collect();
+            return TestOutcome::Failed(TestFailure::EvaluationFailed { errors: formatted });
+        }
+    };
+
+    match outcome.status {
+        FixStatus::CycleDetected { .. } => {
+            return TestOutcome::Failed(TestFailure::FixDidNotConverge {
+                rule_id,
+                status: "cycle detected".to_string(),
+            });
+        }
+        FixStatus::MaxPassesReached { remaining } => {
+            return TestOutcome::Failed(TestFailure::FixDidNotConverge {
+                rule_id,
+                status: format!("max passes reached ({remaining} edit(s) remaining)"),
+            });
+        }
+        FixStatus::Converged => {}
+    }
+
+    if outcome.content == expected {
+        return TestOutcome::Passed;
+    }
+
+    TestOutcome::Failed(TestFailure::FixMismatch {
+        rule_id,
+        expected: expected.to_string(),
+        actual: outcome.content,
+    })
 }
 
 pub(super) fn check_expect(
@@ -467,5 +529,115 @@ test "Suppressed TODO passes expect none" on cs """
 
         // Assert.
         assert_eq!(result.outcome, TestOutcome::Passed);
+    }
+
+    #[test]
+    fn run_tests_matching_fix_output_passes() {
+        // Arrange.
+        let def = r#"
+source api from "*.api" {
+  info BLANK_LINE
+    forbid "}" nl:newline not followed by newline kw:"rule"
+    report kw
+    message "Add a blank line before 'rule'."
+    fix after nl "\n"
+}
+test "Adds blank line before rule" on api """
+  rule A {}
+  rule B {}
+""" expect BLANK_LINE at 2 fix """
+  rule A {}
+
+  rule B {}
+"""
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(result.outcome, TestOutcome::Passed);
+    }
+
+    #[test]
+    fn run_tests_missing_fix_reports_missing_fix() {
+        // Arrange.
+        let def = r#"
+source s from "*.s" {
+  warn R forbid "a" message "m"
+}
+test "No fix" on s """
+  a
+""" expect R at 1 fix """
+  b
+"""
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::MissingFix {
+                rule_id: "R".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn run_tests_mismatched_fix_output_reports_fix_mismatch() {
+        // Arrange.
+        let def = r#"
+source s from "*.s" {
+  warn R forbid "a" message "m" fix "actual"
+}
+test "Mismatch" on s """
+  a
+""" expect R at 1 fix """
+  expected
+"""
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::FixMismatch {
+                rule_id: "R".to_string(),
+                expected: "expected".to_string(),
+                actual: "actual".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn run_tests_cyclic_fix_reports_did_not_converge() {
+        // Arrange.
+        let def = r#"
+source s from "*.s" {
+  warn A_TO_B forbid "a" message "m" fix "b"
+  warn B_TO_A forbid "b" message "m" fix "a"
+}
+test "Cycle" on s """
+  a
+""" expect A_TO_B at 1 fix """
+  b
+"""
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(
+            result.outcome,
+            TestOutcome::Failed(TestFailure::FixDidNotConverge {
+                rule_id: "A_TO_B".to_string(),
+                status: "cycle detected".to_string(),
+            })
+        );
     }
 }

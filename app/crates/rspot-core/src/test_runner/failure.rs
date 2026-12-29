@@ -88,6 +88,33 @@ pub enum TestFailure {
         /// Formatted runtime evaluation errors.
         errors: Vec<String>,
     },
+
+    /// Test expected a fix output, but the matched diagnostic emitted no fix.
+    MissingFix {
+        /// Expected rule identifier.
+        rule_id: String,
+    },
+
+    /// Applying fixes produced text different from the expected snippet.
+    FixMismatch {
+        /// Expected rule identifier.
+        rule_id: String,
+
+        /// Expected fixed source text.
+        expected: String,
+
+        /// Actual fixed source text.
+        actual: String,
+    },
+
+    /// Applying fixes did not converge due to a cycle or hitting the pass limit.
+    FixDidNotConverge {
+        /// Expected rule identifier.
+        rule_id: String,
+
+        /// Human-readable termination status.
+        status: String,
+    },
 }
 
 impl fmt::Display for TestFailure {
@@ -139,6 +166,20 @@ impl fmt::Display for TestFailure {
             ),
             Self::EvaluationFailed { errors } => {
                 write!(formatter, "Evaluation error: {}", errors.join("; "))
+            }
+            Self::MissingFix { rule_id } => {
+                write!(formatter, "Expected '{rule_id}' to emit a fix, but none was produced.")
+            }
+            Self::FixMismatch {
+                rule_id,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "Fix mismatch for '{rule_id}': expected {expected:?}, got {actual:?}."
+            ),
+            Self::FixDidNotConverge { rule_id, status } => {
+                write!(formatter, "Fix for '{rule_id}' did not converge: {status}.")
             }
         }
     }
