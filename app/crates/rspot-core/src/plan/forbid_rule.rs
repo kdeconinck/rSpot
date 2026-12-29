@@ -38,6 +38,9 @@ pub struct ForbidRule {
 
     /// Optional compiled explanation (`why`) template.
     pub why: Option<MessageTemplate>,
+
+    /// Optional rule tags for CLI filtering.
+    pub tags: Vec<String>,
 }
 
 impl ForbidRule {

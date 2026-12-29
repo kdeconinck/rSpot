@@ -1007,3 +1007,90 @@ fn analyze_missing_baseline_file_exits_with_failure() {
     // Assert.
     assert!(output.status.code() == Some(1) && stderr.contains("Cannot read baseline 'missing.json'"));
 }
+
+#[test]
+fn analyze_select_tag_and_ignore_filter_findings_and_exit_code() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_select_ignore");
+    ws.write(
+        "rules.rspot",
+        r#"
+source txt from "**/*.txt" {
+  error SEC_ONE forbid "eval" message "Avoid eval." tags "security"
+  error SEC_TWO forbid "exec" message "Avoid exec." tags "security"
+  warn STYLE_ONE forbid "TODO" message "Remove TODO." tags "style"
+}
+"#,
+    );
+    ws.write("a.txt", "eval\nexec\nTODO\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags(
+        "rules.rspot",
+        &["--no-cache", "--select", "tag:security", "--ignore", "SEC_TWO"],
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(1)
+            && stdout.contains("SEC_ONE")
+            && !stdout.contains("SEC_TWO")
+            && !stdout.contains("STYLE_ONE")
+    );
+}
+
+#[test]
+fn analyze_severity_filter_skips_lower_findings() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_severity");
+    ws.write(
+        "rules.rspot",
+        r#"
+source txt from "**/*.txt" {
+  info NOTE forbid "note" message "Note."
+  warn WARN forbid "warn" message "Warn."
+  error ERR forbid "err" message "Err."
+}
+"#,
+    );
+    ws.write("a.txt", "note\nwarn\nerr\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--severity", "warn"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(1)
+            && stdout.contains("1 error(s), 1 warning(s), 0 info")
+            && !stdout.contains("NOTE")
+    );
+}
+
+#[test]
+fn analyze_ignore_only_error_exits_zero() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_ignore_exit");
+    ws.write(
+        "rules.rspot",
+        r#"
+source txt from "**/*.txt" {
+  error NO_TODO forbid "TODO" message "Remove TODO."
+  warn NO_FIXME forbid "FIXME" message "Remove FIXME."
+}
+"#,
+    );
+    ws.write("a.txt", "TODO\nFIXME\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--ignore", "NO_TODO"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(0)
+            && stdout.contains("0 error(s), 1 warning(s), 0 info")
+            && stdout.contains("NO_FIXME")
+    );
+}

@@ -482,6 +482,22 @@ FIXME(); // spot:ignore NO_FIXME
 - Suppressions apply across `forbid`, `for each`, `unique`, joins, `group`, and `derive` rules in `analyze`, `test`,
   and the browser engine. `rspot parse` continues to show raw pattern matches.
 
+## Rule tags
+
+Attach optional comma-separated string tags after `message` (and optional `why`) on any rule type (`forbid`,
+`for each`, `unique`, joins, `group`, or top-level `for each`):
+
+```rspot
+error NO_EVAL
+  forbid "eval" parens
+  message "Avoid eval."
+  why "Dynamic execution is unsafe."
+  tags "security", "ci"
+```
+
+Empty tag names fail at parse time, and duplicate tags on the same rule are deduplicated in declaration order. Use
+`--select`, `--ignore`, and `--severity` on `rspot analyze` to filter runs by rule ID, tag, or minimum severity.
+
 ## Matching boundaries
 
 - **Rule isolation & token priority:** Balanced groups (`parens`, `braces`, `brackets`) match structurally over

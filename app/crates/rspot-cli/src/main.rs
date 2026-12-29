@@ -9,6 +9,7 @@ mod cache;
 mod commands;
 mod definition;
 mod files;
+mod filter;
 mod format;
 mod machine_output;
 mod snippet;

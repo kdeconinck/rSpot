@@ -102,6 +102,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             report,
             message,
             why,
+            tags: rule.tags.clone(),
         });
     }
 
@@ -208,6 +209,7 @@ pub fn lower_join_rules_with_derived(
             exemptions,
             message,
             why,
+            tags: rule.tags.clone(),
         });
     }
 
@@ -367,6 +369,7 @@ fn lower_unique_rule(
         excludes: rule.excludes.clone(),
         message,
         why,
+        tags: rule.tags.clone(),
     })
 }
 
@@ -429,6 +432,7 @@ fn lower_fact_rule(
         message,
         why,
         deferred: def.has_cross_computed() || filter_has_cross,
+        tags: rule.tags.clone(),
     })
 }
 

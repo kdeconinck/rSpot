@@ -349,6 +349,7 @@ pub fn lower_query_rules(
             filter,
             message,
             why,
+            tags: rule.tags.clone(),
         });
     }
 

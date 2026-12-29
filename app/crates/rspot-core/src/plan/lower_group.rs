@@ -86,6 +86,7 @@ pub fn lower_group_rules_with_derived(
             filter,
             message,
             why,
+            tags: rule.tags.clone(),
         });
     }
 

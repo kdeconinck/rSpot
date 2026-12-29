@@ -1099,6 +1099,7 @@ mod tests {
             report: None,
             message: crate::MessageTemplate::literal("Remove TODO."),
             why: None,
+            tags: Vec::new(),
         }
     }
 

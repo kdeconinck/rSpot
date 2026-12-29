@@ -16,6 +16,7 @@ See [Start with Docker](installation.md#start-with-docker) to mount your files a
 
 ```sh
 rspot analyze <def> <dir> [--format text|json|sarif|html] [--group-by file|diagnostic]
+  [--select <list>] [--ignore <list>] [--severity info|warn|error]
   [--baseline <file> | --write-baseline <file>] [--show-snippets] [--no-cache] [-n|--no-color]
 ```
 
@@ -31,10 +32,16 @@ by `(path, ruleId, fingerprint)` and occurrence `count`, and exit `0`. Pass `--b
 accepted findings and fail only on new errors. Fingerprints are independent of line numbers, and text summaries append
 `(N baselined)` when findings are skipped. `--baseline` and `--write-baseline` cannot be combined.
 
+Filters (`--select`, `--ignore`, `--severity`) run before inline suppression counting, baseline writing/filtering,
+and exit-code calculation. See [rule tags](language.md#rule-tags) for declaration syntax.
+
 | Option | Default | Behavior |
 | --- | --- | --- |
 | `--format` | `text` | Text findings, versioned JSON, SARIF 2.1.0, or an offline HTML dashboard. |
 | `-g`, `--group-by` | `file` | Organize text findings by file or diagnostic. |
+| `--select` | All | Comma-separated rule IDs or tags to include (`tag:<name>` matches tags only). |
+| `--ignore` | None | Comma-separated rule IDs or tags to exclude (overrides `--select`). |
+| `--severity` | `info` | Minimum severity to report: `info`, `warn` (or `warning`), or `error`. |
 | `--show-snippets` | Off | Show source in text reports; embed snippets in SARIF and HTML. JSON is unchanged. |
 | `--baseline` | Off | Ignore findings recorded in a baseline JSON file (fails only on new errors). |
 | `--write-baseline` | Off | Write current findings to a baseline JSON file and exit `0`. |

@@ -24,6 +24,7 @@ use crate::baseline::Baseline;
 use crate::cache::{AnalysisCache, CacheOptions};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
+use crate::filter::RuleFilter;
 use crate::machine_output::{OutputFormat, ReportOptions, format_html, format_json, format_sarif};
 use crate::snippet::format_snippet;
 
@@ -43,6 +44,18 @@ impl Command for AnalyzeCommand {
             .flag(FlagSpec::flag(
                 "show-snippets",
                 "Include source snippets in text, SARIF, or HTML reports.",
+            ))
+            .flag(FlagSpec::option(
+                "select",
+                "Comma-separated rule IDs or tags to include (prefix with 'tag:' for tags only).",
+            ))
+            .flag(FlagSpec::option(
+                "ignore",
+                "Comma-separated rule IDs or tags to exclude (overrides '--select').",
+            ))
+            .flag(FlagSpec::option(
+                "severity",
+                "Minimum diagnostic severity to report: 'info', 'warn', or 'error'.",
             ))
             .flag(FlagSpec::option(
                 "baseline",
@@ -68,6 +81,15 @@ impl Command for AnalyzeCommand {
         io.color = color;
         let group_by = match parse_group_by(args.option("group-by")) {
             Ok(mode) => mode,
+            Err(message) => {
+                io.write_error(&message);
+
+                return ExitCode::FAILURE;
+            }
+        };
+        let rule_filter = match RuleFilter::parse(args.option("select"), args.option("ignore"), args.option("severity"))
+        {
+            Ok(filter) => filter,
             Err(message) => {
                 io.write_error(&message);
 
@@ -117,25 +139,26 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let (mut diagnostics, suppressed) = match run_suite_with_workers(&suite, &files, None, cache.as_ref()) {
-            Ok(outcome) => outcome,
-            Err(errors) => {
-                for err in errors {
-                    let location = files
-                        .iter()
-                        .find(|file| file.path() == err.file_path)
-                        .map(|file| {
-                            let pos = file.position(err.span.start);
-                            format!("{}@{}:{}", err.file_path, pos.line, pos.column)
-                        })
-                        .unwrap_or_else(|| err.file_path.clone());
-                    let subject = err.display_subject(&suite.interner);
-                    io.write_error(&format!("{location}: {subject}: {}", err.message));
-                }
+        let (mut diagnostics, suppressed) =
+            match run_suite_with_workers(&suite, &files, None, cache.as_ref(), &rule_filter) {
+                Ok(outcome) => outcome,
+                Err(errors) => {
+                    for err in errors {
+                        let location = files
+                            .iter()
+                            .find(|file| file.path() == err.file_path)
+                            .map(|file| {
+                                let pos = file.position(err.span.start);
+                                format!("{}@{}:{}", err.file_path, pos.line, pos.column)
+                            })
+                            .unwrap_or_else(|| err.file_path.clone());
+                        let subject = err.display_subject(&suite.interner);
+                        io.write_error(&format!("{location}: {subject}: {}", err.message));
+                    }
 
-                return ExitCode::FAILURE;
-            }
-        };
+                    return ExitCode::FAILURE;
+                }
+            };
 
         if let Some(path) = write_baseline_path {
             let snapshot = Baseline::from_diagnostics(&diagnostics, &files, &suite.interner);
@@ -268,6 +291,7 @@ fn run_suite_with_workers(
     sources: &SourceTable,
     worker_override: Option<usize>,
     cache: Option<&AnalysisCache>,
+    rule_filter: &RuleFilter,
 ) -> Result<(Vec<Diagnostic>, usize), Vec<EvalError>> {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
@@ -375,6 +399,8 @@ fn run_suite_with_workers(
     if !errors.is_empty() {
         return Err(errors);
     }
+
+    rule_filter.filter_diagnostics(&mut diagnostics, suite);
 
     let suppressed = filter_suppressed_diagnostics(&mut diagnostics, &suite.plans, sources, &suite.interner);
 
@@ -813,8 +839,10 @@ warn MISSING_DOC require App.Route matching Doc.Entry on (path) message "Missing
         }
 
         // Act.
-        let (sequential, _) = run_suite_with_workers(&suite, &sources, Some(1), None).unwrap();
-        let (parallel, _) = run_suite_with_workers(&suite, &sources, Some(4), None).unwrap();
+        let (sequential, _) =
+            run_suite_with_workers(&suite, &sources, Some(1), None, &super::RuleFilter::default()).unwrap();
+        let (parallel, _) =
+            run_suite_with_workers(&suite, &sources, Some(4), None, &super::RuleFilter::default()).unwrap();
 
         // Assert.
         assert_eq!(
@@ -839,16 +867,18 @@ source Txt from "**/*.txt" {
         }
 
         // Act.
-        let sequential: Vec<String> = run_suite_with_workers(&suite, &sources, Some(1), None)
-            .unwrap_err()
-            .into_iter()
-            .map(|e| format!("{}:{}:{}", e.file_path, e.span.start, e.message))
-            .collect();
-        let parallel: Vec<String> = run_suite_with_workers(&suite, &sources, Some(4), None)
-            .unwrap_err()
-            .into_iter()
-            .map(|e| format!("{}:{}:{}", e.file_path, e.span.start, e.message))
-            .collect();
+        let sequential: Vec<String> =
+            run_suite_with_workers(&suite, &sources, Some(1), None, &super::RuleFilter::default())
+                .unwrap_err()
+                .into_iter()
+                .map(|e| format!("{}:{}:{}", e.file_path, e.span.start, e.message))
+                .collect();
+        let parallel: Vec<String> =
+            run_suite_with_workers(&suite, &sources, Some(4), None, &super::RuleFilter::default())
+                .unwrap_err()
+                .into_iter()
+                .map(|e| format!("{}:{}:{}", e.file_path, e.span.start, e.message))
+                .collect();
 
         // Assert.
         assert_eq!(parallel, sequential);

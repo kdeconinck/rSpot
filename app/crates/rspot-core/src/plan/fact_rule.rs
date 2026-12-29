@@ -35,6 +35,9 @@ pub struct FactRule {
 
     /// `true` when this rule must run after cross-fact computed fields are evaluated.
     pub deferred: bool,
+
+    /// Optional rule tags for CLI filtering.
+    pub tags: Vec<String>,
 }
 
 impl FactRule {

@@ -537,6 +537,32 @@ rspot analyze rules.rspot src --baseline .rspot/baseline.json
   `(M suppressed, N baselined)` together with inline suppressions).
 - `--baseline` and `--write-baseline` cannot be combined.
 
+## Rule Tags & CLI Filters (`tags`, `--select`, `--ignore`, `--severity`)
+
+Attach optional tags after `message` (and optional `why`) on any rule type (`forbid`, `for each`, `unique`, joins,
+`group`, or top-level `for each`):
+
+```rspot
+error NO_EVAL
+  forbid "eval" parens
+  message "Avoid eval."
+  why "Dynamic execution is unsafe."
+  tags "security", "ci"
+```
+
+Filter reported findings from `rspot analyze`:
+
+```sh
+rspot analyze rules.rspot src --select tag:security --ignore NO_EVAL
+rspot analyze rules.rspot src --severity warn
+```
+
+- `--select <list>` and `--ignore <list>` accept comma-separated rule IDs or tags; prefix with `tag:` to match tags
+  only. `--ignore` takes precedence over `--select`.
+- `--severity <level>` keeps findings at or above `info`, `warn` (or `warning`), or `error`.
+- Exit code `1` is returned only when matching (non-filtered, non-suppressed, non-baselined) `error` findings remain.
+- Empty tag names in definitions fail at parse time; duplicate tags are deduplicated in declaration order.
+
 ## Important Rules & Gotchas
 
 - **Rule isolation & token priority:** Balanced groups (`parens`, `braces`, `brackets`) match structurally over
@@ -606,6 +632,6 @@ from disk with no server or network access. Workspaces stay in memory; export a 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
-- Transitive dependency closure, numeric aggregations (`min`, `max`, `sum`), and CLI rule/severity filters
+- Transitive dependency closure and numeric aggregations (`min`, `max`, `sum`)
 
 For the full list of planned phases, see [ROADMAP.md](../ROADMAP.md).

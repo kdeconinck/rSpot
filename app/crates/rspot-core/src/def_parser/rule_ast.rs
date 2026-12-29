@@ -48,4 +48,7 @@ pub struct RuleAst {
 
     /// Optional unescaped explanation (`why`) template and span.
     pub why: Option<LiteralAst>,
+
+    /// Optional rule tags declared via `tags "a", "b"`.
+    pub tags: Vec<String>,
 }

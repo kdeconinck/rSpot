@@ -600,6 +600,7 @@ impl<'a> Parser<'a> {
         let target = self.parse_fact_ref()?;
         let filter = self.parse_optional_where()?;
         let (message, why) = self.parse_message_and_why()?;
+        let tags = self.parse_optional_tags()?;
 
         Ok(QueryRuleAst {
             severity,
@@ -610,6 +611,7 @@ impl<'a> Parser<'a> {
             filter,
             message,
             why,
+            tags,
         })
     }
 
@@ -623,6 +625,7 @@ impl<'a> Parser<'a> {
         self.expect_keyword("where")?;
         let filter = self.parse_expr_or()?;
         let (message, why) = self.parse_message_and_why()?;
+        let tags = self.parse_optional_tags()?;
 
         Ok(GroupRuleAst {
             severity,
@@ -633,6 +636,7 @@ impl<'a> Parser<'a> {
             filter,
             message,
             why,
+            tags,
         })
     }
 
@@ -656,6 +660,7 @@ impl<'a> Parser<'a> {
         let (relation, right, on) = self.parse_join_relation()?;
         let exemptions = self.parse_join_exemptions()?;
         let (message, why) = self.parse_message_and_why()?;
+        let tags = self.parse_optional_tags()?;
 
         Ok(JoinRuleAst {
             severity,
@@ -669,6 +674,7 @@ impl<'a> Parser<'a> {
             exemptions,
             message,
             why,
+            tags,
         })
     }
 
@@ -843,6 +849,7 @@ impl<'a> Parser<'a> {
             let filter = self.parse_optional_where()?;
             let excludes = self.parse_optional_excludes()?;
             let (message, why) = self.parse_message_and_why()?;
+            let tags = self.parse_optional_tags()?;
 
             return Ok(ParsedRule::Fact(FactRuleAst {
                 severity,
@@ -855,6 +862,7 @@ impl<'a> Parser<'a> {
                 excludes,
                 message,
                 why,
+                tags,
             }));
         }
 
@@ -865,6 +873,7 @@ impl<'a> Parser<'a> {
             let keys = self.parse_dotted_key_list()?;
             let excludes = self.parse_optional_excludes()?;
             let (message, why) = self.parse_message_and_why()?;
+            let tags = self.parse_optional_tags()?;
 
             return Ok(ParsedRule::Unique(UniqueRuleAst {
                 severity,
@@ -876,6 +885,7 @@ impl<'a> Parser<'a> {
                 excludes,
                 message,
                 why,
+                tags,
             }));
         }
 
@@ -886,6 +896,7 @@ impl<'a> Parser<'a> {
         let excludes = self.parse_optional_excludes()?;
         let report = self.parse_optional_report()?;
         let (message, why) = self.parse_message_and_why()?;
+        let tags = self.parse_optional_tags()?;
 
         Ok(ParsedRule::Pattern(RuleAst {
             severity,
@@ -898,6 +909,7 @@ impl<'a> Parser<'a> {
             report,
             message,
             why,
+            tags,
         }))
     }
 
@@ -935,6 +947,32 @@ impl<'a> Parser<'a> {
         };
 
         Ok((message, why))
+    }
+
+    fn parse_optional_tags(&mut self) -> Result<Vec<String>, DefParseError> {
+        if !self.peek_is_keyword("tags") {
+            return Ok(Vec::new());
+        }
+
+        self.expect_keyword("tags")?;
+        let mut tags = Vec::new();
+
+        loop {
+            let literal = self.expect_literal("a tag string")?;
+            if literal.value.is_empty() {
+                return Err(DefParseError::new("tag name cannot be empty", literal.span));
+            }
+            if !tags.contains(&literal.value) {
+                tags.push(literal.value);
+            }
+            if self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+                self.cursor += 1;
+                continue;
+            }
+            break;
+        }
+
+        Ok(tags)
     }
 
     fn parse_expr_or(&mut self) -> Result<ExprAst, DefParseError> {
@@ -2729,5 +2767,57 @@ source s from "*.s" {
 
         // Assert.
         assert!(err.message.contains("')'"), "got: {}", err.message);
+    }
+
+    #[test]
+    fn parse_definition_rule_tags_deduplicates_preserving_order() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R forbid "x" message "m" tags "security", "ci", "security"
+}
+"#;
+
+        // Act.
+        let parsed = parse_definition(source).unwrap();
+
+        // Assert.
+        assert_eq!(parsed.rules[0].tags, vec!["security", "ci"]);
+    }
+
+    #[test]
+    fn parse_definition_empty_rule_tag_returns_error() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  warn R forbid "x" message "m" tags ""
+}
+"#;
+
+        // Act.
+        let err = parse_definition(source).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "tag name cannot be empty");
+    }
+
+    #[test]
+    fn parse_definition_file_tags_on_join_group_and_query_rules() {
+        // Arrange.
+        let source = r#"
+source A from "*.a" { fact F match "x" }
+source B from "*.b" { fact G match "x" }
+warn J require A.F matching B.G on (file.dir) message "m" tags "join"
+warn GR group A.F by (file.dir) where count() > 1 message "m" tags "group"
+warn Q for each r in A.F message "m" tags "query"
+"#;
+
+        // Act.
+        let parsed = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert_eq!(parsed.join_rules[0].tags, vec!["join"]);
+        assert_eq!(parsed.group_rules[0].tags, vec!["group"]);
+        assert_eq!(parsed.query_rules[0].tags, vec!["query"]);
     }
 }
