@@ -433,9 +433,10 @@ fn build_forbid_node(source_name: &str, rule: &ForbidRule, ctx: &RenderCtx<'_>) 
         format_excludes(&rule.excludes),
     );
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
-    let expansions = ctx.suite.expansions.iter().filter(|entry| {
-        entry.kind == "forbid" && entry.source.as_deref() == Some(source_name) && entry.owner == name
-    });
+    let expansions =
+        ctx.suite.expansions.iter().filter(|entry| {
+            entry.kind == "forbid" && entry.source.as_deref() == Some(source_name) && entry.owner == name
+        });
     attach_expansions(node, expansions, "expanded", ctx.color)
 }
 

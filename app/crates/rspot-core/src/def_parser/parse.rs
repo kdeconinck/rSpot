@@ -7,10 +7,9 @@ use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefineDeclAst,
     DefinitionAst, DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst,
-    FileSetDeclAst, GroupRuleAst,
-    InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
-    PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
-    TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
+    FileSetDeclAst, GroupRuleAst, InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst,
+    MultiTestAst, PatternDeclAst, PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst,
+    StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
@@ -3190,7 +3189,10 @@ source Api from ProductionCode excluding "**/Generated/**" {}
         let src = parsed.source.unwrap();
 
         // Assert.
-        assert_eq!(src.file_set.as_ref().map(|lit| lit.value.as_str()), Some("ProductionCode"));
+        assert_eq!(
+            src.file_set.as_ref().map(|lit| lit.value.as_str()),
+            Some("ProductionCode")
+        );
         assert!(src.includes.is_empty());
         assert_eq!(src.excludes, vec!["**/Generated/**"]);
     }

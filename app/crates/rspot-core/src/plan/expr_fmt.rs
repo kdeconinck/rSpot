@@ -8,7 +8,12 @@ use crate::{CmpOp, ExprAst, PatternItemAst, QuantifierKind};
 
 /// Formats a compiled `define` declaration as `name(params...) = body`.
 pub fn format_define(def: &CompiledDefine) -> String {
-    format!("{}({}) = {}", def.name, def.params.join(", "), format_expr_ast(&def.body))
+    format!(
+        "{}({}) = {}",
+        def.name,
+        def.params.join(", "),
+        format_expr_ast(&def.body)
+    )
 }
 
 /// Formats an [`ExprAst`] expression back into readable rSpot syntax.
@@ -23,12 +28,16 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
         ExprAst::Bool(flag) => flag.to_string(),
         ExprAst::Capture { name, .. } => name.clone(),
         ExprAst::Not(inner) => format!("!{}", format_expr_prec(inner, 5)),
-        ExprAst::Or(left, right) => {
-            wrap_prec(parent_prec, 1, format!("{} || {}", format_expr_prec(left, 1), format_expr_prec(right, 2)))
-        }
-        ExprAst::And(left, right) => {
-            wrap_prec(parent_prec, 2, format!("{} && {}", format_expr_prec(left, 2), format_expr_prec(right, 3)))
-        }
+        ExprAst::Or(left, right) => wrap_prec(
+            parent_prec,
+            1,
+            format!("{} || {}", format_expr_prec(left, 1), format_expr_prec(right, 2)),
+        ),
+        ExprAst::And(left, right) => wrap_prec(
+            parent_prec,
+            2,
+            format!("{} && {}", format_expr_prec(left, 2), format_expr_prec(right, 3)),
+        ),
         ExprAst::Compare { op, left, right } => wrap_prec(
             parent_prec,
             3,

@@ -386,9 +386,10 @@ fn plan_imported_file_sets_reports_sets_and_resolved_sources() {
     let response = execute_project("plan", &project, &[]);
 
     // Assert.
-    assert!(response.contains(
-        r#""fileSets":[{"name":"ProductionCode","includes":["**/*.cs"],"excludes":["**/*Tests/**"]}]"#
-    ));
+    assert!(
+        response
+            .contains(r#""fileSets":[{"name":"ProductionCode","includes":["**/*.cs"],"excludes":["**/*Tests/**"]}]"#)
+    );
     assert!(response.contains(r#""fileSet":"ProductionCode""#));
     assert!(response.contains(r#""excludes":["**/*Tests/**","**/Generated/**"]"#));
 }

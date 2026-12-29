@@ -119,9 +119,7 @@ fn expr_has_define_call(expr: &ExprAst) -> bool {
         | ExprAst::Concat(left, right)
         | ExprAst::Sub(left, right) => expr_has_define_call(left) || expr_has_define_call(right),
         ExprAst::In { value, items, .. } => expr_has_define_call(value) || items.iter().any(expr_has_define_call),
-        ExprAst::Call { receiver, args, .. } => {
-            expr_has_define_call(receiver) || args.iter().any(expr_has_define_call)
-        }
+        ExprAst::Call { receiver, args, .. } => expr_has_define_call(receiver) || args.iter().any(expr_has_define_call),
         ExprAst::Quantify { predicate, .. } => expr_has_define_call(predicate),
         ExprAst::Item { index, .. } => expr_has_define_call(index),
         ExprAst::Resolve { text, .. } => expr_has_define_call(text),
@@ -222,7 +220,10 @@ impl DefineEnv {
                     return Err(LocatedLowerError::new(
                         ErrorOrigin::Define(idx),
                         LowerError::new(
-                            format!("parameter name '{}' in definition '{}' is reserved", param.value, decl.name),
+                            format!(
+                                "parameter name '{}' in definition '{}' is reserved",
+                                param.value, decl.name
+                            ),
                             param.span,
                         ),
                     ));
@@ -723,7 +724,10 @@ source s from "*.s" {
             let err = DefineEnv::compile(&parsed.defines).unwrap_err();
 
             // Assert.
-            assert_eq!(err.error.message, format!("parameter name '{name}' in definition 'f' is reserved"));
+            assert_eq!(
+                err.error.message,
+                format!("parameter name '{name}' in definition 'f' is reserved")
+            );
             assert_eq!(err.error.span.slice(&source), name);
         }
     }

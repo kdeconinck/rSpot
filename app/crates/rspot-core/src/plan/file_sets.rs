@@ -142,7 +142,10 @@ source Api from ProductionCode excluding "**/Generated/**" {}
         let resolved = env.resolve_source(parsed.source.as_ref().unwrap()).unwrap();
 
         // Assert.
-        assert_eq!(resolved.file_set.as_ref().map(|lit| lit.value.as_str()), Some("ProductionCode"));
+        assert_eq!(
+            resolved.file_set.as_ref().map(|lit| lit.value.as_str()),
+            Some("ProductionCode")
+        );
         assert_eq!(resolved.includes, vec!["**/*.cs"]);
         assert_eq!(resolved.excludes, vec!["**/*Tests/**", "**/obj/**", "**/Generated/**"]);
     }

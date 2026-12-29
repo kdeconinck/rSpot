@@ -92,10 +92,7 @@ pub(crate) fn plan(
         object([
             ("kind", string(&entry.kind)),
             ("owner", string(&entry.owner)),
-            (
-                "source",
-                entry.source.as_deref().map_or_else(|| "null".into(), string),
-            ),
+            ("source", entry.source.as_deref().map_or_else(|| "null".into(), string)),
             ("field", entry.field.as_deref().map_or_else(|| "null".into(), string)),
             ("original", string(&entry.original)),
             ("expanded", string(&entry.expanded)),
