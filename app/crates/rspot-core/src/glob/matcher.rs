@@ -184,169 +184,114 @@ fn split_segments(path: &str) -> Vec<&str> {
 
 // Iterative two-pointer match over path segments so `**` never causes exponential backtracking.
 fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
-    let mut pat_idx = 0;
-    let mut path_idx = 0;
-    let mut star_idx: Option<usize> = None;
-    let mut star_match_idx = 0;
-
-    while path_idx < path.len() {
-        if let Some(&pat) = pattern.get(pat_idx) {
-            if pat == "**" {
-                star_idx = Some(pat_idx);
-                star_match_idx = path_idx;
-                pat_idx += 1;
-
-                continue;
-            }
-
-            if match_segment(pat, path[path_idx]) {
-                pat_idx += 1;
-                path_idx += 1;
-
-                continue;
-            }
+    let mut state = TwoPtr::default();
+    while state.item_idx < path.len() {
+        if !step_str_segments(pattern, path[state.item_idx], &mut state) {
+            return false;
         }
-
-        if let Some(saved_star) = star_idx {
-            star_match_idx += 1;
-            path_idx = star_match_idx;
-            pat_idx = saved_star + 1;
-
-            continue;
-        }
-
-        return false;
     }
-
-    while pattern.get(pat_idx) == Some(&"**") {
-        pat_idx += 1;
+    while pattern.get(state.pat_idx) == Some(&"**") {
+        state.pat_idx += 1;
     }
-
-    pat_idx == pattern.len()
+    state.pat_idx == pattern.len()
 }
 
 // Conservative prefix match for directory pruning: once `dir` is consumed, any active `**` or
 // remaining pattern segment means a deeper descendant could still match.
 fn may_match_dir_segments(pattern: &[&str], dir: &[&str]) -> bool {
-    let mut pat_idx = 0;
-    let mut dir_idx = 0;
-    let mut star_idx: Option<usize> = None;
-    let mut star_match_idx = 0;
-
-    while dir_idx < dir.len() {
-        if let Some(&pat) = pattern.get(pat_idx) {
-            if pat == "**" {
-                star_idx = Some(pat_idx);
-                star_match_idx = dir_idx;
-                pat_idx += 1;
-
-                continue;
-            }
-
-            if match_segment(pat, dir[dir_idx]) {
-                pat_idx += 1;
-                dir_idx += 1;
-
-                continue;
-            }
+    let mut state = TwoPtr::default();
+    while state.item_idx < dir.len() {
+        if !step_str_segments(pattern, dir[state.item_idx], &mut state) {
+            return false;
         }
-
-        if let Some(saved_star) = star_idx {
-            star_match_idx += 1;
-            dir_idx = star_match_idx;
-            pat_idx = saved_star + 1;
-
-            continue;
-        }
-
-        return false;
     }
-
-    star_idx.is_some() || pat_idx < pattern.len()
+    state.star_idx.is_some() || state.pat_idx < pattern.len()
 }
 
 fn match_compiled_segments(pattern: &[GlobSegment], path: EntryPath<'_>) -> bool {
-    let mut pat_idx = 0;
-    let mut path_idx = 0;
-    let mut star_idx: Option<usize> = None;
-    let mut star_match_idx = 0;
+    let mut state = TwoPtr::default();
     let path_len = path.len();
-
-    while path_idx < path_len {
-        let seg = path.get(path_idx).expect("path_idx < path_len");
-        if let Some(pat) = pattern.get(pat_idx) {
-            if matches!(pat, GlobSegment::DoubleStar) {
-                star_idx = Some(pat_idx);
-                star_match_idx = path_idx;
-                pat_idx += 1;
-
-                continue;
-            }
-
-            if pat.matches(seg) {
-                pat_idx += 1;
-                path_idx += 1;
-
-                continue;
-            }
+    while state.item_idx < path_len {
+        let seg = path.get(state.item_idx).expect("item_idx < path_len");
+        if !step_compiled_segments(pattern, seg, &mut state) {
+            return false;
         }
-
-        if let Some(saved_star) = star_idx {
-            star_match_idx += 1;
-            path_idx = star_match_idx;
-            pat_idx = saved_star + 1;
-
-            continue;
-        }
-
-        return false;
     }
-
-    while matches!(pattern.get(pat_idx), Some(GlobSegment::DoubleStar)) {
-        pat_idx += 1;
+    while matches!(pattern.get(state.pat_idx), Some(GlobSegment::DoubleStar)) {
+        state.pat_idx += 1;
     }
-
-    pat_idx == pattern.len()
+    state.pat_idx == pattern.len()
 }
 
 fn may_match_compiled_dir_segments(pattern: &[GlobSegment], dir: EntryPath<'_>) -> bool {
-    let mut pat_idx = 0;
-    let mut dir_idx = 0;
-    let mut star_idx: Option<usize> = None;
-    let mut star_match_idx = 0;
+    let mut state = TwoPtr::default();
     let dir_len = dir.len();
-
-    while dir_idx < dir_len {
-        let seg = dir.get(dir_idx).expect("dir_idx < dir_len");
-        if let Some(pat) = pattern.get(pat_idx) {
-            if matches!(pat, GlobSegment::DoubleStar) {
-                star_idx = Some(pat_idx);
-                star_match_idx = dir_idx;
-                pat_idx += 1;
-
-                continue;
-            }
-
-            if pat.matches(seg) {
-                pat_idx += 1;
-                dir_idx += 1;
-
-                continue;
-            }
+    while state.item_idx < dir_len {
+        let seg = dir.get(state.item_idx).expect("item_idx < dir_len");
+        if !step_compiled_segments(pattern, seg, &mut state) {
+            return false;
         }
+    }
+    state.star_idx.is_some() || state.pat_idx < pattern.len()
+}
 
-        if let Some(saved_star) = star_idx {
-            star_match_idx += 1;
-            dir_idx = star_match_idx;
-            pat_idx = saved_star + 1;
+#[derive(Default)]
+struct TwoPtr {
+    pat_idx: usize,
+    item_idx: usize,
+    star_idx: Option<usize>,
+    star_match_idx: usize,
+}
 
-            continue;
-        }
-
-        return false;
+impl TwoPtr {
+    fn record_star(&mut self) {
+        self.star_idx = Some(self.pat_idx);
+        self.star_match_idx = self.item_idx;
+        self.pat_idx += 1;
     }
 
-    star_idx.is_some() || pat_idx < pattern.len()
+    fn advance_both(&mut self, item_step: usize) {
+        self.pat_idx += 1;
+        self.item_idx += item_step;
+    }
+
+    fn backtrack_star(&mut self, star_step: usize) -> bool {
+        let Some(saved_star) = self.star_idx else {
+            return false;
+        };
+        self.star_match_idx += star_step;
+        self.item_idx = self.star_match_idx;
+        self.pat_idx = saved_star + 1;
+        true
+    }
+}
+
+fn step_str_segments(pattern: &[&str], seg: &str, state: &mut TwoPtr) -> bool {
+    if let Some(&pat) = pattern.get(state.pat_idx) {
+        if pat == "**" {
+            state.record_star();
+            return true;
+        }
+        if match_segment(pat, seg) {
+            state.advance_both(1);
+            return true;
+        }
+    }
+    state.backtrack_star(1)
+}
+
+fn step_compiled_segments(pattern: &[GlobSegment], seg: &str, state: &mut TwoPtr) -> bool {
+    if let Some(pat) = pattern.get(state.pat_idx) {
+        if matches!(pat, GlobSegment::DoubleStar) {
+            state.record_star();
+            return true;
+        }
+        if pat.matches(seg) {
+            state.advance_both(1);
+            return true;
+        }
+    }
+    state.backtrack_star(1)
 }
 
 impl GlobSegment {
@@ -370,91 +315,65 @@ fn next_char_at(text: &str, idx: usize) -> char {
 
 // Allocation-free two-pointer wildcard match directly over UTF-8 byte offsets.
 fn match_pattern_str(pat: &[char], text: &str) -> bool {
-    let mut pat_idx = 0;
-    let mut text_idx = 0;
-    let mut star_idx: Option<usize> = None;
-    let mut star_match_idx = 0;
-
-    while text_idx < text.len() {
-        let ch = next_char_at(text, text_idx);
-        if let Some(&p) = pat.get(pat_idx) {
-            if p == '*' {
-                star_idx = Some(pat_idx);
-                star_match_idx = text_idx;
-                pat_idx += 1;
-
-                continue;
-            }
-
-            if p == '?' || p == ch {
-                pat_idx += 1;
-                text_idx += ch.len_utf8();
-
-                continue;
-            }
+    let mut state = TwoPtr::default();
+    while state.item_idx < text.len() {
+        let ch = next_char_at(text, state.item_idx);
+        if !step_pattern_str(pat, text, ch, &mut state) {
+            return false;
         }
+    }
+    while pat.get(state.pat_idx) == Some(&'*') {
+        state.pat_idx += 1;
+    }
+    state.pat_idx == pat.len()
+}
 
-        if let Some(saved_star) = star_idx {
-            star_match_idx += next_char_at(text, star_match_idx).len_utf8();
-            text_idx = star_match_idx;
-            pat_idx = saved_star + 1;
-
-            continue;
+fn step_pattern_str(pat: &[char], text: &str, ch: char, state: &mut TwoPtr) -> bool {
+    if let Some(&p) = pat.get(state.pat_idx) {
+        if p == '*' {
+            state.record_star();
+            return true;
         }
-
+        if p == '?' || p == ch {
+            state.advance_both(ch.len_utf8());
+            return true;
+        }
+    }
+    if state.star_idx.is_none() {
         return false;
     }
-
-    while pat.get(pat_idx) == Some(&'*') {
-        pat_idx += 1;
-    }
-
-    pat_idx == pat.len()
+    let step = next_char_at(text, state.star_match_idx).len_utf8();
+    state.backtrack_star(step)
 }
 
 // Iterative two-pointer match within a single path segment for `*` and `?`.
 fn match_segment(pattern: &str, text: &str) -> bool {
     let pat: Vec<char> = pattern.chars().collect();
     let chars: Vec<char> = text.chars().collect();
-    let mut pat_idx = 0;
-    let mut char_idx = 0;
-    let mut star_idx: Option<usize> = None;
-    let mut star_match_idx = 0;
-
-    while char_idx < chars.len() {
-        if let Some(&p) = pat.get(pat_idx) {
-            if p == '*' {
-                star_idx = Some(pat_idx);
-                star_match_idx = char_idx;
-                pat_idx += 1;
-
-                continue;
-            }
-
-            if p == '?' || p == chars[char_idx] {
-                pat_idx += 1;
-                char_idx += 1;
-
-                continue;
-            }
+    let mut state = TwoPtr::default();
+    while state.item_idx < chars.len() {
+        if !step_char_wildcard(&pat, chars[state.item_idx], &mut state) {
+            return false;
         }
+    }
+    while pat.get(state.pat_idx) == Some(&'*') {
+        state.pat_idx += 1;
+    }
+    state.pat_idx == pat.len()
+}
 
-        if let Some(saved_star) = star_idx {
-            star_match_idx += 1;
-            char_idx = star_match_idx;
-            pat_idx = saved_star + 1;
-
-            continue;
+fn step_char_wildcard(pat: &[char], ch: char, state: &mut TwoPtr) -> bool {
+    if let Some(&p) = pat.get(state.pat_idx) {
+        if p == '*' {
+            state.record_star();
+            return true;
         }
-
-        return false;
+        if p == '?' || p == ch {
+            state.advance_both(1);
+            return true;
+        }
     }
-
-    while pat.get(pat_idx) == Some(&'*') {
-        pat_idx += 1;
-    }
-
-    pat_idx == pat.len()
+    state.backtrack_star(1)
 }
 
 #[cfg(test)]

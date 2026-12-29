@@ -17,26 +17,11 @@ impl<'a> Parser<'a> {
         let output = self.parse_fact_ref()?;
         self.expect_keyword("from")?;
         let left = self.parse_fact_ref()?;
-
         if self.peek_is_keyword("union") {
             return self.parse_union_derive_rule(output, left);
         }
-
         let (kind, right) = self.parse_derive_join_target(&left)?;
-        let mut alias = if self.peek_is_keyword("as") {
-            Some(self.parse_derive_alias()?)
-        } else {
-            None
-        };
-
-        self.expect_keyword("on")?;
-        let on = self.parse_key_pair_list()?;
-
-        if kind == DerivedJoinKind::Transitive && alias.is_none() && self.peek_is_keyword("as") {
-            alias = Some(self.parse_derive_alias()?);
-        }
-
-        let (alias, alias_span) = alias.unwrap_or_else(|| ("right".to_string(), right.span));
+        let (alias, alias_span, on) = self.parse_derive_alias_and_keys(kind, &right)?;
         let max_depth = self.parse_optional_max_depth(kind)?;
         let filter = self.parse_optional_where()?;
         let computed = self.parse_optional_computed_fields()?;
@@ -54,6 +39,25 @@ impl<'a> Parser<'a> {
             filter,
             computed,
         })
+    }
+
+    fn parse_derive_alias_and_keys(
+        &mut self,
+        kind: DerivedJoinKind,
+        right: &FactRefAst,
+    ) -> Result<(String, Span, Vec<DerivedKeyPairAst>), DefParseError> {
+        let mut alias = if self.peek_is_keyword("as") {
+            Some(self.parse_derive_alias()?)
+        } else {
+            None
+        };
+        self.expect_keyword("on")?;
+        let on = self.parse_key_pair_list()?;
+        if kind == DerivedJoinKind::Transitive && alias.is_none() && self.peek_is_keyword("as") {
+            alias = Some(self.parse_derive_alias()?);
+        }
+        let (alias, alias_span) = alias.unwrap_or_else(|| ("right".to_string(), right.span));
+        Ok((alias, alias_span, on))
     }
 
     pub(super) fn parse_union_derive_rule(
@@ -318,42 +322,47 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn parse_cross_fact_query(&mut self) -> Result<CrossFactQueryAst, DefParseError> {
-        let (relation, target) = if self.peek_is_keyword("within") {
+        if let Some((relation, target)) = self.try_parse_positional_relation()? {
+            return Ok(CrossFactQueryAst {
+                relation,
+                target,
+                on: Vec::new(),
+            });
+        }
+        self.expect_keyword("matching")?;
+        let target = self.parse_fact_ref()?;
+        self.expect_keyword("on")?;
+        let on = self.parse_key_pair_list()?;
+        Ok(CrossFactQueryAst {
+            relation: JoinRelation::Matching,
+            target,
+            on,
+        })
+    }
+
+    fn try_parse_positional_relation(&mut self) -> Result<Option<(JoinRelation, FactRefAst)>, DefParseError> {
+        let relation = if self.peek_is_keyword("within") {
             self.expect_keyword("within")?;
-            (JoinRelation::Within, self.parse_fact_ref()?)
+            JoinRelation::Within
         } else if self.peek_is_keyword("before") {
             self.expect_keyword("before")?;
-            (JoinRelation::Before, self.parse_fact_ref()?)
+            JoinRelation::Before
         } else if self.peek_is_keyword("after") {
             self.expect_keyword("after")?;
-            (JoinRelation::After, self.parse_fact_ref()?)
+            JoinRelation::After
         } else if self.peek_is_keyword("same") {
             self.expect_keyword("same")?;
             self.expect_keyword("line")?;
             self.expect_keyword("as")?;
-            (JoinRelation::SameLine, self.parse_fact_ref()?)
+            JoinRelation::SameLine
         } else if self.peek_is_keyword("adjacent") {
             self.expect_keyword("adjacent")?;
             self.expect_keyword("to")?;
-            (JoinRelation::Adjacent, self.parse_fact_ref()?)
+            JoinRelation::Adjacent
         } else {
-            self.expect_keyword("matching")?;
-            let target = self.parse_fact_ref()?;
-            self.expect_keyword("on")?;
-            let on = self.parse_key_pair_list()?;
-
-            return Ok(CrossFactQueryAst {
-                relation: JoinRelation::Matching,
-                target,
-                on,
-            });
+            return Ok(None);
         };
-
-        Ok(CrossFactQueryAst {
-            relation,
-            target,
-            on: Vec::new(),
-        })
+        Ok(Some((relation, self.parse_fact_ref()?)))
     }
 
     pub(super) fn starts_join_relation(&self) -> bool {

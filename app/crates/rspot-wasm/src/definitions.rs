@@ -5,7 +5,7 @@
 //! Resolves virtual definition imports in dependency order while preserving original file-local spans.
 use std::collections::{BTreeMap, BTreeSet};
 
-use rspot_core::{DefinitionAst, Span, parse_definition_file};
+use rspot_core::{DefinitionAst, LiteralAst, Span, parse_definition_file};
 
 use crate::{DefinitionProject, json, report};
 
@@ -64,49 +64,13 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     fn visit(&mut self, path: &str, site: Option<ImportSite<'_>>) -> Result<(), Vec<String>> {
-        let canonical = normalize(path).ok_or_else(|| import_error(path, site, "Invalid definition path"))?;
-        if self.active.contains(&canonical) {
-            let chain = self.active.iter().map(String::as_str).chain([canonical.as_str()]);
-            return Err(import_error(
-                path,
-                site,
-                &format!("Import cycle: {}", chain.collect::<Vec<_>>().join(" -> ")),
-            ));
-        }
-        if self.loaded.contains(&canonical) {
+        let canonical = self.resolve_visit_path(path, site)?;
+        let Some(text) = self.load_pending_text(&canonical, path, site)? else {
             return Ok(());
-        }
-        if self.active.len() >= 128 {
-            return Err(import_error(path, site, "Definition import nesting exceeds 128 files"));
-        }
-        let text = self
-            .inputs
-            .get(&canonical)
-            .ok_or_else(|| import_error(path, site, &format!("Cannot read definition '{canonical}'")))?;
+        };
         let ast = parse_definition_file(text).map_err(|err| error(Some(&canonical), &err.message, Some(err.span)))?;
         self.active.push(canonical.clone());
-        for import in &ast.imports {
-            if import.value.starts_with('/') || import.value.starts_with('\\') {
-                return Err(error(
-                    Some(&canonical),
-                    "Imports require relative paths",
-                    Some(import.span),
-                ));
-            }
-            let parent = canonical.rsplit_once('/').map_or("", |(parent, _)| parent);
-            let target = if parent.is_empty() {
-                import.value.clone()
-            } else {
-                format!("{parent}/{}", import.value)
-            };
-            self.visit(
-                &target,
-                Some(ImportSite {
-                    path: &canonical,
-                    span: import.span,
-                }),
-            )?;
-        }
+        self.visit_imports(&canonical, &ast.imports)?;
         self.active.pop();
         self.loaded.insert(canonical.clone());
         self.files.push(DefinitionFile {
@@ -115,6 +79,62 @@ impl Resolver<'_> {
         });
         Ok(())
     }
+
+    fn resolve_visit_path(&self, path: &str, site: Option<ImportSite<'_>>) -> Result<String, Vec<String>> {
+        let canonical = normalize(path).ok_or_else(|| import_error(path, site, "Invalid definition path"))?;
+        if self.active.contains(&canonical) {
+            let chain = self.active.iter().map(String::as_str).chain([canonical.as_str()]);
+            let message = format!("Import cycle: {}", chain.collect::<Vec<_>>().join(" -> "));
+            return Err(import_error(path, site, &message));
+        }
+        Ok(canonical)
+    }
+
+    fn load_pending_text(
+        &self,
+        canonical: &str,
+        path: &str,
+        site: Option<ImportSite<'_>>,
+    ) -> Result<Option<&str>, Vec<String>> {
+        if self.loaded.contains(canonical) {
+            return Ok(None);
+        }
+        if self.active.len() >= 128 {
+            return Err(import_error(path, site, "Definition import nesting exceeds 128 files"));
+        }
+        self.inputs
+            .get(canonical)
+            .copied()
+            .map(Some)
+            .ok_or_else(|| import_error(path, site, &format!("Cannot read definition '{canonical}'")))
+    }
+
+    fn visit_imports(&mut self, canonical: &str, imports: &[LiteralAst]) -> Result<(), Vec<String>> {
+        let parent = canonical.rsplit_once('/').map_or("", |(parent, _)| parent);
+        for import in imports {
+            let target = resolve_import_target(canonical, parent, import)?;
+            let site = ImportSite {
+                path: canonical,
+                span: import.span,
+            };
+            self.visit(&target, Some(site))?;
+        }
+        Ok(())
+    }
+}
+
+fn resolve_import_target(canonical: &str, parent: &str, import: &LiteralAst) -> Result<String, Vec<String>> {
+    if import.value.starts_with('/') || import.value.starts_with('\\') {
+        return Err(error(
+            Some(canonical),
+            "Imports require relative paths",
+            Some(import.span),
+        ));
+    }
+    if parent.is_empty() {
+        return Ok(import.value.clone());
+    }
+    Ok(format!("{parent}/{}", import.value))
 }
 
 fn import_error(path: &str, site: Option<ImportSite<'_>>, message: &str) -> Vec<String> {
@@ -131,13 +151,14 @@ fn normalize(path: &str) -> Option<String> {
     }
     let mut parts = Vec::new();
     for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            _ => parts.push(part),
+        if part.is_empty() || part == "." {
+            continue;
         }
+        if part == ".." {
+            parts.pop()?;
+            continue;
+        }
+        parts.push(part);
     }
     (!parts.is_empty()).then(|| parts.join("/"))
 }

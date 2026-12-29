@@ -178,23 +178,12 @@ impl<'a> Parser<'a> {
 
     fn parse_entry(&mut self) -> Result<BaselineEntry, String> {
         self.expect_char('{')?;
-        let mut rule_id: Option<String> = None;
-        let mut path: Option<String> = None;
-        let mut fingerprint: Option<String> = None;
-        let mut count: Option<u64> = None;
+        let mut fields = RawEntryFields::default();
 
         loop {
             let key = self.parse_string()?;
             self.expect_char(':')?;
-
-            match key.as_str() {
-                "ruleId" => rule_id = Some(self.parse_string()?),
-                "path" => path = Some(self.parse_string()?),
-                "fingerprint" => fingerprint = Some(self.parse_string()?),
-                "count" => count = Some(self.parse_u64()?),
-                other => return Err(format!("Unknown baseline entry field '{other}'.")),
-            }
-
+            self.parse_entry_field(&key, &mut fields)?;
             self.skip_ws();
             if self.consume_char(',') {
                 continue;
@@ -203,21 +192,18 @@ impl<'a> Parser<'a> {
             break;
         }
 
-        let rule_id = rule_id.ok_or_else(|| "Baseline entry is missing 'ruleId'.".to_string())?;
-        let path = path.ok_or_else(|| "Baseline entry is missing 'path'.".to_string())?;
-        let fingerprint = fingerprint.ok_or_else(|| "Baseline entry is missing 'fingerprint'.".to_string())?;
-        let raw_count = count.ok_or_else(|| "Baseline entry is missing 'count'.".to_string())?;
-        let count = usize::try_from(raw_count)
-            .ok()
-            .filter(|value| *value > 0)
-            .ok_or_else(|| format!("Invalid baseline entry count {raw_count}. Expected >= 1."))?;
+        fields.into_entry()
+    }
 
-        Ok(BaselineEntry {
-            rule_id,
-            path,
-            fingerprint,
-            count,
-        })
+    fn parse_entry_field(&mut self, key: &str, fields: &mut RawEntryFields) -> Result<(), String> {
+        match key {
+            "ruleId" => fields.rule_id = Some(self.parse_string()?),
+            "path" => fields.path = Some(self.parse_string()?),
+            "fingerprint" => fields.fingerprint = Some(self.parse_string()?),
+            "count" => fields.count = Some(self.parse_u64()?),
+            other => return Err(format!("Unknown baseline entry field '{other}'.")),
+        }
+        Ok(())
     }
 
     fn parse_u64(&mut self) -> Result<u64, String> {
@@ -253,25 +239,7 @@ impl<'a> Parser<'a> {
 
             match ch {
                 '"' => return Ok(out),
-                '\\' => {
-                    let Some(escaped) = self.rest().chars().next() else {
-                        return Err("Unterminated escape sequence in baseline.".to_string());
-                    };
-                    self.pos += escaped.len_utf8();
-
-                    match escaped {
-                        '"' => out.push('"'),
-                        '\\' => out.push('\\'),
-                        '/' => out.push('/'),
-                        'b' => out.push('\u{0008}'),
-                        'f' => out.push('\u{000c}'),
-                        'n' => out.push('\n'),
-                        'r' => out.push('\r'),
-                        't' => out.push('\t'),
-                        'u' => out.push(self.parse_unicode_escape()?),
-                        other => return Err(format!("Invalid escape '\\{other}' in baseline.")),
-                    }
-                }
+                '\\' => out.push(self.parse_escape_char()?),
                 '\u{00}'..='\u{1f}' => {
                     return Err(format!(
                         "Unescaped control character in baseline string at byte {}.",
@@ -283,36 +251,90 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_escape_char(&mut self) -> Result<char, String> {
+        let Some(escaped) = self.rest().chars().next() else {
+            return Err("Unterminated escape sequence in baseline.".to_string());
+        };
+        self.pos += escaped.len_utf8();
+        match escaped {
+            '"' => Ok('"'),
+            '\\' => Ok('\\'),
+            '/' => Ok('/'),
+            'b' => Ok('\u{0008}'),
+            'f' => Ok('\u{000c}'),
+            'n' => Ok('\n'),
+            'r' => Ok('\r'),
+            't' => Ok('\t'),
+            'u' => self.parse_unicode_escape(),
+            other => Err(format!("Invalid escape '\\{other}' in baseline.")),
+        }
+    }
+
     fn parse_unicode_escape(&mut self) -> Result<char, String> {
         if self.rest().len() < 4 {
             return Err("Incomplete unicode escape in baseline.".to_string());
         }
-
         let hex = &self.input[self.pos..self.pos + 4];
         self.pos += 4;
         let code =
             u32::from_str_radix(hex, 16).map_err(|_| format!("Invalid unicode escape '\\u{hex}' in baseline."))?;
-
         if let Some(ch) = char::from_u32(code) {
             return Ok(ch);
         }
-
-        if (0xD800..=0xDBFF).contains(&code)
-            && let Some(after) = self.rest().strip_prefix("\\u")
-            && after.len() >= 4
-        {
-            let low_hex = &after[..4];
-            if let Ok(low) = u32::from_str_radix(low_hex, 16)
-                && (0xDC00..=0xDFFF).contains(&low)
-            {
-                self.pos += 6;
-                let combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-                if let Some(ch) = char::from_u32(combined) {
-                    return Ok(ch);
-                }
-            }
+        if let Some(ch) = self.try_parse_low_surrogate(code) {
+            return Ok(ch);
         }
-
         Err(format!("Invalid unicode scalar '\\u{hex}' in baseline."))
+    }
+
+    fn try_parse_low_surrogate(&mut self, high: u32) -> Option<char> {
+        if !(0xD800..=0xDBFF).contains(&high) {
+            return None;
+        }
+        let after = self.rest().strip_prefix("\\u")?;
+        if after.len() < 4 {
+            return None;
+        }
+        let low = u32::from_str_radix(&after[..4], 16).ok()?;
+        if !(0xDC00..=0xDFFF).contains(&low) {
+            return None;
+        }
+        self.pos += 6;
+        char::from_u32(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00))
+    }
+}
+
+#[derive(Default)]
+struct RawEntryFields {
+    rule_id: Option<String>,
+    path: Option<String>,
+    fingerprint: Option<String>,
+    count: Option<u64>,
+}
+
+impl RawEntryFields {
+    fn into_entry(self) -> Result<BaselineEntry, String> {
+        let rule_id = self
+            .rule_id
+            .ok_or_else(|| "Baseline entry is missing 'ruleId'.".to_string())?;
+        let path = self
+            .path
+            .ok_or_else(|| "Baseline entry is missing 'path'.".to_string())?;
+        let fingerprint = self
+            .fingerprint
+            .ok_or_else(|| "Baseline entry is missing 'fingerprint'.".to_string())?;
+        let raw_count = self
+            .count
+            .ok_or_else(|| "Baseline entry is missing 'count'.".to_string())?;
+        let count = usize::try_from(raw_count)
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| format!("Invalid baseline entry count {raw_count}. Expected >= 1."))?;
+        Ok(BaselineEntry {
+            rule_id,
+            path,
+            fingerprint,
+            count,
+        })
     }
 }

@@ -205,34 +205,40 @@ fn attach_why(node: TreeNode, why: Option<&MessageTemplate>, color: bool) -> Tre
 pub(super) fn format_ignored(plan: &SourcePlan) -> Option<String> {
     let mut parts = Vec::new();
     if !plan.comments.is_empty() {
-        let markers: Vec<String> = plan
-            .comments
-            .iter()
-            .map(|spec| match spec {
-                CommentSpec::Line { prefix } => prefix.clone(),
-                CommentSpec::Block { start, end } => format!("{start}...{end}"),
-            })
-            .collect();
-        parts.push(format!("comments ({})", markers.join(", ")));
+        parts.push(format!("comments ({})", format_comment_markers(&plan.comments)));
     }
     if !plan.strings.is_empty() {
-        let markers: Vec<String> = plan
-            .strings
-            .iter()
-            .map(|spec| {
-                if spec.start == spec.end {
-                    spec.start.clone()
-                } else {
-                    format!("{}...{}", spec.start, spec.end)
-                }
-            })
-            .collect();
-        parts.push(format!("strings ({})", markers.join(", ")));
+        parts.push(format!("strings ({})", format_string_markers(&plan.strings)));
     }
     if !plan.interpolations.is_empty() {
         parts.push(plural(plan.interpolations.len(), "interpolation", "interpolations"));
     }
     if parts.is_empty() { None } else { Some(parts.join(", ")) }
+}
+
+fn format_comment_markers(comments: &[CommentSpec]) -> String {
+    comments
+        .iter()
+        .map(|spec| match spec {
+            CommentSpec::Line { prefix } => prefix.clone(),
+            CommentSpec::Block { start, end } => format!("{start}...{end}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn format_string_markers(strings: &[rspot_core::StringSpec]) -> String {
+    strings
+        .iter()
+        .map(|spec| {
+            if spec.start == spec.end {
+                spec.start.clone()
+            } else {
+                format!("{}...{}", spec.start, spec.end)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(super) fn format_fact(fact: &FactDef) -> String {
@@ -276,60 +282,12 @@ pub(super) fn format_cross_step(step: &CrossEvalStep, plans: &[SourcePlan], deri
 }
 
 fn format_derive_step(rule: &DerivedRule) -> String {
-    let on = if rule.on.is_empty() {
-        String::new()
-    } else {
-        let pairs: Vec<String> = rule
-            .on
-            .iter()
-            .map(|pair| format!("{} == {}", pair.left, pair.right))
-            .collect();
-        format!(" on ({})", pairs.join(", "))
-    };
+    let on = format_on_clause(&rule.on);
     let base = match rule.kind {
-        DerivedJoinKind::Transitive => {
-            let depth = rule
-                .max_depth
-                .map_or_else(String::new, |limit| format!(" max depth {limit}"));
-            format!(
-                "derive {}.{} from {}.{} transitive{on} as {}{depth}",
-                rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
-            )
-        }
-        DerivedJoinKind::Union => {
-            let others: Vec<String> = rule
-                .unions
-                .iter()
-                .map(|(src, fact)| format!("union {src}.{fact}"))
-                .collect();
-            format!(
-                "derive {}.{} from {}.{} {}",
-                rule.output_source,
-                rule.output_fact,
-                rule.left_source,
-                rule.left_fact,
-                others.join(" ")
-            )
-        }
-        DerivedJoinKind::Inner | DerivedJoinKind::Left => {
-            let join = if rule.kind == DerivedJoinKind::Left {
-                "left join"
-            } else {
-                "join"
-            };
-            format!(
-                "derive {}.{} from {}.{} {join} {}.{}{on} as {}",
-                rule.output_source,
-                rule.output_fact,
-                rule.left_source,
-                rule.left_fact,
-                rule.right_source,
-                rule.right_fact,
-                rule.alias
-            )
-        }
+        DerivedJoinKind::Transitive => format_transitive_derive(rule, &on),
+        DerivedJoinKind::Union => format_union_derive(rule),
+        DerivedJoinKind::Inner | DerivedJoinKind::Left => format_join_derive(rule, &on),
     };
-
     if rule.filter.is_some() {
         format!("{base} (where)")
     } else {
@@ -337,53 +295,100 @@ fn format_derive_step(rule: &DerivedRule) -> String {
     }
 }
 
+fn format_on_clause(on: &[rspot_core::DerivedKeyPair]) -> String {
+    if on.is_empty() {
+        return String::new();
+    }
+    let pairs: Vec<String> = on
+        .iter()
+        .map(|pair| format!("{} == {}", pair.left, pair.right))
+        .collect();
+    format!(" on ({})", pairs.join(", "))
+}
+
+fn format_transitive_derive(rule: &DerivedRule, on: &str) -> String {
+    let depth = rule
+        .max_depth
+        .map_or_else(String::new, |limit| format!(" max depth {limit}"));
+    format!(
+        "derive {}.{} from {}.{} transitive{on} as {}{depth}",
+        rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
+    )
+}
+
+fn format_union_derive(rule: &DerivedRule) -> String {
+    let others: Vec<String> = rule
+        .unions
+        .iter()
+        .map(|(src, fact)| format!("union {src}.{fact}"))
+        .collect();
+    format!(
+        "derive {}.{} from {}.{} {}",
+        rule.output_source,
+        rule.output_fact,
+        rule.left_source,
+        rule.left_fact,
+        others.join(" ")
+    )
+}
+
+fn format_join_derive(rule: &DerivedRule, on: &str) -> String {
+    let join = if rule.kind == DerivedJoinKind::Left {
+        "left join"
+    } else {
+        "join"
+    };
+    format!(
+        "derive {}.{} from {}.{} {join} {}.{}{on} as {}",
+        rule.output_source,
+        rule.output_fact,
+        rule.left_source,
+        rule.left_fact,
+        rule.right_source,
+        rule.right_fact,
+        rule.alias
+    )
+}
+
 pub(super) fn cross_step_reason(step: &CrossEvalStep, derives: &[DerivedRule]) -> String {
     match step {
         CrossEvalStep::FactField { .. } => {
             "Computes a field that references other facts, before rules depending on it run.".to_string()
         }
-        CrossEvalStep::Derive(idx) => {
-            let rule = &derives[*idx];
-            match rule.kind {
-                DerivedJoinKind::Transitive => match rule.max_depth {
-                    Some(limit) => {
-                        format!("Follows linked facts up to {limit} hop(s) so rules can query reachability.")
-                    }
-                    None => {
-                        "Follows linked facts transitively (cycle-safe) so rules can query reachability.".to_string()
-                    }
-                },
-                DerivedJoinKind::Union => {
-                    "Combines facts with matching fields from all input sources without deduplication.".to_string()
-                }
-                DerivedJoinKind::Left => {
-                    "Keeps every left fact and attaches matching right facts when present.".to_string()
-                }
-                DerivedJoinKind::Inner => {
-                    "Joins matching facts into a derived fact before downstream rules run.".to_string()
-                }
-            }
+        CrossEvalStep::Derive(idx) => derive_step_reason(&derives[*idx]),
+    }
+}
+
+fn derive_step_reason(rule: &DerivedRule) -> String {
+    match rule.kind {
+        DerivedJoinKind::Transitive => match rule.max_depth {
+            Some(limit) => format!("Follows linked facts up to {limit} hop(s) so rules can query reachability."),
+            None => "Follows linked facts transitively (cycle-safe) so rules can query reachability.".to_string(),
+        },
+        DerivedJoinKind::Union => {
+            "Combines facts with matching fields from all input sources without deduplication.".to_string()
         }
+        DerivedJoinKind::Left => "Keeps every left fact and attaches matching right facts when present.".to_string(),
+        DerivedJoinKind::Inner => "Joins matching facts into a derived fact before downstream rules run.".to_string(),
     }
 }
 
 fn format_exemption(exemption: &JoinExemption) -> String {
-    match exemption {
-        JoinExemption::Condition(_) => "unless condition holds".to_string(),
-        JoinExemption::Related {
-            relation,
-            source,
-            fact,
-            on,
-        } => {
-            let key = if on.is_empty() {
-                String::new()
-            } else {
-                format!(" on ({})", on.join(", "))
-            };
-            format!("unless {} {source}.{fact}{key}", relation_label(*relation))
-        }
-    }
+    let JoinExemption::Related {
+        relation,
+        source,
+        fact,
+        on,
+    } = exemption
+    else {
+        return "unless condition holds".to_string();
+    };
+    let key = if on.is_empty() {
+        String::new()
+    } else {
+        format!(" on ({})", on.join(", "))
+    };
+    format!("unless {} {source}.{fact}{key}", relation_label(*relation))
 }
 
 fn format_tags(tags: &[String]) -> String {

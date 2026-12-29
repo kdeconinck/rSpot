@@ -39,49 +39,53 @@ impl Command for PlanCommand {
         let verbose = args.has_flag("verbose");
         io.color = color;
         let def_path = Path::new(&args.positionals()[0]);
-
         let loaded = match load_definition(def_path) {
             Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
-
                 return ExitCode::FAILURE;
             }
         };
-
-        let ctx = RenderCtx {
-            suite: &loaded.suite,
-            color,
-            verbose,
-        };
-        let has_cross = !loaded.suite.cross_plan.is_empty();
-        let has_phase_three = has_cross_phase_rules(&loaded.suite);
-
-        render_header(&def_path.display().to_string(), has_cross, has_phase_three, &ctx, io);
-        if loaded.imports.len() > 1 {
-            render_imports(&loaded.imports, color, io);
-        }
-        if !loaded.suite.defines.is_empty() {
-            render_definitions(&loaded.suite, color, io);
-        }
-        if !loaded.suite.file_sets.is_empty() {
-            render_file_sets(&loaded.suite, color, io);
-        }
-
-        render_extract_phase(&ctx, io);
-        let mut step = 2;
-        if has_cross {
-            render_cross_phase(step, &ctx, io);
-            step += 1;
-        }
-        if has_phase_three {
-            render_cross_rules_phase(step, &ctx, io);
-        }
-
-        render_summary(&loaded.suite, io);
-
+        render_full_plan(&loaded, &def_path.display().to_string(), color, verbose, io);
         ExitCode::SUCCESS
     }
+}
+
+fn render_full_plan(
+    loaded: &crate::definition::LoadedDefinition,
+    def_name: &str,
+    color: bool,
+    verbose: bool,
+    io: &mut CommandIo<'_>,
+) {
+    let ctx = RenderCtx {
+        suite: &loaded.suite,
+        color,
+        verbose,
+    };
+    let has_cross = !loaded.suite.cross_plan.is_empty();
+    let has_phase_three = has_cross_phase_rules(&loaded.suite);
+
+    render_header(def_name, has_cross, has_phase_three, &ctx, io);
+    if loaded.imports.len() > 1 {
+        render_imports(&loaded.imports, color, io);
+    }
+    if !loaded.suite.defines.is_empty() {
+        render_definitions(&loaded.suite, color, io);
+    }
+    if !loaded.suite.file_sets.is_empty() {
+        render_file_sets(&loaded.suite, color, io);
+    }
+    render_extract_phase(&ctx, io);
+    let mut step = 2;
+    if has_cross {
+        render_cross_phase(step, &ctx, io);
+        step += 1;
+    }
+    if has_phase_three {
+        render_cross_rules_phase(step, &ctx, io);
+    }
+    render_summary(&loaded.suite, io);
 }
 
 pub(super) struct RenderCtx<'a> {
@@ -151,71 +155,80 @@ fn render_file_sets(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) 
 }
 
 fn render_extract_phase(ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
-    let header = Style::new().bold();
-    let cyan = Style::new().fg(Color::Cyan);
-    let dim = Style::new().fg(Color::BrightBlack);
-    let mut root = TreeNode::new(header.paint("1. Scan & extract", ctx.color));
-
+    let mut root = TreeNode::new(Style::new().bold().paint("1. Scan & extract", ctx.color));
     for plan in &ctx.suite.plans {
-        let name = ctx.suite.interner.resolve(plan.name);
-        let label = format!("{}  ({})", cyan.paint(name, ctx.color), plan.includes.join(", "));
-        let mut node = TreeNode::new(label);
-
-        if let Some(file_set) = &plan.file_set {
-            node = node.child(TreeNode::new(format!("from file set: {file_set}")));
-        }
-        if !plan.excludes.is_empty() {
-            node = node.child(TreeNode::new(format!("excluding: {}", plan.excludes.join(", "))));
-        }
-        if !plan.presets.is_empty() {
-            node = node.child(TreeNode::new(format!("presets: {}", plan.presets.join(", "))));
-        }
-        if let Some(ignored) = format_ignored(plan) {
-            node = node.child(TreeNode::new(format!("ignore: {ignored}")));
-        }
-        if !plan.facts.is_empty() {
-            let mut facts_node = TreeNode::new("facts".to_string());
-            for fact in &plan.facts {
-                let fact_expansions = ctx.suite.expansions.iter().filter(|entry| {
-                    entry.kind == "fact" && entry.source.as_deref() == Some(name) && entry.owner == fact.name
-                });
-                let fact_node =
-                    attach_expansions(TreeNode::new(format_fact(fact)), fact_expansions, "expanded", ctx.color);
-                facts_node = facts_node.child(fact_node);
-            }
-            node = node.child(facts_node);
-        }
-
-        let per_file_fact_rules: Vec<&FactRule> = plan.fact_rules.iter().filter(|rule| !rule.deferred).collect();
-        if !plan.rules.is_empty() || !per_file_fact_rules.is_empty() {
-            let mut rules_node = TreeNode::new("rules (per file)".to_string());
-            for rule in &plan.rules {
-                rules_node = rules_node.child(build_forbid_node(name, rule, ctx));
-            }
-            for rule in per_file_fact_rules {
-                rules_node = rules_node.child(build_fact_rule_node(name, rule, ctx, false));
-            }
-            node = node.child(rules_node);
-        }
-
-        if ctx.verbose {
-            let details = format!(
-                "internal: {} token(s), {} pattern(s)",
-                plan.tokens.len(),
-                plan.patterns.len()
-            );
-            node = node.child(TreeNode::new(dim.paint(&details, ctx.color)));
-        }
-
-        root = root.child(node);
+        root = root.child(build_extract_plan_node(plan, ctx));
     }
-
     let _ = writeln!(io.stdout, "{}\n", root.render());
 }
 
-fn render_cross_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
-    let header = Style::new().bold();
+fn build_extract_plan_node(plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'_>) -> TreeNode {
+    let cyan = Style::new().fg(Color::Cyan);
     let dim = Style::new().fg(Color::BrightBlack);
+    let name = ctx.suite.interner.resolve(plan.name);
+    let label = format!("{}  ({})", cyan.paint(name, ctx.color), plan.includes.join(", "));
+    let mut node = TreeNode::new(label);
+    if let Some(file_set) = &plan.file_set {
+        node = node.child(TreeNode::new(format!("from file set: {file_set}")));
+    }
+    if !plan.excludes.is_empty() {
+        node = node.child(TreeNode::new(format!("excluding: {}", plan.excludes.join(", "))));
+    }
+    if !plan.presets.is_empty() {
+        node = node.child(TreeNode::new(format!("presets: {}", plan.presets.join(", "))));
+    }
+    if let Some(ignored) = format_ignored(plan) {
+        node = node.child(TreeNode::new(format!("ignore: {ignored}")));
+    }
+    if let Some(facts_node) = build_facts_node(name, plan, ctx) {
+        node = node.child(facts_node);
+    }
+    if let Some(rules_node) = build_per_file_rules_node(name, plan, ctx) {
+        node = node.child(rules_node);
+    }
+    if ctx.verbose {
+        let details = format!(
+            "internal: {} token(s), {} pattern(s)",
+            plan.tokens.len(),
+            plan.patterns.len()
+        );
+        node = node.child(TreeNode::new(dim.paint(&details, ctx.color)));
+    }
+    node
+}
+
+fn build_facts_node(name: &str, plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'_>) -> Option<TreeNode> {
+    if plan.facts.is_empty() {
+        return None;
+    }
+    let mut facts_node = TreeNode::new("facts".to_string());
+    for fact in &plan.facts {
+        let fact_expansions =
+            ctx.suite.expansions.iter().filter(|entry| {
+                entry.kind == "fact" && entry.source.as_deref() == Some(name) && entry.owner == fact.name
+            });
+        let fact_node = attach_expansions(TreeNode::new(format_fact(fact)), fact_expansions, "expanded", ctx.color);
+        facts_node = facts_node.child(fact_node);
+    }
+    Some(facts_node)
+}
+
+fn build_per_file_rules_node(name: &str, plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'_>) -> Option<TreeNode> {
+    let per_file_fact_rules: Vec<&FactRule> = plan.fact_rules.iter().filter(|rule| !rule.deferred).collect();
+    if plan.rules.is_empty() && per_file_fact_rules.is_empty() {
+        return None;
+    }
+    let mut rules_node = TreeNode::new("rules (per file)".to_string());
+    for rule in &plan.rules {
+        rules_node = rules_node.child(build_forbid_node(name, rule, ctx));
+    }
+    for rule in per_file_fact_rules {
+        rules_node = rules_node.child(build_fact_rule_node(name, rule, ctx, false));
+    }
+    Some(rules_node)
+}
+
+fn render_cross_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
     let labels: Vec<String> = ctx
         .suite
         .cross_plan
@@ -224,43 +237,53 @@ fn render_cross_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut CommandIo<'
         .map(|step| format_cross_step(step, &ctx.suite.plans, &ctx.suite.derives))
         .collect();
     let title = format!("{step_num}. Derive & compute (topological order)");
-    let mut root = TreeNode::new(header.paint(&title, ctx.color));
-
+    let mut root = TreeNode::new(Style::new().bold().paint(&title, ctx.color));
     for (idx, step) in ctx.suite.cross_plan.steps.iter().enumerate() {
-        let mut node = TreeNode::new(format!("{}. {}", idx + 1, labels[idx]));
-        if let Some(deps) = ctx.suite.cross_plan.dependencies.get(idx) {
-            for &dep in deps {
-                let text = format!("after {}. {}", dep + 1, labels[dep]);
-                node = node.child(TreeNode::new(dim.paint(&text, ctx.color)));
-            }
-        }
-        let reason = cross_step_reason(step, &ctx.suite.derives);
-        node = node.child(TreeNode::new(dim.paint(&format!("why: {reason}"), ctx.color)));
-        let step_expansions = ctx.suite.expansions.iter().filter(|entry| match step {
-            CrossEvalStep::FactField {
-                source,
-                fact,
-                source_index,
-                fact_index,
-                field_index,
-            } => {
-                let field = &ctx.suite.plans[*source_index].facts[*fact_index].deferred_computed[*field_index].name;
-                entry.kind == "fact"
-                    && entry.source.as_deref() == Some(source.as_str())
-                    && entry.owner == *fact
-                    && entry.field.as_deref() == Some(field.as_str())
-            }
-            CrossEvalStep::Derive(derive_idx) => {
-                let rule = &ctx.suite.derives[*derive_idx];
-                let owner = format!("{}.{}", rule.output_source, rule.output_fact);
-                entry.kind == "derive" && entry.owner == owner
-            }
-        });
-        node = attach_expansions(node, step_expansions, "expanded", ctx.color);
-        root = root.child(node);
+        root = root.child(build_cross_step_node(idx, step, &labels, ctx));
     }
-
     let _ = writeln!(io.stdout, "{}\n", root.render());
+}
+
+fn build_cross_step_node(idx: usize, step: &CrossEvalStep, labels: &[String], ctx: &RenderCtx<'_>) -> TreeNode {
+    let dim = Style::new().fg(Color::BrightBlack);
+    let mut node = TreeNode::new(format!("{}. {}", idx + 1, labels[idx]));
+    if let Some(deps) = ctx.suite.cross_plan.dependencies.get(idx) {
+        for &dep in deps {
+            let text = format!("after {}. {}", dep + 1, labels[dep]);
+            node = node.child(TreeNode::new(dim.paint(&text, ctx.color)));
+        }
+    }
+    let reason = cross_step_reason(step, &ctx.suite.derives);
+    node = node.child(TreeNode::new(dim.paint(&format!("why: {reason}"), ctx.color)));
+    let step_expansions = ctx
+        .suite
+        .expansions
+        .iter()
+        .filter(|entry| matches_step_expansion(entry, step, ctx.suite));
+    attach_expansions(node, step_expansions, "expanded", ctx.color)
+}
+
+fn matches_step_expansion(entry: &rspot_core::DefineExpansion, step: &CrossEvalStep, suite: &CompiledSuite) -> bool {
+    match step {
+        CrossEvalStep::FactField {
+            source,
+            fact,
+            source_index,
+            fact_index,
+            field_index,
+        } => {
+            let field = &suite.plans[*source_index].facts[*fact_index].deferred_computed[*field_index].name;
+            entry.kind == "fact"
+                && entry.source.as_deref() == Some(source.as_str())
+                && entry.owner == *fact
+                && entry.field.as_deref() == Some(field.as_str())
+        }
+        CrossEvalStep::Derive(derive_idx) => {
+            let rule = &suite.derives[*derive_idx];
+            let owner = format!("{}.{}", rule.output_source, rule.output_fact);
+            entry.kind == "derive" && entry.owner == owner
+        }
+    }
 }
 
 fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
@@ -296,23 +319,7 @@ fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut Comma
 fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
     let sources = suite.plans.len();
     let facts: usize = suite.plans.iter().map(|plan| plan.facts.len()).sum();
-    let mut errors = 0usize;
-    let mut warnings = 0usize;
-    let mut infos = 0usize;
-    let mut count_sev = |sev: Severity| match sev {
-        Severity::Error => errors += 1,
-        Severity::Warn => warnings += 1,
-        Severity::Info => infos += 1,
-    };
-    for plan in &suite.plans {
-        plan.rules.iter().for_each(|rule| count_sev(rule.severity));
-        plan.fact_rules.iter().for_each(|rule| count_sev(rule.severity));
-        plan.unique_rules.iter().for_each(|rule| count_sev(rule.severity));
-    }
-    suite.joins.iter().for_each(|rule| count_sev(rule.severity));
-    suite.groups.iter().for_each(|rule| count_sev(rule.severity));
-    suite.queries.iter().for_each(|rule| count_sev(rule.severity));
-    suite.require_any.iter().for_each(|rule| count_sev(rule.severity));
+    let (errors, warnings, infos) = count_suite_severities(suite);
     let total_rules = errors + warnings + infos;
 
     let mut parts = vec![plural(sources, "source", "sources")];
@@ -334,6 +341,27 @@ fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
     }
     parts.push(format_rule_totals(total_rules, errors, warnings, infos));
     let _ = writeln!(io.stdout, "Summary: {}.", parts.join(", "));
+}
+
+fn count_suite_severities(suite: &CompiledSuite) -> (usize, usize, usize) {
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    let mut infos = 0usize;
+    let mut count = |sev: Severity| match sev {
+        Severity::Error => errors += 1,
+        Severity::Warn => warnings += 1,
+        Severity::Info => infos += 1,
+    };
+    for plan in &suite.plans {
+        plan.rules.iter().for_each(|rule| count(rule.severity));
+        plan.fact_rules.iter().for_each(|rule| count(rule.severity));
+        plan.unique_rules.iter().for_each(|rule| count(rule.severity));
+    }
+    suite.joins.iter().for_each(|rule| count(rule.severity));
+    suite.groups.iter().for_each(|rule| count(rule.severity));
+    suite.queries.iter().for_each(|rule| count(rule.severity));
+    suite.require_any.iter().for_each(|rule| count(rule.severity));
+    (errors, warnings, infos)
 }
 
 fn has_cross_phase_rules(suite: &CompiledSuite) -> bool {

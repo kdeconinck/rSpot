@@ -34,26 +34,7 @@ impl<'a> Exemptions<'a> {
         let entries = rule
             .exemptions
             .iter()
-            .map(|exemption| match exemption {
-                JoinExemption::Condition(expr) => Entry::Condition(expr),
-                JoinExemption::Related {
-                    relation,
-                    source,
-                    fact,
-                    on,
-                } => {
-                    let right_all = facts_by_source.get(source).map_or(&[][..], Vec::as_slice);
-                    let right = RightFacts::collect(*relation, fact, on, rule.id, right_all, errors);
-                    let same_kind = rule.left_source == *source && rule.left_fact == *fact;
-
-                    Entry::Related {
-                        relation: *relation,
-                        on,
-                        same_kind,
-                        right,
-                    }
-                }
-            })
+            .map(|exemption| build_exemption_entry(exemption, rule, facts_by_source, errors))
             .collect();
 
         Self { entries }
@@ -89,6 +70,35 @@ impl<'a> Exemptions<'a> {
                 .match_fact(*relation, on, rule.id, fact, *same_kind, errors)
                 .is_some_and(|(matched, _)| matched),
         })
+    }
+}
+
+fn build_exemption_entry<'a>(
+    exemption: &'a JoinExemption,
+    rule: &JoinRule,
+    facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+    errors: &mut Vec<EvalError>,
+) -> Entry<'a> {
+    let JoinExemption::Related {
+        relation,
+        source,
+        fact,
+        on,
+    } = exemption
+    else {
+        let JoinExemption::Condition(expr) = exemption else {
+            unreachable!("JoinExemption has only Condition and Related");
+        };
+        return Entry::Condition(expr);
+    };
+    let right_all = facts_by_source.get(source).map_or(&[][..], Vec::as_slice);
+    let right = RightFacts::collect(*relation, fact, on, rule.id, right_all, errors);
+    let same_kind = rule.left_source == *source && rule.left_fact == *fact;
+    Entry::Related {
+        relation: *relation,
+        on,
+        same_kind,
+        right,
     }
 }
 

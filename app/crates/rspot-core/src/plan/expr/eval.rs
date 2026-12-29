@@ -304,49 +304,40 @@ fn checked_sub(lhs: i64, rhs: i64) -> Result<Value, String> {
 pub(super) fn eval_compare(op: CmpOp, lhs: Value, rhs: Value) -> Result<bool, String> {
     match (lhs, rhs) {
         (Value::Int(a), Value::Int(b)) => Ok(apply_ord(op, a.cmp(&b))),
-        (Value::IntText(a), Value::IntText(b)) => {
-            if matches!(op, CmpOp::Eq | CmpOp::NotEq) {
-                Ok(apply_ord(op, a.cmp(&b)))
-            } else {
-                Ok(apply_ord(op, parse_int_value(&a)?.cmp(&parse_int_value(&b)?)))
-            }
-        }
-        (Value::Str(a) | Value::IntText(a), Value::Int(b)) => {
-            let parsed = a
-                .parse::<i64>()
-                .map_err(|_| format!("cannot compare '{a}' as integer"))?;
-
-            Ok(apply_ord(op, parsed.cmp(&b)))
-        }
-        (Value::Int(a), Value::Str(b) | Value::IntText(b)) => {
-            let parsed = b
-                .parse::<i64>()
-                .map_err(|_| format!("cannot compare '{b}' as integer"))?;
-
-            Ok(apply_ord(op, a.cmp(&parsed)))
-        }
-        (Value::Bool(a), Value::Bool(b)) => match op {
-            CmpOp::Eq => Ok(a == b),
-            CmpOp::NotEq => Ok(a != b),
-            _ => Err("ordering operators cannot be applied to booleans".to_string()),
-        },
-        (Value::Str(a) | Value::IntText(a), Value::Bool(b)) => {
-            let parsed = a
-                .parse::<bool>()
-                .map_err(|_| format!("cannot compare '{a}' as boolean"))?;
-
-            eval_compare(op, Value::Bool(parsed), Value::Bool(b))
-        }
-        (Value::Bool(a), Value::Str(b) | Value::IntText(b)) => {
-            let parsed = b
-                .parse::<bool>()
-                .map_err(|_| format!("cannot compare '{b}' as boolean"))?;
-
-            eval_compare(op, Value::Bool(a), Value::Bool(parsed))
-        }
+        (Value::IntText(a), Value::IntText(b)) => compare_int_texts(op, &a, &b),
+        (Value::Str(a) | Value::IntText(a), Value::Int(b)) => Ok(apply_ord(op, parse_cmp_int(&a)?.cmp(&b))),
+        (Value::Int(a), Value::Str(b) | Value::IntText(b)) => Ok(apply_ord(op, a.cmp(&parse_cmp_int(&b)?))),
+        (Value::Bool(a), Value::Bool(b)) => compare_bools(op, a, b),
+        (Value::Str(a) | Value::IntText(a), Value::Bool(b)) => compare_bools(op, parse_cmp_bool(&a)?, b),
+        (Value::Bool(a), Value::Str(b) | Value::IntText(b)) => compare_bools(op, a, parse_cmp_bool(&b)?),
         (Value::Str(a) | Value::IntText(a), Value::Str(b) | Value::IntText(b)) => Ok(apply_ord(op, a.cmp(&b))),
         (left, right) => Err(format!("cannot compare '{left:?}' with '{right:?}'")),
     }
+}
+
+fn compare_int_texts(op: CmpOp, a: &str, b: &str) -> Result<bool, String> {
+    if matches!(op, CmpOp::Eq | CmpOp::NotEq) {
+        return Ok(apply_ord(op, a.cmp(b)));
+    }
+    Ok(apply_ord(op, parse_int_value(a)?.cmp(&parse_int_value(b)?)))
+}
+
+fn compare_bools(op: CmpOp, a: bool, b: bool) -> Result<bool, String> {
+    match op {
+        CmpOp::Eq => Ok(a == b),
+        CmpOp::NotEq => Ok(a != b),
+        _ => Err("ordering operators cannot be applied to booleans".to_string()),
+    }
+}
+
+fn parse_cmp_int(raw: &str) -> Result<i64, String> {
+    raw.parse::<i64>()
+        .map_err(|_| format!("cannot compare '{raw}' as integer"))
+}
+
+fn parse_cmp_bool(raw: &str) -> Result<bool, String> {
+    raw.parse::<bool>()
+        .map_err(|_| format!("cannot compare '{raw}' as boolean"))
 }
 
 fn apply_ord(op: CmpOp, ord: std::cmp::Ordering) -> bool {

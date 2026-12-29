@@ -46,39 +46,16 @@ fn evaluate_cross_plan_inner(
     let cache = CrossFactCache::new();
 
     for (step_idx, step) in cross_plan.steps.iter().enumerate() {
-        match step {
-            CrossEvalStep::FactField {
-                source,
-                fact,
-                source_index,
-                fact_index,
-                field_index,
-            } => {
-                let computed = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index];
-                evaluate_deferred_field(source, fact, computed, facts_by_source, &cache, &mut errors);
-                cache.invalidate_source(source);
-            }
-            CrossEvalStep::Derive(index) => {
-                let rule = &derives[*index];
-                let can_move = live_after_cross.is_some_and(|external| {
-                    can_move_union_inputs(rule, &cross_plan.steps[step_idx + 1..], plans, derives, external)
-                });
-                let produced = if can_move {
-                    cache.invalidate_source(&rule.left_source);
-                    for (src, _) in &rule.unions {
-                        cache.invalidate_source(src);
-                    }
-                    evaluate_union_derive_moving(rule, facts_by_source)
-                } else {
-                    evaluate_single_derive(rule, facts_by_source, &mut errors)
-                };
-                facts_by_source
-                    .entry(rule.output_source.clone())
-                    .or_default()
-                    .extend(produced);
-                cache.invalidate_source(&rule.output_source);
-            }
-        }
+        execute_cross_step(
+            step,
+            &cross_plan.steps[step_idx + 1..],
+            plans,
+            derives,
+            live_after_cross,
+            facts_by_source,
+            &cache,
+            &mut errors,
+        );
     }
 
     if !errors.is_empty() {
@@ -86,6 +63,60 @@ fn evaluate_cross_plan_inner(
     }
 
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_cross_step(
+    step: &CrossEvalStep,
+    remaining_steps: &[CrossEvalStep],
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    live_after_cross: Option<&HashSet<(String, String)>>,
+    facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
+    cache: &CrossFactCache,
+    errors: &mut Vec<EvalError>,
+) {
+    match step {
+        CrossEvalStep::FactField {
+            source,
+            fact,
+            source_index,
+            fact_index,
+            field_index,
+        } => {
+            let computed = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index];
+            evaluate_deferred_field(source, fact, computed, facts_by_source, cache, errors);
+            cache.invalidate_source(source);
+        }
+        CrossEvalStep::Derive(index) => {
+            let rule = &derives[*index];
+            let can_move = live_after_cross
+                .is_some_and(|external| can_move_union_inputs(rule, remaining_steps, plans, derives, external));
+            let produced = produce_derive_facts(rule, can_move, facts_by_source, cache, errors);
+            facts_by_source
+                .entry(rule.output_source.clone())
+                .or_default()
+                .extend(produced);
+            cache.invalidate_source(&rule.output_source);
+        }
+    }
+}
+
+fn produce_derive_facts(
+    rule: &DerivedRule,
+    can_move: bool,
+    facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
+    cache: &CrossFactCache,
+    errors: &mut Vec<EvalError>,
+) -> Vec<FactInstance> {
+    if !can_move {
+        return evaluate_single_derive(rule, facts_by_source, errors);
+    }
+    cache.invalidate_source(&rule.left_source);
+    for (src, _) in &rule.unions {
+        cache.invalidate_source(src);
+    }
+    evaluate_union_derive_moving(rule, facts_by_source)
 }
 
 fn can_move_union_inputs(
@@ -98,59 +129,81 @@ fn can_move_union_inputs(
     if rule.kind != DerivedJoinKind::Union || rule.filter.is_some() || !rule.computed.is_empty() {
         return false;
     }
-
-    let mut inputs = HashSet::new();
-    if !inputs.insert((rule.left_source.as_str(), rule.left_fact.as_str())) {
+    let Some(inputs) = collect_unique_union_inputs(rule) else {
+        return false;
+    };
+    if inputs
+        .iter()
+        .any(|&(src, fact)| external_live.contains(&(src.to_string(), fact.to_string())))
+    {
         return false;
     }
-    for (src, fact) in &rule.unions {
-        if !inputs.insert((src.as_str(), fact.as_str())) {
-            return false;
-        }
-    }
-
-    for &(src, fact) in &inputs {
-        if external_live.contains(&(src.to_string(), fact.to_string())) {
-            return false;
-        }
-    }
-
-    let mut later_refs: HashSet<(String, String)> = HashSet::new();
-    for step in remaining_steps {
-        match step {
-            CrossEvalStep::FactField {
-                source,
-                fact,
-                source_index,
-                fact_index,
-                field_index,
-            } => {
-                later_refs.insert((source.clone(), fact.clone()));
-                let computed = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index];
-                collect_expr_fact_refs(&computed.expr, &mut later_refs);
-            }
-            CrossEvalStep::Derive(index) => {
-                let next = &derives[*index];
-                later_refs.insert((next.left_source.clone(), next.left_fact.clone()));
-                if !next.right_source.is_empty() {
-                    later_refs.insert((next.right_source.clone(), next.right_fact.clone()));
-                }
-                for (src, fact) in &next.unions {
-                    later_refs.insert((src.clone(), fact.clone()));
-                }
-                if let Some(filter) = &next.filter {
-                    collect_expr_fact_refs(filter, &mut later_refs);
-                }
-                for computed in &next.computed {
-                    collect_expr_fact_refs(&computed.expr, &mut later_refs);
-                }
-            }
-        }
-    }
-
+    let later_refs = collect_later_step_refs(remaining_steps, plans, derives);
     !inputs
         .iter()
         .any(|&(src, fact)| later_refs.contains(&(src.to_string(), fact.to_string())))
+}
+
+fn collect_unique_union_inputs(rule: &DerivedRule) -> Option<HashSet<(&str, &str)>> {
+    let mut inputs = HashSet::new();
+    if !inputs.insert((rule.left_source.as_str(), rule.left_fact.as_str())) {
+        return None;
+    }
+    for (src, fact) in &rule.unions {
+        if !inputs.insert((src.as_str(), fact.as_str())) {
+            return None;
+        }
+    }
+    Some(inputs)
+}
+
+fn collect_later_step_refs(
+    remaining_steps: &[CrossEvalStep],
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+) -> HashSet<(String, String)> {
+    let mut later_refs = HashSet::new();
+    for step in remaining_steps {
+        record_step_refs(step, plans, derives, &mut later_refs);
+    }
+    later_refs
+}
+
+fn record_step_refs(
+    step: &CrossEvalStep,
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    later_refs: &mut HashSet<(String, String)>,
+) {
+    match step {
+        CrossEvalStep::FactField {
+            source,
+            fact,
+            source_index,
+            fact_index,
+            field_index,
+        } => {
+            later_refs.insert((source.clone(), fact.clone()));
+            let computed = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index];
+            collect_expr_fact_refs(&computed.expr, later_refs);
+        }
+        CrossEvalStep::Derive(index) => {
+            let next = &derives[*index];
+            later_refs.insert((next.left_source.clone(), next.left_fact.clone()));
+            if !next.right_source.is_empty() {
+                later_refs.insert((next.right_source.clone(), next.right_fact.clone()));
+            }
+            for (src, fact) in &next.unions {
+                later_refs.insert((src.clone(), fact.clone()));
+            }
+            if let Some(filter) = &next.filter {
+                collect_expr_fact_refs(filter, later_refs);
+            }
+            for computed in &next.computed {
+                collect_expr_fact_refs(&computed.expr, later_refs);
+            }
+        }
+    }
 }
 
 fn evaluate_deferred_field(
@@ -205,36 +258,47 @@ fn compute_deferred_updates(field_ctx: &DeferredFieldCtx<'_>, errors: &mut Vec<E
         if fact.fact_name != field_ctx.fact_name {
             continue;
         }
-
         let eval_values = populate_deferred_values(fact, needed_refs.as_deref(), &mut values);
-        let ctx = EvalCtx {
-            captures: &empty_caps,
-            values: eval_values,
-            source: "",
-            ignore: IgnoreRules::default(),
-            patterns: &[],
-            cross_facts: Some(CrossFactCtx {
-                facts_by_source: field_ctx.facts_by_source,
-                current_source: field_ctx.source_name,
-                current_fact: fact,
-                cache: field_ctx.cache,
-            }),
-        };
-
-        match field_ctx.computed.expr.eval_with(ctx) {
-            Ok(value) => updates.push((idx, value)),
-            Err(message) => {
-                errors.push(EvalError::for_subject(
-                    fact.file_path.to_string(),
-                    fact.span,
-                    format!("{}.{}", field_ctx.fact_name, field_ctx.computed.name),
-                    message,
-                ));
-            }
+        if let Some(value) = eval_deferred_fact(field_ctx, fact, eval_values, &empty_caps, errors) {
+            updates.push((idx, value));
         }
     }
 
     updates
+}
+
+fn eval_deferred_fact(
+    field_ctx: &DeferredFieldCtx<'_>,
+    fact: &FactInstance,
+    eval_values: Option<&BTreeMap<String, Value>>,
+    empty_caps: &BTreeMap<String, crate::Span>,
+    errors: &mut Vec<EvalError>,
+) -> Option<Value> {
+    let ctx = EvalCtx {
+        captures: empty_caps,
+        values: eval_values,
+        source: "",
+        ignore: IgnoreRules::default(),
+        patterns: &[],
+        cross_facts: Some(CrossFactCtx {
+            facts_by_source: field_ctx.facts_by_source,
+            current_source: field_ctx.source_name,
+            current_fact: fact,
+            cache: field_ctx.cache,
+        }),
+    };
+    match field_ctx.computed.expr.eval_with(ctx) {
+        Ok(value) => Some(value),
+        Err(message) => {
+            errors.push(EvalError::for_subject(
+                fact.file_path.to_string(),
+                fact.span,
+                format!("{}.{}", field_ctx.fact_name, field_ctx.computed.name),
+                message,
+            ));
+            None
+        }
+    }
 }
 
 fn populate_deferred_values<'a>(
@@ -243,27 +307,34 @@ fn populate_deferred_values<'a>(
     values: &'a mut BTreeMap<String, Value>,
 ) -> Option<&'a BTreeMap<String, Value>> {
     values.clear();
-
     match needed_refs {
         Some([]) => None,
         Some(refs) => {
-            for name in refs {
-                if let Some(val) = fact.get(name) {
-                    values.insert(name.clone(), val);
-                }
-            }
+            insert_named_values(fact, refs, values);
             Some(values)
         }
         None => {
-            for (name, val) in &fact.fields {
-                values.insert(name.clone(), val.clone());
-            }
-            for meta in META_FIELDS {
-                if let Some(val) = fact.get(meta) {
-                    values.insert(meta.to_string(), val);
-                }
-            }
+            insert_all_fact_values(fact, values);
             Some(values)
+        }
+    }
+}
+
+fn insert_named_values(fact: &FactInstance, refs: &[String], values: &mut BTreeMap<String, Value>) {
+    for name in refs {
+        if let Some(val) = fact.get(name) {
+            values.insert(name.clone(), val);
+        }
+    }
+}
+
+fn insert_all_fact_values(fact: &FactInstance, values: &mut BTreeMap<String, Value>) {
+    for (name, val) in &fact.fields {
+        values.insert(name.clone(), val.clone());
+    }
+    for meta in META_FIELDS {
+        if let Some(val) = fact.get(meta) {
+            values.insert(meta.to_string(), val);
         }
     }
 }
@@ -328,12 +399,13 @@ fn evaluate_single_deferred_rule(
 
     for fact in matching {
         let values = collect_deferred_rule_values(&rule.var, fact);
-        if let Some(filter) = &rule.filter
-            && !deferred_filter_matches(source_name, rule, fact, filter, &values, env, errors)
-        {
+        let passed = rule
+            .filter
+            .as_ref()
+            .is_none_or(|filter| deferred_filter_matches(source_name, rule, fact, filter, &values, env, errors));
+        if !passed {
             continue;
         }
-
         diagnostics.push(Diagnostic {
             rule_id: rule.id,
             severity: rule.severity,

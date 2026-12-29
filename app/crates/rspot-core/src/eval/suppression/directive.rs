@@ -44,67 +44,55 @@ fn parse_target_list(input: &str) -> Option<(Vec<SuppressionTarget>, Option<Stri
 
     loop {
         rest = rest.trim_start_matches([' ', '\t']);
-
         if rest.is_empty() {
             break;
         }
-
         if let Some(after_dash) = rest.strip_prefix("--") {
-            let text = after_dash.trim_matches([' ', '\t']);
-            if !text.is_empty() {
-                reason = Some(text.to_string());
-            }
+            reason = trim_non_empty(after_dash);
             break;
         }
-
         let (target, next) = parse_single_target(rest)?;
         targets.push(target);
-        rest = next;
-
-        if let Some(after_colon) = rest.strip_prefix(':') {
-            let text = after_colon.trim_matches([' ', '\t']);
-            if !text.is_empty() {
-                reason = Some(text.to_string());
+        match advance_after_target(next) {
+            TargetStep::Continue(next_rest) => rest = next_rest,
+            TargetStep::Stop(found_reason) => {
+                reason = found_reason;
+                break;
             }
-            break;
         }
-
-        let after_ws = rest.trim_start_matches([' ', '\t']);
-
-        if after_ws.is_empty() {
-            break;
-        }
-
-        if let Some(after_dash) = after_ws.strip_prefix("--") {
-            let text = after_dash.trim_matches([' ', '\t']);
-            if !text.is_empty() {
-                reason = Some(text.to_string());
-            }
-            break;
-        }
-
-        if let Some(after_comma) = after_ws.strip_prefix(',') {
-            rest = after_comma;
-            continue;
-        }
-
-        if after_ws.len() == rest.len() {
-            break;
-        }
-
-        if peek_is_target(after_ws) {
-            rest = after_ws;
-            continue;
-        }
-
-        break;
     }
 
-    if targets.is_empty() {
-        return None;
-    }
+    (!targets.is_empty()).then_some((targets, reason))
+}
 
-    Some((targets, reason))
+enum TargetStep<'a> {
+    Continue(&'a str),
+    Stop(Option<String>),
+}
+
+fn advance_after_target(rest: &str) -> TargetStep<'_> {
+    if let Some(after_colon) = rest.strip_prefix(':') {
+        return TargetStep::Stop(trim_non_empty(after_colon));
+    }
+    let after_ws = rest.trim_start_matches([' ', '\t']);
+    if after_ws.is_empty() {
+        return TargetStep::Stop(None);
+    }
+    if let Some(after_dash) = after_ws.strip_prefix("--") {
+        return TargetStep::Stop(trim_non_empty(after_dash));
+    }
+    if let Some(after_comma) = after_ws.strip_prefix(',') {
+        return TargetStep::Continue(after_comma);
+    }
+    if after_ws.len() != rest.len() && peek_is_target(after_ws) {
+        return TargetStep::Continue(after_ws);
+    }
+    TargetStep::Stop(None)
+}
+
+fn trim_non_empty(text: &str) -> Option<String> {
+    let trimmed = text.trim_matches([' ', '\t']);
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 fn parse_single_target(input: &str) -> Option<(SuppressionTarget, &str)> {

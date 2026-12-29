@@ -85,39 +85,15 @@ pub(super) struct BodyCheckCtx<'a> {
 pub(super) fn validate_body(expr: &ExprAst, ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
     match expr {
         ExprAst::String(_) | ExprAst::Int(_) | ExprAst::Bool(_) => Ok(()),
-        ExprAst::Capture { name, span } => {
-            if ctx.params.contains(name.as_str()) {
-                Ok(())
-            } else {
-                Err(LowerError::new(
-                    format!("unknown name '{name}' in definition '{}'", ctx.def_name),
-                    *span,
-                ))
-            }
-        }
+        ExprAst::Capture { name, span } => validate_param_ref(name, *span, ctx),
         ExprAst::Not(inner) => validate_body(inner, ctx),
         ExprAst::Compare { left, right, .. }
         | ExprAst::And(left, right)
         | ExprAst::Or(left, right)
         | ExprAst::Concat(left, right)
-        | ExprAst::Sub(left, right) => {
-            validate_body(left, ctx)?;
-            validate_body(right, ctx)
-        }
-        ExprAst::In { value, items, .. } => {
-            validate_body(value, ctx)?;
-            for item in items {
-                validate_body(item, ctx)?;
-            }
-            Ok(())
-        }
-        ExprAst::Call { receiver, args, .. } => {
-            validate_body(receiver, ctx)?;
-            for arg in args {
-                validate_body(arg, ctx)?;
-            }
-            Ok(())
-        }
+        | ExprAst::Sub(left, right) => validate_expr_pair(left, right, ctx),
+        ExprAst::In { value, items, .. } => validate_expr_and_list(value, items, ctx),
+        ExprAst::Call { receiver, args, .. } => validate_expr_and_list(receiver, args, ctx),
         ExprAst::CallDefine { name, span, args } => validate_define_call(name, *span, args, ctx),
         ExprAst::Contains { target_span, .. } => Err(disallowed_body_op("contains", *target_span)),
         ExprAst::Count { target_span, .. } => Err(disallowed_body_op("count", *target_span)),
@@ -133,6 +109,29 @@ pub(super) fn validate_body(expr: &ExprAst, ctx: &BodyCheckCtx<'_>) -> Result<()
         ExprAst::Format { template } => Err(disallowed_body_op("format", template.span)),
         ExprAst::Resolve { target, .. } => Err(disallowed_body_op("resolve", target.span)),
     }
+}
+
+fn validate_param_ref(name: &str, span: Span, ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
+    if ctx.params.contains(name) {
+        return Ok(());
+    }
+    Err(LowerError::new(
+        format!("unknown name '{name}' in definition '{}'", ctx.def_name),
+        span,
+    ))
+}
+
+fn validate_expr_pair(left: &ExprAst, right: &ExprAst, ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
+    validate_body(left, ctx)?;
+    validate_body(right, ctx)
+}
+
+fn validate_expr_and_list(head: &ExprAst, items: &[ExprAst], ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
+    validate_body(head, ctx)?;
+    for item in items {
+        validate_body(item, ctx)?;
+    }
+    Ok(())
 }
 
 fn validate_define_call(name: &str, span: Span, args: &[ExprAst], ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
@@ -202,19 +201,7 @@ fn visit_cycles(
 
     for (callee, span) in calls {
         match state[callee] {
-            CycleState::Visiting => {
-                let start = stack.iter().position(|&id| id == callee).unwrap_or(0);
-                let chain = stack[start..]
-                    .iter()
-                    .chain(std::iter::once(&callee))
-                    .map(|&id| defs[id].name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" -> ");
-                return Err(LocatedLowerError::new(
-                    ErrorOrigin::Define(current),
-                    LowerError::new(format!("recursive definition cycle: {chain}"), span),
-                ));
-            }
+            CycleState::Visiting => return Err(cycle_error(current, callee, span, defs, stack)),
             CycleState::Unvisited => visit_cycles(callee, defs, index, state, stack)?,
             CycleState::Done => {}
         }
@@ -225,15 +212,33 @@ fn visit_cycles(
     Ok(())
 }
 
+fn cycle_error(
+    current: usize,
+    callee: usize,
+    span: Span,
+    defs: &[CompiledDefine],
+    stack: &[usize],
+) -> LocatedLowerError {
+    let start = stack.iter().position(|&id| id == callee).unwrap_or(0);
+    let chain = stack[start..]
+        .iter()
+        .chain(std::iter::once(&callee))
+        .map(|&id| defs[id].name.as_str())
+        .collect::<Vec<_>>()
+        .join(" -> ");
+    LocatedLowerError::new(
+        ErrorOrigin::Define(current),
+        LowerError::new(format!("recursive definition cycle: {chain}"), span),
+    )
+}
+
 fn collect_calls(expr: &ExprAst, index: &BTreeMap<String, usize>, out: &mut Vec<(usize, Span)>) {
     match expr {
         ExprAst::CallDefine { name, span, args } => {
             if let Some(&idx) = index.get(name) {
                 out.push((idx, *span));
             }
-            for arg in args {
-                collect_calls(arg, index, out);
-            }
+            collect_calls_in_slice(args, index, out);
         }
         ExprAst::Not(inner) => collect_calls(inner, index, out),
         ExprAst::Compare { left, right, .. }
@@ -246,32 +251,18 @@ fn collect_calls(expr: &ExprAst, index: &BTreeMap<String, usize>, out: &mut Vec<
         }
         ExprAst::In { value, items, .. } => {
             collect_calls(value, index, out);
-            for item in items {
-                collect_calls(item, index, out);
-            }
+            collect_calls_in_slice(items, index, out);
         }
         ExprAst::Call { receiver, args, .. } => {
             collect_calls(receiver, index, out);
-            for arg in args {
-                collect_calls(arg, index, out);
-            }
+            collect_calls_in_slice(args, index, out);
         }
-        ExprAst::String(_)
-        | ExprAst::Int(_)
-        | ExprAst::Bool(_)
-        | ExprAst::Capture { .. }
-        | ExprAst::Contains { .. }
-        | ExprAst::Count { .. }
-        | ExprAst::GroupCount { .. }
-        | ExprAst::GroupSum { .. }
-        | ExprAst::Quantify { .. }
-        | ExprAst::Item { .. }
-        | ExprAst::ItemCount { .. }
-        | ExprAst::ExistsFact { .. }
-        | ExprAst::CountFact { .. }
-        | ExprAst::SumFact { .. }
-        | ExprAst::LookupFact { .. }
-        | ExprAst::Format { .. }
-        | ExprAst::Resolve { .. } => {}
+        _ => {}
+    }
+}
+
+fn collect_calls_in_slice(exprs: &[ExprAst], index: &BTreeMap<String, usize>, out: &mut Vec<(usize, Span)>) {
+    for expr in exprs {
+        collect_calls(expr, index, out);
     }
 }

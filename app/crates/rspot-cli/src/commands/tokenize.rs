@@ -43,62 +43,80 @@ impl Command for TokenizeCommand {
             Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
-
+                return ExitCode::FAILURE;
+            }
+        };
+        let content = match fs::read_to_string(target_path) {
+            Ok(text) => text,
+            Err(err) => {
+                io.write_error(&format!("Cannot read '{}': {err}.", target_path.display()));
                 return ExitCode::FAILURE;
             }
         };
 
         let suite = loaded.suite;
-
-        let content = match fs::read_to_string(target_path) {
-            Ok(text) => text,
-            Err(err) => {
-                io.write_error(&format!("Cannot read '{}': {err}.", target_path.display()));
-
-                return ExitCode::FAILURE;
-            }
-        };
-
         let display_path = target_path.to_string_lossy().replace('\\', "/");
         let mut sources = SourceTable::new();
         let source_id = sources.add(display_path.clone(), content);
         let file = sources.get(source_id);
         let plans = suite.matching_plans(&display_path);
-
         if plans.is_empty() {
             io.write_error(&format!("No source block matches '{display_path}'."));
-
             return ExitCode::FAILURE;
         }
 
-        let show_ignored = args.has_flag("show-ignored");
-        let show_header = plans.len() > 1;
-
+        let opts = TokenizeOpts {
+            show_ignored: args.has_flag("show-ignored"),
+            show_header: plans.len() > 1,
+            color,
+        };
         for (index, plan) in plans.into_iter().enumerate() {
-            let (stream, skipped) = lex_literals_with_skipped(
-                file.text(),
-                &plan.tokens,
-                IgnoreRules {
-                    comments: &plan.comments,
-                    strings: &plan.strings,
-                    interpolations: &plan.interpolations,
-                },
-            );
-
-            if show_header {
-                if index > 0 {
-                    let _ = writeln!(io.stdout);
-                }
-
-                let _ = writeln!(io.stdout, "Source {}:", suite.interner.resolve(plan.name));
-            }
-
-            let visible_skipped = if show_ignored { skipped.as_slice() } else { &[] };
-            render_stream(file, &stream, &plan.tokens, visible_skipped, show_ignored, color, io);
+            tokenize_with_plan(file, plan, &suite.interner, opts, index, io);
         }
-
         ExitCode::SUCCESS
     }
+}
+
+#[derive(Clone, Copy)]
+struct TokenizeOpts {
+    show_ignored: bool,
+    show_header: bool,
+    color: bool,
+}
+
+fn tokenize_with_plan(
+    file: &SourceFile,
+    plan: &rspot_core::SourcePlan,
+    interner: &rspot_core::Interner,
+    opts: TokenizeOpts,
+    index: usize,
+    io: &mut CommandIo<'_>,
+) {
+    let (stream, skipped) = lex_literals_with_skipped(
+        file.text(),
+        &plan.tokens,
+        IgnoreRules {
+            comments: &plan.comments,
+            strings: &plan.strings,
+            interpolations: &plan.interpolations,
+        },
+    );
+    if opts.show_header {
+        if index > 0 {
+            let _ = writeln!(io.stdout);
+        }
+        let _ = writeln!(io.stdout, "Source {}:", interner.resolve(plan.name));
+    }
+    let visible_skipped = if opts.show_ignored { skipped.as_slice() } else { &[] };
+    render_stream(
+        file,
+        &stream,
+        &plan.tokens,
+        visible_skipped,
+        opts.show_ignored,
+        opts.color,
+        io,
+    );
 }
 
 enum EntryKind<'a> {
@@ -153,28 +171,21 @@ fn collect_stream_entries<'a>(
     skipped: &[SkippedSpan],
 ) -> Vec<StreamEntry<'a>> {
     let mut entries = Vec::with_capacity(stream.len() + stream.unknown_spans().len() + skipped.len());
-
-    for token in stream.tokens() {
-        if let Some(def) = patterns.iter().find(|def| def.id == token.id) {
-            entries.push(StreamEntry {
-                span: token.span,
-                kind: EntryKind::Token(&def.pattern),
-            });
-        }
-    }
-    for &span in stream.unknown_spans() {
-        entries.push(StreamEntry {
-            span,
-            kind: EntryKind::Unknown,
-        });
-    }
-    for item in skipped {
-        entries.push(StreamEntry {
-            span: item.span,
-            kind: EntryKind::Skipped(item.kind),
-        });
-    }
-
+    entries.extend(stream.tokens().iter().filter_map(|token| {
+        let def = patterns.iter().find(|def| def.id == token.id)?;
+        Some(StreamEntry {
+            span: token.span,
+            kind: EntryKind::Token(&def.pattern),
+        })
+    }));
+    entries.extend(stream.unknown_spans().iter().map(|&span| StreamEntry {
+        span,
+        kind: EntryKind::Unknown,
+    }));
+    entries.extend(skipped.iter().map(|item| StreamEntry {
+        span: item.span,
+        kind: EntryKind::Skipped(item.kind),
+    }));
     entries.sort_by_key(|entry| entry.span.start);
     entries
 }

@@ -18,31 +18,35 @@ pub(crate) fn debug(
     interner: &Interner,
 ) -> Result<String, Vec<EvalError>> {
     match operation {
-        "parse" => {
-            let trace = parse_source_trace(plan, file)?;
-            Ok(object([
-                ("stream", stream(&trace.stream, &[], plan, file)),
-                (
-                    "matches",
-                    array(trace.rules.iter().map(|entry| matched_rule(entry, interner))),
-                ),
-                ("factMatches", array(trace.facts.iter().map(matched_fact))),
-            ]))
-        }
+        "parse" => debug_parse(plan, file, interner),
         "inspect" => Ok(array(extract_facts(plan, file)?.iter().map(fact))),
-        _ => {
-            let (tokens, skipped) = lex_literals_with_skipped(
-                file.text(),
-                &plan.tokens,
-                IgnoreRules {
-                    comments: &plan.comments,
-                    strings: &plan.strings,
-                    interpolations: &plan.interpolations,
-                },
-            );
-            Ok(stream(&tokens, &skipped, plan, file))
-        }
+        _ => Ok(debug_tokenize(plan, file)),
     }
+}
+
+fn debug_parse(plan: &SourcePlan, file: &SourceFile, interner: &Interner) -> Result<String, Vec<EvalError>> {
+    let trace = parse_source_trace(plan, file)?;
+    Ok(object([
+        ("stream", stream(&trace.stream, &[], plan, file)),
+        (
+            "matches",
+            array(trace.rules.iter().map(|entry| matched_rule(entry, interner))),
+        ),
+        ("factMatches", array(trace.facts.iter().map(matched_fact))),
+    ]))
+}
+
+fn debug_tokenize(plan: &SourcePlan, file: &SourceFile) -> String {
+    let (tokens, skipped) = lex_literals_with_skipped(
+        file.text(),
+        &plan.tokens,
+        IgnoreRules {
+            comments: &plan.comments,
+            strings: &plan.strings,
+            interpolations: &plan.interpolations,
+        },
+    );
+    stream(&tokens, &skipped, plan, file)
 }
 
 fn stream(stream: &TokenStream, skipped: &[SkippedSpan], plan: &SourcePlan, file: &SourceFile) -> String {

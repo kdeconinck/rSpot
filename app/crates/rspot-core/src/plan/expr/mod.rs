@@ -447,32 +447,9 @@ impl WhereExpr {
                 eval_compare(*op, left.eval_with(ctx)?, right.eval_with(ctx)?).map(Value::Bool)
             }
             Self::In { value, items, negated } => eval_in(value, items, *negated, ctx),
-            Self::And(left, right) => {
-                if !left.eval_with(ctx)?.into_bool()? {
-                    return Ok(Value::Bool(false));
-                }
-
-                right.eval_with(ctx)?.into_bool().map(Value::Bool)
-            }
-            Self::Or(left, right) => {
-                if left.eval_with(ctx)?.into_bool()? {
-                    return Ok(Value::Bool(true));
-                }
-
-                right.eval_with(ctx)?.into_bool().map(Value::Bool)
-            }
-            Self::Call { receiver, method, args } => {
-                let target = match receiver.eval_with(ctx)? {
-                    Value::Str(text) | Value::IntText(text) => text,
-                    other => return Err(format!("string method receiver must be a string, got '{other:?}'")),
-                };
-                let values = args
-                    .iter()
-                    .map(|expr| expr.eval_with(ctx))
-                    .collect::<Result<Vec<_>, _>>()?;
-
-                apply_string_method(*method, &target, &values)
-            }
+            Self::And(left, right) => eval_and(left, right, ctx),
+            Self::Or(left, right) => eval_or(left, right, ctx),
+            Self::Call { receiver, method, args } => eval_call(receiver, *method, args, ctx),
             Self::Contains {
                 target,
                 steps,
@@ -498,29 +475,60 @@ impl WhereExpr {
                 separator,
                 index,
             } => eval_item(target, separator, index, ctx),
-            Self::ItemCount { target, separator } => {
-                let text = contains_target_text(&ctx, target)?;
-                let count = split_top_level(&text, separator, ctx.ignore).len() as i64;
-
-                Ok(Value::Int(count))
-            }
+            Self::ItemCount { target, separator } => eval_item_count(target, separator, ctx),
             Self::ExistsFact { query } => crate::eval::eval_cross_fact_exists(query, &ctx),
             Self::CountFact { query } => crate::eval::eval_cross_fact_count(query, &ctx),
             Self::SumFact { query, field, .. } => crate::eval::eval_cross_fact_sum(query, field, &ctx),
             Self::LookupFact { query, field, .. } => crate::eval::eval_cross_fact_lookup(query, field, &ctx),
             Self::Concat(left, right) => eval_concat(left.eval_with(ctx)?, right.eval_with(ctx)?),
             Self::Sub(left, right) => eval_sub(left.eval_with(ctx)?, right.eval_with(ctx)?),
-            Self::Format(template) => {
-                let values = template_values(&ctx);
-                template.try_render_values(&values).map(Value::Str)
-            }
-            Self::Resolve { text, query } => {
-                let input = match text.eval_with(ctx)? {
-                    Value::Str(s) | Value::IntText(s) => s,
-                    other => return Err(format!("resolve requires a string expression, got '{other:?}'")),
-                };
-                crate::eval::eval_resolve(&input, query, &ctx)
-            }
+            Self::Format(template) => template.try_render_values(&template_values(&ctx)).map(Value::Str),
+            Self::Resolve { text, query } => eval_resolve_expr(text, query, ctx),
         }
     }
+}
+
+fn eval_and(left: &WhereExpr, right: &WhereExpr, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    if !left.eval_with(ctx)?.into_bool()? {
+        return Ok(Value::Bool(false));
+    }
+    right.eval_with(ctx)?.into_bool().map(Value::Bool)
+}
+
+fn eval_or(left: &WhereExpr, right: &WhereExpr, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    if left.eval_with(ctx)?.into_bool()? {
+        return Ok(Value::Bool(true));
+    }
+    right.eval_with(ctx)?.into_bool().map(Value::Bool)
+}
+
+fn eval_call(
+    receiver: &WhereExpr,
+    method: StringMethod,
+    args: &[WhereExpr],
+    ctx: EvalCtx<'_>,
+) -> Result<Value, String> {
+    let target = match receiver.eval_with(ctx)? {
+        Value::Str(text) | Value::IntText(text) => text,
+        other => return Err(format!("string method receiver must be a string, got '{other:?}'")),
+    };
+    let values = args
+        .iter()
+        .map(|expr| expr.eval_with(ctx))
+        .collect::<Result<Vec<_>, _>>()?;
+    apply_string_method(method, &target, &values)
+}
+
+fn eval_item_count(target: &str, separator: &str, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let count = split_top_level(&text, separator, ctx.ignore).len() as i64;
+    Ok(Value::Int(count))
+}
+
+fn eval_resolve_expr(text: &WhereExpr, query: &ResolveQuery, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let input = match text.eval_with(ctx)? {
+        Value::Str(s) | Value::IntText(s) => s,
+        other => return Err(format!("resolve requires a string expression, got '{other:?}'")),
+    };
+    crate::eval::eval_resolve(&input, query, &ctx)
 }

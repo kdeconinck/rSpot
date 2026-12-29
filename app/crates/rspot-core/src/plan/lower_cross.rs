@@ -115,33 +115,70 @@ fn collect_source_cross_nodes(
         let origin = ErrorOrigin::Source(source_index);
         let source_name = interner.resolve(plan.name).to_string();
         for (fact_index, def) in plan.facts.iter().enumerate() {
-            for (field_index, field) in def.deferred_computed.iter().enumerate() {
-                validate_expr_cross_refs(&field.expr, plans, derives, interner)
-                    .map_err(|err| LocatedLowerError::new(origin, err))?;
-                let span = first_cross_span(&field.expr).unwrap_or(Span::new(0, 0));
-                deferred_index.insert((source_name.clone(), def.name.clone(), field.name.clone()), nodes.len());
-                nodes.push(NodeMeta {
-                    step: CrossEvalStep::FactField {
-                        source: source_name.clone(),
-                        fact: def.name.clone(),
-                        source_index,
-                        fact_index,
-                        field_index,
-                    },
-                    label: format!("{source_name}.{}.{}", def.name, field.name),
-                    span,
-                });
-            }
+            collect_fact_deferred_nodes(
+                def,
+                (source_index, fact_index, &source_name),
+                plans,
+                derives,
+                interner,
+                nodes,
+                deferred_index,
+            )?;
         }
-
-        for rule in &plan.fact_rules {
-            if let Some(filter) = &rule.filter {
-                validate_expr_cross_refs(filter, plans, derives, interner)
-                    .map_err(|err| LocatedLowerError::new(origin, err))?;
-            }
-        }
+        validate_fact_rule_filters(&plan.fact_rules, origin, plans, derives, interner)?;
     }
 
+    Ok(())
+}
+
+fn collect_fact_deferred_nodes(
+    def: &super::FactDef,
+    loc: (usize, usize, &str),
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    interner: &Interner,
+    nodes: &mut Vec<NodeMeta>,
+    deferred_index: &mut BTreeMap<(String, String, String), usize>,
+) -> Result<(), LocatedLowerError> {
+    let (source_index, fact_index, source_name) = loc;
+    let origin = ErrorOrigin::Source(source_index);
+    for (field_index, field) in def.deferred_computed.iter().enumerate() {
+        validate_expr_cross_refs(&field.expr, plans, derives, interner)
+            .map_err(|err| LocatedLowerError::new(origin, err))?;
+        let span = first_cross_span(&field.expr).unwrap_or(Span::new(0, 0));
+        deferred_index.insert(
+            (source_name.to_string(), def.name.clone(), field.name.clone()),
+            nodes.len(),
+        );
+        nodes.push(NodeMeta {
+            step: CrossEvalStep::FactField {
+                source: source_name.to_string(),
+                fact: def.name.clone(),
+                source_index,
+                fact_index,
+                field_index,
+            },
+            label: format!("{source_name}.{}.{}", def.name, field.name),
+            span,
+        });
+    }
+    Ok(())
+}
+
+fn validate_fact_rule_filters(
+    rules: &[super::FactRule],
+    origin: ErrorOrigin,
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    interner: &Interner,
+) -> Result<(), LocatedLowerError> {
+    for rule in rules {
+        let Some(filter) = &rule.filter else {
+            continue;
+        };
+        validate_expr_cross_refs(filter, plans, derives, interner)
+            .map_err(|err| LocatedLowerError::new(origin, err))?;
+    }
     Ok(())
 }
 
@@ -210,38 +247,8 @@ pub(super) fn validate_expr_cross_refs(
             query,
             field,
             field_span,
-        } => {
-            let fields = validate_query_target(query, plans, derives, interner)?;
-            if !fields.contains(field) {
-                return Err(LowerError::new(
-                    format!("unknown field '{field}' on '{}.{}'", query.source, query.fact),
-                    *field_span,
-                ));
-            }
-            Ok(())
-        }
-        WhereExpr::Resolve { text, query } => {
-            validate_expr_cross_refs(text, plans, derives, interner)?;
-            let fact_ref = FactRefAst {
-                source_name: query.source.clone(),
-                fact_name: query.fact.clone(),
-                span: query.span,
-            };
-            let fields = find_fact_fields(plans, derives, interner, &fact_ref)?;
-            if !fields.contains(&query.key) {
-                return Err(LowerError::new(
-                    format!("unknown join key '{}' on '{}.{}'", query.key, query.source, query.fact),
-                    query.key_span,
-                ));
-            }
-            if !fields.contains(&query.value) {
-                return Err(LowerError::new(
-                    format!("unknown field '{}' on '{}.{}'", query.value, query.source, query.fact),
-                    query.value_span,
-                ));
-            }
-            Ok(())
-        }
+        } => validate_lookup_target(query, field, *field_span, plans, derives, interner),
+        WhereExpr::Resolve { text, query } => validate_resolve_target(text, query, plans, derives, interner),
         WhereExpr::Not(inner) => validate_expr_cross_refs(inner, plans, derives, interner),
         WhereExpr::Compare { left, right, .. }
         | WhereExpr::And(left, right)
@@ -253,29 +260,75 @@ pub(super) fn validate_expr_cross_refs(
         }
         WhereExpr::In { value, items, .. } => {
             validate_expr_cross_refs(value, plans, derives, interner)?;
-            for item in items {
-                validate_expr_cross_refs(item, plans, derives, interner)?;
-            }
-            Ok(())
+            validate_cross_slice(items, plans, derives, interner)
         }
         WhereExpr::Call { receiver, args, .. } => {
             validate_expr_cross_refs(receiver, plans, derives, interner)?;
-            for arg in args {
-                validate_expr_cross_refs(arg, plans, derives, interner)?;
-            }
-            Ok(())
+            validate_cross_slice(args, plans, derives, interner)
         }
         WhereExpr::Quantify { predicate, .. } => validate_expr_cross_refs(predicate, plans, derives, interner),
         WhereExpr::Item { index, .. } => validate_expr_cross_refs(index, plans, derives, interner),
-        WhereExpr::String(_)
-        | WhereExpr::Int(_)
-        | WhereExpr::Bool(_)
-        | WhereExpr::Capture(_)
-        | WhereExpr::Contains { .. }
-        | WhereExpr::Count { .. }
-        | WhereExpr::ItemCount { .. }
-        | WhereExpr::Format(_) => Ok(()),
+        _ => Ok(()),
     }
+}
+
+fn validate_lookup_target(
+    query: &CrossFactQuery,
+    field: &str,
+    field_span: Span,
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    interner: &Interner,
+) -> Result<(), LowerError> {
+    let fields = validate_query_target(query, plans, derives, interner)?;
+    if !fields.contains(field) {
+        return Err(LowerError::new(
+            format!("unknown field '{field}' on '{}.{}'", query.source, query.fact),
+            field_span,
+        ));
+    }
+    Ok(())
+}
+
+fn validate_resolve_target(
+    text: &WhereExpr,
+    query: &ResolveQuery,
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    interner: &Interner,
+) -> Result<(), LowerError> {
+    validate_expr_cross_refs(text, plans, derives, interner)?;
+    let fact_ref = FactRefAst {
+        source_name: query.source.clone(),
+        fact_name: query.fact.clone(),
+        span: query.span,
+    };
+    let fields = find_fact_fields(plans, derives, interner, &fact_ref)?;
+    if !fields.contains(&query.key) {
+        return Err(LowerError::new(
+            format!("unknown join key '{}' on '{}.{}'", query.key, query.source, query.fact),
+            query.key_span,
+        ));
+    }
+    if !fields.contains(&query.value) {
+        return Err(LowerError::new(
+            format!("unknown field '{}' on '{}.{}'", query.value, query.source, query.fact),
+            query.value_span,
+        ));
+    }
+    Ok(())
+}
+
+fn validate_cross_slice(
+    exprs: &[WhereExpr],
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    interner: &Interner,
+) -> Result<(), LowerError> {
+    for expr in exprs {
+        validate_expr_cross_refs(expr, plans, derives, interner)?;
+    }
+    Ok(())
 }
 
 fn validate_query_target(
@@ -310,6 +363,10 @@ fn build_deferred_deps(
     derive_index: &BTreeMap<(String, String), usize>,
     deps: &mut [Vec<usize>],
 ) {
+    let indices = DepIndices {
+        deferred: deferred_index,
+        derive: derive_index,
+    };
     for (node_id, meta) in nodes.iter().enumerate() {
         let CrossEvalStep::FactField {
             source,
@@ -321,46 +378,79 @@ fn build_deferred_deps(
         else {
             continue;
         };
-
         let expr = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index].expr;
-        let mut captures = BTreeSet::new();
-        let mut queries: Vec<(&CrossFactQuery, Option<&str>)> = Vec::new();
-        let mut resolves: Vec<&ResolveQuery> = Vec::new();
-        collect_expr_deps(expr, &mut captures, &mut queries, &mut resolves);
-
-        for cap in captures {
-            let key = (source.clone(), fact.clone(), cap);
-            if let Some(&dep) = deferred_index.get(&key) {
-                deps[node_id].push(dep);
-            }
-        }
-
-        for (query, lookup_field) in queries {
-            if let Some(&dep) = derive_index.get(&(query.source.clone(), query.fact.clone())) {
-                deps[node_id].push(dep);
-            }
-
-            for pair in &query.on {
-                if let Some(&dep) = deferred_index.get(&(source.clone(), fact.clone(), pair.left.clone())) {
-                    deps[node_id].push(dep);
-                }
-                if let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), pair.right.clone()))
-                {
-                    deps[node_id].push(dep);
-                }
-            }
-
-            if let Some(field) = lookup_field
-                && let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), field.to_string()))
-            {
-                deps[node_id].push(dep);
-            }
-        }
-
-        for query in resolves {
-            add_resolve_deps(node_id, query, deferred_index, derive_index, deps);
-        }
+        add_deferred_field_deps(node_id, (source, fact), expr, &indices, &mut deps[node_id]);
     }
+}
+
+struct DepIndices<'a> {
+    deferred: &'a BTreeMap<(String, String, String), usize>,
+    derive: &'a BTreeMap<(String, String), usize>,
+}
+
+fn add_deferred_field_deps(
+    _node_id: usize,
+    owner: (&str, &str),
+    expr: &WhereExpr,
+    indices: &DepIndices<'_>,
+    out: &mut Vec<usize>,
+) {
+    let (source, fact) = owner;
+    let mut captures = BTreeSet::new();
+    let mut queries = Vec::new();
+    let mut resolves = Vec::new();
+    collect_expr_deps(expr, &mut captures, &mut queries, &mut resolves);
+
+    for cap in captures {
+        push_deferred_dep(indices.deferred, source, fact, &cap, out);
+    }
+    for (query, lookup_field) in queries {
+        add_query_deps(Some(owner), query, lookup_field, indices, out);
+    }
+    for query in resolves {
+        add_resolve_deps_vec(query, indices, out);
+    }
+}
+
+fn push_deferred_dep(
+    deferred_index: &BTreeMap<(String, String, String), usize>,
+    source: &str,
+    fact: &str,
+    field: &str,
+    out: &mut Vec<usize>,
+) {
+    if let Some(&dep) = deferred_index.get(&(source.to_string(), fact.to_string(), field.to_string())) {
+        out.push(dep);
+    }
+}
+
+fn add_query_deps(
+    owner: Option<(&str, &str)>,
+    query: &CrossFactQuery,
+    lookup_field: Option<&str>,
+    indices: &DepIndices<'_>,
+    out: &mut Vec<usize>,
+) {
+    if let Some(&dep) = indices.derive.get(&(query.source.clone(), query.fact.clone())) {
+        out.push(dep);
+    }
+    for pair in &query.on {
+        if let Some((source, fact)) = owner {
+            push_deferred_dep(indices.deferred, source, fact, &pair.left, out);
+        }
+        push_deferred_dep(indices.deferred, &query.source, &query.fact, &pair.right, out);
+    }
+    if let Some(field) = lookup_field {
+        push_deferred_dep(indices.deferred, &query.source, &query.fact, field, out);
+    }
+}
+
+fn add_resolve_deps_vec(query: &ResolveQuery, indices: &DepIndices<'_>, out: &mut Vec<usize>) {
+    if let Some(&dep) = indices.derive.get(&(query.source.clone(), query.fact.clone())) {
+        out.push(dep);
+    }
+    push_deferred_dep(indices.deferred, &query.source, &query.fact, &query.key, out);
+    push_deferred_dep(indices.deferred, &query.source, &query.fact, &query.value, out);
 }
 
 fn build_derive_deps(
@@ -369,83 +459,61 @@ fn build_derive_deps(
     derive_index: &BTreeMap<(String, String), usize>,
     deps: &mut [Vec<usize>],
 ) {
+    let indices = DepIndices {
+        deferred: deferred_index,
+        derive: derive_index,
+    };
     for rule in derives {
         let node_id = derive_index[&(rule.output_source.clone(), rule.output_fact.clone())];
+        add_derive_input_deps(rule, &indices, &mut deps[node_id]);
+        add_derive_expr_deps(rule, &indices, &mut deps[node_id]);
+    }
+}
 
-        if let Some(&dep) = derive_index.get(&(rule.left_source.clone(), rule.left_fact.clone())) {
-            deps[node_id].push(dep);
-        }
-        if rule.kind == crate::DerivedJoinKind::Union {
-            for union_ref in &rule.unions {
-                if let Some(&dep) = derive_index.get(union_ref) {
-                    deps[node_id].push(dep);
-                }
-            }
-        } else if rule.kind != crate::DerivedJoinKind::Transitive
-            && let Some(&dep) = derive_index.get(&(rule.right_source.clone(), rule.right_fact.clone()))
-        {
-            deps[node_id].push(dep);
-        }
-
-        // Wait for any deferred computed field on left, right, or union inputs since derive copies all fields.
-        for ((src, fact, _), &dep) in deferred_index {
-            let is_left = src == &rule.left_source && fact == &rule.left_fact;
-            let is_right =
-                rule.kind != crate::DerivedJoinKind::Union && src == &rule.right_source && fact == &rule.right_fact;
-            let is_union = rule.unions.iter().any(|(u_src, u_fact)| src == u_src && fact == u_fact);
-            if is_left || is_right || is_union {
-                deps[node_id].push(dep);
+fn add_derive_input_deps(rule: &DerivedRule, indices: &DepIndices<'_>, out: &mut Vec<usize>) {
+    if let Some(&dep) = indices.derive.get(&(rule.left_source.clone(), rule.left_fact.clone())) {
+        out.push(dep);
+    }
+    if rule.kind == crate::DerivedJoinKind::Union {
+        for union_ref in &rule.unions {
+            if let Some(&dep) = indices.derive.get(union_ref) {
+                out.push(dep);
             }
         }
-
-        let mut queries = Vec::new();
-        let mut captures = BTreeSet::new();
-        let mut resolves = Vec::new();
-        if let Some(filter) = &rule.filter {
-            collect_expr_deps(filter, &mut captures, &mut queries, &mut resolves);
-        }
-        for field in &rule.computed {
-            collect_expr_deps(&field.expr, &mut captures, &mut queries, &mut resolves);
-        }
-
-        for (query, lookup_field) in queries {
-            if let Some(&dep) = derive_index.get(&(query.source.clone(), query.fact.clone())) {
-                deps[node_id].push(dep);
-            }
-            for pair in &query.on {
-                if let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), pair.right.clone()))
-                {
-                    deps[node_id].push(dep);
-                }
-            }
-            if let Some(field) = lookup_field
-                && let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), field.to_string()))
-            {
-                deps[node_id].push(dep);
-            }
-        }
-
-        for query in resolves {
-            add_resolve_deps(node_id, query, deferred_index, derive_index, deps);
+    } else if rule.kind != crate::DerivedJoinKind::Transitive
+        && let Some(&dep) = indices
+            .derive
+            .get(&(rule.right_source.clone(), rule.right_fact.clone()))
+    {
+        out.push(dep);
+    }
+    // Wait for any deferred computed field on left, right, or union inputs since derive copies all fields.
+    for ((src, fact, _), &dep) in indices.deferred {
+        let is_left = src == &rule.left_source && fact == &rule.left_fact;
+        let is_right =
+            rule.kind != crate::DerivedJoinKind::Union && src == &rule.right_source && fact == &rule.right_fact;
+        let is_union = rule.unions.iter().any(|(u_src, u_fact)| src == u_src && fact == u_fact);
+        if is_left || is_right || is_union {
+            out.push(dep);
         }
     }
 }
 
-fn add_resolve_deps(
-    node_id: usize,
-    query: &ResolveQuery,
-    deferred_index: &BTreeMap<(String, String, String), usize>,
-    derive_index: &BTreeMap<(String, String), usize>,
-    deps: &mut [Vec<usize>],
-) {
-    if let Some(&dep) = derive_index.get(&(query.source.clone(), query.fact.clone())) {
-        deps[node_id].push(dep);
+fn add_derive_expr_deps(rule: &DerivedRule, indices: &DepIndices<'_>, out: &mut Vec<usize>) {
+    let mut queries = Vec::new();
+    let mut captures = BTreeSet::new();
+    let mut resolves = Vec::new();
+    if let Some(filter) = &rule.filter {
+        collect_expr_deps(filter, &mut captures, &mut queries, &mut resolves);
     }
-    if let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), query.key.clone())) {
-        deps[node_id].push(dep);
+    for field in &rule.computed {
+        collect_expr_deps(&field.expr, &mut captures, &mut queries, &mut resolves);
     }
-    if let Some(&dep) = deferred_index.get(&(query.source.clone(), query.fact.clone(), query.value.clone())) {
-        deps[node_id].push(dep);
+    for (query, lookup_field) in queries {
+        add_query_deps(None, query, lookup_field, indices, out);
+    }
+    for query in resolves {
+        add_resolve_deps_vec(query, indices, out);
     }
 }
 
@@ -500,24 +568,26 @@ fn collect_expr_deps<'a>(
         }
         WhereExpr::In { value, items, .. } => {
             collect_expr_deps(value, captures, queries, resolves);
-            for item in items {
-                collect_expr_deps(item, captures, queries, resolves);
-            }
+            collect_expr_deps_slice(items, captures, queries, resolves);
         }
         WhereExpr::Call { receiver, args, .. } => {
             collect_expr_deps(receiver, captures, queries, resolves);
-            for arg in args {
-                collect_expr_deps(arg, captures, queries, resolves);
-            }
+            collect_expr_deps_slice(args, captures, queries, resolves);
         }
         WhereExpr::Quantify { predicate, .. } => collect_expr_deps(predicate, captures, queries, resolves),
         WhereExpr::Item { index, .. } => collect_expr_deps(index, captures, queries, resolves),
-        WhereExpr::String(_)
-        | WhereExpr::Int(_)
-        | WhereExpr::Bool(_)
-        | WhereExpr::Contains { .. }
-        | WhereExpr::Count { .. }
-        | WhereExpr::ItemCount { .. } => {}
+        _ => {}
+    }
+}
+
+fn collect_expr_deps_slice<'a>(
+    exprs: &'a [WhereExpr],
+    captures: &mut BTreeSet<String>,
+    queries: &mut Vec<(&'a CrossFactQuery, Option<&'a str>)>,
+    resolves: &mut Vec<&'a ResolveQuery>,
+) {
+    for expr in exprs {
+        collect_expr_deps(expr, captures, queries, resolves);
     }
 }
 

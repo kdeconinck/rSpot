@@ -54,6 +54,9 @@ struct StagedUpdates {
     dirty: bool,
 }
 
+type EvalRef<'a> = (&'a str, EntryHeader, &'a SourceEval);
+type LoadedFlushParts<'a> = (Vec<EvalRef<'a>>, Vec<(String, StoredEntry)>);
+
 impl AnalysisCache {
     /// Loads the cache index if present and valid; otherwise starts with an empty cache.
     pub fn new(root: &Path, definition: &str) -> Self {
@@ -160,65 +163,52 @@ impl AnalysisCache {
         live_paths: Option<&HashSet<&str>>,
         moved_evals: &[(&'a str, CacheOptions, &'a SourceEval)],
     ) {
+        let Some(staged_map) = self.take_dirty_staged(live_paths) else {
+            return;
+        };
+        let moved_lookup: HashMap<(&'a str, u32, bool), &'a SourceEval> = moved_evals
+            .iter()
+            .map(|&(path, opts, eval)| ((path, opts.plan_index as u32, opts.need_facts), eval))
+            .collect();
+        let (eval_refs, untouched) = self.partition_loaded_entries(live_paths, &staged_map, &moved_lookup);
+        let mut kept_entries: Vec<(&str, &StoredEntry)> = Vec::new();
+        for (path, items) in &staged_map {
+            if live_paths.is_none_or(|live| live.contains(path.as_str())) {
+                kept_entries.extend(items.iter().map(|entry| (path.as_str(), entry)));
+            }
+        }
+        kept_entries.extend(untouched.iter().map(|(path, entry)| (path.as_str(), entry)));
+        let bytes = codec::encode_index_refs(self.def_digest, self.def_len, &eval_refs, &kept_entries);
+        write_index_atomic(&self.root, &bytes);
+    }
+
+    fn take_dirty_staged(&self, live_paths: Option<&HashSet<&str>>) -> Option<EntryMap> {
         let mut staged = self.staged.lock().expect("cache staged lock poisoned");
         let pruned = live_paths.is_some_and(|live| self.loaded.keys().any(|path| !live.contains(path.as_str())));
         if !staged.dirty && !pruned {
-            return;
+            return None;
         }
-
-        let mut moved_lookup: HashMap<(&'a str, u32, bool), &'a SourceEval> = HashMap::with_capacity(moved_evals.len());
-        for &(path, opts, eval) in moved_evals {
-            moved_lookup.insert((path, opts.plan_index as u32, opts.need_facts), eval);
-        }
-
-        let staged_map = std::mem::take(&mut staged.entries);
         staged.dirty = false;
-        drop(staged);
+        Some(std::mem::take(&mut staged.entries))
+    }
 
+    fn partition_loaded_entries<'a>(
+        &'a self,
+        live_paths: Option<&HashSet<&str>>,
+        staged_map: &EntryMap,
+        moved_lookup: &HashMap<(&'a str, u32, bool), &'a SourceEval>,
+    ) -> LoadedFlushParts<'a> {
         let mut eval_refs = Vec::new();
-        let mut kept_entries: Vec<(&str, &StoredEntry)> = Vec::new();
-        let mut untouched: Vec<(String, StoredEntry)> = Vec::new();
-
+        let mut untouched = Vec::new();
         for (path, slots) in &self.loaded {
             if live_paths.is_some_and(|live| !live.contains(path.as_str())) {
                 continue;
             }
             for slot in slots {
-                if staged_map.get(path.as_str()).is_some_and(|updates| {
-                    updates.iter().any(|u| {
-                        u.header.plan_index == slot.header.plan_index && u.header.need_facts == slot.header.need_facts
-                    })
-                }) {
-                    continue;
-                }
-                if let Some(&eval) = moved_lookup.get(&(path.as_str(), slot.header.plan_index, slot.header.need_facts))
-                {
-                    eval_refs.push((path.as_str(), slot.header, eval));
-                } else if let Some(payload) = slot.payload.lock().expect("cache slot lock poisoned").as_ref().cloned() {
-                    untouched.push((
-                        path.clone(),
-                        StoredEntry {
-                            header: slot.header,
-                            payload,
-                        },
-                    ));
-                }
+                classify_loaded_slot(path, slot, staged_map, moved_lookup, &mut eval_refs, &mut untouched);
             }
         }
-
-        for (path, items) in &staged_map {
-            if live_paths.is_some_and(|live| !live.contains(path.as_str())) {
-                continue;
-            }
-            for entry in items {
-                kept_entries.push((path.as_str(), entry));
-            }
-        }
-        for (path, entry) in &untouched {
-            kept_entries.push((path.as_str(), entry));
-        }
-        let bytes = codec::encode_index_refs(self.def_digest, self.def_len, &eval_refs, &kept_entries);
-        write_index_atomic(&self.root, &bytes);
+        (eval_refs, untouched)
     }
 
     /// Atomically writes updated entries to `.spot-cache/index.bin`, pruning paths not in `live_paths`.
@@ -254,28 +244,8 @@ impl AnalysisCache {
             .flatten()
             .map(|(mtime, checked_at)| StatStamp { mtime, checked_at });
 
-        if let Some(slot) = find_slot(&self.loaded, file.path(), options)
-            && slot.header.file_len == file_len
-            && slot.header.file_digest == file_digest
-        {
-            let maybe_payload = slot.payload.lock().expect("cache slot lock poisoned").as_ref().cloned();
-            if let Some(payload) = maybe_payload {
-                let entry = StoredEntry {
-                    header: slot.header,
-                    payload,
-                };
-                if let Some(eval) = entry.to_eval(file.id(), file.path(), Some(file.text()), options.symbol_count) {
-                    if let Some(stat) = current_stat
-                        && needs_stat_refresh(slot.header.stat, stat)
-                    {
-                        let mut refreshed = entry;
-                        refreshed.header.stat = Some(stat);
-                        self.stage(file.path(), refreshed);
-                    }
-
-                    return Ok(eval);
-                }
-            }
+        if let Some(eval) = self.try_verified_cache_hit(file, options, file_len, file_digest, current_stat) {
+            return Ok(eval);
         }
 
         let result = evaluate()?;
@@ -290,6 +260,34 @@ impl AnalysisCache {
         self.stage(file.path(), stored);
 
         Ok(result)
+    }
+
+    fn try_verified_cache_hit(
+        &self,
+        file: &SourceFile,
+        options: CacheOptions,
+        file_len: u64,
+        file_digest: Digest128,
+        current_stat: Option<StatStamp>,
+    ) -> Option<SourceEval> {
+        let slot = find_slot(&self.loaded, file.path(), options)?;
+        if slot.header.file_len != file_len || slot.header.file_digest != file_digest {
+            return None;
+        }
+        let payload = slot.payload.lock().expect("cache slot lock poisoned").as_ref()?.clone();
+        let entry = StoredEntry {
+            header: slot.header,
+            payload,
+        };
+        let eval = entry.to_eval(file.id(), file.path(), Some(file.text()), options.symbol_count)?;
+        if let Some(stat) = current_stat
+            && needs_stat_refresh(slot.header.stat, stat)
+        {
+            let mut refreshed = entry;
+            refreshed.header.stat = Some(stat);
+            self.stage(file.path(), refreshed);
+        }
+        Some(eval)
     }
 
     fn stage(&self, path: &str, entry: StoredEntry) {
@@ -335,23 +333,23 @@ impl FileStamp {
                 secs: i64::try_from(dur.as_secs()).ok()?,
                 nanos: dur.subsec_nanos(),
             }),
-            Err(err) => {
-                let dur = err.duration();
-                let whole = i64::try_from(dur.as_secs()).ok()?;
-                let nanos = dur.subsec_nanos();
-                if nanos == 0 {
-                    Some(Self {
-                        secs: whole.checked_neg()?,
-                        nanos: 0,
-                    })
-                } else {
-                    Some(Self {
-                        secs: whole.checked_neg()?.checked_sub(1)?,
-                        nanos: 1_000_000_000 - nanos,
-                    })
-                }
-            }
+            Err(err) => Self::from_pre_epoch(err.duration()),
         }
+    }
+
+    fn from_pre_epoch(dur: std::time::Duration) -> Option<Self> {
+        let whole = i64::try_from(dur.as_secs()).ok()?;
+        let nanos = dur.subsec_nanos();
+        if nanos == 0 {
+            return Some(Self {
+                secs: whole.checked_neg()?,
+                nanos: 0,
+            });
+        }
+        Some(Self {
+            secs: whole.checked_neg()?.checked_sub(1)?,
+            nanos: 1_000_000_000 - nanos,
+        })
     }
 
     /// Returns the current system wall-clock timestamp.
@@ -369,6 +367,40 @@ pub struct CacheOptions {
     pub need_facts: bool,
     /// Number of symbols available to validate decoded diagnostic IDs.
     pub symbol_count: usize,
+}
+
+fn classify_loaded_slot<'a>(
+    path: &'a str,
+    slot: &LoadedSlot,
+    staged_map: &EntryMap,
+    moved_lookup: &HashMap<(&'a str, u32, bool), &'a SourceEval>,
+    eval_refs: &mut Vec<EvalRef<'a>>,
+    untouched: &mut Vec<(String, StoredEntry)>,
+) {
+    if is_staged_override(staged_map, path, slot.header) {
+        return;
+    }
+    if let Some(&eval) = moved_lookup.get(&(path, slot.header.plan_index, slot.header.need_facts)) {
+        eval_refs.push((path, slot.header, eval));
+        return;
+    }
+    if let Some(payload) = slot.payload.lock().expect("cache slot lock poisoned").as_ref().cloned() {
+        untouched.push((
+            path.to_string(),
+            StoredEntry {
+                header: slot.header,
+                payload,
+            },
+        ));
+    }
+}
+
+fn is_staged_override(staged_map: &EntryMap, path: &str, header: EntryHeader) -> bool {
+    staged_map.get(path).is_some_and(|updates| {
+        updates
+            .iter()
+            .any(|u| u.header.plan_index == header.plan_index && u.header.need_facts == header.need_facts)
+    })
 }
 
 fn find_slot<'a>(

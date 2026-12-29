@@ -23,13 +23,7 @@ pub(super) fn expand(name: &str, span: Span) -> Result<SourceAst, DefParseError>
 fn relocate(ast: &mut SourceAst, span: Span) {
     ast.name_span = span;
     for comment in &mut ast.comments {
-        match comment {
-            CommentSpecAst::Line { prefix } => prefix.span = span,
-            CommentSpecAst::Block { start, end } => {
-                start.span = span;
-                end.span = span;
-            }
-        }
+        relocate_comment(comment, span);
     }
     for string in &mut ast.strings {
         string.start.span = span;
@@ -47,6 +41,16 @@ fn relocate(ast: &mut SourceAst, span: Span) {
     }
 }
 
+fn relocate_comment(comment: &mut CommentSpecAst, span: Span) {
+    match comment {
+        CommentSpecAst::Line { prefix } => prefix.span = span,
+        CommentSpecAst::Block { start, end } => {
+            start.span = span;
+            end.span = span;
+        }
+    }
+}
+
 fn relocate_pattern(item: &mut PatternItemAst, location: Span) {
     match item {
         PatternItemAst::Literal(literal) => literal.span = location,
@@ -54,9 +58,7 @@ fn relocate_pattern(item: &mut PatternItemAst, location: Span) {
         | PatternItemAst::Named { span, .. }
         | PatternItemAst::Ellipsis { span } => *span = location,
         PatternItemAst::Seq(items) | PatternItemAst::Alt(items) => {
-            for item in items {
-                relocate_pattern(item, location);
-            }
+            items.iter_mut().for_each(|item| relocate_pattern(item, location));
         }
         PatternItemAst::Optional(inner) | PatternItemAst::ZeroOrMore(inner) | PatternItemAst::OneOrMore(inner) => {
             relocate_pattern(inner, location)

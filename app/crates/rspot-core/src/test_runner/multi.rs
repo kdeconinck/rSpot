@@ -165,31 +165,36 @@ impl MultiEvalState {
         for plan in plans {
             let source_name = interner.resolve(plan.name).to_string();
             let need_facts = !plan.unique_rules.is_empty() || flags.has_any;
-            let mut plan_facts = Vec::new();
-
-            for &source_id in file_ids {
-                let file = sources.get(source_id);
-
-                if !plan.matches_path(file.path()) {
-                    continue;
-                }
-
-                self.record(evaluate_source(plan, file), |state| &mut state.diagnostics);
-
-                if need_facts {
-                    match extract_facts(plan, file) {
-                        Ok(found) => plan_facts.extend(found),
-                        Err(found) => self.errors.extend(found),
-                    }
-                }
-            }
-
+            let plan_facts = self.evaluate_plan_files(plan, sources, file_ids, need_facts);
             if !flags.has_cross_computed && !plan.unique_rules.is_empty() {
                 self.record(evaluate_unique(plan, &plan_facts), |state| &mut state.diagnostics);
             }
-
             self.facts_by_source.insert(source_name, plan_facts);
         }
+    }
+
+    fn evaluate_plan_files(
+        &mut self,
+        plan: &SourcePlan,
+        sources: &SourceTable,
+        file_ids: &[crate::SourceId],
+        need_facts: bool,
+    ) -> Vec<FactInstance> {
+        let mut plan_facts = Vec::new();
+        for &source_id in file_ids {
+            let file = sources.get(source_id);
+            if !plan.matches_path(file.path()) {
+                continue;
+            }
+            self.record(evaluate_source(plan, file), |state| &mut state.diagnostics);
+            if need_facts {
+                match extract_facts(plan, file) {
+                    Ok(found) => plan_facts.extend(found),
+                    Err(found) => self.errors.extend(found),
+                }
+            }
+        }
+        plan_facts
     }
 
     fn evaluate_cross_source(

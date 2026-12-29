@@ -16,21 +16,23 @@ pub fn run_tests(plan: &SourcePlan, tests: &[TestAst], interner: &Interner) -> V
 pub fn run_tests_on_plans(plans: &[SourcePlan], tests: &[TestAst], interner: &Interner) -> Vec<TestResult> {
     tests
         .iter()
-        .map(|test| {
-            match plans
-                .iter()
-                .find(|plan| interner.resolve(plan.name) == test.source_name)
-            {
-                Some(plan) => run_single(plan, test, interner),
-                None => TestResult {
-                    name: test.name.clone(),
-                    outcome: TestOutcome::Failed(TestFailure::UnknownSource {
-                        name: test.source_name.clone(),
-                    }),
-                },
-            }
-        })
+        .map(|test| run_single_on_plans(plans, test, interner))
         .collect()
+}
+
+fn run_single_on_plans(plans: &[SourcePlan], test: &TestAst, interner: &Interner) -> TestResult {
+    let Some(plan) = plans
+        .iter()
+        .find(|plan| interner.resolve(plan.name) == test.source_name)
+    else {
+        return TestResult {
+            name: test.name.clone(),
+            outcome: TestOutcome::Failed(TestFailure::UnknownSource {
+                name: test.source_name.clone(),
+            }),
+        };
+    };
+    run_single(plan, test, interner)
 }
 
 fn run_single(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> TestResult {
@@ -192,17 +194,17 @@ impl TestContext<'_> {
     fn format_actual(&self) -> Vec<String> {
         self.diagnostics
             .iter()
-            .map(|diag| {
-                let rule = self.interner.resolve(diag.rule_id);
-                match diag.location {
-                    Some(loc) => {
-                        let line = self.sources.get(loc.source).position(loc.span.start).line;
-                        format!("{rule}@{line}")
-                    }
-                    None => rule.to_string(),
-                }
-            })
+            .map(|diag| self.format_diagnostic_ref(diag))
             .collect()
+    }
+
+    fn format_diagnostic_ref(&self, diag: &Diagnostic) -> String {
+        let rule = self.interner.resolve(diag.rule_id);
+        let Some(loc) = diag.location else {
+            return rule.to_string();
+        };
+        let line = self.sources.get(loc.source).position(loc.span.start).line;
+        format!("{rule}@{line}")
     }
 }
 

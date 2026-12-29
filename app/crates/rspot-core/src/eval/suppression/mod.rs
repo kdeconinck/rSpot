@@ -65,23 +65,29 @@ pub fn collect_suppressions(file: &SourceFile, ignore: IgnoreRules<'_>) -> Vec<S
     for comment in scan_comments(text, ignore) {
         let body = &text[comment.body_start..comment.body_end];
         let target_lines = resolve_target_lines(file, comment);
-
-        for line_text in body.split('\n') {
-            let line_text = line_text.strip_suffix('\r').unwrap_or(line_text);
-
-            for (targets, reason) in parse_directives(line_text) {
-                for &line in &target_lines {
-                    suppressions.push(Suppression {
-                        line,
-                        targets: targets.clone(),
-                        reason: reason.clone(),
-                    });
-                }
-            }
-        }
+        collect_comment_suppressions(body, &target_lines, &mut suppressions);
     }
 
     suppressions
+}
+
+fn collect_comment_suppressions(body: &str, target_lines: &[u32], out: &mut Vec<Suppression>) {
+    for line_text in body.split('\n') {
+        let line_text = line_text.strip_suffix('\r').unwrap_or(line_text);
+        push_directive_suppressions(line_text, target_lines, out);
+    }
+}
+
+fn push_directive_suppressions(line_text: &str, target_lines: &[u32], out: &mut Vec<Suppression>) {
+    for (targets, reason) in parse_directives(line_text) {
+        for &line in target_lines {
+            out.push(Suppression {
+                line,
+                targets: targets.clone(),
+                reason: reason.clone(),
+            });
+        }
+    }
 }
 
 /// Removes diagnostics emitted for `file` that match `spot:ignore` directives in `ignore`.
@@ -152,50 +158,12 @@ pub fn filter_suppressed_diagnostics_detailed(
         return Vec::new();
     }
 
-    let mut by_source: BTreeMap<SourceId, Vec<Suppression>> = BTreeMap::new();
-
-    for diagnostic in diagnostics.iter() {
-        let Some(location) = diagnostic.location else {
-            continue;
-        };
-        by_source.entry(location.source).or_insert_with(|| {
-            let file = sources.get(location.source);
-            let mut collected = Vec::new();
-
-            for plan in plans.iter().filter(|plan| plan.matches_path(file.path())) {
-                let ignore = IgnoreRules {
-                    comments: &plan.comments,
-                    strings: &plan.strings,
-                    interpolations: &plan.interpolations,
-                };
-                collected.extend(collect_suppressions(file, ignore));
-            }
-
-            collected
-        });
-    }
-
+    let by_source = index_suppressions_by_source(diagnostics, plans, sources);
     let mut suppressed = Vec::new();
     let mut kept = Vec::with_capacity(diagnostics.len());
 
     for diagnostic in diagnostics.drain(..) {
-        let matched = diagnostic.location.and_then(|location| {
-            by_source.get(&location.source).and_then(|suppressions| {
-                if suppressions.is_empty() {
-                    return None;
-                }
-
-                let line = sources.get(location.source).position(location.span.start).line;
-                let rule_id = interner.resolve(diagnostic.rule_id);
-
-                suppressions
-                    .iter()
-                    .find(|sup| sup.line == line && sup.matches_rule(rule_id))
-                    .cloned()
-            })
-        });
-
-        match matched {
+        match find_matching_suppression(&diagnostic, &by_source, sources, interner) {
             Some(suppression) => suppressed.push(SuppressedDiagnostic {
                 diagnostic,
                 suppression,
@@ -207,6 +175,55 @@ pub fn filter_suppressed_diagnostics_detailed(
     *diagnostics = kept;
 
     suppressed
+}
+
+fn index_suppressions_by_source(
+    diagnostics: &[Diagnostic],
+    plans: &[SourcePlan],
+    sources: &SourceTable,
+) -> BTreeMap<SourceId, Vec<Suppression>> {
+    let mut by_source = BTreeMap::new();
+    for diagnostic in diagnostics {
+        let Some(location) = diagnostic.location else {
+            continue;
+        };
+        by_source
+            .entry(location.source)
+            .or_insert_with(|| collect_source_suppressions(sources.get(location.source), plans));
+    }
+    by_source
+}
+
+fn collect_source_suppressions(file: &SourceFile, plans: &[SourcePlan]) -> Vec<Suppression> {
+    let mut collected = Vec::new();
+    for plan in plans.iter().filter(|plan| plan.matches_path(file.path())) {
+        let ignore = IgnoreRules {
+            comments: &plan.comments,
+            strings: &plan.strings,
+            interpolations: &plan.interpolations,
+        };
+        collected.extend(collect_suppressions(file, ignore));
+    }
+    collected
+}
+
+fn find_matching_suppression(
+    diagnostic: &Diagnostic,
+    by_source: &BTreeMap<SourceId, Vec<Suppression>>,
+    sources: &SourceTable,
+    interner: &Interner,
+) -> Option<Suppression> {
+    let location = diagnostic.location?;
+    let suppressions = by_source.get(&location.source)?;
+    if suppressions.is_empty() {
+        return None;
+    }
+    let line = sources.get(location.source).position(location.span.start).line;
+    let rule_id = interner.resolve(diagnostic.rule_id);
+    suppressions
+        .iter()
+        .find(|sup| sup.line == line && sup.matches_rule(rule_id))
+        .cloned()
 }
 
 fn resolve_target_lines(file: &SourceFile, comment: CommentSpan) -> Vec<u32> {

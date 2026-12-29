@@ -77,33 +77,18 @@ impl Command for AnalyzeCommand {
     }
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
-        let opts = match AnalyzeOptions::parse(args, io) {
-            Ok(opts) => opts,
-            Err(message) => {
-                io.write_error(&message);
-                return ExitCode::FAILURE;
-            }
+        let Some((opts, loaded)) = load_analyze_inputs(args, io) else {
+            return ExitCode::FAILURE;
         };
-        io.color = opts.color;
-
-        let def_path = Path::new(&args.positionals()[0]);
         let target_dir = Path::new(&args.positionals()[1]);
         let started = Instant::now();
-        let loaded = match load_definition(def_path) {
-            Ok(loaded) => loaded,
-            Err(message) => {
-                io.write_error(&message);
-                return ExitCode::FAILURE;
-            }
-        };
-
         let cache = opts.use_cache.then(|| AnalysisCache::new(target_dir, &loaded.text));
         let suite = &loaded.suite;
-        let (files, mut diagnostics, suppressed_entries) =
-            match run_analysis(suite, target_dir, cache.as_ref(), &opts.rule_filter, io) {
-                Some(outcome) => outcome,
-                None => return ExitCode::FAILURE,
-            };
+        let Some((files, mut diagnostics, suppressed_entries)) =
+            run_analysis(suite, target_dir, cache.as_ref(), &opts.rule_filter, io)
+        else {
+            return ExitCode::FAILURE;
+        };
 
         if let Some(path) = opts.write_baseline_path {
             return save_baseline(path, opts.format, &diagnostics, &files, &suite.interner, io);
@@ -134,6 +119,28 @@ impl Command for AnalyzeCommand {
             ExitCode::FAILURE
         } else {
             ExitCode::SUCCESS
+        }
+    }
+}
+
+fn load_analyze_inputs<'a>(
+    args: &'a ParsedArgs,
+    io: &mut CommandIo<'_>,
+) -> Option<(AnalyzeOptions<'a>, LoadedDefinition)> {
+    let opts = match AnalyzeOptions::parse(args, io) {
+        Ok(opts) => opts,
+        Err(message) => {
+            io.write_error(&message);
+            return None;
+        }
+    };
+    io.color = opts.color;
+    let def_path = Path::new(&args.positionals()[0]);
+    match load_definition(def_path) {
+        Ok(loaded) => Some((opts, loaded)),
+        Err(message) => {
+            io.write_error(&message);
+            None
         }
     }
 }
@@ -202,26 +209,44 @@ fn run_analysis(
     io: &mut CommandIo<'_>,
 ) -> Option<(SourceTable, Vec<Diagnostic>, Vec<SuppressedDiagnostic>)> {
     if let Some(cache) = cache {
-        let discovered = match discover_sources(suite, target_dir) {
-            Ok(items) => items,
-            Err(message) => {
-                io.write_error(&message);
-                return None;
-            }
-        };
-        match run_suite_cached(suite, &discovered, cache, rule_filter) {
-            Ok(outcome) => return Some(outcome),
-            Err(RunFailure::Io(message)) => {
-                io.write_error(&message);
-                return None;
-            }
-            Err(RunFailure::Eval { files, errors }) => {
-                write_eval_errors(&errors, &files, &suite.interner, io);
-                return None;
-            }
+        return run_cached_analysis(suite, target_dir, cache, rule_filter, io);
+    }
+    run_uncached_analysis(suite, target_dir, rule_filter, io)
+}
+
+fn run_cached_analysis(
+    suite: &CompiledSuite,
+    target_dir: &Path,
+    cache: &AnalysisCache,
+    rule_filter: &RuleFilter,
+    io: &mut CommandIo<'_>,
+) -> Option<(SourceTable, Vec<Diagnostic>, Vec<SuppressedDiagnostic>)> {
+    let discovered = match discover_sources(suite, target_dir) {
+        Ok(items) => items,
+        Err(message) => {
+            io.write_error(&message);
+            return None;
+        }
+    };
+    match run_suite_cached(suite, &discovered, cache, rule_filter) {
+        Ok(outcome) => Some(outcome),
+        Err(RunFailure::Io(message)) => {
+            io.write_error(&message);
+            None
+        }
+        Err(RunFailure::Eval { files, errors }) => {
+            write_eval_errors(&errors, &files, &suite.interner, io);
+            None
         }
     }
+}
 
+fn run_uncached_analysis(
+    suite: &CompiledSuite,
+    target_dir: &Path,
+    rule_filter: &RuleFilter,
+    io: &mut CommandIo<'_>,
+) -> Option<(SourceTable, Vec<Diagnostic>, Vec<SuppressedDiagnostic>)> {
     let files = match load_sources(suite, target_dir) {
         Ok(table) => table,
         Err(message) => {
@@ -276,44 +301,57 @@ struct AnalysisReport<'a> {
 }
 
 fn emit_analysis_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
+    match report.opts.format {
+        OutputFormat::Text => emit_text_report(report, io),
+        OutputFormat::Github => emit_github_report(report, io),
+        OutputFormat::Json | OutputFormat::Sarif | OutputFormat::Html => emit_machine_report(report, io),
+    }
+}
+
+fn emit_text_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
     let suite = &report.loaded.suite;
     let opts = report.opts;
-    if opts.format == OutputFormat::Text {
-        render_output(
-            report.diagnostics,
-            report.files,
-            &suite.interner,
-            report.counts,
-            report.notes,
-            report.elapsed,
-            opts.group_by,
-            FindingOptions {
-                color: opts.color,
-                show_snippets: opts.show_snippets,
-            },
-            io,
-        );
-        if opts.show_suppressed && !report.suppressed_entries.is_empty() {
-            render_suppressed(report.suppressed_entries, report.files, &suite.interner, opts.color, io);
-        }
-        return;
+    render_output(
+        report.diagnostics,
+        report.files,
+        &suite.interner,
+        report.counts,
+        report.notes,
+        report.elapsed,
+        opts.group_by,
+        FindingOptions {
+            color: opts.color,
+            show_snippets: opts.show_snippets,
+        },
+        io,
+    );
+    if opts.show_suppressed && !report.suppressed_entries.is_empty() {
+        render_suppressed(report.suppressed_entries, report.files, &suite.interner, opts.color, io);
     }
+}
 
-    if opts.format == OutputFormat::Github {
-        let workspace = std::env::var_os("GITHUB_WORKSPACE");
-        let prefix = github_path_prefix(workspace.as_deref().map(Path::new), report.target_dir);
-        let body = format_github(report.diagnostics, report.files, &suite.interner, prefix.as_deref());
-        if !body.is_empty() {
-            let _ = writeln!(io.stdout, "{body}");
-        }
-        let _ = writeln!(
-            io.stdout,
-            "{}",
-            format_summary(report.files.len(), report.counts, report.notes, report.elapsed, false)
-        );
-        return;
+fn emit_github_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
+    let workspace = std::env::var_os("GITHUB_WORKSPACE");
+    let prefix = github_path_prefix(workspace.as_deref().map(Path::new), report.target_dir);
+    let body = format_github(
+        report.diagnostics,
+        report.files,
+        &report.loaded.suite.interner,
+        prefix.as_deref(),
+    );
+    if !body.is_empty() {
+        let _ = writeln!(io.stdout, "{body}");
     }
+    let _ = writeln!(
+        io.stdout,
+        "{}",
+        format_summary(report.files.len(), report.counts, report.notes, report.elapsed, false)
+    );
+}
 
+fn emit_machine_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
+    let suite = &report.loaded.suite;
+    let opts = report.opts;
     let rule_tags = matches!(opts.format, OutputFormat::Sarif | OutputFormat::Html).then(|| collect_rule_tags(suite));
     let playground_json = (opts.format == OutputFormat::Html).then(|| {
         build_playground_bundles(report.loaded, report.diagnostics, report.files, Some(report.target_dir)).to_json()

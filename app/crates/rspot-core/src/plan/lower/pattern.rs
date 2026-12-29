@@ -76,70 +76,56 @@ pub(super) fn validate_guaranteed_captures(
     Ok(caps)
 }
 
-fn collect_item_captures(item: &PatternItemAst, fallback_span: crate::Span) -> Result<BTreeSet<String>, LowerError> {
+fn collect_item_captures(item: &PatternItemAst, fallback_span: Span) -> Result<BTreeSet<String>, LowerError> {
     match item {
         PatternItemAst::Capture { name, name_span, inner } => {
             let mut caps = collect_item_captures(inner, *name_span)?;
             caps.insert(name.clone());
-
             Ok(caps)
         }
         PatternItemAst::Seq(items) => validate_guaranteed_captures(items, fallback_span),
         PatternItemAst::OneOrMore(inner) => collect_item_captures(inner, fallback_span),
-        PatternItemAst::Optional(inner) | PatternItemAst::ZeroOrMore(inner) => {
-            let inner_caps = collect_item_captures(inner, fallback_span)?;
-
-            if let Some(first) = inner_caps.first() {
-                return Err(LowerError::new(
-                    format!("capture '{first}' inside an optional group is not guaranteed to match"),
-                    fallback_span,
-                ));
-            }
-
-            Ok(BTreeSet::new())
-        }
-        PatternItemAst::Alt(branches) => {
-            let mut iter = branches.iter();
-            let Some(first_branch) = iter.next() else {
-                return Ok(BTreeSet::new());
-            };
-
-            let first_caps = collect_item_captures(first_branch, fallback_span)?;
-            let mut common = first_caps.clone();
-            let mut all = first_caps;
-
-            for branch in iter {
-                let branch_caps = collect_item_captures(branch, fallback_span)?;
-                common.retain(|name| branch_caps.contains(name));
-                all.extend(branch_caps);
-            }
-
-            if let Some(missing) = all.difference(&common).next() {
-                return Err(LowerError::new(
-                    format!("capture '{missing}' is not bound on every alternation branch"),
-                    fallback_span,
-                ));
-            }
-
-            Ok(common)
-        }
+        PatternItemAst::Optional(inner) | PatternItemAst::ZeroOrMore(inner) => reject_inner_captures(
+            inner,
+            fallback_span,
+            "inside an optional group is not guaranteed to match",
+        ),
+        PatternItemAst::Alt(branches) => collect_alt_captures(branches, fallback_span),
         PatternItemAst::Lookahead { inner, span, .. } | PatternItemAst::Lookbehind { inner, span, .. } => {
-            let inner_caps = collect_item_captures(inner, *span)?;
-
-            if let Some(first) = inner_caps.first() {
-                return Err(LowerError::new(
-                    format!("capture '{first}' is not allowed inside a lookahead/lookbehind assertion"),
-                    *span,
-                ));
-            }
-
-            Ok(BTreeSet::new())
+            reject_inner_captures(inner, *span, "is not allowed inside a lookahead/lookbehind assertion")
         }
-        PatternItemAst::Literal(_)
-        | PatternItemAst::Builtin { .. }
-        | PatternItemAst::Named { .. }
-        | PatternItemAst::Ellipsis { .. } => Ok(BTreeSet::new()),
+        _ => Ok(BTreeSet::new()),
     }
+}
+
+fn reject_inner_captures(inner: &PatternItemAst, span: Span, reason: &str) -> Result<BTreeSet<String>, LowerError> {
+    let inner_caps = collect_item_captures(inner, span)?;
+    if let Some(first) = inner_caps.first() {
+        return Err(LowerError::new(format!("capture '{first}' {reason}"), span));
+    }
+    Ok(BTreeSet::new())
+}
+
+fn collect_alt_captures(branches: &[PatternItemAst], fallback_span: Span) -> Result<BTreeSet<String>, LowerError> {
+    let mut iter = branches.iter();
+    let Some(first_branch) = iter.next() else {
+        return Ok(BTreeSet::new());
+    };
+    let first_caps = collect_item_captures(first_branch, fallback_span)?;
+    let mut common = first_caps.clone();
+    let mut all = first_caps;
+    for branch in iter {
+        let branch_caps = collect_item_captures(branch, fallback_span)?;
+        common.retain(|name| branch_caps.contains(name));
+        all.extend(branch_caps);
+    }
+    if let Some(missing) = all.difference(&common).next() {
+        return Err(LowerError::new(
+            format!("capture '{missing}' is not bound on every alternation branch"),
+            fallback_span,
+        ));
+    }
+    Ok(common)
 }
 
 pub(super) fn lower_rule_steps(
@@ -152,26 +138,27 @@ pub(super) fn lower_rule_steps(
 
     for (index, item) in items.iter().enumerate() {
         if let PatternItemAst::Ellipsis { span } = item {
-            if index == 0 {
-                return Err(LowerError::new("'...' cannot start a pattern", *span));
-            }
-
-            if index + 1 == items.len() {
-                return Err(LowerError::new("'...' must be followed by an anchor token", *span));
-            }
-
-            if matches!(steps.last(), Some(RuleStep::Skip)) {
-                return Err(LowerError::new("consecutive '...' skips are not allowed", *span));
-            }
-
+            validate_ellipsis_step(index, items.len(), &steps, *span)?;
             steps.push(RuleStep::Skip);
             continue;
         }
-
         steps.push(lower_pattern_item(item, ctx, tokens, local.as_deref_mut())?);
     }
 
     Ok(steps)
+}
+
+fn validate_ellipsis_step(index: usize, total: usize, steps: &[RuleStep], span: Span) -> Result<(), LowerError> {
+    if index == 0 {
+        return Err(LowerError::new("'...' cannot start a pattern", span));
+    }
+    if index + 1 == total {
+        return Err(LowerError::new("'...' must be followed by an anchor token", span));
+    }
+    if matches!(steps.last(), Some(RuleStep::Skip)) {
+        return Err(LowerError::new("consecutive '...' skips are not allowed", span));
+    }
+    Ok(())
 }
 
 fn register_delim_step(open: &str, close: &str, tokens: &mut Vec<TokenDef>) -> RuleStep {
@@ -188,74 +175,63 @@ pub(super) fn lower_pattern_item(
     item: &PatternItemAst,
     ctx: &LowerCtx<'_>,
     tokens: &mut Vec<TokenDef>,
+    local: Option<&mut LocalPatterns>,
+) -> Result<RuleStep, LowerError> {
+    match item {
+        PatternItemAst::Literal(lit) => lower_literal_step(&lit.value, lit.span, tokens),
+        PatternItemAst::Builtin { kind, .. } => Ok(lower_builtin_pattern(*kind, tokens)),
+        PatternItemAst::Named { name, span } => lower_named_token_or_pattern(name, *span, ctx, tokens, local),
+        PatternItemAst::Ellipsis { span } => Err(LowerError::new(
+            "'...' must appear directly between anchor tokens",
+            *span,
+        )),
+        PatternItemAst::Seq(items) => Ok(RuleStep::Seq(lower_rule_steps(items, ctx, tokens, local)?)),
+        PatternItemAst::Alt(branches) => lower_alt_steps(branches, ctx, tokens, local),
+        PatternItemAst::Optional(inner) => Ok(RuleStep::Optional(Box::new(lower_pattern_item(
+            inner, ctx, tokens, local,
+        )?))),
+        PatternItemAst::ZeroOrMore(inner) => Ok(RuleStep::ZeroOrMore(Box::new(lower_pattern_item(
+            inner, ctx, tokens, local,
+        )?))),
+        PatternItemAst::OneOrMore(inner) => Ok(RuleStep::OneOrMore(Box::new(lower_pattern_item(
+            inner, ctx, tokens, local,
+        )?))),
+        PatternItemAst::Capture { name, inner, .. } => Ok(RuleStep::Capture {
+            name: name.clone(),
+            inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
+        }),
+        PatternItemAst::Lookahead { negated, inner, .. } => Ok(RuleStep::Lookahead {
+            negated: *negated,
+            inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
+        }),
+        PatternItemAst::Lookbehind { negated, inner, .. } => Ok(RuleStep::Lookbehind {
+            negated: *negated,
+            inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
+        }),
+    }
+}
+
+fn lower_literal_step(value: &str, span: Span, tokens: &mut Vec<TokenDef>) -> Result<RuleStep, LowerError> {
+    if value.is_empty() {
+        return Err(LowerError::new("forbidden literal must not be empty", span));
+    }
+    Ok(RuleStep::Token(intern_token(
+        tokens,
+        TokenPattern::Literal(value.to_string()),
+    )))
+}
+
+fn lower_alt_steps(
+    branches: &[PatternItemAst],
+    ctx: &LowerCtx<'_>,
+    tokens: &mut Vec<TokenDef>,
     mut local: Option<&mut LocalPatterns>,
 ) -> Result<RuleStep, LowerError> {
-    let pattern = match item {
-        PatternItemAst::Literal(literal) => {
-            if literal.value.is_empty() {
-                return Err(LowerError::new("forbidden literal must not be empty", literal.span));
-            }
-
-            TokenPattern::Literal(literal.value.clone())
-        }
-        PatternItemAst::Builtin { kind, .. } => return Ok(lower_builtin_pattern(*kind, tokens)),
-        PatternItemAst::Named { name, span } => {
-            return lower_named_token_or_pattern(name, *span, ctx, tokens, local);
-        }
-        PatternItemAst::Ellipsis { span } => {
-            return Err(LowerError::new(
-                "'...' must appear directly between anchor tokens",
-                *span,
-            ));
-        }
-        PatternItemAst::Seq(items) => {
-            return Ok(RuleStep::Seq(lower_rule_steps(items, ctx, tokens, local)?));
-        }
-        PatternItemAst::Alt(branches) => {
-            let mut lowered = Vec::with_capacity(branches.len());
-
-            for branch in branches {
-                lowered.push(lower_pattern_item(branch, ctx, tokens, local.as_deref_mut())?);
-            }
-
-            return Ok(RuleStep::Alt(lowered));
-        }
-        PatternItemAst::Optional(inner) => {
-            return Ok(RuleStep::Optional(Box::new(lower_pattern_item(
-                inner, ctx, tokens, local,
-            )?)));
-        }
-        PatternItemAst::ZeroOrMore(inner) => {
-            return Ok(RuleStep::ZeroOrMore(Box::new(lower_pattern_item(
-                inner, ctx, tokens, local,
-            )?)));
-        }
-        PatternItemAst::OneOrMore(inner) => {
-            return Ok(RuleStep::OneOrMore(Box::new(lower_pattern_item(
-                inner, ctx, tokens, local,
-            )?)));
-        }
-        PatternItemAst::Capture { name, inner, .. } => {
-            return Ok(RuleStep::Capture {
-                name: name.clone(),
-                inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
-            });
-        }
-        PatternItemAst::Lookahead { negated, inner, .. } => {
-            return Ok(RuleStep::Lookahead {
-                negated: *negated,
-                inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
-            });
-        }
-        PatternItemAst::Lookbehind { negated, inner, .. } => {
-            return Ok(RuleStep::Lookbehind {
-                negated: *negated,
-                inner: Box::new(lower_pattern_item(inner, ctx, tokens, local)?),
-            });
-        }
-    };
-
-    Ok(RuleStep::Token(intern_token(tokens, pattern)))
+    let mut lowered = Vec::with_capacity(branches.len());
+    for branch in branches {
+        lowered.push(lower_pattern_item(branch, ctx, tokens, local.as_deref_mut())?);
+    }
+    Ok(RuleStep::Alt(lowered))
 }
 
 fn lower_builtin_pattern(kind: BuiltinToken, tokens: &mut Vec<TokenDef>) -> RuleStep {

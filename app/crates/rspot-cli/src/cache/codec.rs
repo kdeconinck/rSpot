@@ -98,43 +98,49 @@ fn write_entry(out: &mut Vec<u8>, path: &str, entry: &StoredEntry) {
 
 fn write_entry_eval(out: &mut Vec<u8>, path: &str, header: EntryHeader, eval: &SourceEval) {
     write_header(out, path, header);
-
     let diag_count = eval.diagnostics.iter().filter(|d| d.location.is_some()).count();
     write_u32(out, diag_count as u32);
     for diagnostic in &eval.diagnostics {
-        let Some(location) = diagnostic.location else {
-            continue;
-        };
-        let severity = match diagnostic.severity {
-            Severity::Info => SEV_INFO,
-            Severity::Warn => SEV_WARN,
-            Severity::Error => SEV_ERROR,
-        };
-        write_u32(out, diagnostic.rule_id.0);
-        out.push(severity);
-        write_u32(out, location.span.start);
-        write_u32(out, location.span.end);
-        write_str(out, &diagnostic.message);
-        match &diagnostic.why {
-            Some(why) => {
-                out.push(1);
-                write_str(out, why);
-            }
-            None => out.push(0),
-        }
+        write_eval_diagnostic(out, diagnostic);
     }
-
     write_u32(out, eval.facts.len() as u32);
     for fact in &eval.facts {
-        write_str(out, &fact.fact_name);
-        write_u32(out, fact.span.start);
-        write_u32(out, fact.span.end);
-        write_u32(out, fact.line);
-        write_u32(out, fact.end_line);
-        write_u32(out, fact.fields.len() as u32);
-        for (name, value) in &fact.fields {
-            write_field(out, name, value);
+        write_eval_fact(out, fact);
+    }
+}
+
+fn write_eval_diagnostic(out: &mut Vec<u8>, diagnostic: &rspot_core::Diagnostic) {
+    let Some(location) = diagnostic.location else {
+        return;
+    };
+    let severity = match diagnostic.severity {
+        Severity::Info => SEV_INFO,
+        Severity::Warn => SEV_WARN,
+        Severity::Error => SEV_ERROR,
+    };
+    write_u32(out, diagnostic.rule_id.0);
+    out.push(severity);
+    write_u32(out, location.span.start);
+    write_u32(out, location.span.end);
+    write_str(out, &diagnostic.message);
+    match &diagnostic.why {
+        Some(why) => {
+            out.push(1);
+            write_str(out, why);
         }
+        None => out.push(0),
+    }
+}
+
+fn write_eval_fact(out: &mut Vec<u8>, fact: &rspot_core::FactInstance) {
+    write_str(out, &fact.fact_name);
+    write_u32(out, fact.span.start);
+    write_u32(out, fact.span.end);
+    write_u32(out, fact.line);
+    write_u32(out, fact.end_line);
+    write_u32(out, fact.fields.len() as u32);
+    for (name, value) in &fact.fields {
+        write_field(out, name, value);
     }
 }
 
@@ -192,18 +198,22 @@ fn write_stat(out: &mut Vec<u8>, stat: Option<StatStamp>) {
 fn read_stat(reader: &mut Reader<'_>) -> Option<Option<StatStamp>> {
     match reader.byte()? {
         0 => Some(None),
-        1 => Some(Some(StatStamp {
-            mtime: FileStamp {
-                secs: reader.i64()?,
-                nanos: reader.u32()?,
-            },
-            checked_at: FileStamp {
-                secs: reader.i64()?,
-                nanos: reader.u32()?,
-            },
-        })),
+        1 => Some(Some(read_stat_stamp(reader)?)),
         _ => None,
     }
+}
+
+fn read_stat_stamp(reader: &mut Reader<'_>) -> Option<StatStamp> {
+    Some(StatStamp {
+        mtime: FileStamp {
+            secs: reader.i64()?,
+            nanos: reader.u32()?,
+        },
+        checked_at: FileStamp {
+            secs: reader.i64()?,
+            nanos: reader.u32()?,
+        },
+    })
 }
 
 fn write_diagnostic(out: &mut Vec<u8>, diagnostic: &StoredDiagnostic) {

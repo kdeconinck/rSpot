@@ -84,19 +84,7 @@ fn normalize_with_prefix(prefix: PathPrefix, parts: &[&str]) -> String {
 
     for part in parts {
         for segment in part.split(['/', '\\']) {
-            match segment {
-                "" | "." => {}
-                ".." => {
-                    if let Some(&last) = segments.last()
-                        && last != ".."
-                    {
-                        segments.pop();
-                    } else if !absolute {
-                        segments.push("..");
-                    }
-                }
-                normal => segments.push(normal),
-            }
+            push_path_segment(&mut segments, segment, absolute);
         }
     }
 
@@ -104,6 +92,21 @@ fn normalize_with_prefix(prefix: PathPrefix, parts: &[&str]) -> String {
     prefix.format_into(&mut out);
     out.push_str(&segments.join("/"));
     out
+}
+
+fn push_path_segment<'a>(segments: &mut Vec<&'a str>, segment: &'a str, absolute: bool) {
+    if segment.is_empty() || segment == "." {
+        return;
+    }
+    if segment != ".." {
+        segments.push(segment);
+        return;
+    }
+    if segments.last().is_some_and(|&last| last != "..") {
+        segments.pop();
+    } else if !absolute {
+        segments.push("..");
+    }
 }
 
 #[cfg(test)]

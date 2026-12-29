@@ -76,30 +76,15 @@ impl<'a> StartFilter<'a> {
     pub(crate) fn new(steps: &[RuleStep], token_defs: &'a [TokenDef], patterns: &[RuleStep]) -> Self {
         let mut ids = BTreeSet::new();
         let mut visited_patterns = BTreeSet::new();
-
         if collect_start_tokens(steps, patterns, &mut visited_patterns, &mut ids) || ids.is_empty() {
             return Self::Any;
         }
-
         let ids: Vec<TokenId> = ids.into_iter().collect();
         let id_mask = ids
             .iter()
             .all(|id| id.0 < 64)
             .then(|| ids.iter().fold(0u64, |mask, id| mask | (1u64 << id.0)));
-        let mut literal_len_mask = 0u64;
-        let mut literals = Vec::new();
-        let mut other_ids = Vec::new();
-
-        for &id in &ids {
-            match token_defs.iter().find(|def| def.id == id).map(|def| &def.pattern) {
-                Some(TokenPattern::Literal(lit)) => {
-                    literal_len_mask |= 1u64 << lit.len().min(63);
-                    literals.push((id, lit.as_str()));
-                }
-                Some(_) => other_ids.push(id),
-                None => {}
-            }
-        }
+        let (literal_len_mask, literals, other_ids) = partition_start_tokens(&ids, token_defs);
 
         Self::Tokens {
             id_mask,
@@ -132,17 +117,41 @@ impl<'a> StartFilter<'a> {
         }
 
         let len = token.span.len();
-        if (literal_len_mask & (1u64 << len.min(63))) != 0 {
-            let text = token.span.slice(ctx.source);
-            for &(id, lit) in literals {
-                if lit.len() == len && text == lit && token_matches(ctx, token, id) {
-                    return true;
-                }
-            }
+        if (literal_len_mask & (1u64 << len.min(63))) != 0 && literal_start_matches(ctx, token, literals) {
+            return true;
         }
 
         other_ids.iter().any(|&id| token_matches(ctx, token, id))
     }
+}
+
+fn partition_start_tokens<'a>(
+    ids: &[TokenId],
+    token_defs: &'a [TokenDef],
+) -> (u64, Vec<(TokenId, &'a str)>, Vec<TokenId>) {
+    let mut literal_len_mask = 0u64;
+    let mut literals = Vec::new();
+    let mut other_ids = Vec::new();
+    for &id in ids {
+        let Some(def) = token_defs.iter().find(|def| def.id == id) else {
+            continue;
+        };
+        if let TokenPattern::Literal(lit) = &def.pattern {
+            literal_len_mask |= 1u64 << lit.len().min(63);
+            literals.push((id, lit.as_str()));
+        } else {
+            other_ids.push(id);
+        }
+    }
+    (literal_len_mask, literals, other_ids)
+}
+
+fn literal_start_matches(ctx: MatchCtx<'_>, token: Token, literals: &[(TokenId, &str)]) -> bool {
+    let len = token.span.len();
+    let text = token.span.slice(ctx.source);
+    literals
+        .iter()
+        .any(|&(id, lit)| lit.len() == len && text == lit && token_matches(ctx, token, id))
 }
 
 /// Collects token IDs that may appear first; returns `true` when `steps` can match without consuming tokens.
@@ -178,13 +187,7 @@ fn collect_step_start_tokens(
         }
         RuleStep::Skip | RuleStep::Lookahead { .. } | RuleStep::Lookbehind { .. } => true,
         RuleStep::Seq(items) => collect_start_tokens(items, patterns, visited_patterns, out),
-        RuleStep::Alt(branches) => {
-            let mut nullable = false;
-            for branch in branches {
-                nullable |= collect_step_start_tokens(branch, patterns, visited_patterns, out);
-            }
-            nullable
-        }
+        RuleStep::Alt(branches) => collect_alt_start_tokens(branches, patterns, visited_patterns, out),
         RuleStep::Optional(inner) | RuleStep::ZeroOrMore(inner) => {
             collect_step_start_tokens(inner, patterns, visited_patterns, out);
             true
@@ -192,18 +195,38 @@ fn collect_step_start_tokens(
         RuleStep::OneOrMore(inner) | RuleStep::Capture { inner, .. } => {
             collect_step_start_tokens(inner, patterns, visited_patterns, out)
         }
-        RuleStep::Pattern(index) => {
-            let Some(body) = patterns.get(*index) else {
-                return true;
-            };
-            if !visited_patterns.insert(*index) {
-                return true;
-            }
-            let nullable = collect_step_start_tokens(body, patterns, visited_patterns, out);
-            visited_patterns.remove(index);
-            nullable
-        }
+        RuleStep::Pattern(index) => collect_pattern_start_tokens(*index, patterns, visited_patterns, out),
     }
+}
+
+fn collect_alt_start_tokens(
+    branches: &[RuleStep],
+    patterns: &[RuleStep],
+    visited_patterns: &mut BTreeSet<usize>,
+    out: &mut BTreeSet<TokenId>,
+) -> bool {
+    let mut nullable = false;
+    for branch in branches {
+        nullable |= collect_step_start_tokens(branch, patterns, visited_patterns, out);
+    }
+    nullable
+}
+
+fn collect_pattern_start_tokens(
+    index: usize,
+    patterns: &[RuleStep],
+    visited_patterns: &mut BTreeSet<usize>,
+    out: &mut BTreeSet<TokenId>,
+) -> bool {
+    let Some(body) = patterns.get(index) else {
+        return true;
+    };
+    if !visited_patterns.insert(index) {
+        return true;
+    }
+    let nullable = collect_step_start_tokens(body, patterns, visited_patterns, out);
+    visited_patterns.remove(&index);
+    nullable
 }
 
 pub(crate) fn match_from(ctx: MatchCtx<'_>, start: usize, steps: &[RuleStep]) -> Option<MatchState> {
@@ -268,36 +291,35 @@ impl<'c> MatchMachine<'c> {
         self.state.tok_idx = frame.tok_idx;
         self.state.require_ws = frame.require_ws;
         self.state.matched.truncate(frame.matched_len);
+        self.undo_captures_to(frame.capture_undo_len);
+        self.undo_active_to(frame.active_undo_len);
+        Some(frame.cont)
+    }
 
-        while self.capture_undo.len() > frame.capture_undo_len {
+    fn undo_captures_to(&mut self, target_len: usize) {
+        while self.capture_undo.len() > target_len {
             let (name, prev, prev_is_int) = self.capture_undo.pop().expect("undo entry exists");
             match prev {
-                Some(span) => {
-                    self.state.captures.insert(name.to_string(), span);
-                }
-                None => {
-                    self.state.captures.remove(name);
-                }
-            }
+                Some(span) => self.state.captures.insert(name.to_string(), span),
+                None => self.state.captures.remove(name),
+            };
             if prev_is_int {
                 self.state.int_captures.insert(name.to_string());
             } else {
                 self.state.int_captures.remove(name);
             }
         }
+    }
 
-        while self.active_undo.len() > frame.active_undo_len {
+    fn undo_active_to(&mut self, target_len: usize) {
+        while self.active_undo.len() > target_len {
             match self.active_undo.pop().expect("undo entry exists") {
                 ActiveUndo::Push => {
                     let _ = self.state.active_patterns.pop();
                 }
-                ActiveUndo::Pop(entry) => {
-                    self.state.active_patterns.push(entry);
-                }
+                ActiveUndo::Pop(entry) => self.state.active_patterns.push(entry),
             }
         }
-
-        Some(frame.cont)
     }
 }
 
@@ -358,94 +380,97 @@ fn token_matches(ctx: MatchCtx<'_>, token: Token, expected_id: TokenId) -> bool 
 }
 
 fn match_cont<'c>(ctx: MatchCtx<'c>, mut cont: Vec<Cont<'c>>, state: MatchState) -> Option<MatchState> {
-    let patterns = ctx.patterns;
     let mut machine = MatchMachine::new(state);
-
     // Explicit heap stacks avoid call-stack overflows on long repetitions and sequences.
     loop {
         let Some(first) = cont.pop() else {
             return Some(machine.state);
         };
-
-        let ok = match first {
-            Cont::Step(RuleStep::Token(expected_id)) => step_token(ctx, &mut machine.state, expected_id),
-            Cont::Step(RuleStep::Delim { open, close }) => step_delim(ctx, &mut machine.state, open, close),
-            Cont::Step(RuleStep::Skip) => step_skip(ctx, &mut cont, &mut machine.state),
-            Cont::Step(RuleStep::Seq(items)) => {
-                cont.extend(items.iter().rev().map(Cont::Step));
-                true
-            }
-            Cont::Step(RuleStep::Alt(branches)) => step_alt(&mut cont, &mut machine, branches),
-            Cont::Step(RuleStep::Optional(inner)) => {
-                machine.save_fallback(cont.clone());
-                cont.push(Cont::Step(inner));
-                true
-            }
-            Cont::Step(RuleStep::ZeroOrMore(inner)) => {
-                machine.save_fallback(cont.clone());
-                cont.push(Cont::Repeat {
-                    inner,
-                    min_tok: machine.state.tok_idx + 1,
-                });
-                cont.push(Cont::Step(inner));
-                true
-            }
-            Cont::Step(RuleStep::OneOrMore(inner)) => {
-                cont.push(Cont::Repeat {
-                    inner,
-                    min_tok: machine.state.tok_idx + 1,
-                });
-                cont.push(Cont::Step(inner));
-                true
-            }
-            Cont::Step(RuleStep::Pattern(pattern_id)) => step_pattern(&mut cont, &mut machine, patterns, *pattern_id),
-            Cont::Repeat { inner, min_tok } => step_repeat(&mut cont, &mut machine, inner, min_tok),
-            Cont::Step(RuleStep::Capture { name, inner }) => {
-                cont.push(Cont::ExitCapture {
-                    name,
-                    start_tok: machine.state.tok_idx,
-                });
-                cont.push(Cont::Step(inner));
-                true
-            }
-            Cont::ExitCapture { name, start_tok } => exit_capture(ctx, &mut machine, name, start_tok),
-            Cont::ExitPattern => {
-                if let Some(entry) = machine.state.active_patterns.pop() {
-                    machine.active_undo.push(ActiveUndo::Pop(entry));
-                }
-                true
-            }
-            Cont::EndAt(end_idx) => machine.state.tok_idx == end_idx,
-            Cont::Step(RuleStep::Lookahead { negated, inner }) => {
-                let probe = MatchState {
-                    tok_idx: machine.state.tok_idx,
-                    require_ws: machine.state.require_ws,
-                    matched: Vec::new(),
-                    captures: BTreeMap::new(),
-                    int_captures: BTreeSet::new(),
-                    active_patterns: machine.state.active_patterns.clone(),
-                };
-                let matched = match_cont(ctx, vec![Cont::Step(inner)], probe).is_some();
-
-                matched != *negated
-            }
-            Cont::Step(RuleStep::Lookbehind { negated, inner }) => {
-                let matched = matches_lookbehind(
-                    ctx,
-                    inner,
-                    machine.state.tok_idx,
-                    !machine.state.require_ws,
-                    &machine.state.active_patterns,
-                );
-
-                matched != *negated
-            }
-        };
-
-        if !ok {
+        if !dispatch_cont(ctx, &mut cont, &mut machine, first) {
             cont = machine.backtrack()?;
         }
     }
+}
+
+fn dispatch_cont<'c>(
+    ctx: MatchCtx<'c>,
+    cont: &mut Vec<Cont<'c>>,
+    machine: &mut MatchMachine<'c>,
+    first: Cont<'c>,
+) -> bool {
+    match first {
+        Cont::Step(RuleStep::Token(id)) => step_token(ctx, &mut machine.state, id),
+        Cont::Step(RuleStep::Delim { open, close }) => step_delim(ctx, &mut machine.state, open, close),
+        Cont::Step(RuleStep::Skip) => step_skip(ctx, cont, &mut machine.state),
+        Cont::Step(RuleStep::Seq(items)) => {
+            cont.extend(items.iter().rev().map(Cont::Step));
+            true
+        }
+        Cont::Step(RuleStep::Alt(branches)) => step_alt(cont, machine, branches),
+        Cont::Step(RuleStep::Optional(inner)) => step_optional(cont, machine, inner),
+        Cont::Step(RuleStep::ZeroOrMore(inner)) => step_zero_or_more(cont, machine, inner),
+        Cont::Step(RuleStep::OneOrMore(inner)) => step_one_or_more(cont, machine, inner),
+        Cont::Step(RuleStep::Pattern(id)) => step_pattern(cont, machine, ctx.patterns, *id),
+        Cont::Repeat { inner, min_tok } => step_repeat(cont, machine, inner, min_tok),
+        Cont::Step(RuleStep::Capture { name, inner }) => step_capture(cont, machine, name, inner),
+        Cont::ExitCapture { name, start_tok } => exit_capture(ctx, machine, name, start_tok),
+        Cont::ExitPattern => exit_pattern(machine),
+        Cont::EndAt(end_idx) => machine.state.tok_idx == end_idx,
+        Cont::Step(RuleStep::Lookahead { negated, inner }) => step_lookahead(ctx, &machine.state, inner, *negated),
+        Cont::Step(RuleStep::Lookbehind { negated, inner }) => step_lookbehind(ctx, &machine.state, inner, *negated),
+    }
+}
+
+fn step_optional<'c>(cont: &mut Vec<Cont<'c>>, machine: &mut MatchMachine<'c>, inner: &'c RuleStep) -> bool {
+    machine.save_fallback(cont.clone());
+    cont.push(Cont::Step(inner));
+    true
+}
+
+fn step_zero_or_more<'c>(cont: &mut Vec<Cont<'c>>, machine: &mut MatchMachine<'c>, inner: &'c RuleStep) -> bool {
+    machine.save_fallback(cont.clone());
+    step_one_or_more(cont, machine, inner)
+}
+
+fn step_one_or_more<'c>(cont: &mut Vec<Cont<'c>>, machine: &MatchMachine<'c>, inner: &'c RuleStep) -> bool {
+    cont.push(Cont::Repeat {
+        inner,
+        min_tok: machine.state.tok_idx + 1,
+    });
+    cont.push(Cont::Step(inner));
+    true
+}
+
+fn step_capture<'c>(cont: &mut Vec<Cont<'c>>, machine: &MatchMachine<'c>, name: &'c str, inner: &'c RuleStep) -> bool {
+    cont.push(Cont::ExitCapture {
+        name,
+        start_tok: machine.state.tok_idx,
+    });
+    cont.push(Cont::Step(inner));
+    true
+}
+
+fn exit_pattern(machine: &mut MatchMachine<'_>) -> bool {
+    if let Some(entry) = machine.state.active_patterns.pop() {
+        machine.active_undo.push(ActiveUndo::Pop(entry));
+    }
+    true
+}
+
+fn step_lookahead<'c>(ctx: MatchCtx<'c>, state: &MatchState, inner: &'c RuleStep, negated: bool) -> bool {
+    let probe = MatchState {
+        tok_idx: state.tok_idx,
+        require_ws: state.require_ws,
+        matched: Vec::new(),
+        captures: BTreeMap::new(),
+        int_captures: BTreeSet::new(),
+        active_patterns: state.active_patterns.clone(),
+    };
+    match_cont(ctx, vec![Cont::Step(inner)], probe).is_some() != negated
+}
+
+fn step_lookbehind<'c>(ctx: MatchCtx<'c>, state: &MatchState, inner: &'c RuleStep, negated: bool) -> bool {
+    matches_lookbehind(ctx, inner, state.tok_idx, !state.require_ws, &state.active_patterns) != negated
 }
 
 fn step_pattern<'c>(
@@ -564,29 +589,29 @@ fn step_delim(ctx: MatchCtx<'_>, state: &mut MatchState, open: &TokenId, close: 
         }
     }
 
+    let Some(close_idx) = find_matching_close(tokens, state.tok_idx + 1, *open, *close) else {
+        return false;
+    };
+    let span = Span::new(tokens[state.tok_idx].span.start, tokens[close_idx].span.end);
+    state.matched.push(MatchedStep::Token { token_id: *open, span });
+    state.tok_idx = close_idx + 1;
+    state.require_ws = true;
+    true
+}
+
+fn find_matching_close(tokens: &[Token], start_idx: usize, open: TokenId, close: TokenId) -> Option<usize> {
     let mut depth = 1usize;
-    let mut idx = state.tok_idx + 1;
-
-    while idx < tokens.len() {
-        if tokens[idx].id == *open {
+    for (idx, token) in tokens.iter().enumerate().skip(start_idx) {
+        if token.id == open {
             depth += 1;
-        } else if tokens[idx].id == *close {
+        } else if token.id == close {
             depth -= 1;
-
             if depth == 0 {
-                let span = Span::new(tokens[state.tok_idx].span.start, tokens[idx].span.end);
-                state.matched.push(MatchedStep::Token { token_id: *open, span });
-                state.tok_idx = idx + 1;
-                state.require_ws = true;
-
-                return true;
+                return Some(idx);
             }
         }
-
-        idx += 1;
     }
-
-    false
+    None
 }
 
 fn step_skip(ctx: MatchCtx<'_>, cont: &mut Vec<Cont<'_>>, state: &mut MatchState) -> bool {
@@ -696,22 +721,14 @@ fn fixed_token_len(step: &RuleStep) -> Option<usize> {
         RuleStep::Seq(items) => items.iter().try_fold(0usize, |sum, item| {
             fixed_token_len(item).and_then(|len| sum.checked_add(len))
         }),
-        RuleStep::Alt(branches) => {
-            let mut iter = branches.iter();
-            let first = fixed_token_len(iter.next()?)?;
-
-            if iter.all(|branch| fixed_token_len(branch) == Some(first)) {
-                Some(first)
-            } else {
-                None
-            }
-        }
-        RuleStep::Delim { .. }
-        | RuleStep::Skip
-        | RuleStep::Optional(_)
-        | RuleStep::ZeroOrMore(_)
-        | RuleStep::OneOrMore(_)
-        | RuleStep::Pattern(_)
-        | RuleStep::Capture { .. } => None,
+        RuleStep::Alt(branches) => fixed_alt_len(branches),
+        _ => None,
     }
+}
+
+fn fixed_alt_len(branches: &[RuleStep]) -> Option<usize> {
+    let mut iter = branches.iter();
+    let first = fixed_token_len(iter.next()?)?;
+    iter.all(|branch| fixed_token_len(branch) == Some(first))
+        .then_some(first)
 }

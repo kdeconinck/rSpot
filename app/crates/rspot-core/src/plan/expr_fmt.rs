@@ -28,74 +28,23 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
         ExprAst::Bool(flag) => flag.to_string(),
         ExprAst::Capture { name, .. } => name.clone(),
         ExprAst::Not(inner) => format!("!{}", format_expr_prec(inner, 5)),
-        ExprAst::Or(left, right) => wrap_prec(
-            parent_prec,
-            1,
-            format!("{} || {}", format_expr_prec(left, 1), format_expr_prec(right, 2)),
-        ),
-        ExprAst::And(left, right) => wrap_prec(
-            parent_prec,
-            2,
-            format!("{} && {}", format_expr_prec(left, 2), format_expr_prec(right, 3)),
-        ),
-        ExprAst::Compare { op, left, right } => wrap_prec(
-            parent_prec,
-            3,
-            format!(
-                "{} {} {}",
-                format_expr_prec(left, 4),
-                cmp_symbol(*op),
-                format_expr_prec(right, 4)
-            ),
-        ),
-        ExprAst::In { value, items, negated } => {
-            let kw = if *negated { "not in" } else { "in" };
-            let list: Vec<String> = items.iter().map(|item| format_expr_prec(item, 4)).collect();
-            wrap_prec(
-                parent_prec,
-                3,
-                format!("{} {kw} ({})", format_expr_prec(value, 4), list.join(", ")),
-            )
-        }
-        ExprAst::Concat(left, right) => wrap_prec(
-            parent_prec,
-            4,
-            format!("{} + {}", format_expr_prec(left, 4), format_expr_prec(right, 5)),
-        ),
-        ExprAst::Sub(left, right) => wrap_prec(
-            parent_prec,
-            4,
-            format!("{} - {}", format_expr_prec(left, 4), format_expr_prec(right, 5)),
-        ),
+        ExprAst::Or(left, right) => format_binary(left, right, "||", 1, parent_prec),
+        ExprAst::And(left, right) => format_binary(left, right, "&&", 2, parent_prec),
+        ExprAst::Compare { op, left, right } => format_cmp(*op, left, right, parent_prec),
+        ExprAst::In { value, items, negated } => format_in(value, items, *negated, parent_prec),
+        ExprAst::Concat(left, right) => format_binary(left, right, "+", 4, parent_prec),
+        ExprAst::Sub(left, right) => format_binary(left, right, "-", 4, parent_prec),
         ExprAst::Call {
             receiver, method, args, ..
-        } => {
-            let rendered_args: Vec<String> = args.iter().map(format_expr_ast).collect();
-            format!(
-                "{}.{}({})",
-                format_expr_prec(receiver, 6),
-                method.name(),
-                rendered_args.join(", ")
-            )
-        }
-        ExprAst::CallDefine { name, args, .. } => {
-            let rendered_args: Vec<String> = args.iter().map(format_expr_ast).collect();
-            format!("{name}({})", rendered_args.join(", "))
-        }
+        } => format_method_call(receiver, *method, args),
+        ExprAst::CallDefine { name, args, .. } => format!("{name}({})", format_expr_args(args)),
         ExprAst::Contains {
             target,
             pattern,
             negated,
             ..
-        } => {
-            let kw = if *negated { "does not contain" } else { "contains" };
-            let pat: Vec<String> = pattern.iter().map(format_pattern_item).collect();
-            format!("{target} {kw} ({})", pat.join(" "))
-        }
-        ExprAst::Count { target, pattern, .. } => {
-            let pat: Vec<String> = pattern.iter().map(format_pattern_item).collect();
-            format!("count({target}, {})", pat.join(" "))
-        }
+        } => format_contains(target, pattern, *negated),
+        ExprAst::Count { target, pattern, .. } => format!("count({target}, {})", format_pattern_list(pattern)),
         ExprAst::GroupCount { fact: None, .. } => "count()".to_string(),
         ExprAst::GroupCount { fact: Some(fact), .. } => format!("count({}.{})", fact.source_name, fact.fact_name),
         ExprAst::GroupSum { field, .. } => format!("sum({})", field.value),
@@ -106,18 +55,7 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
             separator,
             predicate,
             ..
-        } => {
-            let kw = match kind {
-                QuantifierKind::All => "all",
-                QuantifierKind::Any => "any",
-                QuantifierKind::None => "none",
-            };
-            format!(
-                "{kw} {var} in {target} by {} ({})",
-                quote_string(separator),
-                format_expr_ast(predicate)
-            )
-        }
+        } => format_quantify(*kind, var, target, separator, predicate),
         ExprAst::Item {
             target,
             separator,
@@ -141,22 +79,88 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
             value,
             open,
             close,
-        } => {
-            let base = format!(
-                "resolve({}, matching {}.{} on ({}), {}",
-                format_expr_ast(text),
-                target.source_name,
-                target.fact_name,
-                key.value,
-                value.value
-            );
-            match (open, close) {
-                (Some(open), Some(close)) => {
-                    format!("{base}, {}, {})", quote_string(&open.value), quote_string(&close.value))
-                }
-                _ => format!("{base})"),
-            }
-        }
+        } => format_resolve(text, target, &key.value, &value.value, open.as_ref(), close.as_ref()),
+    }
+}
+
+fn format_binary(left: &ExprAst, right: &ExprAst, op: &str, prec: u8, parent_prec: u8) -> String {
+    let text = format!(
+        "{} {op} {}",
+        format_expr_prec(left, prec),
+        format_expr_prec(right, prec + 1)
+    );
+    wrap_prec(parent_prec, prec, text)
+}
+
+fn format_cmp(op: CmpOp, left: &ExprAst, right: &ExprAst, parent_prec: u8) -> String {
+    let text = format!(
+        "{} {} {}",
+        format_expr_prec(left, 4),
+        cmp_symbol(op),
+        format_expr_prec(right, 4)
+    );
+    wrap_prec(parent_prec, 3, text)
+}
+
+fn format_in(value: &ExprAst, items: &[ExprAst], negated: bool, parent_prec: u8) -> String {
+    let kw = if negated { "not in" } else { "in" };
+    let list: Vec<String> = items.iter().map(|item| format_expr_prec(item, 4)).collect();
+    let text = format!("{} {kw} ({})", format_expr_prec(value, 4), list.join(", "));
+    wrap_prec(parent_prec, 3, text)
+}
+
+fn format_expr_args(args: &[ExprAst]) -> String {
+    args.iter().map(format_expr_ast).collect::<Vec<_>>().join(", ")
+}
+
+fn format_method_call(receiver: &ExprAst, method: crate::StringMethod, args: &[ExprAst]) -> String {
+    format!(
+        "{}.{}({})",
+        format_expr_prec(receiver, 6),
+        method.name(),
+        format_expr_args(args)
+    )
+}
+
+fn format_contains(target: &str, pattern: &[PatternItemAst], negated: bool) -> String {
+    let kw = if negated { "does not contain" } else { "contains" };
+    format!("{target} {kw} ({})", format_pattern_list(pattern))
+}
+
+fn format_pattern_list(pattern: &[PatternItemAst]) -> String {
+    pattern.iter().map(format_pattern_item).collect::<Vec<_>>().join(" ")
+}
+
+fn format_quantify(kind: QuantifierKind, var: &str, target: &str, separator: &str, predicate: &ExprAst) -> String {
+    let kw = match kind {
+        QuantifierKind::All => "all",
+        QuantifierKind::Any => "any",
+        QuantifierKind::None => "none",
+    };
+    format!(
+        "{kw} {var} in {target} by {} ({})",
+        quote_string(separator),
+        format_expr_ast(predicate)
+    )
+}
+
+fn format_resolve(
+    text: &ExprAst,
+    target: &crate::FactRefAst,
+    key: &str,
+    value: &str,
+    open: Option<&crate::LiteralAst>,
+    close: Option<&crate::LiteralAst>,
+) -> String {
+    let base = format!(
+        "resolve({}, matching {}.{} on ({key}), {value}",
+        format_expr_ast(text),
+        target.source_name,
+        target.fact_name,
+    );
+    match (open, close) {
+        (Some(open), Some(close)) => format!("{base}, {}, {})", quote_string(&open.value), quote_string(&close.value)),
+        _ => format!("{base})"),
     }
 }
 
@@ -190,20 +194,17 @@ fn format_query(query: &crate::CrossFactQueryAst) -> String {
     };
     let target = format!("{}.{}", query.target.source_name, query.target.fact_name);
     if query.on.is_empty() {
-        format!("{rel} {target}")
+        return format!("{rel} {target}");
+    }
+    let pairs: Vec<String> = query.on.iter().map(format_key_pair).collect();
+    format!("{rel} {target} on ({})", pairs.join(", "))
+}
+
+fn format_key_pair(pair: &crate::DerivedKeyPairAst) -> String {
+    if pair.left.value == pair.right.value {
+        pair.left.value.clone()
     } else {
-        let pairs: Vec<String> = query
-            .on
-            .iter()
-            .map(|pair| {
-                if pair.left.value == pair.right.value {
-                    pair.left.value.clone()
-                } else {
-                    format!("{} == {}", pair.left.value, pair.right.value)
-                }
-            })
-            .collect();
-        format!("{rel} {target} on ({})", pairs.join(", "))
+        format!("{} == {}", pair.left.value, pair.right.value)
     }
 }
 

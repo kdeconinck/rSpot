@@ -110,27 +110,29 @@ fn extract_fact_def(
     let mut index = 0;
 
     while index < tokens.len() {
-        if !start_filter.matches(match_ctx, tokens[index]) {
-            index += 1;
-            continue;
-        }
-
-        let Some(state) = match_from(match_ctx, index, &def.steps) else {
+        let Some(state) = try_match_fact_at(match_ctx, &start_filter, &def.steps, index) else {
             index += 1;
             continue;
         };
-        if state.tok_idx <= index {
-            index += 1;
-            continue;
-        }
-
         let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
         for hit in fact_hits(def, &state, outer_span, env.file, env.ignore) {
             facts.push(build_instance(env, def, hit, errors));
         }
-
         index = state.tok_idx;
     }
+}
+
+fn try_match_fact_at(
+    match_ctx: MatchCtx<'_>,
+    start_filter: &StartFilter,
+    steps: &[crate::RuleStep],
+    index: usize,
+) -> Option<MatchState> {
+    if !start_filter.matches(match_ctx, match_ctx.tokens[index]) {
+        return None;
+    }
+    let state = match_from(match_ctx, index, steps)?;
+    (state.tok_idx > index).then_some(state)
 }
 
 /// Resolves the occurrences produced by one outer match: itself, or one per inner match.
@@ -153,49 +155,55 @@ fn fact_hits(
     let scope = find_inner_scope_span(&outer.matched, outer_span, source);
     let inner_text = scope.slice(source);
     let stream = lex_literals_ignoring(inner_text, &inner.tokens, ignore);
-    let tokens = stream.tokens();
+    let match_ctx = MatchCtx {
+        tokens: stream.tokens(),
+        token_defs: &inner.tokens,
+        patterns: &inner.patterns,
+        ignore,
+        source: inner_text,
+    };
+    collect_inner_fact_hits(match_ctx, &inner.steps, outer, scope.start)
+}
+
+fn collect_inner_fact_hits(
+    match_ctx: MatchCtx<'_>,
+    steps: &[crate::RuleStep],
+    outer: &MatchState,
+    offset: u32,
+) -> Vec<FactHit> {
     let mut hits = Vec::new();
     let mut idx = 0;
-
-    while idx < tokens.len() {
-        let match_ctx = MatchCtx {
-            tokens,
-            token_defs: &inner.tokens,
-            patterns: &inner.patterns,
-            ignore,
-            source: inner_text,
-        };
-
-        if let Some(state) = match_from(match_ctx, idx, &inner.steps)
-            && state.tok_idx > idx
-        {
-            let mut captures = outer.captures.clone();
-            let mut int_captures = outer.int_captures.clone();
-
-            for (name, span) in &state.captures {
-                if state.int_captures.contains(name) {
-                    int_captures.insert(name.clone());
-                } else {
-                    int_captures.remove(name);
-                }
-                captures.insert(name.clone(), shift(*span, scope.start));
-            }
-
-            let span = Span::new(tokens[idx].span.start, tokens[state.tok_idx - 1].span.end);
-
-            hits.push(FactHit {
-                captures,
-                int_captures,
-                span: shift(span, scope.start),
-            });
-            idx = state.tok_idx;
+    while idx < match_ctx.tokens.len() {
+        let Some(state) = match_from(match_ctx, idx, steps).filter(|s| s.tok_idx > idx) else {
+            idx += 1;
             continue;
-        }
-
-        idx += 1;
+        };
+        let span = Span::new(
+            match_ctx.tokens[idx].span.start,
+            match_ctx.tokens[state.tok_idx - 1].span.end,
+        );
+        hits.push(merge_inner_fact_hit(outer, &state, shift(span, offset), offset));
+        idx = state.tok_idx;
     }
-
     hits
+}
+
+fn merge_inner_fact_hit(outer: &MatchState, inner: &MatchState, span: Span, offset: u32) -> FactHit {
+    let mut captures = outer.captures.clone();
+    let mut int_captures = outer.int_captures.clone();
+    for (name, cap_span) in &inner.captures {
+        if inner.int_captures.contains(name) {
+            int_captures.insert(name.clone());
+        } else {
+            int_captures.remove(name);
+        }
+        captures.insert(name.clone(), shift(*cap_span, offset));
+    }
+    FactHit {
+        captures,
+        int_captures,
+        span,
+    }
 }
 
 fn shift(span: Span, offset: u32) -> Span {
@@ -261,16 +269,7 @@ fn evaluate_computed_fields(
     fields: &mut BTreeMap<String, Value>,
     errors: &mut Vec<EvalError>,
 ) {
-    let mut scope = fields.clone();
-    for (key, value) in [
-        ("file.path", env.file.path()),
-        ("file.dir", env.file.dir()),
-        ("file.name", env.file.name()),
-        ("file.ext", env.file.ext()),
-    ] {
-        scope.insert(key.to_string(), Value::Str(value.to_string()));
-    }
-
+    let mut scope = build_computed_scope(fields, env.file);
     for computed in &def.computed {
         let ctx = EvalCtx {
             captures: &hit.captures,
@@ -280,11 +279,8 @@ fn evaluate_computed_fields(
             patterns: &env.plan.patterns,
             cross_facts: None,
         };
-        match computed.expr.eval_with(ctx) {
-            Ok(value) => {
-                scope.insert(computed.name.clone(), value.clone());
-                fields.insert(computed.name.clone(), value);
-            }
+        let value = match computed.expr.eval_with(ctx) {
+            Ok(value) => value,
             Err(message) => {
                 errors.push(EvalError::for_subject(
                     env.file.path().to_string(),
@@ -292,9 +288,25 @@ fn evaluate_computed_fields(
                     format!("{}.{}", def.name, computed.name),
                     message,
                 ));
+                continue;
             }
-        }
+        };
+        scope.insert(computed.name.clone(), value.clone());
+        fields.insert(computed.name.clone(), value);
     }
+}
+
+fn build_computed_scope(fields: &BTreeMap<String, Value>, file: &SourceFile) -> BTreeMap<String, Value> {
+    let mut scope = fields.clone();
+    for (key, value) in [
+        ("file.path", file.path()),
+        ("file.dir", file.dir()),
+        ("file.name", file.name()),
+        ("file.ext", file.ext()),
+    ] {
+        scope.insert(key.to_string(), Value::Str(value.to_string()));
+    }
+    scope
 }
 
 #[cfg(test)]

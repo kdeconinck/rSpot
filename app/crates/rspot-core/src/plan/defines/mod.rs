@@ -52,15 +52,45 @@ pub fn collect_define_expansions(
         return Vec::new();
     }
 
-    let mut out = Vec::new();
-    let mut record = |kind: &str, source: Option<&str>, owner: &str, field: Option<&str>, expr: &ExprAst| {
+    let mut recorder = ExpansionRecorder {
+        defines,
+        out: Vec::new(),
+    };
+    for source in sources {
+        recorder.record_source(source);
+    }
+    for rule in derives {
+        recorder.record_derive(rule);
+    }
+    for rule in joins {
+        recorder.record_join(rule);
+    }
+    for rule in groups {
+        recorder.record("group", None, &rule.id, None, &rule.filter);
+    }
+    for rule in queries {
+        if let Some(filter) = &rule.filter {
+            recorder.record("query", None, &rule.id, None, filter);
+        }
+    }
+
+    recorder.out
+}
+
+struct ExpansionRecorder<'a> {
+    defines: &'a DefineEnv,
+    out: Vec<DefineExpansion>,
+}
+
+impl ExpansionRecorder<'_> {
+    fn record(&mut self, kind: &str, source: Option<&str>, owner: &str, field: Option<&str>, expr: &ExprAst) {
         if !expr_has_define_call(expr) {
             return;
         }
-        let Ok(expanded) = defines.expand_expr(expr) else {
+        let Ok(expanded) = self.defines.expand_expr(expr) else {
             return;
         };
-        out.push(DefineExpansion {
+        self.out.push(DefineExpansion {
             kind: kind.to_string(),
             owner: owner.to_string(),
             source: source.map(str::to_string),
@@ -68,51 +98,43 @@ pub fn collect_define_expansions(
             original: format_expr_ast(expr),
             expanded: format_expr_ast(&expanded),
         });
-    };
+    }
 
-    for source in sources {
+    fn record_source(&mut self, source: &SourceAst) {
         for fact in &source.fact_decls {
             for field in &fact.computed {
-                record("fact", Some(&source.name), &fact.name, Some(&field.name), &field.expr);
+                self.record("fact", Some(&source.name), &fact.name, Some(&field.name), &field.expr);
             }
         }
         for rule in &source.rules {
             if let Some(filter) = &rule.filter {
-                record("forbid", Some(&source.name), &rule.id, None, filter);
+                self.record("forbid", Some(&source.name), &rule.id, None, filter);
             }
         }
         for rule in &source.fact_rules {
             if let Some(filter) = &rule.filter {
-                record("fact_rule", Some(&source.name), &rule.id, None, filter);
+                self.record("fact_rule", Some(&source.name), &rule.id, None, filter);
             }
-        }
-    }
-    for rule in derives {
-        let owner = format!("{}.{}", rule.output.source_name, rule.output.fact_name);
-        if let Some(filter) = &rule.filter {
-            record("derive", None, &owner, None, filter);
-        }
-        for field in &rule.computed {
-            record("derive", None, &owner, Some(&field.name), &field.expr);
-        }
-    }
-    for rule in joins {
-        for exemption in &rule.exemptions {
-            if let JoinExemptionAst::Condition(expr) = exemption {
-                record("join", None, &rule.id, None, expr);
-            }
-        }
-    }
-    for rule in groups {
-        record("group", None, &rule.id, None, &rule.filter);
-    }
-    for rule in queries {
-        if let Some(filter) = &rule.filter {
-            record("query", None, &rule.id, None, filter);
         }
     }
 
-    out
+    fn record_derive(&mut self, rule: &DeriveRuleAst) {
+        let owner = format!("{}.{}", rule.output.source_name, rule.output.fact_name);
+        if let Some(filter) = &rule.filter {
+            self.record("derive", None, &owner, None, filter);
+        }
+        for field in &rule.computed {
+            self.record("derive", None, &owner, Some(&field.name), &field.expr);
+        }
+    }
+
+    fn record_join(&mut self, rule: &JoinRuleAst) {
+        for exemption in &rule.exemptions {
+            if let JoinExemptionAst::Condition(expr) = exemption {
+                self.record("join", None, &rule.id, None, expr);
+            }
+        }
+    }
 }
 
 fn expr_has_define_call(expr: &ExprAst) -> bool {
@@ -218,74 +240,96 @@ impl DefineEnv {
 
     fn expand_with(&self, expr: &ExprAst, bindings: &BTreeMap<String, ExprAst>) -> Result<ExprAst, LowerError> {
         match expr {
-            ExprAst::String(_) | ExprAst::Int(_) | ExprAst::Bool(_) | ExprAst::Format { .. } => Ok(expr.clone()),
             ExprAst::Capture { name, .. } => Ok(bindings.get(name).cloned().unwrap_or_else(|| expr.clone())),
             ExprAst::Not(inner) => Ok(ExprAst::Not(Box::new(self.expand_with(inner, bindings)?))),
-            ExprAst::Compare { op, left, right } => Ok(ExprAst::Compare {
-                op: *op,
-                left: Box::new(self.expand_with(left, bindings)?),
-                right: Box::new(self.expand_with(right, bindings)?),
-            }),
-            ExprAst::In { value, items, negated } => Ok(ExprAst::In {
-                value: Box::new(self.expand_with(value, bindings)?),
-                items: items
-                    .iter()
-                    .map(|item| self.expand_with(item, bindings))
-                    .collect::<Result<Vec<_>, _>>()?,
-                negated: *negated,
-            }),
-            ExprAst::And(left, right) => Ok(ExprAst::And(
-                Box::new(self.expand_with(left, bindings)?),
-                Box::new(self.expand_with(right, bindings)?),
-            )),
-            ExprAst::Or(left, right) => Ok(ExprAst::Or(
-                Box::new(self.expand_with(left, bindings)?),
-                Box::new(self.expand_with(right, bindings)?),
-            )),
-            ExprAst::Concat(left, right) => Ok(ExprAst::Concat(
-                Box::new(self.expand_with(left, bindings)?),
-                Box::new(self.expand_with(right, bindings)?),
-            )),
-            ExprAst::Sub(left, right) => Ok(ExprAst::Sub(
-                Box::new(self.expand_with(left, bindings)?),
-                Box::new(self.expand_with(right, bindings)?),
-            )),
+            ExprAst::Compare { op, left, right } => self.expand_compare(*op, left, right, bindings),
+            ExprAst::In { value, items, negated } => self.expand_in(value, items, *negated, bindings),
+            ExprAst::And(left, right) => self.expand_pair(left, right, bindings, ExprAst::And),
+            ExprAst::Or(left, right) => self.expand_pair(left, right, bindings, ExprAst::Or),
+            ExprAst::Concat(left, right) => self.expand_pair(left, right, bindings, ExprAst::Concat),
+            ExprAst::Sub(left, right) => self.expand_pair(left, right, bindings, ExprAst::Sub),
             ExprAst::Call {
                 receiver,
                 method,
                 args,
                 span,
-            } => Ok(ExprAst::Call {
-                receiver: Box::new(self.expand_with(receiver, bindings)?),
-                method: *method,
-                args: args
-                    .iter()
-                    .map(|arg| self.expand_with(arg, bindings))
-                    .collect::<Result<Vec<_>, _>>()?,
-                span: *span,
-            }),
-            ExprAst::Quantify {
-                kind,
-                var,
-                target,
-                target_span,
-                separator,
-                separator_span,
-                predicate,
-            } => {
-                // Shadow outer bindings if the quantifier loop variable has the same name.
-                let mut inner_bindings = bindings.clone();
-                inner_bindings.remove(var);
-                Ok(ExprAst::Quantify {
-                    kind: *kind,
-                    var: var.clone(),
-                    target: target.clone(),
-                    target_span: *target_span,
-                    separator: separator.clone(),
-                    separator_span: *separator_span,
-                    predicate: Box::new(self.expand_with(predicate, &inner_bindings)?),
-                })
+            } => self.expand_call(receiver, *method, args, *span, bindings),
+            ExprAst::Quantify { .. } | ExprAst::Item { .. } | ExprAst::Resolve { .. } => {
+                self.expand_structured(expr, bindings)
             }
+            ExprAst::CallDefine { name, span, args } => self.expand_call_define(name, *span, args, bindings),
+            _ => Ok(expr.clone()),
+        }
+    }
+
+    fn expand_compare(
+        &self,
+        op: crate::CmpOp,
+        left: &ExprAst,
+        right: &ExprAst,
+        bindings: &BTreeMap<String, ExprAst>,
+    ) -> Result<ExprAst, LowerError> {
+        Ok(ExprAst::Compare {
+            op,
+            left: Box::new(self.expand_with(left, bindings)?),
+            right: Box::new(self.expand_with(right, bindings)?),
+        })
+    }
+
+    fn expand_pair(
+        &self,
+        left: &ExprAst,
+        right: &ExprAst,
+        bindings: &BTreeMap<String, ExprAst>,
+        build: fn(Box<ExprAst>, Box<ExprAst>) -> ExprAst,
+    ) -> Result<ExprAst, LowerError> {
+        Ok(build(
+            Box::new(self.expand_with(left, bindings)?),
+            Box::new(self.expand_with(right, bindings)?),
+        ))
+    }
+
+    fn expand_in(
+        &self,
+        value: &ExprAst,
+        items: &[ExprAst],
+        negated: bool,
+        bindings: &BTreeMap<String, ExprAst>,
+    ) -> Result<ExprAst, LowerError> {
+        Ok(ExprAst::In {
+            value: Box::new(self.expand_with(value, bindings)?),
+            items: self.expand_slice(items, bindings)?,
+            negated,
+        })
+    }
+
+    fn expand_call(
+        &self,
+        receiver: &ExprAst,
+        method: crate::StringMethod,
+        args: &[ExprAst],
+        span: Span,
+        bindings: &BTreeMap<String, ExprAst>,
+    ) -> Result<ExprAst, LowerError> {
+        Ok(ExprAst::Call {
+            receiver: Box::new(self.expand_with(receiver, bindings)?),
+            method,
+            args: self.expand_slice(args, bindings)?,
+            span,
+        })
+    }
+
+    fn expand_slice(
+        &self,
+        items: &[ExprAst],
+        bindings: &BTreeMap<String, ExprAst>,
+    ) -> Result<Vec<ExprAst>, LowerError> {
+        items.iter().map(|item| self.expand_with(item, bindings)).collect()
+    }
+
+    fn expand_structured(&self, expr: &ExprAst, bindings: &BTreeMap<String, ExprAst>) -> Result<ExprAst, LowerError> {
+        match expr {
+            ExprAst::Quantify { .. } => self.expand_quantify(expr, bindings),
             ExprAst::Item {
                 target,
                 target_span,
@@ -314,25 +358,51 @@ impl DefineEnv {
                 open: open.clone(),
                 close: close.clone(),
             }),
-            ExprAst::Contains { .. }
-            | ExprAst::Count { .. }
-            | ExprAst::GroupCount { .. }
-            | ExprAst::GroupSum { .. }
-            | ExprAst::ItemCount { .. }
-            | ExprAst::ExistsFact { .. }
-            | ExprAst::CountFact { .. }
-            | ExprAst::SumFact { .. }
-            | ExprAst::LookupFact { .. } => Ok(expr.clone()),
-            ExprAst::CallDefine { name, span, args } => {
-                let def = self.lookup_call(name, *span, args.len())?;
-                // Expand arguments in the caller's environment first so parameters cannot capture caller names.
-                let mut inner_bindings = BTreeMap::new();
-                for (param, arg) in def.params.iter().zip(args.iter()) {
-                    inner_bindings.insert(param.clone(), self.expand_with(arg, bindings)?);
-                }
-                self.expand_with(&def.body, &inner_bindings)
-            }
+            _ => unreachable!("called only for Quantify, Item, or Resolve"),
         }
+    }
+
+    fn expand_quantify(&self, expr: &ExprAst, bindings: &BTreeMap<String, ExprAst>) -> Result<ExprAst, LowerError> {
+        let ExprAst::Quantify {
+            kind,
+            var,
+            target,
+            target_span,
+            separator,
+            separator_span,
+            predicate,
+        } = expr
+        else {
+            unreachable!("called only for Quantify");
+        };
+        // Shadow outer bindings if the quantifier loop variable has the same name.
+        let mut inner_bindings = bindings.clone();
+        inner_bindings.remove(var);
+        Ok(ExprAst::Quantify {
+            kind: *kind,
+            var: var.clone(),
+            target: target.clone(),
+            target_span: *target_span,
+            separator: separator.clone(),
+            separator_span: *separator_span,
+            predicate: Box::new(self.expand_with(predicate, &inner_bindings)?),
+        })
+    }
+
+    fn expand_call_define(
+        &self,
+        name: &str,
+        span: Span,
+        args: &[ExprAst],
+        bindings: &BTreeMap<String, ExprAst>,
+    ) -> Result<ExprAst, LowerError> {
+        let def = self.lookup_call(name, span, args.len())?;
+        // Expand arguments in the caller's environment first so parameters cannot capture caller names.
+        let mut inner_bindings = BTreeMap::new();
+        for (param, arg) in def.params.iter().zip(args.iter()) {
+            inner_bindings.insert(param.clone(), self.expand_with(arg, bindings)?);
+        }
+        self.expand_with(&def.body, &inner_bindings)
     }
 
     fn lookup_call(&self, name: &str, span: Span, arg_count: usize) -> Result<&CompiledDefine, LowerError> {

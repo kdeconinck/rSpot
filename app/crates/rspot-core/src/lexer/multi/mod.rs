@@ -77,57 +77,91 @@ fn lex_inner(
     source: &str,
     tokens: &[TokenDef],
     ignore: IgnoreRules<'_>,
-    mut skipped: Option<&mut Vec<SkippedSpan>>,
+    skipped: Option<&mut Vec<SkippedSpan>>,
 ) -> TokenStream {
-    let mut stream = TokenStream::new();
-    let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
-    let has_str_token = tokens.iter().any(|def| def.pattern == TokenPattern::Str);
-    let skip_starts = build_skip_starts(ignore);
-    let dispatch = TokenDispatch::new(tokens);
-    let bytes = source.as_bytes();
-    let mut cursor = 0;
-    let mut unknown_start = 0;
+    let mut state = LexState {
+        source,
+        tokens,
+        ignore,
+        skip_starts: build_skip_starts(ignore),
+        dispatch: TokenDispatch::new(tokens),
+        has_str_token: tokens.iter().any(|def| def.pattern == TokenPattern::Str),
+        stream: TokenStream::new(),
+        interp_stack: Vec::new(),
+        cursor: 0,
+        unknown_start: 0,
+        skipped,
+    };
 
-    while cursor < bytes.len() {
-        let cur = bytes[cursor];
+    while state.cursor < source.len() {
+        state.step();
+    }
+    push_unknown_if_non_empty(&mut state.stream, state.unknown_start, source.len());
 
-        if skip_starts.contains(cur)
-            && let Some((kind, next_cursor)) = try_apply_skip(source, cursor, ignore, has_str_token, &mut interp_stack)
+    state.stream
+}
+
+struct LexState<'a, 's> {
+    source: &'a str,
+    tokens: &'a [TokenDef],
+    ignore: IgnoreRules<'a>,
+    skip_starts: ByteSet,
+    dispatch: TokenDispatch,
+    has_str_token: bool,
+    stream: TokenStream,
+    interp_stack: Vec<InterpFrame<'a>>,
+    cursor: usize,
+    unknown_start: usize,
+    skipped: Option<&'s mut Vec<SkippedSpan>>,
+}
+
+impl LexState<'_, '_> {
+    fn step(&mut self) {
+        let cur = self.source.as_bytes()[self.cursor];
+        if self.skip_starts.contains(cur)
+            && let Some((kind, next_cursor)) = try_apply_skip(
+                self.source,
+                self.cursor,
+                self.ignore,
+                self.has_str_token,
+                &mut self.interp_stack,
+            )
         {
-            push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-            record_skipped(&mut skipped, kind, cursor, next_cursor);
-            cursor = next_cursor;
-            unknown_start = cursor;
-            continue;
+            self.finish_skip(kind, next_cursor);
+            return;
         }
-
-        if !interp_stack.is_empty()
-            && let Some(next_cursor) = try_step_interp(source, cursor, &mut interp_stack)
+        if !self.interp_stack.is_empty()
+            && let Some(next_cursor) = try_step_interp(self.source, self.cursor, &mut self.interp_stack)
         {
-            push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-            record_skipped(&mut skipped, SkippedKind::Interpolation, cursor, next_cursor);
-            cursor = next_cursor;
-            unknown_start = cursor;
-            continue;
+            self.finish_skip(SkippedKind::Interpolation, next_cursor);
+            return;
         }
-
-        if let Some((matched, match_len)) =
-            find_longest_match_dispatch(source, cursor, cur, tokens, &dispatch, ignore, skip_starts)
-        {
-            let match_end = cursor + match_len;
-            push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-            stream.push_token(Token::new(matched.id, span_from_usize(cursor, match_end)));
-            cursor = match_end;
-            unknown_start = cursor;
-            continue;
+        if let Some((matched, match_len)) = find_longest_match_dispatch(
+            self.source,
+            self.cursor,
+            cur,
+            self.tokens,
+            &self.dispatch,
+            self.ignore,
+            self.skip_starts,
+        ) {
+            let match_end = self.cursor + match_len;
+            push_unknown_if_non_empty(&mut self.stream, self.unknown_start, self.cursor);
+            self.stream
+                .push_token(Token::new(matched.id, span_from_usize(self.cursor, match_end)));
+            self.cursor = match_end;
+            self.unknown_start = match_end;
+            return;
         }
-
-        cursor += step_utf8(source, cursor, cur);
+        self.cursor += step_utf8(self.source, self.cursor, cur);
     }
 
-    push_unknown_if_non_empty(&mut stream, unknown_start, source.len());
-
-    stream
+    fn finish_skip(&mut self, kind: SkippedKind, next_cursor: usize) {
+        push_unknown_if_non_empty(&mut self.stream, self.unknown_start, self.cursor);
+        record_skipped(&mut self.skipped, kind, self.cursor, next_cursor);
+        self.cursor = next_cursor;
+        self.unknown_start = next_cursor;
+    }
 }
 
 fn try_apply_skip<'a>(
@@ -186,45 +220,37 @@ pub(super) enum TokenDispatch {
 impl TokenDispatch {
     pub(super) fn new(tokens: &[TokenDef]) -> Self {
         if tokens.len() <= 64 {
-            let mut table = [0u64; 256];
-            for (idx, def) in tokens.iter().enumerate() {
-                let bit = 1u64 << idx;
-                for_each_first_byte(&def.pattern, |byte| {
-                    table[byte as usize] |= bit;
-                });
-            }
-            Self::Small(table)
+            build_small_dispatch(tokens)
         } else {
-            let mut starts = ByteSet::EMPTY;
-            for def in tokens {
-                for_each_first_byte(&def.pattern, |byte| starts.insert(byte));
-            }
-            Self::Large(starts)
+            build_large_dispatch(tokens)
         }
     }
 }
 
+fn build_small_dispatch(tokens: &[TokenDef]) -> TokenDispatch {
+    let mut table = [0u64; 256];
+    for (idx, def) in tokens.iter().enumerate() {
+        let bit = 1u64 << idx;
+        for_each_first_byte(&def.pattern, |byte| {
+            table[byte as usize] |= bit;
+        });
+    }
+    TokenDispatch::Small(table)
+}
+
+fn build_large_dispatch(tokens: &[TokenDef]) -> TokenDispatch {
+    let mut starts = ByteSet::EMPTY;
+    for def in tokens {
+        for_each_first_byte(&def.pattern, |byte| starts.insert(byte));
+    }
+    TokenDispatch::Large(starts)
+}
+
 fn for_each_first_byte(pattern: &TokenPattern, mut add: impl FnMut(u8)) {
     match pattern {
-        TokenPattern::Literal(lit) => {
-            if let Some(&first) = lit.as_bytes().first() {
-                add(first);
-            }
-        }
-        TokenPattern::Ident => {
-            for byte in b'a'..=b'z' {
-                add(byte);
-            }
-            for byte in b'A'..=b'Z' {
-                add(byte);
-            }
-            add(b'_');
-        }
-        TokenPattern::Int => {
-            for byte in b'0'..=b'9' {
-                add(byte);
-            }
-        }
+        TokenPattern::Literal(lit) => add_slice_first_byte(lit.as_bytes(), &mut add),
+        TokenPattern::Ident => add_ident_bytes(&mut add),
+        TokenPattern::Int => add_byte_range(b'0', b'9', &mut add),
         TokenPattern::Str => add(b'"'),
         TokenPattern::Newline => {
             add(b'\n');
@@ -233,11 +259,25 @@ fn for_each_first_byte(pattern: &TokenPattern, mut add: impl FnMut(u8)) {
         TokenPattern::Parens => add(b'('),
         TokenPattern::Braces => add(b'{'),
         TokenPattern::Brackets => add(b'['),
-        TokenPattern::Custom(_) => {
-            for byte in 0u8..=255 {
-                add(byte);
-            }
-        }
+        TokenPattern::Custom(_) => add_byte_range(0, 255, &mut add),
+    }
+}
+
+fn add_slice_first_byte(bytes: &[u8], add: &mut impl FnMut(u8)) {
+    if let Some(&first) = bytes.first() {
+        add(first);
+    }
+}
+
+fn add_ident_bytes(add: &mut impl FnMut(u8)) {
+    add_byte_range(b'a', b'z', add);
+    add_byte_range(b'A', b'Z', add);
+    add(b'_');
+}
+
+fn add_byte_range(start: u8, end: u8, add: &mut impl FnMut(u8)) {
+    for byte in start..=end {
+        add(byte);
     }
 }
 

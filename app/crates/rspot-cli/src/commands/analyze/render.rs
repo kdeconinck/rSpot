@@ -122,9 +122,7 @@ pub(super) fn format_grouped_by_file(
     interner: &Interner,
     options: FindingOptions,
 ) -> String {
-    let color = options.color;
     let mut groups: BTreeMap<&str, Vec<&Diagnostic>> = BTreeMap::new();
-
     for diagnostic in diagnostics {
         let path = diagnostic
             .location
@@ -132,41 +130,53 @@ pub(super) fn format_grouped_by_file(
         groups.entry(path).or_default().push(diagnostic);
     }
 
-    let bold = Style::new().bold();
-    let detail_style = Style::new().fg(Color::BrightBlack);
-    let mut sections = Vec::with_capacity(groups.len());
-
-    for (path, items) in groups {
-        let header = format!(
-            "{} {}",
-            bold.paint(path, color),
-            detail_style.paint(&format!("({})", items.len()), color)
-        );
-        let mut table = Table::new().column_gap(1);
-
-        for diagnostic in &items {
-            let badge = severity_style(diagnostic.severity).paint(&format!("[{}]", diagnostic.severity), color);
-            let location = match diagnostic.location {
-                Some(loc) => {
-                    let pos = sources.get(loc.source).position(loc.span.start);
-                    format!("{}:{}", pos.line, pos.column)
-                }
-                None => String::new(),
-            };
-            let rule = interner.resolve(diagnostic.rule_id).to_string();
-            let sep = detail_style.paint("-", color);
-            let message = detail_style.paint(&diagnostic.message, color);
-
-            table.row([badge, location, rule, sep, message]);
-        }
-
-        sections.push(format!(
-            "{header}\n\n{}",
-            indent_lines(&format_findings(&table, &items, sources, options), "  ")
-        ));
-    }
-
+    let sections: Vec<String> = groups
+        .into_iter()
+        .map(|(path, items)| format_file_group(path, &items, sources, interner, options))
+        .collect();
     sections.join("\n\n")
+}
+
+fn format_file_group(
+    path: &str,
+    items: &[&Diagnostic],
+    sources: &SourceTable,
+    interner: &Interner,
+    options: FindingOptions,
+) -> String {
+    let color = options.color;
+    let detail_style = Style::new().fg(Color::BrightBlack);
+    let header = format!(
+        "{} {}",
+        Style::new().bold().paint(path, color),
+        detail_style.paint(&format!("({})", items.len()), color)
+    );
+    let mut table = Table::new().column_gap(1);
+    for diagnostic in items {
+        table.row(format_file_row(diagnostic, sources, interner, detail_style, color));
+    }
+    format!(
+        "{header}\n\n{}",
+        indent_lines(&format_findings(&table, items, sources, options), "  ")
+    )
+}
+
+fn format_file_row(
+    diagnostic: &Diagnostic,
+    sources: &SourceTable,
+    interner: &Interner,
+    detail_style: Style,
+    color: bool,
+) -> [String; 5] {
+    let badge = severity_style(diagnostic.severity).paint(&format!("[{}]", diagnostic.severity), color);
+    let location = diagnostic.location.map_or_else(String::new, |loc| {
+        let pos = sources.get(loc.source).position(loc.span.start);
+        format!("{}:{}", pos.line, pos.column)
+    });
+    let rule = interner.resolve(diagnostic.rule_id).to_string();
+    let sep = detail_style.paint("-", color);
+    let message = detail_style.paint(&diagnostic.message, color);
+    [badge, location, rule, sep, message]
 }
 
 pub(super) fn format_grouped_by_diagnostic(
@@ -175,50 +185,62 @@ pub(super) fn format_grouped_by_diagnostic(
     interner: &Interner,
     options: FindingOptions,
 ) -> String {
-    let color = options.color;
     let mut groups: BTreeMap<(u8, &str, Severity), Vec<&Diagnostic>> = BTreeMap::new();
-
     for diagnostic in diagnostics {
         let rule = interner.resolve(diagnostic.rule_id);
         let key = (severity_rank(diagnostic.severity), rule, diagnostic.severity);
         groups.entry(key).or_default().push(diagnostic);
     }
 
-    let bold = Style::new().bold();
-    let detail_style = Style::new().fg(Color::BrightBlack);
-    let mut sections = Vec::with_capacity(groups.len());
-
-    for ((_, rule, severity), items) in groups {
-        let badge = severity_style(severity).paint(&format!("[{severity}]"), color);
-        let header = format!(
-            "{badge} {} {}",
-            bold.paint(rule, color),
-            detail_style.paint(&format!("({})", items.len()), color)
-        );
-        let mut table = Table::new().column_gap(1);
-
-        for diagnostic in &items {
-            let location = match diagnostic.location {
-                Some(loc) => {
-                    let file = sources.get(loc.source);
-                    let pos = file.position(loc.span.start);
-                    format!("{}@{}:{}", file.path(), pos.line, pos.column)
-                }
-                None => "Repository".to_string(),
-            };
-            let sep = detail_style.paint("-", color);
-            let message = detail_style.paint(&diagnostic.message, color);
-
-            table.row([location, sep, message]);
-        }
-
-        sections.push(format!(
-            "{header}\n\n{}",
-            indent_lines(&format_findings(&table, &items, sources, options), "  ")
-        ));
-    }
-
+    let sections: Vec<String> = groups
+        .into_iter()
+        .map(|((_, rule, severity), items)| format_diagnostic_group(rule, severity, &items, sources, options))
+        .collect();
     sections.join("\n\n")
+}
+
+fn format_diagnostic_group(
+    rule: &str,
+    severity: Severity,
+    items: &[&Diagnostic],
+    sources: &SourceTable,
+    options: FindingOptions,
+) -> String {
+    let color = options.color;
+    let detail_style = Style::new().fg(Color::BrightBlack);
+    let badge = severity_style(severity).paint(&format!("[{severity}]"), color);
+    let header = format!(
+        "{badge} {} {}",
+        Style::new().bold().paint(rule, color),
+        detail_style.paint(&format!("({})", items.len()), color)
+    );
+    let mut table = Table::new().column_gap(1);
+    for diagnostic in items {
+        table.row(format_diagnostic_row(diagnostic, sources, detail_style, color));
+    }
+    format!(
+        "{header}\n\n{}",
+        indent_lines(&format_findings(&table, items, sources, options), "  ")
+    )
+}
+
+fn format_diagnostic_row(
+    diagnostic: &Diagnostic,
+    sources: &SourceTable,
+    detail_style: Style,
+    color: bool,
+) -> [String; 3] {
+    let location = diagnostic.location.map_or_else(
+        || "Repository".to_string(),
+        |loc| {
+            let file = sources.get(loc.source);
+            let pos = file.position(loc.span.start);
+            format!("{}@{}:{}", file.path(), pos.line, pos.column)
+        },
+    );
+    let sep = detail_style.paint("-", color);
+    let message = detail_style.paint(&diagnostic.message, color);
+    [location, sep, message]
 }
 
 fn format_findings(table: &Table, items: &[&Diagnostic], sources: &SourceTable, options: FindingOptions) -> String {

@@ -29,86 +29,97 @@ pub fn parse_definition(source: &str) -> Result<SourceAst, DefParseError> {
 pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseError> {
     let tokens = lex_definition(source)?;
     let mut parser = Parser::new(source, &tokens);
-    let mut imports = Vec::new();
-    let mut defines = Vec::new();
-    let mut file_sets = Vec::new();
-    let mut sources = Vec::new();
-    let mut derive_rules = Vec::new();
-    let mut join_rules = Vec::new();
-    let mut group_rules = Vec::new();
-    let mut query_rules = Vec::new();
-    let mut require_any_rules = Vec::new();
-    let mut tests = Vec::new();
-    let mut multi_tests = Vec::new();
+    let mut file = ParsedFile::default();
 
-    while let Some(token) = parser.peek() {
-        if token.kind != DefTokenKind::Ident {
-            break;
-        }
-
-        match token.span.slice(source) {
-            "import" => imports.push(parser.parse_import()?),
-            "define" => defines.push(parser.parse_define_decl()?),
-            "files" => file_sets.push(parser.parse_file_set_decl()?),
-            "source" => sources.push(parser.parse_source()?),
-            "derive" => derive_rules.push(parser.parse_derive_rule()?),
-            "error" | "warn" | "info" => {
-                parse_top_level_rule(
-                    &mut parser,
-                    &mut group_rules,
-                    &mut query_rules,
-                    &mut require_any_rules,
-                    &mut join_rules,
-                )?;
-            }
-            "test" => match parser.parse_test()? {
-                ParsedTest::Single(test) => tests.push(test),
-                ParsedTest::Multi(test) => multi_tests.push(test),
-            },
-            _ => break,
-        }
-    }
+    while parse_top_level_item(&mut parser, &mut file)? {}
 
     parser.expect_eof()?;
-    if imports.is_empty() && defines.is_empty() && file_sets.is_empty() && sources.is_empty() {
+    if file.is_empty() {
         return Err(DefParseError::new(
             "expected 'source', 'define', 'files', or 'import'",
             parser.eof_span(),
         ));
     }
-    let mut sources = sources.into_iter();
-
-    Ok(DefinitionAst {
-        imports,
-        defines,
-        file_sets,
-        source: sources.next(),
-        extra_sources: sources.collect(),
-        derive_rules,
-        join_rules,
-        group_rules,
-        query_rules,
-        require_any_rules,
-        tests,
-        multi_tests,
-    })
+    Ok(file.into_ast())
 }
 
-fn parse_top_level_rule(
-    parser: &mut Parser<'_>,
-    group_rules: &mut Vec<GroupRuleAst>,
-    query_rules: &mut Vec<QueryRuleAst>,
-    require_any_rules: &mut Vec<RequireAnyRuleAst>,
-    join_rules: &mut Vec<JoinRuleAst>,
-) -> Result<(), DefParseError> {
+#[derive(Default)]
+struct ParsedFile {
+    imports: Vec<LiteralAst>,
+    defines: Vec<super::DefineDeclAst>,
+    file_sets: Vec<super::FileSetDeclAst>,
+    sources: Vec<SourceAst>,
+    derive_rules: Vec<super::DeriveRuleAst>,
+    join_rules: Vec<JoinRuleAst>,
+    group_rules: Vec<GroupRuleAst>,
+    query_rules: Vec<QueryRuleAst>,
+    require_any_rules: Vec<RequireAnyRuleAst>,
+    tests: Vec<TestAst>,
+    multi_tests: Vec<MultiTestAst>,
+}
+
+impl ParsedFile {
+    fn is_empty(&self) -> bool {
+        self.imports.is_empty() && self.defines.is_empty() && self.file_sets.is_empty() && self.sources.is_empty()
+    }
+
+    fn into_ast(self) -> DefinitionAst {
+        let mut sources = self.sources.into_iter();
+        DefinitionAst {
+            imports: self.imports,
+            defines: self.defines,
+            file_sets: self.file_sets,
+            source: sources.next(),
+            extra_sources: sources.collect(),
+            derive_rules: self.derive_rules,
+            join_rules: self.join_rules,
+            group_rules: self.group_rules,
+            query_rules: self.query_rules,
+            require_any_rules: self.require_any_rules,
+            tests: self.tests,
+            multi_tests: self.multi_tests,
+        }
+    }
+}
+
+fn parse_top_level_item(parser: &mut Parser<'_>, file: &mut ParsedFile) -> Result<bool, DefParseError> {
+    let Some(token) = parser.peek() else {
+        return Ok(false);
+    };
+    if token.kind != DefTokenKind::Ident {
+        return Ok(false);
+    }
+
+    match token.span.slice(parser.source) {
+        "import" => file.imports.push(parser.parse_import()?),
+        "define" => file.defines.push(parser.parse_define_decl()?),
+        "files" => file.file_sets.push(parser.parse_file_set_decl()?),
+        "source" => file.sources.push(parser.parse_source()?),
+        "derive" => file.derive_rules.push(parser.parse_derive_rule()?),
+        "error" | "warn" | "info" => parse_top_level_rule(parser, file)?,
+        "test" => push_parsed_test(parser.parse_test()?, file),
+        _ => return Ok(false),
+    }
+
+    Ok(true)
+}
+
+fn push_parsed_test(test: ParsedTest, file: &mut ParsedFile) {
+    match test {
+        ParsedTest::Single(test) => file.tests.push(test),
+        ParsedTest::Multi(test) => file.multi_tests.push(test),
+    }
+}
+
+fn parse_top_level_rule(parser: &mut Parser<'_>, file: &mut ParsedFile) -> Result<(), DefParseError> {
     if parser.peek_at_is_keyword(2, "group") {
-        group_rules.push(parser.parse_group_rule()?);
+        file.group_rules.push(parser.parse_group_rule()?);
     } else if parser.peek_at_is_keyword(2, "for") {
-        query_rules.push(parser.parse_query_rule()?);
+        file.query_rules.push(parser.parse_query_rule()?);
     } else if parser.peek_at_is_keyword(2, "require") && parser.peek_at_is_keyword(3, "any") {
-        require_any_rules.push(parser.parse_require_any_rule()?);
+        file.require_any_rules.push(parser.parse_require_any_rule()?);
     } else {
-        join_rules.push(parser.parse_join_rule()?);
+        file.join_rules.push(parser.parse_join_rule()?);
     }
 
     Ok(())
@@ -308,20 +319,22 @@ pub(super) fn unescape_string(raw: &str) -> String {
             result.push(ch);
             continue;
         }
-
-        match chars.next() {
-            Some('n') => result.push('\n'),
-            Some('r') => result.push('\r'),
-            Some('t') => result.push('\t'),
-            Some('"') => result.push('"'),
-            Some('\\') => result.push('\\'),
-            Some(other) => {
-                result.push('\\');
-                result.push(other);
-            }
-            None => result.push('\\'),
-        }
+        push_escape(chars.next(), &mut result);
     }
 
     result
+}
+
+fn push_escape(escaped: Option<char>, result: &mut String) {
+    match escaped {
+        Some('n') => result.push('\n'),
+        Some('r') => result.push('\r'),
+        Some('t') => result.push('\t'),
+        Some('"') => result.push('"'),
+        Some('\\') | None => result.push('\\'),
+        Some(other) => {
+            result.push('\\');
+            result.push(other);
+        }
+    }
 }

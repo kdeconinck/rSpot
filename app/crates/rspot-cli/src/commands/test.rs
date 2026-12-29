@@ -85,26 +85,7 @@ fn count_results(results: &[TestResult]) -> TestCounts {
 
 fn render_results(results: &[TestResult], counts: &TestCounts, elapsed: Duration, io: &mut CommandIo<'_>) {
     if !results.is_empty() {
-        let mut table = Table::new().column_gap(1);
-        let pass_style = Style::new().bold().fg(Color::Green);
-        let fail_style = Style::new().bold().fg(Color::Red);
-        let detail_style = Style::new().fg(Color::BrightBlack);
-
-        for result in results {
-            match &result.outcome {
-                TestOutcome::Passed => {
-                    let badge = format!("{}:", pass_style.paint("[PASS]", io.color));
-                    table.row([badge, result.name.clone()]);
-                }
-                TestOutcome::Failed(reason) => {
-                    let badge = format!("{}:", fail_style.paint("[FAIL]", io.color));
-                    let detail = detail_style.paint(&format!("- {reason}"), io.color);
-                    table.row([badge, result.name.clone(), detail]);
-                }
-            }
-        }
-
-        let _ = writeln!(io.stdout, "{}\n", table.render());
+        let _ = writeln!(io.stdout, "{}\n", build_result_table(results, io.color).render());
     }
 
     let _ = writeln!(
@@ -114,4 +95,26 @@ fn render_results(results: &[TestResult], counts: &TestCounts, elapsed: Duration
         counts.failed,
         elapsed.as_secs_f64()
     );
+}
+
+fn build_result_table(results: &[TestResult], color: bool) -> Table {
+    let mut table = Table::new().column_gap(1);
+    let pass_style = Style::new().bold().fg(Color::Green);
+    let fail_style = Style::new().bold().fg(Color::Red);
+    let detail_style = Style::new().fg(Color::BrightBlack);
+
+    for result in results {
+        match &result.outcome {
+            TestOutcome::Passed => {
+                let badge = format!("{}:", pass_style.paint("[PASS]", color));
+                table.row([badge, result.name.clone()]);
+            }
+            TestOutcome::Failed(reason) => {
+                let badge = format!("{}:", fail_style.paint("[FAIL]", color));
+                let detail = detail_style.paint(&format!("- {reason}"), color);
+                table.row([badge, result.name.clone(), detail]);
+            }
+        }
+    }
+    table
 }

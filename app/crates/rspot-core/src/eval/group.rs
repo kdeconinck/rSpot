@@ -158,19 +158,29 @@ pub(super) fn collect_secondary_counts(
     count_refs
         .iter()
         .map(|count_ref| {
-            let mut counts: HashMap<Vec<String>, i64> = HashMap::new();
-
-            if let Some(source_facts) = facts_by_source.get(&count_ref.source) {
-                for fact in source_facts.iter().filter(|fact| fact.fact_name == count_ref.fact) {
-                    if let Some(key) = extract_key(fact, by, rule_id, errors) {
-                        *counts.entry(key).or_insert(0) += 1;
-                    }
-                }
-            }
-
+            let counts = count_secondary_facts(count_ref, by, rule_id, facts_by_source, errors);
             (count_ref.key.clone(), counts)
         })
         .collect()
+}
+
+fn count_secondary_facts(
+    count_ref: &GroupCountRef,
+    by: &[String],
+    rule_id: crate::Symbol,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    errors: &mut Vec<EvalError>,
+) -> HashMap<Vec<String>, i64> {
+    let mut counts = HashMap::new();
+    let Some(source_facts) = facts_by_source.get(&count_ref.source) else {
+        return counts;
+    };
+    for fact in source_facts.iter().filter(|fact| fact.fact_name == count_ref.fact) {
+        if let Some(key) = extract_key(fact, by, rule_id, errors) {
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 fn extract_key(
@@ -208,50 +218,65 @@ pub(super) fn compute_group_sums(
     errors: &mut Vec<EvalError>,
 ) -> Option<Vec<(String, i64)>> {
     let mut results = Vec::with_capacity(rule.sums.len());
-
     for sum_ref in &rule.sums {
-        let mut total: i64 = 0;
+        let total = sum_group_field(rule.id, &sum_ref.field, members, errors)?;
+        results.push((sum_ref.key.clone(), total));
+    }
+    Some(results)
+}
 
-        for member in members {
-            let Some(val) = member.get(&sum_ref.field) else {
+fn sum_group_field(
+    rule_id: crate::Symbol,
+    field: &str,
+    members: &[&FactInstance],
+    errors: &mut Vec<EvalError>,
+) -> Option<i64> {
+    let mut total: i64 = 0;
+    for member in members {
+        let num = read_group_member_int(rule_id, field, member, errors)?;
+        total = match total.checked_add(num) {
+            Some(next) => next,
+            None => {
                 errors.push(EvalError::for_rule(
                     member.file_path.to_string(),
                     member.span,
-                    rule.id,
-                    format!("missing field '{}' on fact '{}'", sum_ref.field, member.fact_name),
+                    rule_id,
+                    format!("integer overflow summing '{field}'"),
                 ));
                 return None;
-            };
-            let num = match parse_strict_int(&val, &sum_ref.field) {
-                Ok(num) => num,
-                Err(message) => {
-                    errors.push(EvalError::for_rule(
-                        member.file_path.to_string(),
-                        member.span,
-                        rule.id,
-                        message,
-                    ));
-                    return None;
-                }
-            };
-            total = match total.checked_add(num) {
-                Some(next) => next,
-                None => {
-                    errors.push(EvalError::for_rule(
-                        member.file_path.to_string(),
-                        member.span,
-                        rule.id,
-                        format!("integer overflow summing '{}'", sum_ref.field),
-                    ));
-                    return None;
-                }
-            };
-        }
-
-        results.push((sum_ref.key.clone(), total));
+            }
+        };
     }
+    Some(total)
+}
 
-    Some(results)
+fn read_group_member_int(
+    rule_id: crate::Symbol,
+    field: &str,
+    member: &FactInstance,
+    errors: &mut Vec<EvalError>,
+) -> Option<i64> {
+    let Some(val) = member.get(field) else {
+        errors.push(EvalError::for_rule(
+            member.file_path.to_string(),
+            member.span,
+            rule_id,
+            format!("missing field '{field}' on fact '{}'", member.fact_name),
+        ));
+        return None;
+    };
+    match parse_strict_int(&val, field) {
+        Ok(num) => Some(num),
+        Err(message) => {
+            errors.push(EvalError::for_rule(
+                member.file_path.to_string(),
+                member.span,
+                rule_id,
+                message,
+            ));
+            None
+        }
+    }
 }
 
 pub(super) fn build_group_values(

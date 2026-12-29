@@ -12,8 +12,26 @@ pub fn format_snippet(diagnostic: &Diagnostic, file: &SourceFile, color: bool) -
         return String::new();
     };
     let text = file.text();
-    let start = location.span.start as usize;
-    let end = location.span.end as usize;
+    let (line_start, line_end) = affected_line_bounds(text, location.span);
+    let first_line = file.position(location.span.start).line as usize;
+    let lines: Vec<_> = text[line_start..line_end].split('\n').collect();
+    let mut output = format_snippet_lines(
+        &lines,
+        line_start,
+        first_line,
+        location.span,
+        diagnostic.severity,
+        color,
+    );
+    if let Some(why) = &diagnostic.why {
+        output.push(Style::new().fg(Color::Cyan).paint(&format!("why: {why}"), color));
+    }
+    output.join("\n")
+}
+
+fn affected_line_bounds(text: &str, span: Span) -> (usize, usize) {
+    let start = span.start as usize;
+    let end = span.end as usize;
     let line_start = text[..start].rfind('\n').map_or(0, |offset| offset + 1);
     let last = if end > start { end - 1 } else { start };
     // Search bytes because the last included byte can be inside a UTF-8 character.
@@ -21,17 +39,26 @@ pub fn format_snippet(diagnostic: &Diagnostic, file: &SourceFile, color: bool) -
         .iter()
         .position(|byte| *byte == b'\n')
         .map_or(text.len(), |offset| last + offset);
-    let first_line = file.position(location.span.start).line;
-    let lines: Vec<_> = text[line_start..line_end].split('\n').collect();
-    let gutter_width = (first_line as usize + lines.len() - 1).to_string().len();
-    let mut offset = line_start;
-    let mut output = Vec::new();
+    (line_start, line_end)
+}
 
+fn format_snippet_lines(
+    lines: &[&str],
+    mut offset: usize,
+    first_line: usize,
+    target: Span,
+    severity: Severity,
+    color: bool,
+) -> Vec<String> {
+    let gutter_width = (first_line + lines.len() - 1).to_string().len();
+    let mut output = Vec::with_capacity(lines.len() * 2 + 1);
     for (index, line) in lines.iter().enumerate() {
         let content = line.strip_suffix('\r').unwrap_or(line);
-        let span = Span::new(start.saturating_sub(offset) as u32, end.saturating_sub(offset) as u32);
-        let number = first_line as usize + index;
-        let gutter = format!("{number:>gutter_width$} |");
+        let span = Span::new(
+            (target.start as usize).saturating_sub(offset) as u32,
+            (target.end as usize).saturating_sub(offset) as u32,
+        );
+        let gutter = format!("{:>gutter_width$} |", first_line + index);
         let (preview, padding, width) = underline(content, span);
         let marker = format!("{}{}", " ".repeat(padding), "^".repeat(width.max(1)));
         output.push(format!(
@@ -41,16 +68,11 @@ pub fn format_snippet(diagnostic: &Diagnostic, file: &SourceFile, color: bool) -
         output.push(format!(
             "{} | {}",
             " ".repeat(gutter_width),
-            caret_style(diagnostic.severity).paint(&marker, color)
+            caret_style(severity).paint(&marker, color)
         ));
         offset += line.len() + 1;
     }
-
-    if let Some(why) = &diagnostic.why {
-        output.push(Style::new().fg(Color::Cyan).paint(&format!("why: {why}"), color));
-    }
-
-    output.join("\n")
+    output
 }
 
 fn underline(line: &str, span: Span) -> (String, usize, usize) {

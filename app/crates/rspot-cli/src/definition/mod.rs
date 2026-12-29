@@ -158,24 +158,26 @@ fn merge_definitions(files: &[DefinitionFile]) -> DefinitionAst {
         multi_tests: Vec::new(),
     };
     for file in files {
-        let local = &file.ast;
-        for source in local.source.iter().chain(local.extra_sources.iter()) {
-            let source = source.clone();
-            if ast.source.is_none() {
-                ast.source = Some(source);
-            } else {
-                ast.extra_sources.push(source);
-            }
-        }
-        ast.derive_rules.extend(local.derive_rules.iter().cloned());
-        ast.defines.extend(local.defines.iter().cloned());
-        ast.file_sets.extend(local.file_sets.iter().cloned());
-        ast.join_rules.extend(local.join_rules.iter().cloned());
-        ast.group_rules.extend(local.group_rules.iter().cloned());
-        ast.query_rules.extend(local.query_rules.iter().cloned());
-        ast.require_any_rules.extend(local.require_any_rules.iter().cloned());
-        ast.tests.extend(local.tests.iter().cloned());
-        ast.multi_tests.extend(local.multi_tests.iter().cloned());
+        extend_definition(&mut ast, &file.ast);
     }
     ast
+}
+
+fn extend_definition(ast: &mut DefinitionAst, local: &DefinitionAst) {
+    for source in local.source.iter().chain(local.extra_sources.iter()) {
+        if ast.source.is_none() {
+            ast.source = Some(source.clone());
+        } else {
+            ast.extra_sources.push(source.clone());
+        }
+    }
+    ast.derive_rules.extend(local.derive_rules.iter().cloned());
+    ast.defines.extend(local.defines.iter().cloned());
+    ast.file_sets.extend(local.file_sets.iter().cloned());
+    ast.join_rules.extend(local.join_rules.iter().cloned());
+    ast.group_rules.extend(local.group_rules.iter().cloned());
+    ast.query_rules.extend(local.query_rules.iter().cloned());
+    ast.require_any_rules.extend(local.require_any_rules.iter().cloned());
+    ast.tests.extend(local.tests.iter().cloned());
+    ast.multi_tests.extend(local.multi_tests.iter().cloned());
 }

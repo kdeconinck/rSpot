@@ -58,7 +58,6 @@ fn evaluate_single_query(
             .cmp(&b.file_path)
             .then_with(|| a.span.start.cmp(&b.span.start))
     });
-
     let filter_keys = rule
         .filter
         .as_ref()
@@ -67,33 +66,50 @@ fn evaluate_single_query(
     let mut full_values = BTreeMap::new();
 
     for fact in facts {
-        if let Some(filter) = &rule.filter {
-            let values = select_query_filter_values(
-                &rule.var,
-                fact,
-                filter_keys.as_deref(),
-                &mut filter_values,
-                &mut full_values,
-            );
-            if !query_filter_matches(rule, fact, filter, values, env, errors) {
-                continue;
-            }
+        if !matches_query_fact(
+            rule,
+            fact,
+            filter_keys.as_deref(),
+            &mut filter_values,
+            &mut full_values,
+            env,
+            errors,
+        ) {
+            continue;
         }
-
         if rule.filter.is_none() || filter_keys.is_some() {
             populate_query_values(&rule.var, fact, &mut full_values);
         }
+        diagnostics.push(build_query_diagnostic(rule, fact, &full_values));
+    }
+}
 
-        diagnostics.push(Diagnostic {
-            rule_id: rule.id,
-            severity: rule.severity,
-            location: Some(crate::DiagnosticLocation {
-                source: fact.source_id,
-                span: fact.span,
-            }),
-            message: rule.message.render_values(&full_values),
-            why: rule.why.as_ref().map(|tpl| tpl.render_values(&full_values)),
-        });
+fn matches_query_fact(
+    rule: &QueryRule,
+    fact: &FactInstance,
+    filter_keys: Option<&[(String, String)]>,
+    filter_values: &mut BTreeMap<String, Value>,
+    full_values: &mut BTreeMap<String, Value>,
+    env: &QueryEvalEnv<'_>,
+    errors: &mut Vec<EvalError>,
+) -> bool {
+    let Some(filter) = &rule.filter else {
+        return true;
+    };
+    let values = select_query_filter_values(&rule.var, fact, filter_keys, filter_values, full_values);
+    query_filter_matches(rule, fact, filter, values, env, errors)
+}
+
+fn build_query_diagnostic(rule: &QueryRule, fact: &FactInstance, values: &BTreeMap<String, Value>) -> Diagnostic {
+    Diagnostic {
+        rule_id: rule.id,
+        severity: rule.severity,
+        location: Some(crate::DiagnosticLocation {
+            source: fact.source_id,
+            span: fact.span,
+        }),
+        message: rule.message.render_values(values),
+        why: rule.why.as_ref().map(|tpl| tpl.render_values(values)),
     }
 }
 

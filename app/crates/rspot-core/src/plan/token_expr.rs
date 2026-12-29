@@ -68,38 +68,12 @@ impl TokenExpr {
 
 fn collect_matches(text: &str, expr: &TokenExpr, emit: &mut dyn FnMut(usize)) {
     match expr {
-        TokenExpr::Char(expected) => {
-            if let Some(ch) = text.chars().next()
-                && ch == *expected
-            {
-                emit(ch.len_utf8());
-            }
-        }
-        TokenExpr::Range { start, end } => {
-            if let Some(ch) = text.chars().next()
-                && ch >= *start
-                && ch <= *end
-            {
-                emit(ch.len_utf8());
-            }
-        }
-        TokenExpr::Literal(lit) => {
-            if text.starts_with(lit) {
-                emit(lit.len());
-            }
-        }
-        TokenExpr::Negated(inner) => {
-            if let Some(ch) = text.chars().next()
-                && !inner.matches_char(ch)
-            {
-                emit(ch.len_utf8());
-            }
-        }
-        TokenExpr::Alt(items) => {
-            for item in items {
-                collect_matches(text, item, emit);
-            }
-        }
+        TokenExpr::Char(expected) => emit_char_match(text, |ch| ch == *expected, emit),
+        TokenExpr::Range { start, end } => emit_char_match(text, |ch| ch >= *start && ch <= *end, emit),
+        TokenExpr::Literal(lit) if text.starts_with(lit) => emit(lit.len()),
+        TokenExpr::Literal(_) => {}
+        TokenExpr::Negated(inner) => emit_char_match(text, |ch| !inner.matches_char(ch), emit),
+        TokenExpr::Alt(items) => items.iter().for_each(|item| collect_matches(text, item, emit)),
         TokenExpr::Seq(items) => match_seq(text, 0, items, emit),
         TokenExpr::Optional(inner) => {
             collect_matches(text, inner, emit);
@@ -109,9 +83,16 @@ fn collect_matches(text: &str, expr: &TokenExpr, emit: &mut dyn FnMut(usize)) {
             emit(0);
             match_repeat(text, 0, inner, emit);
         }
-        TokenExpr::OneOrMore(inner) => {
-            match_repeat(text, 0, inner, emit);
-        }
+        TokenExpr::OneOrMore(inner) => match_repeat(text, 0, inner, emit),
+    }
+}
+
+fn emit_char_match(text: &str, predicate: impl FnOnce(char) -> bool, emit: &mut dyn FnMut(usize)) {
+    let Some(ch) = text.chars().next() else {
+        return;
+    };
+    if predicate(ch) {
+        emit(ch.len_utf8());
     }
 }
 
@@ -141,19 +122,28 @@ fn match_repeat(text: &str, start: usize, inner: &TokenExpr, emit: &mut dyn FnMu
     let mut seen = vec![start];
 
     while let Some(offset) = frontier.pop() {
-        collect_matches(&text[offset..], inner, &mut |len| {
-            // Guard against zero-length iterations so nullable inner expressions terminate.
-            if len == 0 {
-                return;
-            }
-
-            let end = offset + len;
-
-            if !seen.contains(&end) {
-                seen.push(end);
-                frontier.push(end);
-                emit(end);
-            }
-        });
+        expand_repeat_step(text, offset, inner, &mut seen, &mut frontier, emit);
     }
+}
+
+fn expand_repeat_step(
+    text: &str,
+    offset: usize,
+    inner: &TokenExpr,
+    seen: &mut Vec<usize>,
+    frontier: &mut Vec<usize>,
+    emit: &mut dyn FnMut(usize),
+) {
+    collect_matches(&text[offset..], inner, &mut |len| {
+        // Guard against zero-length iterations so nullable inner expressions terminate.
+        if len == 0 {
+            return;
+        }
+        let end = offset + len;
+        if !seen.contains(&end) {
+            seen.push(end);
+            frontier.push(end);
+            emit(end);
+        }
+    });
 }

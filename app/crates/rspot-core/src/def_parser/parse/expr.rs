@@ -38,39 +38,15 @@ impl<'a> Parser<'a> {
         if let ExprAst::Capture { ref name, span } = left
             && let Some(negated) = self.try_parse_contains_keyword()?
         {
-            let pattern = if self.peek().is_some_and(|token| token.kind == DefTokenKind::String) {
-                vec![PatternItemAst::Literal(self.expect_literal("a sub-pattern string")?)]
-            } else {
-                self.expect_kind(DefTokenKind::OpenParen, "'(' or a string literal")?;
-                let sub = self.parse_pattern_alt()?;
-                self.expect_kind(DefTokenKind::CloseParen, "')'")?;
-
-                match sub {
-                    PatternItemAst::Seq(items) => items,
-                    other => vec![other],
-                }
-            };
-
-            return Ok(ExprAst::Contains {
-                target: name.clone(),
-                target_span: span,
-                pattern,
-                negated,
-            });
+            return self.parse_contains_expr(name.clone(), span, negated);
         }
 
         if let Some(negated) = self.try_parse_in_keyword()? {
             return self.parse_in_items(left, negated);
         }
 
-        let op = match self.peek().map(|token| token.kind) {
-            Some(DefTokenKind::EqEq) => CmpOp::Eq,
-            Some(DefTokenKind::BangEq) => CmpOp::NotEq,
-            Some(DefTokenKind::Lt) => CmpOp::Lt,
-            Some(DefTokenKind::LtEq) => CmpOp::LtEq,
-            Some(DefTokenKind::Gt) => CmpOp::Gt,
-            Some(DefTokenKind::GtEq) => CmpOp::GtEq,
-            _ => return Ok(left),
+        let Some(op) = self.peek_cmp_op() else {
+            return Ok(left);
         };
 
         self.cursor += 1;
@@ -83,36 +59,85 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn peek_cmp_op(&self) -> Option<CmpOp> {
+        match self.peek().map(|token| token.kind) {
+            Some(DefTokenKind::EqEq) => Some(CmpOp::Eq),
+            Some(DefTokenKind::BangEq) => Some(CmpOp::NotEq),
+            Some(DefTokenKind::Lt) => Some(CmpOp::Lt),
+            Some(DefTokenKind::LtEq) => Some(CmpOp::LtEq),
+            Some(DefTokenKind::Gt) => Some(CmpOp::Gt),
+            Some(DefTokenKind::GtEq) => Some(CmpOp::GtEq),
+            _ => None,
+        }
+    }
+
+    fn parse_contains_expr(
+        &mut self,
+        target: String,
+        target_span: Span,
+        negated: bool,
+    ) -> Result<ExprAst, DefParseError> {
+        let pattern = if self.peek().is_some_and(|token| token.kind == DefTokenKind::String) {
+            vec![PatternItemAst::Literal(self.expect_literal("a sub-pattern string")?)]
+        } else {
+            self.expect_kind(DefTokenKind::OpenParen, "'(' or a string literal")?;
+            let sub = self.parse_pattern_alt()?;
+            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+            match sub {
+                PatternItemAst::Seq(items) => items,
+                other => vec![other],
+            }
+        };
+
+        Ok(ExprAst::Contains {
+            target,
+            target_span,
+            pattern,
+            negated,
+        })
+    }
+
     pub(super) fn parse_expr_concat(&mut self) -> Result<ExprAst, DefParseError> {
         let mut left = self.parse_expr_unary()?;
 
         while let Some(token) = self.peek().copied() {
-            match token.kind {
-                DefTokenKind::Plus => {
-                    self.cursor += 1;
-                    let right = self.parse_expr_unary()?;
-                    left = ExprAst::Concat(Box::new(left), Box::new(right));
-                }
-                DefTokenKind::Minus => {
-                    self.cursor += 1;
-                    let right = self.parse_expr_unary()?;
-                    left = ExprAst::Sub(Box::new(left), Box::new(right));
-                }
-                // The lexer attaches '-' to immediately following digits, so `a -1` and `a-1`
-                // arrive as `[Ident("a"), Number("-1")]` rather than `[Ident, Minus, Number]`.
-                DefTokenKind::Number if token.span.slice(self.source).starts_with('-') => {
-                    let raw = token.span.slice(self.source);
-                    let magnitude = raw[1..]
-                        .parse::<i64>()
-                        .map_err(|_| DefParseError::new(format!("invalid integer literal '{raw}'"), token.span))?;
-                    self.cursor += 1;
-                    left = ExprAst::Sub(Box::new(left), Box::new(ExprAst::Int(magnitude)));
-                }
-                _ => break,
+            if !self.is_concat_op(token) {
+                break;
             }
+            left = self.parse_concat_step(token, left)?;
         }
 
         Ok(left)
+    }
+
+    fn is_concat_op(&self, token: DefToken) -> bool {
+        matches!(token.kind, DefTokenKind::Plus | DefTokenKind::Minus)
+            || (token.kind == DefTokenKind::Number && token.span.slice(self.source).starts_with('-'))
+    }
+
+    fn parse_concat_step(&mut self, token: DefToken, left: ExprAst) -> Result<ExprAst, DefParseError> {
+        match token.kind {
+            DefTokenKind::Plus => {
+                self.cursor += 1;
+                let right = self.parse_expr_unary()?;
+                Ok(ExprAst::Concat(Box::new(left), Box::new(right)))
+            }
+            DefTokenKind::Minus => {
+                self.cursor += 1;
+                let right = self.parse_expr_unary()?;
+                Ok(ExprAst::Sub(Box::new(left), Box::new(right)))
+            }
+            // The lexer attaches '-' to immediately following digits, so `a -1` and `a-1`
+            // arrive as `[Ident("a"), Number("-1")]` rather than `[Ident, Minus, Number]`.
+            _ => {
+                let raw = token.span.slice(self.source);
+                let magnitude = raw[1..]
+                    .parse::<i64>()
+                    .map_err(|_| DefParseError::new(format!("invalid integer literal '{raw}'"), token.span))?;
+                self.cursor += 1;
+                Ok(ExprAst::Sub(Box::new(left), Box::new(ExprAst::Int(magnitude))))
+            }
+        }
     }
 
     pub(super) fn try_parse_in_keyword(&mut self) -> Result<Option<bool>, DefParseError> {
@@ -182,35 +207,39 @@ impl<'a> Parser<'a> {
         let mut expr = self.parse_expr_primary()?;
 
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::Dot) {
-            self.cursor += 1;
-            let method_tok = self.expect_kind(DefTokenKind::Ident, "a method name")?;
-            let method_name = method_tok.span.slice(self.source);
-            let Some((method, arity)) = StringMethod::from_name(method_name) else {
-                return Err(DefParseError::new(
-                    format!("unknown string helper '.{method_name}()'"),
-                    method_tok.span,
-                ));
-            };
-
-            self.expect_kind(DefTokenKind::OpenParen, "'('")?;
-            let mut args = Vec::new();
-            for index in 0..arity {
-                if index > 0 {
-                    self.expect_kind(DefTokenKind::Comma, "','")?;
-                }
-                args.push(self.parse_expr_or()?);
-            }
-            self.expect_kind(DefTokenKind::CloseParen, "')'")?;
-
-            expr = ExprAst::Call {
-                receiver: Box::new(expr),
-                method,
-                args,
-                span: method_tok.span,
-            };
+            expr = self.parse_method_call(expr)?;
         }
 
         Ok(expr)
+    }
+
+    fn parse_method_call(&mut self, receiver: ExprAst) -> Result<ExprAst, DefParseError> {
+        self.cursor += 1;
+        let method_tok = self.expect_kind(DefTokenKind::Ident, "a method name")?;
+        let method_name = method_tok.span.slice(self.source);
+        let Some((method, arity)) = StringMethod::from_name(method_name) else {
+            return Err(DefParseError::new(
+                format!("unknown string helper '.{method_name}()'"),
+                method_tok.span,
+            ));
+        };
+
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let mut args = Vec::new();
+        for index in 0..arity {
+            if index > 0 {
+                self.expect_kind(DefTokenKind::Comma, "','")?;
+            }
+            args.push(self.parse_expr_or()?);
+        }
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::Call {
+            receiver: Box::new(receiver),
+            method,
+            args,
+            span: method_tok.span,
+        })
     }
 
     pub(super) fn parse_expr_primary(&mut self) -> Result<ExprAst, DefParseError> {
@@ -267,16 +296,7 @@ impl<'a> Parser<'a> {
             "lookup" if starts_call => self.parse_lookup_fact_expr(),
             "format" if starts_call => self.parse_format_expr(),
             "resolve" if starts_call => self.parse_resolve_expr(),
-            "all" | "any" | "none"
-                if self.peek_at_is_kind(0, DefTokenKind::Ident) && self.peek_at_is_keyword(1, "in") =>
-            {
-                let kind = match text {
-                    "all" => QuantifierKind::All,
-                    "any" => QuantifierKind::Any,
-                    _ => QuantifierKind::None,
-                };
-                self.parse_quantify_expr(kind)
-            }
+            "all" | "any" | "none" if self.starts_quantifier() => self.parse_quantify_ident(text),
             "item" if starts_call => self.parse_item_expr(),
             "item_count" if starts_call => self.parse_item_count_expr(),
             _ if starts_call => self.parse_define_call(text.to_string(), token.span),
@@ -285,6 +305,19 @@ impl<'a> Parser<'a> {
                 Ok(ExprAst::Capture { name, span })
             }
         }
+    }
+
+    fn starts_quantifier(&self) -> bool {
+        self.peek_at_is_kind(0, DefTokenKind::Ident) && self.peek_at_is_keyword(1, "in")
+    }
+
+    fn parse_quantify_ident(&mut self, text: &str) -> Result<ExprAst, DefParseError> {
+        let kind = match text {
+            "all" => QuantifierKind::All,
+            "any" => QuantifierKind::Any,
+            _ => QuantifierKind::None,
+        };
+        self.parse_quantify_expr(kind)
     }
 
     pub(super) fn read_dotted_field_suffix(&mut self, mut name: String, mut span: Span) -> (String, Span) {
@@ -495,17 +528,13 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_define_call(&mut self, name: String, span: Span) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
         let mut args = Vec::new();
-
-        if !self.peek().is_some_and(|tok| tok.kind == DefTokenKind::CloseParen) {
-            loop {
-                args.push(self.parse_expr_or()?);
-                if !self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Comma) {
-                    break;
-                }
-                self.cursor += 1;
+        while !self.peek().is_some_and(|tok| tok.kind == DefTokenKind::CloseParen) {
+            args.push(self.parse_expr_or()?);
+            if !self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Comma) {
+                break;
             }
+            self.cursor += 1;
         }
-
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::CallDefine { name, span, args })

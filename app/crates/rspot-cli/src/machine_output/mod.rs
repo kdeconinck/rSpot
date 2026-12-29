@@ -91,38 +91,14 @@ fn count(diagnostics: &[Diagnostic], severity: Severity) -> String {
 }
 
 fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner) -> String {
-    let (path, span, start_line, start_col, end_line, end_col) = match diagnostic.location {
-        Some(loc) => {
-            let file = sources.get(loc.source);
-            let start = file.position(loc.span.start);
-            let end = file.position(loc.span.end);
-            (
-                string(file.path()),
-                object(&[("start", loc.span.start.to_string()), ("end", loc.span.end.to_string())]),
-                start.line.to_string(),
-                start.column.to_string(),
-                end.line.to_string(),
-                end.column.to_string(),
-            )
-        }
-        None => (
-            "null".into(),
-            "null".into(),
-            "null".into(),
-            "null".into(),
-            "null".into(),
-            "null".into(),
-        ),
+    let (path, span, start_line, start_col, end_line, end_col) = location_json_fields(diagnostic, sources);
+    let severity = match diagnostic.severity {
+        Severity::Info => "info",
+        severity => level(severity),
     };
     object(&[
         ("ruleId", string(interner.resolve(diagnostic.rule_id))),
-        (
-            "severity",
-            string(match diagnostic.severity {
-                Severity::Info => "info",
-                severity => level(severity),
-            }),
-        ),
+        ("severity", string(severity)),
         ("path", path),
         ("span", span),
         ("startLine", start_line),
@@ -135,6 +111,33 @@ fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &In
             diagnostic.why.as_deref().map(string).unwrap_or_else(|| "null".into()),
         ),
     ])
+}
+
+fn location_json_fields(
+    diagnostic: &Diagnostic,
+    sources: &SourceTable,
+) -> (String, String, String, String, String, String) {
+    let Some(loc) = diagnostic.location else {
+        return (
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+        );
+    };
+    let file = sources.get(loc.source);
+    let start = file.position(loc.span.start);
+    let end = file.position(loc.span.end);
+    (
+        string(file.path()),
+        object(&[("start", loc.span.start.to_string()), ("end", loc.span.end.to_string())]),
+        start.line.to_string(),
+        start.column.to_string(),
+        end.line.to_string(),
+        end.column.to_string(),
+    )
 }
 
 fn level(severity: Severity) -> &'static str {

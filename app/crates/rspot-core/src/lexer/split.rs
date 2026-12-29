@@ -77,40 +77,34 @@ fn push_trimmed_segment<'a>(items: &mut Vec<&'a str>, segment: &'a str, ignore: 
     let mut last_end = 0;
 
     while cursor < segment.len() {
-        if let Some(skip) = find_longest_skip(segment, cursor, ignore) {
-            let is_comment = matches!(skip, SkipMatch::Comment(_));
-            let next_cursor = apply_skip(segment, cursor, skip, &mut interp_stack);
-
-            if !is_comment {
-                first_start.get_or_insert(cursor);
-                last_end = next_cursor;
-            }
-
-            cursor = next_cursor;
-            continue;
-        }
-
-        if let Some(next_cursor) = try_step_interp(segment, cursor, &mut interp_stack) {
-            first_start.get_or_insert(cursor);
-            last_end = next_cursor;
-            cursor = next_cursor;
-            continue;
-        }
-
-        let ch = segment[cursor..].chars().next().expect("cursor < segment.len()");
-        let next_cursor = cursor + ch.len_utf8();
-
-        if !ch.is_whitespace() {
+        let (next_cursor, significant) = advance_trim_cursor(segment, cursor, ignore, &mut interp_stack);
+        if significant {
             first_start.get_or_insert(cursor);
             last_end = next_cursor;
         }
-
         cursor = next_cursor;
     }
 
     if let Some(start) = first_start {
         items.push(&segment[start..last_end]);
     }
+}
+
+fn advance_trim_cursor<'a>(
+    segment: &'a str,
+    cursor: usize,
+    ignore: IgnoreRules<'a>,
+    interp_stack: &mut Vec<InterpFrame<'a>>,
+) -> (usize, bool) {
+    if let Some(skip) = find_longest_skip(segment, cursor, ignore) {
+        let is_comment = matches!(skip, SkipMatch::Comment(_));
+        return (apply_skip(segment, cursor, skip, interp_stack), !is_comment);
+    }
+    if let Some(next_cursor) = try_step_interp(segment, cursor, interp_stack) {
+        return (next_cursor, true);
+    }
+    let ch = segment[cursor..].chars().next().expect("cursor < segment.len()");
+    (cursor + ch.len_utf8(), !ch.is_whitespace())
 }
 
 #[cfg(test)]

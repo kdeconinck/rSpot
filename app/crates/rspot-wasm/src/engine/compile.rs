@@ -108,35 +108,59 @@ fn compile_global_envs(files: &[definitions::DefinitionFile]) -> Result<GlobalEn
     })
 }
 
+struct SourceLowering<'a> {
+    file_sets: &'a FileSetEnv,
+    defines: &'a DefineEnv,
+    interner: &'a mut Interner,
+    names: BTreeSet<String>,
+    plans: Vec<SourcePlan>,
+    source_files: Vec<usize>,
+}
+
+impl SourceLowering<'_> {
+    fn lower_file(&mut self, file: &definitions::DefinitionFile, file_idx: usize) -> Result<(), Vec<String>> {
+        let path = file.path.as_deref();
+        for source in file.ast.all_sources() {
+            if !self.names.insert(source.name.clone()) {
+                return Err(definitions::error(
+                    path,
+                    "Duplicate source name",
+                    Some(source.name_span),
+                ));
+            }
+            let resolved = self
+                .file_sets
+                .resolve_source(source)
+                .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?;
+            let plan = lower_source_with_defines(&resolved, self.defines, self.interner)
+                .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?;
+            self.plans.push(plan);
+            self.source_files.push(file_idx);
+        }
+
+        Ok(())
+    }
+}
+
 fn lower_sources(
     files: &[definitions::DefinitionFile],
     file_sets: &FileSetEnv,
     defines: &DefineEnv,
     interner: &mut Interner,
 ) -> Result<(Vec<SourcePlan>, Vec<usize>), Vec<String>> {
-    let mut plans = Vec::new();
-    let mut source_files = Vec::new();
-    let mut names = BTreeSet::new();
+    let mut lowering = SourceLowering {
+        file_sets,
+        defines,
+        interner,
+        names: BTreeSet::new(),
+        plans: Vec::new(),
+        source_files: Vec::new(),
+    };
     for (file_idx, file) in files.iter().enumerate() {
-        for source in file.ast.all_sources() {
-            if !names.insert(source.name.clone()) {
-                return Err(definitions::error(
-                    file.path.as_deref(),
-                    "Duplicate source name",
-                    Some(source.name_span),
-                ));
-            }
-            let resolved = file_sets
-                .resolve_source(source)
-                .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?;
-            let plan = lower_source_with_defines(&resolved, defines, interner)
-                .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?;
-            plans.push(plan);
-            source_files.push(file_idx);
-        }
+        lowering.lower_file(file, file_idx)?;
     }
 
-    Ok((plans, source_files))
+    Ok((lowering.plans, lowering.source_files))
 }
 
 fn lower_derives_and_cross_plan(

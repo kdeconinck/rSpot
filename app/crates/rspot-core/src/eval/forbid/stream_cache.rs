@@ -104,14 +104,7 @@ pub(super) fn collect_isolated_tokens(
     out: &mut BTreeSet<TokenId>,
 ) {
     match step {
-        RuleStep::Token(id) => {
-            if token_defs
-                .iter()
-                .any(|def| def.id == *id && is_isolated_token(&def.pattern))
-            {
-                out.insert(*id);
-            }
-        }
+        RuleStep::Token(id) => record_isolated_token(*id, token_defs, out),
         RuleStep::Delim { .. } | RuleStep::Skip => {}
         RuleStep::Seq(items) | RuleStep::Alt(items) => {
             for item in items {
@@ -133,5 +126,14 @@ pub(super) fn collect_isolated_tokens(
                 collect_isolated_tokens(body, token_defs, patterns, visited_patterns, out);
             }
         }
+    }
+}
+
+fn record_isolated_token(id: TokenId, token_defs: &[TokenDef], out: &mut BTreeSet<TokenId>) {
+    if token_defs
+        .iter()
+        .any(|def| def.id == id && is_isolated_token(&def.pattern))
+    {
+        out.insert(id);
     }
 }

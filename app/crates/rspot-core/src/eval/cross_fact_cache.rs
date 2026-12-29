@@ -159,22 +159,27 @@ impl CrossFactCache {
             query.key.clone(),
             query.value.clone(),
         );
-
-        {
-            let mut inner = self.inner.borrow_mut();
-            if !inner.resolve.contains_key(&cache_key) {
-                let built = match facts_by_source.get(&query.source) {
-                    Some(target_all) => build_resolve_index(target_all, &query.fact, &query.key, &query.value),
-                    None => ResolveIndex::Ready(HashMap::new()),
-                };
-                inner.resolve.insert(cache_key.clone(), built);
-            }
-        }
-
+        self.ensure_resolve_index(&cache_key, facts_by_source, query);
         let inner = self.inner.borrow();
         let index = inner.resolve.get(&cache_key).expect("resolve index was just inserted");
-
         visitor(index)
+    }
+
+    fn ensure_resolve_index(
+        &self,
+        cache_key: &ResolveCacheKey,
+        facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+        query: &ResolveQuery,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.resolve.contains_key(cache_key) {
+            return;
+        }
+        let built = facts_by_source.get(&query.source).map_or_else(
+            || ResolveIndex::Ready(HashMap::new()),
+            |target_all| build_resolve_index(target_all, &query.fact, &query.key, &query.value),
+        );
+        inner.resolve.insert(cache_key.clone(), built);
     }
 }
 
@@ -287,19 +292,28 @@ fn build_resolve_index(
             index: idx,
             value: value_to_key(value_val),
         };
-
-        match entries.entry(key) {
-            Entry::Vacant(slot) => {
-                slot.insert((entry, None));
-            }
-            Entry::Occupied(mut slot) => {
-                let (first, second) = slot.get_mut();
-                if second.is_none() && !is_same_fact(&target_all[first.index], cand) {
-                    *second = Some(entry);
-                }
-            }
-        }
+        insert_resolve_entry(&mut entries, key, entry, target_all, cand);
     }
 
     ResolveIndex::Ready(entries)
+}
+
+fn insert_resolve_entry(
+    entries: &mut HashMap<String, (ResolveEntry, Option<ResolveEntry>)>,
+    key: String,
+    entry: ResolveEntry,
+    target_all: &[FactInstance],
+    cand: &FactInstance,
+) {
+    match entries.entry(key) {
+        Entry::Vacant(slot) => {
+            slot.insert((entry, None));
+        }
+        Entry::Occupied(mut slot) => {
+            let (first, second) = slot.get_mut();
+            if second.is_none() && !is_same_fact(&target_all[first.index], cand) {
+                *second = Some(entry);
+            }
+        }
+    }
 }

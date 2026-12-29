@@ -53,21 +53,8 @@ pub fn collect_files_matching_entries(
     )?;
 
     if initial_dirs.len() <= 1 {
-        let mut stack = initial_dirs;
-        while let Some(task) = stack.pop() {
-            let refs: Vec<&str> = task.segments.iter().map(String::as_str).collect();
-            scan_dir(
-                false,
-                &task.path,
-                &refs,
-                &include_dir,
-                &include_file,
-                &mut stack,
-                &mut results,
-            )?;
-        }
+        walk_sequential(initial_dirs, &include_dir, &include_file, &mut results)?;
         results.sort();
-
         return Ok(results);
     }
 
@@ -89,6 +76,19 @@ pub fn collect_files_matching_entries(
     results.sort();
 
     Ok(results)
+}
+
+fn walk_sequential(
+    mut stack: Vec<DirTask>,
+    include_dir: &dyn Fn(&[&str], &str) -> bool,
+    include_file: &dyn Fn(&[&str], &str) -> bool,
+    results: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    while let Some(task) = stack.pop() {
+        let refs: Vec<&str> = task.segments.iter().map(String::as_str).collect();
+        scan_dir(false, &task.path, &refs, include_dir, include_file, &mut stack, results)?;
+    }
+    Ok(())
 }
 
 struct DirTask {
@@ -166,35 +166,7 @@ fn run_parallel_walk(
 
     thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut local_files = Vec::new();
-                    let mut local_dirs = Vec::new();
-
-                    while let Some(task) = queue.pop() {
-                        local_dirs.clear();
-                        let refs: Vec<&str> = task.segments.iter().map(String::as_str).collect();
-                        let err = scan_dir(
-                            false,
-                            &task.path,
-                            &refs,
-                            include_dir,
-                            include_file,
-                            &mut local_dirs,
-                            &mut local_files,
-                        )
-                        .err();
-                        let next = if err.is_some() {
-                            Vec::new()
-                        } else {
-                            std::mem::take(&mut local_dirs)
-                        };
-                        queue.finish_task(next, err);
-                    }
-
-                    local_files
-                })
-            })
+            .map(|_| scope.spawn(|| run_walk_worker(queue, include_dir, include_file)))
             .collect();
 
         for handle in handles {
@@ -204,6 +176,36 @@ fn run_parallel_walk(
 
     let err = queue.state.lock().expect("walk queue lock poisoned").error.take();
     (files, err)
+}
+
+fn run_walk_worker(
+    queue: &WorkQueue,
+    include_dir: &(dyn Fn(&[&str], &str) -> bool + Sync),
+    include_file: &(dyn Fn(&[&str], &str) -> bool + Sync),
+) -> Vec<PathBuf> {
+    let mut local_files = Vec::new();
+    let mut local_dirs = Vec::new();
+    while let Some(task) = queue.pop() {
+        local_dirs.clear();
+        let refs: Vec<&str> = task.segments.iter().map(String::as_str).collect();
+        let err = scan_dir(
+            false,
+            &task.path,
+            &refs,
+            include_dir,
+            include_file,
+            &mut local_dirs,
+            &mut local_files,
+        )
+        .err();
+        let next = if err.is_some() {
+            Vec::new()
+        } else {
+            std::mem::take(&mut local_dirs)
+        };
+        queue.finish_task(next, err);
+    }
+    local_files
 }
 
 fn scan_dir(
@@ -217,24 +219,42 @@ fn scan_dir(
 ) -> io::Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
-        let file_name = entry.file_name();
-        if is_root && file_name == ".spot-cache" {
-            continue;
-        }
-        let file_type = entry.file_type()?;
+        process_dir_entry(
+            is_root,
+            entry,
+            parent_segments,
+            include_dir,
+            include_file,
+            out_dirs,
+            out_files,
+        )?;
+    }
 
-        // Skip symlinks so traversal cannot escape `root` or enter directory cycles.
-        if file_type.is_symlink() {
-            continue;
-        }
+    Ok(())
+}
 
-        let name_cow = file_name.to_string_lossy();
-        let name = name_cow.as_ref();
-
-        if file_type.is_dir() {
-            if !include_dir(parent_segments, name) {
-                continue;
-            }
+fn process_dir_entry(
+    is_root: bool,
+    entry: fs::DirEntry,
+    parent_segments: &[&str],
+    include_dir: &dyn Fn(&[&str], &str) -> bool,
+    include_file: &dyn Fn(&[&str], &str) -> bool,
+    out_dirs: &mut Vec<DirTask>,
+    out_files: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    let file_name = entry.file_name();
+    if is_root && file_name == ".spot-cache" {
+        return Ok(());
+    }
+    let file_type = entry.file_type()?;
+    // Skip symlinks so traversal cannot escape `root` or enter directory cycles.
+    if file_type.is_symlink() {
+        return Ok(());
+    }
+    let name_cow = file_name.to_string_lossy();
+    let name = name_cow.as_ref();
+    if file_type.is_dir() {
+        if include_dir(parent_segments, name) {
             let mut next_segments = Vec::with_capacity(parent_segments.len() + 1);
             next_segments.extend(parent_segments.iter().map(|s| (*s).to_string()));
             next_segments.push(name.to_string());
@@ -242,14 +262,12 @@ fn scan_dir(
                 path: entry.path(),
                 segments: next_segments,
             });
-            continue;
         }
-
-        if file_type.is_file() && include_file(parent_segments, name) {
-            out_files.push(entry.path());
-        }
+        return Ok(());
     }
-
+    if file_type.is_file() && include_file(parent_segments, name) {
+        out_files.push(entry.path());
+    }
     Ok(())
 }
 

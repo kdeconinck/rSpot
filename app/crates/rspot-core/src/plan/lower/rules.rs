@@ -158,45 +158,66 @@ fn lower_join_exemptions(
     let left_fields = find_fact_fields(plans, derived, interner, &rule.left)?;
     let mut condition_fields = left_fields.clone();
     let mut span_meta = BTreeSet::from(["span".to_string()]);
-
     if let Some(fields) = parent_fields {
         condition_fields.extend(fields.iter().map(|field| format!("parent.{field}")));
         span_meta.insert("parent.span".to_string());
     }
-
-    let (tokens, patterns) = (HashMap::new(), HashMap::new());
-    let ctx = LowerCtx {
-        custom_tokens: &tokens,
-        pattern_indices: &patterns,
-        pattern_decls: &[],
+    let env = ExemptionEnv {
+        rule,
+        plans,
+        derived,
+        defines,
+        interner,
+        left_fields: &left_fields,
+        condition_fields: &condition_fields,
+        span_meta: &span_meta,
     };
 
     rule.exemptions
         .iter()
-        .map(|exemption| match exemption {
-            JoinExemptionAst::Condition(expr) => {
-                let expr = defines.expand_expr(expr)?;
-                reject_cross_fact_ops(&expr, "a join 'unless' condition")?;
-                reject_span_ordering(&expr, &span_meta)?;
-                Ok(JoinExemption::Condition(lower_expr(&expr, &condition_fields, &ctx)?))
-            }
-            JoinExemptionAst::Related { relation, fact, on } => {
-                let fields = find_fact_fields(plans, derived, interner, fact)?;
-
-                for key in on {
-                    check_join_key(key, &rule.left, &left_fields)?;
-                    check_join_key(key, fact, &fields)?;
-                }
-
-                Ok(JoinExemption::Related {
-                    relation: *relation,
-                    source: fact.source_name.clone(),
-                    fact: fact.fact_name.clone(),
-                    on: on.iter().map(|key| key.value.clone()).collect(),
-                })
-            }
-        })
+        .map(|exemption| lower_single_exemption(exemption, &env))
         .collect()
+}
+
+struct ExemptionEnv<'a> {
+    rule: &'a JoinRuleAst,
+    plans: &'a [SourcePlan],
+    derived: &'a [DerivedRule],
+    defines: &'a DefineEnv,
+    interner: &'a Interner,
+    left_fields: &'a BTreeSet<String>,
+    condition_fields: &'a BTreeSet<String>,
+    span_meta: &'a BTreeSet<String>,
+}
+
+fn lower_single_exemption(exemption: &JoinExemptionAst, env: &ExemptionEnv<'_>) -> Result<JoinExemption, LowerError> {
+    match exemption {
+        JoinExemptionAst::Condition(expr) => {
+            let (tokens, patterns) = (HashMap::new(), HashMap::new());
+            let ctx = LowerCtx {
+                custom_tokens: &tokens,
+                pattern_indices: &patterns,
+                pattern_decls: &[],
+            };
+            let expr = env.defines.expand_expr(expr)?;
+            reject_cross_fact_ops(&expr, "a join 'unless' condition")?;
+            reject_span_ordering(&expr, env.span_meta)?;
+            Ok(JoinExemption::Condition(lower_expr(&expr, env.condition_fields, &ctx)?))
+        }
+        JoinExemptionAst::Related { relation, fact, on } => {
+            let fields = find_fact_fields(env.plans, env.derived, env.interner, fact)?;
+            for key in on {
+                check_join_key(key, &env.rule.left, env.left_fields)?;
+                check_join_key(key, fact, &fields)?;
+            }
+            Ok(JoinExemption::Related {
+                relation: *relation,
+                source: fact.source_name.clone(),
+                fact: fact.fact_name.clone(),
+                on: on.iter().map(|key| key.value.clone()).collect(),
+            })
+        }
+    }
 }
 
 pub(crate) fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
@@ -425,24 +446,30 @@ fn lower_fact_shape(
 
     let mut known_fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
     let steps = lower_rule_steps(&decl.pattern, ctx, tokens, None)?;
-    let inner_match = match &decl.inner_match {
-        Some(items) => {
-            known_fields.extend(validate_guaranteed_captures(items, decl.name_span)?);
-            let sub = lower_subpattern(items, ctx)?;
-            Some(InnerMatch {
-                steps: sub.steps,
-                tokens: sub.tokens,
-                patterns: sub.patterns,
-            })
-        }
-        None => None,
-    };
+    let inner_match = lower_fact_inner_match(decl, ctx, &mut known_fields)?;
 
     Ok(FactShape {
         known_fields,
         steps,
         inner_match,
     })
+}
+
+fn lower_fact_inner_match(
+    decl: &FactDeclAst,
+    ctx: &LowerCtx<'_>,
+    known_fields: &mut BTreeSet<String>,
+) -> Result<Option<InnerMatch>, LowerError> {
+    let Some(items) = &decl.inner_match else {
+        return Ok(None);
+    };
+    known_fields.extend(validate_guaranteed_captures(items, decl.name_span)?);
+    let sub = lower_subpattern(items, ctx)?;
+    Ok(Some(InnerMatch {
+        steps: sub.steps,
+        tokens: sub.tokens,
+        patterns: sub.patterns,
+    }))
 }
 
 fn lower_computed_field(

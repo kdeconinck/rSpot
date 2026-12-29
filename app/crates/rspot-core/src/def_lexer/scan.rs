@@ -40,57 +40,11 @@ impl<'a> Scanner<'a> {
         };
 
         let token = match ch {
-            '{' => DefToken::new(DefTokenKind::OpenBrace, span(start, self.cursor)),
-            '}' => DefToken::new(DefTokenKind::CloseBrace, span(start, self.cursor)),
-            '(' => DefToken::new(DefTokenKind::OpenParen, span(start, self.cursor)),
-            ')' => DefToken::new(DefTokenKind::CloseParen, span(start, self.cursor)),
-            ',' => DefToken::new(DefTokenKind::Comma, span(start, self.cursor)),
-            ':' => DefToken::new(DefTokenKind::Colon, span(start, self.cursor)),
-            ';' => DefToken::new(DefTokenKind::Semicolon, span(start, self.cursor)),
-            '=' if self.source[self.cursor..].starts_with('=') => {
-                self.cursor += 1;
-                DefToken::new(DefTokenKind::EqEq, span(start, self.cursor))
+            '{' | '}' | '(' | ')' | ',' | ':' | ';' | '|' | '~' | '?' | '*' | '+' => {
+                self.single_or_pair_token(ch, start)
             }
-            '=' => DefToken::new(DefTokenKind::Equals, span(start, self.cursor)),
-            '!' if self.source[self.cursor..].starts_with('=') => {
-                self.cursor += 1;
-                DefToken::new(DefTokenKind::BangEq, span(start, self.cursor))
-            }
-            '!' => DefToken::new(DefTokenKind::Bang, span(start, self.cursor)),
-            '<' if self.source[self.cursor..].starts_with('=') => {
-                self.cursor += 1;
-                DefToken::new(DefTokenKind::LtEq, span(start, self.cursor))
-            }
-            '<' => DefToken::new(DefTokenKind::Lt, span(start, self.cursor)),
-            '>' if self.source[self.cursor..].starts_with('=') => {
-                self.cursor += 1;
-                DefToken::new(DefTokenKind::GtEq, span(start, self.cursor))
-            }
-            '>' => DefToken::new(DefTokenKind::Gt, span(start, self.cursor)),
-            '&' if self.source[self.cursor..].starts_with('&') => {
-                self.cursor += 1;
-                DefToken::new(DefTokenKind::AndAnd, span(start, self.cursor))
-            }
-            '|' if self.source[self.cursor..].starts_with('|') => {
-                self.cursor += 1;
-                DefToken::new(DefTokenKind::OrOr, span(start, self.cursor))
-            }
-            '|' => DefToken::new(DefTokenKind::Pipe, span(start, self.cursor)),
-            '~' => DefToken::new(DefTokenKind::Tilde, span(start, self.cursor)),
-            '?' => DefToken::new(DefTokenKind::Question, span(start, self.cursor)),
-            '*' => DefToken::new(DefTokenKind::Star, span(start, self.cursor)),
-            '+' => DefToken::new(DefTokenKind::Plus, span(start, self.cursor)),
-            '.' if self.source[self.cursor..].starts_with("..") => {
-                self.cursor += 2;
-
-                DefToken::new(DefTokenKind::Ellipsis, span(start, self.cursor))
-            }
-            '.' if self.source[self.cursor..].starts_with('.') => {
-                self.cursor += 1;
-
-                DefToken::new(DefTokenKind::DotDot, span(start, self.cursor))
-            }
-            '.' => DefToken::new(DefTokenKind::Dot, span(start, self.cursor)),
+            '=' | '!' | '<' | '>' | '&' => self.operator_token(ch, start)?,
+            '.' => self.dot_token(start),
             '\'' => self.read_char(start)?,
             '"' if self.source[start..].starts_with("\"\"\"") => self.read_triple_string(start)?,
             '"' => self.read_string(start)?,
@@ -107,6 +61,65 @@ impl<'a> Scanner<'a> {
         };
 
         Ok(Some(token))
+    }
+
+    fn single_or_pair_token(&mut self, ch: char, start: usize) -> DefToken {
+        let kind = match ch {
+            '{' => DefTokenKind::OpenBrace,
+            '}' => DefTokenKind::CloseBrace,
+            '(' => DefTokenKind::OpenParen,
+            ')' => DefTokenKind::CloseParen,
+            ',' => DefTokenKind::Comma,
+            ':' => DefTokenKind::Colon,
+            ';' => DefTokenKind::Semicolon,
+            '|' if self.eat_prefix("|") => DefTokenKind::OrOr,
+            '|' => DefTokenKind::Pipe,
+            '~' => DefTokenKind::Tilde,
+            '?' => DefTokenKind::Question,
+            '*' => DefTokenKind::Star,
+            _ => DefTokenKind::Plus,
+        };
+        DefToken::new(kind, span(start, self.cursor))
+    }
+
+    fn operator_token(&mut self, ch: char, start: usize) -> Result<DefToken, DefLexError> {
+        let kind = match ch {
+            '=' if self.eat_prefix("=") => DefTokenKind::EqEq,
+            '=' => DefTokenKind::Equals,
+            '!' if self.eat_prefix("=") => DefTokenKind::BangEq,
+            '!' => DefTokenKind::Bang,
+            '<' if self.eat_prefix("=") => DefTokenKind::LtEq,
+            '<' => DefTokenKind::Lt,
+            '>' if self.eat_prefix("=") => DefTokenKind::GtEq,
+            '>' => DefTokenKind::Gt,
+            '&' if self.eat_prefix("&") => DefTokenKind::AndAnd,
+            other => {
+                return Err(DefLexError::UnexpectedChar {
+                    ch: other,
+                    span: span(start, self.cursor),
+                });
+            }
+        };
+        Ok(DefToken::new(kind, span(start, self.cursor)))
+    }
+
+    fn dot_token(&mut self, start: usize) -> DefToken {
+        let kind = if self.eat_prefix("..") {
+            DefTokenKind::Ellipsis
+        } else if self.eat_prefix(".") {
+            DefTokenKind::DotDot
+        } else {
+            DefTokenKind::Dot
+        };
+        DefToken::new(kind, span(start, self.cursor))
+    }
+
+    fn eat_prefix(&mut self, prefix: &str) -> bool {
+        if self.source[self.cursor..].starts_with(prefix) {
+            self.cursor += prefix.len();
+            return true;
+        }
+        false
     }
 
     fn skip_trivia(&mut self) {

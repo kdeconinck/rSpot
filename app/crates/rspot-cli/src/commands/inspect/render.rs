@@ -63,22 +63,11 @@ pub(super) fn render_facts(
 }
 
 fn build_fact_tree(file: &SourceFile, fact: &FactInstance, defs: &[FactDef], color: bool) -> TreeNode {
-    let header_style = Style::new().bold();
-    let key_style = Style::new().fg(Color::Cyan);
-    let dim_style = Style::new().fg(Color::BrightBlack);
-    let (local_computed, deferred_computed): (HashSet<&str>, HashSet<&str>) = defs
-        .iter()
-        .find(|def| def.name == fact.fact_name)
-        .map(|def| {
-            let local = def.computed.iter().map(|field| field.name.as_str()).collect();
-            let deferred = def.deferred_computed.iter().map(|field| field.name.as_str()).collect();
-            (local, deferred)
-        })
-        .unwrap_or_default();
+    let (local_computed, deferred_computed) = collect_computed_sets(defs, &fact.fact_name);
     let pos = file.position(fact.span.start);
     let label = format!(
         "{} {}@{}:{} [{}..{}]",
-        header_style.paint(&fact.fact_name, color),
+        Style::new().bold().paint(&fact.fact_name, color),
         fact.file_path,
         pos.line,
         pos.column,
@@ -86,20 +75,41 @@ fn build_fact_tree(file: &SourceFile, fact: &FactInstance, defs: &[FactDef], col
         fact.span.end
     );
     let mut root = TreeNode::new(label);
-
     for (name, value) in &fact.fields {
-        let tag = if deferred_computed.contains(name.as_str()) {
-            format!(" {}", dim_style.paint("(cross-fact)", color))
-        } else if local_computed.contains(name.as_str()) {
-            format!(" {}", dim_style.paint("(computed)", color))
-        } else {
-            String::new()
-        };
-        let child = format!("{}: {}{tag}", key_style.paint(name, color), format_value(value));
+        let child = format_fact_field(name, value, &local_computed, &deferred_computed, color);
         root = root.child(TreeNode::new(child));
     }
-
     root
+}
+
+fn collect_computed_sets<'a>(defs: &'a [FactDef], fact_name: &str) -> (HashSet<&'a str>, HashSet<&'a str>) {
+    defs.iter()
+        .find(|def| def.name == fact_name)
+        .map(|def| {
+            let local = def.computed.iter().map(|field| field.name.as_str()).collect();
+            let deferred = def.deferred_computed.iter().map(|field| field.name.as_str()).collect();
+            (local, deferred)
+        })
+        .unwrap_or_default()
+}
+
+fn format_fact_field(
+    name: &str,
+    value: &Value,
+    local_computed: &HashSet<&str>,
+    deferred_computed: &HashSet<&str>,
+    color: bool,
+) -> String {
+    let key_style = Style::new().fg(Color::Cyan);
+    let dim_style = Style::new().fg(Color::BrightBlack);
+    let tag = if deferred_computed.contains(name) {
+        format!(" {}", dim_style.paint("(cross-fact)", color))
+    } else if local_computed.contains(name) {
+        format!(" {}", dim_style.paint("(computed)", color))
+    } else {
+        String::new()
+    };
+    format!("{}: {}{tag}", key_style.paint(name, color), format_value(value))
 }
 
 pub(super) fn render_unique_buckets(
@@ -198,49 +208,53 @@ pub(super) fn render_join_traces(
         return;
     }
 
-    let header = Style::new().bold();
-    let dim = Style::new().fg(Color::BrightBlack);
-    let warn = Style::new().fg(Color::Yellow);
-    let mut root = TreeNode::new(header.paint("Join traces", color));
-
+    let mut root = TreeNode::new(Style::new().bold().paint("Join traces", color));
     for (trace, rule) in traces.iter().zip(rules) {
-        let rule_name = interner.resolve(trace.rule_id);
-        let kind = match trace.kind {
-            JoinKind::Require => "require",
-            JoinKind::Forbid => "forbid",
-        };
-        let rel = relation_label(trace.relation);
-        let mut node = TreeNode::new(format!(
-            "{kind} {rule_name}: {}.{} {rel} {}.{}",
-            trace.left_source, trace.left_fact, trace.right_source, trace.right_fact
-        ));
-
-        for entry in &trace.entries {
-            let outcome = if entry.exempted_by.is_some() {
-                dim.paint("exempted", color)
-            } else if entry.violated {
-                warn.paint("violated", color)
-            } else {
-                "ok".to_string()
-            };
-            let mut text = format!(
-                "{}@line {} matched={} ({outcome})",
-                entry.left.file_path, entry.left.line, entry.matched
-            );
-            if let Some(parent) = &entry.parent {
-                text.push_str(&format!(" parent={}@line {}", parent.fact_name, parent.line));
-            }
-            if let Some(idx) = entry.exempted_by {
-                let reason = format_exemption(&rule.exemptions[idx]);
-                text.push_str(&format!(" [{reason}]"));
-            }
-            node = node.child(TreeNode::new(text));
-        }
-
-        root = root.child(node);
+        root = root.child(build_join_trace_node(trace, rule, interner, color));
     }
 
     let _ = writeln!(io.stdout, "{}\n", root.render());
+}
+
+fn build_join_trace_node(trace: &JoinTrace, rule: &JoinRule, interner: &Interner, color: bool) -> TreeNode {
+    let rule_name = interner.resolve(trace.rule_id);
+    let kind = match trace.kind {
+        JoinKind::Require => "require",
+        JoinKind::Forbid => "forbid",
+    };
+    let rel = relation_label(trace.relation);
+    let mut node = TreeNode::new(format!(
+        "{kind} {rule_name}: {}.{} {rel} {}.{}",
+        trace.left_source, trace.left_fact, trace.right_source, trace.right_fact
+    ));
+    for entry in &trace.entries {
+        node = node.child(TreeNode::new(format_join_entry(entry, rule, color)));
+    }
+    node
+}
+
+fn format_join_entry(entry: &rspot_core::JoinTraceEntry, rule: &JoinRule, color: bool) -> String {
+    let dim = Style::new().fg(Color::BrightBlack);
+    let warn = Style::new().fg(Color::Yellow);
+    let outcome = if entry.exempted_by.is_some() {
+        dim.paint("exempted", color)
+    } else if entry.violated {
+        warn.paint("violated", color)
+    } else {
+        "ok".to_string()
+    };
+    let mut text = format!(
+        "{}@line {} matched={} ({outcome})",
+        entry.left.file_path, entry.left.line, entry.matched
+    );
+    if let Some(parent) = &entry.parent {
+        text.push_str(&format!(" parent={}@line {}", parent.fact_name, parent.line));
+    }
+    if let Some(idx) = entry.exempted_by {
+        let reason = format_exemption(&rule.exemptions[idx]);
+        text.push_str(&format!(" [{reason}]"));
+    }
+    text
 }
 
 fn format_exemption(exemption: &JoinExemption) -> String {

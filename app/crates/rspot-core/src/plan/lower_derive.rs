@@ -196,29 +196,43 @@ fn visit_derive(
     };
 
     for dep in deps {
-        let key = (dep.source_name.clone(), dep.fact_name.clone());
-        if let Some(&dep_idx) = output_index.get(&key) {
-            if state[dep_idx] == 1 {
-                return Err(LocatedLowerError::new(
-                    ErrorOrigin::Derive(idx),
-                    LowerError::new(
-                        format!(
-                            "cyclic derived fact dependency involving '{}.{}'",
-                            rule.output.source_name, rule.output.fact_name
-                        ),
-                        dep.span,
-                    ),
-                ));
-            }
-            if state[dep_idx] == 0 {
-                visit_derive(dep_idx, rules, output_index, state, order)?;
-            }
-        }
+        visit_derive_dep(idx, dep, rules, output_index, state, order)?;
     }
 
     state[idx] = 2;
     order.push(idx);
 
+    Ok(())
+}
+
+fn visit_derive_dep(
+    idx: usize,
+    dep: &FactRefAst,
+    rules: &[DeriveRuleAst],
+    output_index: &BTreeMap<(String, String), usize>,
+    state: &mut [u8],
+    order: &mut Vec<usize>,
+) -> Result<(), LocatedLowerError> {
+    let key = (dep.source_name.clone(), dep.fact_name.clone());
+    let Some(&dep_idx) = output_index.get(&key) else {
+        return Ok(());
+    };
+    if state[dep_idx] == 1 {
+        let rule = &rules[idx];
+        return Err(LocatedLowerError::new(
+            ErrorOrigin::Derive(idx),
+            LowerError::new(
+                format!(
+                    "cyclic derived fact dependency involving '{}.{}'",
+                    rule.output.source_name, rule.output.fact_name
+                ),
+                dep.span,
+            ),
+        ));
+    }
+    if state[dep_idx] == 0 {
+        visit_derive(dep_idx, rules, output_index, state, order)?;
+    }
     Ok(())
 }
 
@@ -439,39 +453,12 @@ fn lower_derive_body(
         pattern_indices: &patterns,
         pattern_decls: &[],
     };
-
-    let filter = match &rule.filter {
-        Some(expr) => {
-            let expr = defines.expand_expr(expr)?;
-            reject_scoped_pattern_ops(&expr)?;
-            reject_span_ordering(&expr, span_meta)?;
-            Some(lower_expr(&expr, &output_fields, &ctx)?)
-        }
-        None => None,
-    };
-
+    let filter = lower_derive_filter(rule.filter.as_ref(), &output_fields, span_meta, defines, &ctx)?;
     let mut computed = Vec::with_capacity(rule.computed.len());
     for field in &rule.computed {
-        if output_fields.contains(&field.name) {
-            return Err(LowerError::new(
-                format!(
-                    "duplicate field '{}' on derived fact '{}.{}'",
-                    field.name, rule.output.source_name, rule.output.fact_name
-                ),
-                field.name_span,
-            ));
-        }
-        let expanded = defines.expand_expr(&field.expr)?;
-        reject_scoped_pattern_ops(&expanded)?;
-        reject_span_ordering(&expanded, span_meta)?;
-        let expr = lower_expr(&expanded, &output_fields, &ctx)?;
-        output_fields.insert(field.name.clone());
-        computed.push(ComputedField {
-            name: field.name.clone(),
-            expr,
-        });
+        let lowered = lower_derive_computed_field(rule, field, &mut output_fields, span_meta, defines, &ctx)?;
+        computed.push(lowered);
     }
-
     for meta in META_FIELDS {
         output_fields.remove(meta);
     }
@@ -480,6 +467,50 @@ fn lower_derive_body(
         filter,
         computed,
         fields: output_fields.into_iter().collect(),
+    })
+}
+
+fn lower_derive_filter(
+    filter: Option<&crate::ExprAst>,
+    output_fields: &BTreeSet<String>,
+    span_meta: &BTreeSet<String>,
+    defines: &DefineEnv,
+    ctx: &LowerCtx<'_>,
+) -> Result<Option<WhereExpr>, LowerError> {
+    let Some(expr) = filter else {
+        return Ok(None);
+    };
+    let expr = defines.expand_expr(expr)?;
+    reject_scoped_pattern_ops(&expr)?;
+    reject_span_ordering(&expr, span_meta)?;
+    Ok(Some(lower_expr(&expr, output_fields, ctx)?))
+}
+
+fn lower_derive_computed_field(
+    rule: &DeriveRuleAst,
+    field: &crate::ComputedFieldAst,
+    output_fields: &mut BTreeSet<String>,
+    span_meta: &BTreeSet<String>,
+    defines: &DefineEnv,
+    ctx: &LowerCtx<'_>,
+) -> Result<ComputedField, LowerError> {
+    if output_fields.contains(&field.name) {
+        return Err(LowerError::new(
+            format!(
+                "duplicate field '{}' on derived fact '{}.{}'",
+                field.name, rule.output.source_name, rule.output.fact_name
+            ),
+            field.name_span,
+        ));
+    }
+    let expanded = defines.expand_expr(&field.expr)?;
+    reject_scoped_pattern_ops(&expanded)?;
+    reject_span_ordering(&expanded, span_meta)?;
+    let expr = lower_expr(&expanded, output_fields, ctx)?;
+    output_fields.insert(field.name.clone());
+    Ok(ComputedField {
+        name: field.name.clone(),
+        expr,
     })
 }
 
@@ -501,56 +532,73 @@ pub fn lower_query_rules_with_defines(
     defines: &DefineEnv,
     interner: &mut Interner,
 ) -> Result<Vec<QueryRule>, LowerError> {
-    let mut lowered = Vec::with_capacity(query_asts.len());
     let (tokens, patterns) = (HashMap::new(), HashMap::new());
     let ctx = LowerCtx {
         custom_tokens: &tokens,
         pattern_indices: &patterns,
         pattern_decls: &[],
     };
+    query_asts
+        .iter()
+        .map(|rule| lower_single_query_rule(rule, plans, derived, defines, &ctx, interner))
+        .collect()
+}
 
-    for rule in query_asts {
-        let fields = find_fact_fields(plans, derived, interner, &rule.target)?;
-        let allowed: BTreeSet<String> = fields
-            .into_iter()
-            .map(|field| format!("{}.{field}", rule.var))
-            .collect();
+fn lower_single_query_rule(
+    rule: &QueryRuleAst,
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    defines: &DefineEnv,
+    ctx: &LowerCtx<'_>,
+    interner: &mut Interner,
+) -> Result<QueryRule, LowerError> {
+    let fields = find_fact_fields(plans, derived, interner, &rule.target)?;
+    let allowed: BTreeSet<String> = fields
+        .into_iter()
+        .map(|field| format!("{}.{field}", rule.var))
+        .collect();
+    let filter = lower_query_filter(rule, &allowed, plans, derived, defines, ctx, interner)?;
+    let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
+    let why = rule
+        .why
+        .as_ref()
+        .map(|why_lit| MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span))
+        .transpose()?;
 
-        let fact_has_own_span = fact_declares_span(plans, interner, &rule.target);
-        let filter = match &rule.filter {
-            Some(expr) => {
-                let expr = defines.expand_expr(expr)?;
-                reject_scoped_pattern_ops(&expr)?;
-                if !fact_has_own_span {
-                    let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
-                    reject_span_ordering(&expr, &span_meta)?;
-                }
-                let lowered_expr = lower_expr(&expr, &allowed, &ctx)?;
-                validate_expr_cross_refs(&lowered_expr, plans, derived, interner)?;
-                Some(lowered_expr)
-            }
-            None => None,
-        };
-        let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
-        let why = match &rule.why {
-            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
-            None => None,
-        };
+    Ok(QueryRule {
+        id: interner.intern(&rule.id),
+        severity: rule.severity,
+        var: rule.var.clone(),
+        source: rule.target.source_name.clone(),
+        fact: rule.target.fact_name.clone(),
+        filter,
+        message,
+        why,
+        tags: rule.tags.clone(),
+    })
+}
 
-        lowered.push(QueryRule {
-            id: interner.intern(&rule.id),
-            severity: rule.severity,
-            var: rule.var.clone(),
-            source: rule.target.source_name.clone(),
-            fact: rule.target.fact_name.clone(),
-            filter,
-            message,
-            why,
-            tags: rule.tags.clone(),
-        });
+fn lower_query_filter(
+    rule: &QueryRuleAst,
+    allowed: &BTreeSet<String>,
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    defines: &DefineEnv,
+    ctx: &LowerCtx<'_>,
+    interner: &Interner,
+) -> Result<Option<WhereExpr>, LowerError> {
+    let Some(expr) = &rule.filter else {
+        return Ok(None);
+    };
+    let expr = defines.expand_expr(expr)?;
+    reject_scoped_pattern_ops(&expr)?;
+    if !fact_declares_span(plans, interner, &rule.target) {
+        let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
+        reject_span_ordering(&expr, &span_meta)?;
     }
-
-    Ok(lowered)
+    let lowered_expr = lower_expr(&expr, allowed, ctx)?;
+    validate_expr_cross_refs(&lowered_expr, plans, derived, interner)?;
+    Ok(Some(lowered_expr))
 }
 
 pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), LowerError> {
@@ -596,33 +644,21 @@ pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), Low
         }
         ExprAst::In { value, items, .. } => {
             reject_scoped_pattern_ops(value)?;
-            for item in items {
-                reject_scoped_pattern_ops(item)?;
-            }
-            Ok(())
+            reject_scoped_slice(items)
         }
         ExprAst::Call { receiver, args, .. } => {
             reject_scoped_pattern_ops(receiver)?;
-            for arg in args {
-                reject_scoped_pattern_ops(arg)?;
-            }
-            Ok(())
+            reject_scoped_slice(args)
         }
-        ExprAst::CallDefine { args, .. } => {
-            for arg in args {
-                reject_scoped_pattern_ops(arg)?;
-            }
-            Ok(())
-        }
+        ExprAst::CallDefine { args, .. } => reject_scoped_slice(args),
         ExprAst::Resolve { text, .. } => reject_scoped_pattern_ops(text),
-        ExprAst::Capture { .. }
-        | ExprAst::String(_)
-        | ExprAst::Int(_)
-        | ExprAst::Bool(_)
-        | ExprAst::Format { .. }
-        | ExprAst::ExistsFact { .. }
-        | ExprAst::CountFact { .. }
-        | ExprAst::SumFact { .. }
-        | ExprAst::LookupFact { .. } => Ok(()),
+        _ => Ok(()),
     }
+}
+
+fn reject_scoped_slice(exprs: &[crate::ExprAst]) -> Result<(), LowerError> {
+    for expr in exprs {
+        reject_scoped_pattern_ops(expr)?;
+    }
+    Ok(())
 }

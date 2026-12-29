@@ -21,15 +21,11 @@ pub(super) fn collect_expr_sources(expr: &WhereExpr, out: &mut BTreeSet<String>)
         }
         WhereExpr::In { value, items, .. } => {
             collect_expr_sources(value, out);
-            for item in items {
-                collect_expr_sources(item, out);
-            }
+            collect_expr_slice_sources(items, out);
         }
         WhereExpr::Call { receiver, args, .. } => {
             collect_expr_sources(receiver, out);
-            for arg in args {
-                collect_expr_sources(arg, out);
-            }
+            collect_expr_slice_sources(args, out);
         }
         WhereExpr::Contains { .. } | WhereExpr::Count { .. } | WhereExpr::ItemCount { .. } | WhereExpr::Format(_) => {}
         WhereExpr::Quantify { predicate, .. } => collect_expr_sources(predicate, out),
@@ -47,49 +43,67 @@ pub(super) fn collect_expr_sources(expr: &WhereExpr, out: &mut BTreeSet<String>)
     }
 }
 
+fn collect_expr_slice_sources(exprs: &[WhereExpr], out: &mut BTreeSet<String>) {
+    for expr in exprs {
+        collect_expr_sources(expr, out);
+    }
+}
+
 pub(super) fn collect_file_defines(ast: &DefinitionAst, out: &mut BTreeSet<String>) {
     for decl in &ast.defines {
         collect_ast_defines(&decl.body, out);
     }
     for src in ast.all_sources() {
-        for fact in &src.fact_decls {
-            for field in &fact.computed {
-                collect_ast_defines(&field.expr, out);
-            }
-        }
-        for rule in &src.rules {
-            if let Some(expr) = &rule.filter {
-                collect_ast_defines(expr, out);
-            }
-        }
-        for rule in &src.fact_rules {
-            if let Some(expr) = &rule.filter {
-                collect_ast_defines(expr, out);
-            }
-        }
+        collect_source_defines(src, out);
     }
     for rule in &ast.derive_rules {
-        if let Some(expr) = &rule.filter {
-            collect_ast_defines(expr, out);
-        }
+        collect_opt_ast_defines(rule.filter.as_ref(), out);
         for field in &rule.computed {
             collect_ast_defines(&field.expr, out);
         }
     }
     for rule in &ast.join_rules {
-        for exemption in &rule.exemptions {
-            if let JoinExemptionAst::Condition(expr) = exemption {
-                collect_ast_defines(expr, out);
-            }
-        }
+        collect_join_exemption_defines(&rule.exemptions, out);
     }
     for rule in &ast.group_rules {
         collect_ast_defines(&rule.filter, out);
     }
     for rule in &ast.query_rules {
-        if let Some(expr) = &rule.filter {
+        collect_opt_ast_defines(rule.filter.as_ref(), out);
+    }
+}
+
+fn collect_source_defines(src: &rspot_core::SourceAst, out: &mut BTreeSet<String>) {
+    for fact in &src.fact_decls {
+        for field in &fact.computed {
+            collect_ast_defines(&field.expr, out);
+        }
+    }
+    for rule in &src.rules {
+        collect_opt_ast_defines(rule.filter.as_ref(), out);
+    }
+    for rule in &src.fact_rules {
+        collect_opt_ast_defines(rule.filter.as_ref(), out);
+    }
+}
+
+fn collect_join_exemption_defines(exemptions: &[JoinExemptionAst], out: &mut BTreeSet<String>) {
+    for exemption in exemptions {
+        if let JoinExemptionAst::Condition(expr) = exemption {
             collect_ast_defines(expr, out);
         }
+    }
+}
+
+fn collect_opt_ast_defines(expr: Option<&ExprAst>, out: &mut BTreeSet<String>) {
+    if let Some(expr) = expr {
+        collect_ast_defines(expr, out);
+    }
+}
+
+fn collect_ast_defines_slice(exprs: &[ExprAst], out: &mut BTreeSet<String>) {
+    for expr in exprs {
+        collect_ast_defines(expr, out);
     }
 }
 
@@ -120,70 +134,37 @@ fn collect_ast_defines(expr: &ExprAst, out: &mut BTreeSet<String>) {
         }
         ExprAst::In { value, items, .. } => {
             collect_ast_defines(value, out);
-            for item in items {
-                collect_ast_defines(item, out);
-            }
+            collect_ast_defines_slice(items, out);
         }
         ExprAst::Call { receiver, args, .. } => {
             collect_ast_defines(receiver, out);
-            for arg in args {
-                collect_ast_defines(arg, out);
-            }
+            collect_ast_defines_slice(args, out);
         }
         ExprAst::Quantify { predicate, .. } => collect_ast_defines(predicate, out),
         ExprAst::Item { index, .. } => collect_ast_defines(index, out),
         ExprAst::Resolve { text, .. } => collect_ast_defines(text, out),
         ExprAst::CallDefine { name, args, .. } => {
             out.insert(name.clone());
-            for arg in args {
-                collect_ast_defines(arg, out);
-            }
+            collect_ast_defines_slice(args, out);
         }
     }
 }
 
 pub(super) fn collect_file_source_refs(ast: &DefinitionAst, out: &mut BTreeSet<String>) {
     for src in ast.all_sources() {
-        for fact in &src.fact_decls {
-            for field in &fact.computed {
-                collect_ast_sources(&field.expr, out);
-            }
-        }
-        for rule in &src.rules {
-            if let Some(expr) = &rule.filter {
-                collect_ast_sources(expr, out);
-            }
-        }
-        for rule in &src.fact_rules {
-            if let Some(expr) = &rule.filter {
-                collect_ast_sources(expr, out);
-            }
-        }
+        collect_source_item_refs(src, out);
     }
     for rule in &ast.derive_rules {
         out.insert(rule.left.source_name.clone());
         out.insert(rule.right.source_name.clone());
-        for union in &rule.unions {
-            out.insert(union.source_name.clone());
-        }
-        if let Some(expr) = &rule.filter {
-            collect_ast_sources(expr, out);
-        }
+        out.extend(rule.unions.iter().map(|union| union.source_name.clone()));
+        collect_opt_ast_sources(rule.filter.as_ref(), out);
         for field in &rule.computed {
             collect_ast_sources(&field.expr, out);
         }
     }
     for rule in &ast.join_rules {
-        out.insert(rule.left.source_name.clone());
-        out.insert(rule.right.source_name.clone());
-        for exemption in &rule.exemptions {
-            match exemption {
-                JoinExemptionAst::Related { fact, .. } => {
-                    out.insert(fact.source_name.clone());
-                }
-                JoinExemptionAst::Condition(expr) => collect_ast_sources(expr, out),
-            }
-        }
+        collect_join_source_refs(rule, out);
     }
     for rule in &ast.group_rules {
         out.insert(rule.target.source_name.clone());
@@ -191,12 +172,49 @@ pub(super) fn collect_file_source_refs(ast: &DefinitionAst, out: &mut BTreeSet<S
     }
     for rule in &ast.query_rules {
         out.insert(rule.target.source_name.clone());
-        if let Some(expr) = &rule.filter {
-            collect_ast_sources(expr, out);
-        }
+        collect_opt_ast_sources(rule.filter.as_ref(), out);
     }
     for rule in &ast.require_any_rules {
         out.insert(rule.target.source_name.clone());
+    }
+}
+
+fn collect_source_item_refs(src: &rspot_core::SourceAst, out: &mut BTreeSet<String>) {
+    for fact in &src.fact_decls {
+        for field in &fact.computed {
+            collect_ast_sources(&field.expr, out);
+        }
+    }
+    for rule in &src.rules {
+        collect_opt_ast_sources(rule.filter.as_ref(), out);
+    }
+    for rule in &src.fact_rules {
+        collect_opt_ast_sources(rule.filter.as_ref(), out);
+    }
+}
+
+fn collect_join_source_refs(rule: &rspot_core::JoinRuleAst, out: &mut BTreeSet<String>) {
+    out.insert(rule.left.source_name.clone());
+    out.insert(rule.right.source_name.clone());
+    for exemption in &rule.exemptions {
+        match exemption {
+            JoinExemptionAst::Related { fact, .. } => {
+                out.insert(fact.source_name.clone());
+            }
+            JoinExemptionAst::Condition(expr) => collect_ast_sources(expr, out),
+        }
+    }
+}
+
+fn collect_opt_ast_sources(expr: Option<&ExprAst>, out: &mut BTreeSet<String>) {
+    if let Some(expr) = expr {
+        collect_ast_sources(expr, out);
+    }
+}
+
+fn collect_ast_sources_slice(exprs: &[ExprAst], out: &mut BTreeSet<String>) {
+    for expr in exprs {
+        collect_ast_sources(expr, out);
     }
 }
 
@@ -226,21 +244,13 @@ fn collect_ast_sources(expr: &ExprAst, out: &mut BTreeSet<String>) {
         }
         ExprAst::In { value, items, .. } => {
             collect_ast_sources(value, out);
-            for item in items {
-                collect_ast_sources(item, out);
-            }
+            collect_ast_sources_slice(items, out);
         }
         ExprAst::Call { receiver, args, .. } => {
             collect_ast_sources(receiver, out);
-            for arg in args {
-                collect_ast_sources(arg, out);
-            }
+            collect_ast_sources_slice(args, out);
         }
-        ExprAst::CallDefine { args, .. } => {
-            for arg in args {
-                collect_ast_sources(arg, out);
-            }
-        }
+        ExprAst::CallDefine { args, .. } => collect_ast_sources_slice(args, out),
         ExprAst::Quantify { predicate, .. } => collect_ast_sources(predicate, out),
         ExprAst::Item { index, .. } => collect_ast_sources(index, out),
         ExprAst::ExistsFact { query }

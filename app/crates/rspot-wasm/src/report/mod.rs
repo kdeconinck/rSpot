@@ -45,20 +45,19 @@ pub(super) fn relation_label(relation: JoinRelation) -> &'static str {
 }
 
 pub(super) fn format_exemption(exemption: &JoinExemption) -> String {
-    match exemption {
-        JoinExemption::Condition(_) => "unless condition holds".to_string(),
-        JoinExemption::Related {
-            relation,
-            source,
-            fact,
-            on,
-        } => {
-            let key = if on.is_empty() {
-                String::new()
-            } else {
-                format!(" on ({})", on.join(", "))
-            };
-            format!("unless {} {source}.{fact}{key}", relation_label(*relation))
-        }
-    }
+    let JoinExemption::Related {
+        relation,
+        source,
+        fact,
+        on,
+    } = exemption
+    else {
+        return "unless condition holds".to_string();
+    };
+    let key = if on.is_empty() {
+        String::new()
+    } else {
+        format!(" on ({})", on.join(", "))
+    };
+    format!("unless {} {source}.{fact}{key}", relation_label(*relation))
 }

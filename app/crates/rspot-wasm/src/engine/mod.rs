@@ -242,16 +242,7 @@ impl Engine {
         let mut facts_by_source = BTreeMap::new();
         for plan in &self.plans {
             let need_facts = !plan.unique_rules.is_empty() || has_cross_source;
-            let mut facts = Vec::new();
-            for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
-                match evaluate_source_with_facts(plan, file, need_facts) {
-                    Ok(result) => {
-                        diagnostics.extend(result.diagnostics);
-                        facts.extend(result.facts);
-                    }
-                    Err(found) => errors.extend(found),
-                }
-            }
+            let facts = evaluate_plan_files(plan, sources, need_facts, diagnostics, errors);
             if !has_cross_computed {
                 collect(evaluate_unique(plan, &facts), diagnostics, errors);
             }
@@ -275,11 +266,7 @@ impl Engine {
             errors.extend(found);
         }
         if has_cross_computed {
-            for plan in &self.plans {
-                if let Some(facts) = facts_by_source.get(self.interner.resolve(plan.name)) {
-                    collect(evaluate_unique(plan, facts), diagnostics, errors);
-                }
-            }
+            self.evaluate_deferred_unique(facts_by_source, diagnostics, errors);
         }
         if has_deferred_rules {
             let found = evaluate_deferred_fact_rules(&self.plans, &self.interner, facts_by_source);
@@ -289,6 +276,20 @@ impl Engine {
         collect(evaluate_groups(&self.groups, facts_by_source), diagnostics, errors);
         collect(evaluate_queries(&self.queries, facts_by_source), diagnostics, errors);
         diagnostics.extend(evaluate_require_any(&self.require_any, facts_by_source));
+    }
+
+    fn evaluate_deferred_unique(
+        &self,
+        facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+        diagnostics: &mut Vec<rspot_core::Diagnostic>,
+        errors: &mut Vec<EvalError>,
+    ) {
+        for plan in &self.plans {
+            let Some(facts) = facts_by_source.get(self.interner.resolve(plan.name)) else {
+                continue;
+            };
+            collect(evaluate_unique(plan, facts), diagnostics, errors);
+        }
     }
 
     fn encode_analysis_response(
@@ -348,6 +349,29 @@ fn virtual_files(files: &[(&str, &str)]) -> Result<SourceTable, Vec<String>> {
         sources.add(path, text);
     }
     Ok(sources)
+}
+
+fn evaluate_plan_files(
+    plan: &SourcePlan,
+    sources: &SourceTable,
+    need_facts: bool,
+    diagnostics: &mut Vec<rspot_core::Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) -> Vec<FactInstance> {
+    let mut facts = Vec::new();
+    for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
+        let result = match evaluate_source_with_facts(plan, file, need_facts) {
+            Ok(result) => result,
+            Err(found) => {
+                errors.extend(found);
+                continue;
+            }
+        };
+        diagnostics.extend(result.diagnostics);
+        facts.extend(result.facts);
+    }
+
+    facts
 }
 
 fn collect<T>(result: Result<Vec<T>, Vec<EvalError>>, output: &mut Vec<T>, errors: &mut Vec<EvalError>) {

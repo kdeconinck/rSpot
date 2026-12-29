@@ -21,35 +21,37 @@ const MAX_RESOLVE_DEPTH: usize = 16;
 /// Evaluates `exists <relation> Source.Fact [on (...)]` as a boolean value.
 pub(crate) fn eval_cross_fact_exists(query: &CrossFactQuery, ctx: &EvalCtx<'_>) -> Result<Value, String> {
     let found = query_matches(query, ctx, |target_all, bucket, relation, current, same_kind| {
-        if relation == JoinRelation::Matching {
-            bucket
-                .iter()
-                .any(|&idx| !(same_kind && is_same_fact(current, &target_all[idx])))
-        } else {
-            bucket.iter().any(|&idx| {
-                let cand = &target_all[idx];
-                !(same_kind && cand.span == current.span) && positional_matches(relation, current, cand)
-            })
-        }
+        bucket
+            .iter()
+            .any(|&idx| candidate_matches(relation, current, &target_all[idx], same_kind))
     })?;
 
     Ok(Value::Bool(found.unwrap_or(false)))
+}
+
+fn candidate_matches(relation: JoinRelation, current: &FactInstance, cand: &FactInstance, same_kind: bool) -> bool {
+    if relation == JoinRelation::Matching {
+        return !(same_kind && is_same_fact(current, cand));
+    }
+    !(same_kind && cand.span == current.span) && positional_matches(relation, current, cand)
 }
 
 /// Parses a value as a strict signed decimal integer (matching both `Value::Int` and `int` capture strings).
 pub(crate) fn parse_strict_int(value: &Value, field: &str) -> Result<i64, String> {
     match value {
         Value::Int(num) => Ok(*num),
-        Value::Str(text) | Value::IntText(text) => {
-            let digits = text.strip_prefix('-').unwrap_or(text);
-            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(format!("field '{field}' must be an integer for sum, got '{text}'"));
-            }
-            text.parse::<i64>()
-                .map_err(|_| format!("integer overflow parsing field '{field}' ('{text}')"))
-        }
+        Value::Str(text) | Value::IntText(text) => parse_strict_int_text(text, field),
         Value::Bool(flag) => Err(format!("field '{field}' must be an integer for sum, got '{flag}'")),
     }
+}
+
+fn parse_strict_int_text(text: &str, field: &str) -> Result<i64, String> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("field '{field}' must be an integer for sum, got '{text}'"));
+    }
+    text.parse::<i64>()
+        .map_err(|_| format!("integer overflow parsing field '{field}' ('{text}')"))
 }
 
 /// Evaluates `sum(<relation> Source.Fact [on (...)], field)` as a checked integer total.
@@ -57,35 +59,7 @@ pub(crate) fn parse_strict_int(value: &Value, field: &str) -> Result<i64, String
 /// Excludes self when both sides refer to the same `Source.Fact` (matching `count` and `lookup`).
 pub(crate) fn eval_cross_fact_sum(query: &CrossFactQuery, field: &str, ctx: &EvalCtx<'_>) -> Result<Value, String> {
     let total = query_matches(query, ctx, |target_all, bucket, relation, current, same_kind| {
-        let mut acc: i64 = 0;
-
-        for &idx in bucket {
-            let cand = &target_all[idx];
-            if relation == JoinRelation::Matching {
-                if same_kind && is_same_fact(current, cand) {
-                    continue;
-                }
-            } else if (same_kind && cand.span == current.span) || !positional_matches(relation, current, cand) {
-                continue;
-            }
-
-            let val = cand.get(field).ok_or_else(|| {
-                format!(
-                    "missing field '{field}' on '{}.{}' ({}@line {})",
-                    query.source, query.fact, cand.file_path, cand.line
-                )
-            })?;
-            let num = parse_strict_int(&val, field)
-                .map_err(|msg| format!("{msg} ({}@line {})", cand.file_path, cand.line))?;
-            acc = acc.checked_add(num).ok_or_else(|| {
-                format!(
-                    "integer overflow summing '{field}' on '{}.{}' ({}@line {})",
-                    query.source, query.fact, cand.file_path, cand.line
-                )
-            })?;
-        }
-
-        Ok::<i64, String>(acc)
+        sum_matching_bucket(query, field, target_all, bucket, relation, current, same_kind)
     })?;
 
     match total {
@@ -94,23 +68,46 @@ pub(crate) fn eval_cross_fact_sum(query: &CrossFactQuery, field: &str, ctx: &Eva
     }
 }
 
+fn sum_matching_bucket(
+    query: &CrossFactQuery,
+    field: &str,
+    target_all: &[FactInstance],
+    bucket: &[usize],
+    relation: JoinRelation,
+    current: &FactInstance,
+    same_kind: bool,
+) -> Result<i64, String> {
+    let mut acc: i64 = 0;
+    for &idx in bucket {
+        let cand = &target_all[idx];
+        if !candidate_matches(relation, current, cand, same_kind) {
+            continue;
+        }
+        let val = cand.get(field).ok_or_else(|| {
+            format!(
+                "missing field '{field}' on '{}.{}' ({}@line {})",
+                query.source, query.fact, cand.file_path, cand.line
+            )
+        })?;
+        let num =
+            parse_strict_int(&val, field).map_err(|msg| format!("{msg} ({}@line {})", cand.file_path, cand.line))?;
+        acc = acc.checked_add(num).ok_or_else(|| {
+            format!(
+                "integer overflow summing '{field}' on '{}.{}' ({}@line {})",
+                query.source, query.fact, cand.file_path, cand.line
+            )
+        })?;
+    }
+    Ok(acc)
+}
+
 /// Evaluates `count(<relation> Source.Fact [on (...)])` as an integer value.
 pub(crate) fn eval_cross_fact_count(query: &CrossFactQuery, ctx: &EvalCtx<'_>) -> Result<Value, String> {
     let total = query_matches(query, ctx, |target_all, bucket, relation, current, same_kind| {
-        if relation == JoinRelation::Matching {
-            bucket
-                .iter()
-                .filter(|&&idx| !(same_kind && is_same_fact(current, &target_all[idx])))
-                .count()
-        } else {
-            bucket
-                .iter()
-                .filter(|&&idx| {
-                    let cand = &target_all[idx];
-                    !(same_kind && cand.span == current.span) && positional_matches(relation, current, cand)
-                })
-                .count()
-        }
+        bucket
+            .iter()
+            .filter(|&&idx| candidate_matches(relation, current, &target_all[idx], same_kind))
+            .count()
     })?;
 
     Ok(Value::Int(total.unwrap_or(0) as i64))
@@ -240,38 +237,20 @@ fn resolve_text<'a>(
 
     while cursor < input.len() {
         let rest = &input[cursor..];
-
         if rest.starts_with(&open_escaped) {
             output.push_str(open);
             cursor += open_escaped.len();
             continue;
         }
-
         if rest.starts_with(&close_escaped) {
             output.push_str(close);
             cursor += close_escaped.len();
             continue;
         }
-
         if let Some(after_open) = rest.strip_prefix(open) {
-            let Some(end_rel) = after_open.find(close) else {
-                output.push_str(rest);
-                break;
-            };
-
-            let raw_hole = &after_open[..end_rel];
-            cursor += open.len() + end_rel + close.len();
-            match expand_resolve_hole(raw_hole, query, lookup, depth, active)? {
-                Some(expanded) => output.push_str(&expanded),
-                None => {
-                    output.push_str(open);
-                    output.push_str(raw_hole);
-                    output.push_str(close);
-                }
-            }
+            cursor += append_resolve_hole(after_open, query, lookup, depth, active, &mut output)?;
             continue;
         }
-
         let Some(ch) = rest.chars().next() else {
             break;
         };
@@ -280,6 +259,33 @@ fn resolve_text<'a>(
     }
 
     Ok(output)
+}
+
+fn append_resolve_hole<'a>(
+    after_open: &str,
+    query: &ResolveQuery,
+    lookup: &impl Fn(&str) -> Option<&'a str>,
+    depth: usize,
+    active: &mut Vec<String>,
+    output: &mut String,
+) -> Result<usize, String> {
+    let open = query.open.as_str();
+    let close = query.close.as_str();
+    let Some(end_rel) = after_open.find(close) else {
+        output.push_str(open);
+        output.push_str(after_open);
+        return Ok(open.len() + after_open.len());
+    };
+    let raw_hole = &after_open[..end_rel];
+    match expand_resolve_hole(raw_hole, query, lookup, depth, active)? {
+        Some(expanded) => output.push_str(&expanded),
+        None => {
+            output.push_str(open);
+            output.push_str(raw_hole);
+            output.push_str(close);
+        }
+    }
+    Ok(open.len() + end_rel + close.len())
 }
 
 fn expand_resolve_hole<'a>(

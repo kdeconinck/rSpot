@@ -93,34 +93,58 @@ fn inspect_single_file(
     }
 
     let show_header = plans.len() > 1;
-
     for (index, plan) in plans.into_iter().enumerate() {
-        let facts = match extract_facts(plan, file) {
-            Ok(facts) => facts,
-            Err(errors) => {
-                write_eval_errors(io, &sources, &suite.interner, errors);
-                return ExitCode::FAILURE;
-            }
+        let ctx = FileInspectCtx {
+            suite,
+            sources: &sources,
+            file,
+            fact_filter,
+            show_header,
+            index,
+            color,
         };
-        let source_name = suite.interner.resolve(plan.name);
-        let filtered: Vec<&FactInstance> = facts
-            .iter()
-            .filter(|fact| matches_fact_filter(source_name, &fact.fact_name, fact_filter))
-            .collect();
-
-        if show_header {
-            if index > 0 {
-                let _ = writeln!(io.stdout);
-            }
-
-            let _ = writeln!(io.stdout, "Source {source_name}:");
+        if !inspect_file_with_plan(plan, &ctx, io) {
+            return ExitCode::FAILURE;
         }
-
-        render_facts(&sources, &filtered, &plan.facts, color, io);
-        let _ = writeln!(io.stdout, "Inspected {}: {} fact(s).", file.path(), filtered.len());
     }
 
     ExitCode::SUCCESS
+}
+
+struct FileInspectCtx<'a> {
+    suite: &'a CompiledSuite,
+    sources: &'a SourceTable,
+    file: &'a rspot_core::SourceFile,
+    fact_filter: Option<&'a str>,
+    show_header: bool,
+    index: usize,
+    color: bool,
+}
+
+fn inspect_file_with_plan(plan: &rspot_core::SourcePlan, ctx: &FileInspectCtx<'_>, io: &mut CommandIo<'_>) -> bool {
+    let facts = match extract_facts(plan, ctx.file) {
+        Ok(facts) => facts,
+        Err(errors) => {
+            write_eval_errors(io, ctx.sources, &ctx.suite.interner, errors);
+            return false;
+        }
+    };
+    let source_name = ctx.suite.interner.resolve(plan.name);
+    let filtered: Vec<&FactInstance> = facts
+        .iter()
+        .filter(|fact| matches_fact_filter(source_name, &fact.fact_name, ctx.fact_filter))
+        .collect();
+
+    if ctx.show_header {
+        if ctx.index > 0 {
+            let _ = writeln!(io.stdout);
+        }
+        let _ = writeln!(io.stdout, "Source {source_name}:");
+    }
+
+    render_facts(ctx.sources, &filtered, &plan.facts, ctx.color, io);
+    let _ = writeln!(io.stdout, "Inspected {}: {} fact(s).", ctx.file.path(), filtered.len());
+    true
 }
 
 fn inspect_directory(
@@ -179,21 +203,9 @@ fn extract_directory_facts(
 ) -> Result<BTreeMap<String, Vec<FactInstance>>, Vec<EvalError>> {
     let mut facts_by_source = BTreeMap::new();
     let mut errors = Vec::new();
-
     for plan in &suite.plans {
         let source_name = suite.interner.resolve(plan.name).to_string();
-        let mut plan_facts = Vec::new();
-        for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
-            match extract_facts(plan, file) {
-                Ok(found) => plan_facts.extend(found),
-                Err(found) => errors.extend(found),
-            }
-        }
-        plan_facts.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
+        let plan_facts = extract_plan_facts(plan, sources, &mut errors);
         facts_by_source.insert(source_name, plan_facts);
     }
 
@@ -210,6 +222,26 @@ fn extract_directory_facts(
     }
 }
 
+fn extract_plan_facts(
+    plan: &rspot_core::SourcePlan,
+    sources: &SourceTable,
+    errors: &mut Vec<EvalError>,
+) -> Vec<FactInstance> {
+    let mut plan_facts = Vec::new();
+    for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
+        match extract_facts(plan, file) {
+            Ok(found) => plan_facts.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+    plan_facts.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
+    plan_facts
+}
+
 type DirectoryTraces = (
     Vec<rspot_core::UniqueBucket>,
     Vec<rspot_core::GroupTrace>,
@@ -221,17 +253,7 @@ fn trace_directory_rules(
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
 ) -> Result<DirectoryTraces, Vec<EvalError>> {
     let mut errors = Vec::new();
-    let mut unique_buckets = Vec::new();
-    for plan in &suite.plans {
-        let source_name = suite.interner.resolve(plan.name);
-        if let Some(facts) = facts_by_source.get(source_name) {
-            match trace_unique(plan, facts) {
-                Ok(found) => unique_buckets.extend(found),
-                Err(found) => errors.extend(found),
-            }
-        }
-    }
-
+    let unique_buckets = trace_unique_rules(suite, facts_by_source, &mut errors);
     let group_traces = trace_groups(&suite.groups, facts_by_source).unwrap_or_else(|found| {
         errors.extend(found);
         Vec::new()
@@ -246,6 +268,25 @@ fn trace_directory_rules(
     } else {
         Err(errors)
     }
+}
+
+fn trace_unique_rules(
+    suite: &CompiledSuite,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    errors: &mut Vec<EvalError>,
+) -> Vec<rspot_core::UniqueBucket> {
+    let mut unique_buckets = Vec::new();
+    for plan in &suite.plans {
+        let source_name = suite.interner.resolve(plan.name);
+        let Some(facts) = facts_by_source.get(source_name) else {
+            continue;
+        };
+        match trace_unique(plan, facts) {
+            Ok(found) => unique_buckets.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+    unique_buckets
 }
 
 pub(super) fn matches_fact_filter(source: &str, fact: &str, filter: Option<&str>) -> bool {

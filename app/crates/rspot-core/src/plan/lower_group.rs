@@ -171,44 +171,8 @@ fn lower_group_expr(
 ) -> Result<WhereExpr, LowerError> {
     match ast {
         ExprAst::GroupCount { fact: None, .. } => Ok(WhereExpr::Capture("count()".to_string())),
-        ExprAst::GroupCount { fact: Some(fact), .. } => {
-            let fields = find_fact_fields(ctx.plans, ctx.derived, ctx.interner, fact)?;
-
-            for key in ctx.by {
-                check_join_key(key, fact, &fields)?;
-            }
-
-            let key = format!("count({}.{})", fact.source_name, fact.fact_name);
-            if !counts.iter().any(|entry| entry.key == key) {
-                counts.push(GroupCountRef {
-                    source: fact.source_name.clone(),
-                    fact: fact.fact_name.clone(),
-                    key: key.clone(),
-                });
-            }
-
-            Ok(WhereExpr::Capture(key))
-        }
-        ExprAst::GroupSum { field, .. } => {
-            if !ctx.target_fields.contains(&field.value) {
-                return Err(LowerError::new(
-                    format!(
-                        "unknown field '{}' on '{}.{}'",
-                        field.value, ctx.target.source_name, ctx.target.fact_name
-                    ),
-                    field.span,
-                ));
-            }
-            let key = format!("sum({})", field.value);
-            if !sums.iter().any(|entry| entry.key == key) {
-                sums.push(GroupSumRef {
-                    field: field.value.clone(),
-                    key: key.clone(),
-                });
-            }
-
-            Ok(WhereExpr::Capture(key))
-        }
+        ExprAst::GroupCount { fact: Some(fact), .. } => lower_group_count(fact, ctx, counts),
+        ExprAst::GroupSum { field, .. } => lower_group_sum(field, ctx, sums),
         ExprAst::Count { target_span, .. } => Err(LowerError::new(
             "pattern 'count(target, pattern)' cannot be used in a 'group' rule",
             *target_span,
@@ -240,59 +204,126 @@ fn lower_group_expr(
             "cross-fact expressions cannot be used in a 'group' rule",
             target.span,
         )),
-        ExprAst::Concat(left, right) => Ok(WhereExpr::Concat(
-            Box::new(lower_group_expr(left, ctx, counts, sums)?),
-            Box::new(lower_group_expr(right, ctx, counts, sums)?),
-        )),
-        ExprAst::Sub(left, right) => Ok(WhereExpr::Sub(
-            Box::new(lower_group_expr(left, ctx, counts, sums)?),
-            Box::new(lower_group_expr(right, ctx, counts, sums)?),
-        )),
+        ExprAst::Concat(left, right) => lower_group_pair(left, right, ctx, counts, sums, WhereExpr::Concat),
+        ExprAst::Sub(left, right) => lower_group_pair(left, right, ctx, counts, sums, WhereExpr::Sub),
+        ExprAst::And(left, right) => lower_group_pair(left, right, ctx, counts, sums, WhereExpr::And),
+        ExprAst::Or(left, right) => lower_group_pair(left, right, ctx, counts, sums, WhereExpr::Or),
         ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_group_expr(inner, ctx, counts, sums)?))),
         ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
             op: *op,
             left: Box::new(lower_group_expr(left, ctx, counts, sums)?),
             right: Box::new(lower_group_expr(right, ctx, counts, sums)?),
         }),
-        ExprAst::In { value, items, negated } => Ok(WhereExpr::In {
-            value: Box::new(lower_group_expr(value, ctx, counts, sums)?),
-            items: items
-                .iter()
-                .map(|item| lower_group_expr(item, ctx, counts, sums))
-                .collect::<Result<Vec<_>, _>>()?,
-            negated: *negated,
-        }),
-        ExprAst::And(left, right) => Ok(WhereExpr::And(
-            Box::new(lower_group_expr(left, ctx, counts, sums)?),
-            Box::new(lower_group_expr(right, ctx, counts, sums)?),
-        )),
-        ExprAst::Or(left, right) => Ok(WhereExpr::Or(
-            Box::new(lower_group_expr(left, ctx, counts, sums)?),
-            Box::new(lower_group_expr(right, ctx, counts, sums)?),
-        )),
+        ExprAst::In { value, items, negated } => lower_group_in(value, items, *negated, ctx, counts, sums),
         ExprAst::Call {
             receiver, method, args, ..
-        } => {
-            let lowered_args = args
-                .iter()
-                .map(|arg| lower_group_expr(arg, ctx, counts, sums))
-                .collect::<Result<Vec<_>, _>>()?;
-
-            Ok(WhereExpr::Call {
-                receiver: Box::new(lower_group_expr(receiver, ctx, counts, sums)?),
-                method: *method,
-                args: lowered_args,
-            })
-        }
-        other => {
-            let (tokens, patterns) = (HashMap::new(), HashMap::new());
-            let expr_ctx = LowerCtx {
-                custom_tokens: &tokens,
-                pattern_indices: &patterns,
-                pattern_decls: &[],
-            };
-
-            lower_expr(other, ctx.allowed, &expr_ctx)
-        }
+        } => lower_group_call(receiver, *method, args, ctx, counts, sums),
+        other => lower_group_fallback(other, ctx.allowed),
     }
+}
+
+fn lower_group_count(
+    fact: &FactRefAst,
+    ctx: &GroupLowerCtx<'_>,
+    counts: &mut Vec<GroupCountRef>,
+) -> Result<WhereExpr, LowerError> {
+    let fields = find_fact_fields(ctx.plans, ctx.derived, ctx.interner, fact)?;
+    for key in ctx.by {
+        check_join_key(key, fact, &fields)?;
+    }
+    let key = format!("count({}.{})", fact.source_name, fact.fact_name);
+    if !counts.iter().any(|entry| entry.key == key) {
+        counts.push(GroupCountRef {
+            source: fact.source_name.clone(),
+            fact: fact.fact_name.clone(),
+            key: key.clone(),
+        });
+    }
+    Ok(WhereExpr::Capture(key))
+}
+
+fn lower_group_sum(
+    field: &LiteralAst,
+    ctx: &GroupLowerCtx<'_>,
+    sums: &mut Vec<GroupSumRef>,
+) -> Result<WhereExpr, LowerError> {
+    if !ctx.target_fields.contains(&field.value) {
+        return Err(LowerError::new(
+            format!(
+                "unknown field '{}' on '{}.{}'",
+                field.value, ctx.target.source_name, ctx.target.fact_name
+            ),
+            field.span,
+        ));
+    }
+    let key = format!("sum({})", field.value);
+    if !sums.iter().any(|entry| entry.key == key) {
+        sums.push(GroupSumRef {
+            field: field.value.clone(),
+            key: key.clone(),
+        });
+    }
+    Ok(WhereExpr::Capture(key))
+}
+
+fn lower_group_pair(
+    left: &ExprAst,
+    right: &ExprAst,
+    ctx: &GroupLowerCtx<'_>,
+    counts: &mut Vec<GroupCountRef>,
+    sums: &mut Vec<GroupSumRef>,
+    build: fn(Box<WhereExpr>, Box<WhereExpr>) -> WhereExpr,
+) -> Result<WhereExpr, LowerError> {
+    Ok(build(
+        Box::new(lower_group_expr(left, ctx, counts, sums)?),
+        Box::new(lower_group_expr(right, ctx, counts, sums)?),
+    ))
+}
+
+fn lower_group_in(
+    value: &ExprAst,
+    items: &[ExprAst],
+    negated: bool,
+    ctx: &GroupLowerCtx<'_>,
+    counts: &mut Vec<GroupCountRef>,
+    sums: &mut Vec<GroupSumRef>,
+) -> Result<WhereExpr, LowerError> {
+    let lowered_items = items
+        .iter()
+        .map(|item| lower_group_expr(item, ctx, counts, sums))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(WhereExpr::In {
+        value: Box::new(lower_group_expr(value, ctx, counts, sums)?),
+        items: lowered_items,
+        negated,
+    })
+}
+
+fn lower_group_call(
+    receiver: &ExprAst,
+    method: crate::StringMethod,
+    args: &[ExprAst],
+    ctx: &GroupLowerCtx<'_>,
+    counts: &mut Vec<GroupCountRef>,
+    sums: &mut Vec<GroupSumRef>,
+) -> Result<WhereExpr, LowerError> {
+    let lowered_args = args
+        .iter()
+        .map(|arg| lower_group_expr(arg, ctx, counts, sums))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(WhereExpr::Call {
+        receiver: Box::new(lower_group_expr(receiver, ctx, counts, sums)?),
+        method,
+        args: lowered_args,
+    })
+}
+
+fn lower_group_fallback(ast: &ExprAst, allowed: &BTreeSet<String>) -> Result<WhereExpr, LowerError> {
+    let (tokens, patterns) = (HashMap::new(), HashMap::new());
+    let expr_ctx = LowerCtx {
+        custom_tokens: &tokens,
+        pattern_indices: &patterns,
+        pattern_decls: &[],
+    };
+    lower_expr(ast, allowed, &expr_ctx)
 }

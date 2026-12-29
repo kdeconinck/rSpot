@@ -40,65 +40,77 @@ impl Command for ParseCommand {
             Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
-
+                return ExitCode::FAILURE;
+            }
+        };
+        let content = match fs::read_to_string(target_path) {
+            Ok(text) => text,
+            Err(err) => {
+                io.write_error(&format!("Cannot read '{}': {err}.", target_path.display()));
                 return ExitCode::FAILURE;
             }
         };
 
         let suite = loaded.suite;
-
-        let content = match fs::read_to_string(target_path) {
-            Ok(text) => text,
-            Err(err) => {
-                io.write_error(&format!("Cannot read '{}': {err}.", target_path.display()));
-
-                return ExitCode::FAILURE;
-            }
-        };
-
         let display_path = target_path.to_string_lossy().replace('\\', "/");
         let mut sources = SourceTable::new();
         let source_id = sources.add(display_path.clone(), content);
         let file = sources.get(source_id);
         let plans = suite.matching_plans(&display_path);
-
         if plans.is_empty() {
             io.write_error(&format!("No source block matches '{display_path}'."));
-
             return ExitCode::FAILURE;
         }
 
         let show_header = plans.len() > 1;
-
         for (index, plan) in plans.into_iter().enumerate() {
-            let trace = match parse_source_trace(plan, file) {
-                Ok(trace) => trace,
-                Err(errors) => {
-                    for err in errors {
-                        let pos = file.position(err.span.start);
-                        let subject = err.display_subject(&suite.interner);
-                        io.write_error(&format!(
-                            "{}@{}:{}: {subject}: {}",
-                            err.file_path, pos.line, pos.column, err.message
-                        ));
-                    }
-
-                    return ExitCode::FAILURE;
-                }
-            };
-
-            if show_header {
-                if index > 0 {
-                    let _ = writeln!(io.stdout);
-                }
-
-                let _ = writeln!(io.stdout, "Source {}:", suite.interner.resolve(plan.name));
+            if !parse_file_with_plan(file, plan, &suite.interner, show_header, index, color, io) {
+                return ExitCode::FAILURE;
             }
-
-            render_trace(file, &trace, plan, &suite.interner, color, io);
         }
-
         ExitCode::SUCCESS
+    }
+}
+
+fn parse_file_with_plan(
+    file: &SourceFile,
+    plan: &SourcePlan,
+    interner: &Interner,
+    show_header: bool,
+    index: usize,
+    color: bool,
+    io: &mut CommandIo<'_>,
+) -> bool {
+    let trace = match parse_source_trace(plan, file) {
+        Ok(trace) => trace,
+        Err(errors) => {
+            write_parse_errors(file, interner, errors, io);
+            return false;
+        }
+    };
+    if show_header {
+        if index > 0 {
+            let _ = writeln!(io.stdout);
+        }
+        let _ = writeln!(io.stdout, "Source {}:", interner.resolve(plan.name));
+    }
+    render_trace(file, &trace, plan, interner, color, io);
+    true
+}
+
+fn write_parse_errors(
+    file: &SourceFile,
+    interner: &Interner,
+    errors: Vec<rspot_core::EvalError>,
+    io: &mut CommandIo<'_>,
+) {
+    for err in errors {
+        let pos = file.position(err.span.start);
+        let subject = err.display_subject(interner);
+        io.write_error(&format!(
+            "{}@{}:{}: {subject}: {}",
+            err.file_path, pos.line, pos.column, err.message
+        ));
     }
 }
 
@@ -166,6 +178,18 @@ fn build_rule_tree(
     interner: &Interner,
     color: bool,
 ) -> TreeNode {
+    let mut root = TreeNode::new(rule_tree_label(file, matched, interner, color));
+    if let Some(capture) = &matched.report_capture {
+        root = root.child(TreeNode::new(format!(
+            "report {capture} (outer {}..{})",
+            matched.outer_span.start, matched.outer_span.end
+        )));
+    }
+    root = append_captures(root, file, &matched.captures, color);
+    append_steps(root, file, &matched.steps, plan, color)
+}
+
+fn rule_tree_label(file: &SourceFile, matched: &TracedRuleMatch, interner: &Interner, color: bool) -> String {
     let header_style = Style::new().bold();
     let dim_style = Style::new().fg(Color::BrightBlack);
     let pos = file.position(matched.span.start);
@@ -184,7 +208,7 @@ fn build_rule_tree(
     } else {
         format!(" {}", dim_style.paint(&format!("[{}]", tags.join(", ")), color))
     };
-    let label = format!(
+    format!(
         "{} ({}) {}@{}:{} [{}..{}]{tag_text}",
         header_style.paint(rule_name, color),
         matched.severity,
@@ -193,18 +217,7 @@ fn build_rule_tree(
         pos.column,
         matched.span.start,
         matched.span.end
-    );
-    let mut root = TreeNode::new(label);
-
-    if let Some(capture) = &matched.report_capture {
-        root = root.child(TreeNode::new(format!(
-            "report {capture} (outer {}..{})",
-            matched.outer_span.start, matched.outer_span.end
-        )));
-    }
-
-    root = append_captures(root, file, &matched.captures, color);
-    append_steps(root, file, &matched.steps, plan, color)
+    )
 }
 
 fn build_fact_tree(file: &SourceFile, matched: &TracedFactMatch, plan: &SourcePlan, color: bool) -> TreeNode {
@@ -251,39 +264,34 @@ fn append_steps(
     plan: &SourcePlan,
     color: bool,
 ) -> TreeNode {
-    let token_style = Style::new().fg(Color::Cyan);
-    let skip_style = Style::new().fg(Color::BrightBlack);
-    let defs = &plan.tokens;
-
     for step in steps {
-        let child_label = match step {
-            MatchedStep::Token { token_id, span } => {
-                let kind = defs
-                    .iter()
-                    .find(|def| def.id == *token_id)
-                    .map_or_else(|| "token".to_string(), |def| format_pattern(&def.pattern));
-                let preview = escape_preview(span.slice(file.text()));
-
-                format!(
-                    "{} {}..{} \"{preview}\"",
-                    token_style.paint(&kind, color),
-                    span.start,
-                    span.end
-                )
-            }
-            MatchedStep::Skipped { token_count, span } => {
-                let preview = escape_preview(span.slice(file.text()));
-                let text = format!(
-                    "skip ({token_count} token(s)) {}..{} \"{preview}\"",
-                    span.start, span.end
-                );
-
-                skip_style.paint(&text, color)
-            }
-        };
-
-        root = root.child(TreeNode::new(child_label));
+        root = root.child(TreeNode::new(format_matched_step(file, step, &plan.tokens, color)));
     }
-
     root
+}
+
+fn format_matched_step(file: &SourceFile, step: &MatchedStep, defs: &[rspot_core::TokenDef], color: bool) -> String {
+    match step {
+        MatchedStep::Token { token_id, span } => {
+            let kind = defs
+                .iter()
+                .find(|def| def.id == *token_id)
+                .map_or_else(|| "token".to_string(), |def| format_pattern(&def.pattern));
+            let preview = escape_preview(span.slice(file.text()));
+            format!(
+                "{} {}..{} \"{preview}\"",
+                Style::new().fg(Color::Cyan).paint(&kind, color),
+                span.start,
+                span.end
+            )
+        }
+        MatchedStep::Skipped { token_count, span } => {
+            let preview = escape_preview(span.slice(file.text()));
+            let text = format!(
+                "skip ({token_count} token(s)) {}..{} \"{preview}\"",
+                span.start, span.end
+            );
+            Style::new().fg(Color::BrightBlack).paint(&text, color)
+        }
+    }
 }

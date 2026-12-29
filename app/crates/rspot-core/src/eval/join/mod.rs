@@ -219,19 +219,23 @@ impl<'a> RightFacts<'a> {
     ) -> Option<(bool, Option<&'a FactInstance>)> {
         match self {
             Self::Keys(keys) => extract_key(fact, on, rule_id, errors).map(|key| (keys.contains(&key), None)),
-            Self::ByFile(by_file) => {
-                let candidates = by_file.get(&*fact.file_path).map_or(&[][..], Vec::as_slice);
-
-                if relation == JoinRelation::Within {
-                    let parent = find_innermost_container(candidates, fact, same_kind);
-
-                    return Some((parent.is_some(), parent));
-                }
-
-                Some((matches_positional(relation, candidates, fact, same_kind), None))
-            }
+            Self::ByFile(by_file) => Some(match_fact_by_file(by_file, relation, fact, same_kind)),
         }
     }
+}
+
+fn match_fact_by_file<'a>(
+    by_file: &HashMap<&'a str, Vec<&'a FactInstance>>,
+    relation: JoinRelation,
+    fact: &FactInstance,
+    same_kind: bool,
+) -> (bool, Option<&'a FactInstance>) {
+    let candidates = by_file.get(&*fact.file_path).map_or(&[][..], Vec::as_slice);
+    if relation == JoinRelation::Within {
+        let parent = find_innermost_container(candidates, fact, same_kind);
+        return (parent.is_some(), parent);
+    }
+    (matches_positional(relation, candidates, fact, same_kind), None)
 }
 
 /// Finds the innermost enclosing right fact in the same file; a fact never contains itself.
@@ -261,17 +265,20 @@ fn matches_positional(
         if same_kind && other.span == fact.span {
             return false;
         }
-
-        match relation {
-            JoinRelation::Before => fact.span.end <= other.span.start,
-            JoinRelation::After => other.span.end <= fact.span.start,
-            JoinRelation::SameLine => fact.line <= other.end_line && other.line <= fact.end_line,
-            JoinRelation::Adjacent => {
-                fact.end_line.checked_add(1) == Some(other.line) || other.end_line.checked_add(1) == Some(fact.line)
-            }
-            JoinRelation::Matching | JoinRelation::Within => false,
-        }
+        positional_pair_matches(relation, fact, other)
     })
+}
+
+fn positional_pair_matches(relation: JoinRelation, fact: &FactInstance, other: &FactInstance) -> bool {
+    match relation {
+        JoinRelation::Before => fact.span.end <= other.span.start,
+        JoinRelation::After => other.span.end <= fact.span.start,
+        JoinRelation::SameLine => fact.line <= other.end_line && other.line <= fact.end_line,
+        JoinRelation::Adjacent => {
+            fact.end_line.checked_add(1) == Some(other.line) || other.end_line.checked_add(1) == Some(fact.line)
+        }
+        JoinRelation::Matching | JoinRelation::Within => false,
+    }
 }
 
 fn collect_matching_right_keys(
@@ -282,55 +289,14 @@ fn collect_matching_right_keys(
     needed: &HashSet<&[String]>,
     errors: &mut Vec<EvalError>,
 ) -> HashSet<Vec<String>> {
-    let mut matched = HashSet::new();
     let facts = right_all.iter().filter(|fact| fact.fact_name == right_fact);
-
     if on.len() == 2 && !META_FIELDS.contains(&on[0].as_str()) && !META_FIELDS.contains(&on[1].as_str()) {
-        let (f0, f1) = (on[0].as_str(), on[1].as_str());
-        let needed_pairs: HashSet<(&str, &str)> = needed.iter().map(|key| (key[0].as_str(), key[1].as_str())).collect();
-        for fact in facts {
-            match (fact.field(f0), fact.field(f1)) {
-                (Some(Value::Str(a) | Value::IntText(a)), Some(Value::Str(b) | Value::IntText(b))) => {
-                    if needed_pairs.contains(&(a.as_str(), b.as_str())) {
-                        matched.insert(vec![a.clone(), b.clone()]);
-                    }
-                }
-                _ => {
-                    if let Some(key) = extract_key(fact, on, rule_id, errors)
-                        && needed.contains(key.as_slice())
-                    {
-                        matched.insert(key);
-                    }
-                }
-            }
-        }
-
-        return matched;
+        return collect_pair_right_keys(facts, on, rule_id, needed, errors);
     }
-
     if on.len() == 1 && !META_FIELDS.contains(&on[0].as_str()) {
-        let f0 = on[0].as_str();
-        let needed_single: HashSet<&str> = needed.iter().map(|key| key[0].as_str()).collect();
-        for fact in facts {
-            match fact.field(f0) {
-                Some(Value::Str(a) | Value::IntText(a)) => {
-                    if needed_single.contains(a.as_str()) {
-                        matched.insert(vec![a.clone()]);
-                    }
-                }
-                _ => {
-                    if let Some(key) = extract_key(fact, on, rule_id, errors)
-                        && needed.contains(key.as_slice())
-                    {
-                        matched.insert(key);
-                    }
-                }
-            }
-        }
-
-        return matched;
+        return collect_single_right_keys(facts, on, rule_id, needed, errors);
     }
-
+    let mut matched = HashSet::new();
     for fact in facts {
         if let Some(key) = extract_key(fact, on, rule_id, errors)
             && needed.contains(key.as_slice())
@@ -338,7 +304,60 @@ fn collect_matching_right_keys(
             matched.insert(key);
         }
     }
+    matched
+}
 
+fn collect_pair_right_keys<'a>(
+    facts: impl Iterator<Item = &'a FactInstance>,
+    on: &[String],
+    rule_id: crate::Symbol,
+    needed: &HashSet<&[String]>,
+    errors: &mut Vec<EvalError>,
+) -> HashSet<Vec<String>> {
+    let mut matched = HashSet::new();
+    let (f0, f1) = (on[0].as_str(), on[1].as_str());
+    let needed_pairs: HashSet<(&str, &str)> = needed.iter().map(|key| (key[0].as_str(), key[1].as_str())).collect();
+    for fact in facts {
+        if let (Some(Value::Str(a) | Value::IntText(a)), Some(Value::Str(b) | Value::IntText(b))) =
+            (fact.field(f0), fact.field(f1))
+        {
+            if needed_pairs.contains(&(a.as_str(), b.as_str())) {
+                matched.insert(vec![a.clone(), b.clone()]);
+            }
+            continue;
+        }
+        if let Some(key) = extract_key(fact, on, rule_id, errors)
+            && needed.contains(key.as_slice())
+        {
+            matched.insert(key);
+        }
+    }
+    matched
+}
+
+fn collect_single_right_keys<'a>(
+    facts: impl Iterator<Item = &'a FactInstance>,
+    on: &[String],
+    rule_id: crate::Symbol,
+    needed: &HashSet<&[String]>,
+    errors: &mut Vec<EvalError>,
+) -> HashSet<Vec<String>> {
+    let mut matched = HashSet::new();
+    let f0 = on[0].as_str();
+    let needed_single: HashSet<&str> = needed.iter().map(|key| key[0].as_str()).collect();
+    for fact in facts {
+        if let Some(Value::Str(a) | Value::IntText(a)) = fact.field(f0) {
+            if needed_single.contains(a.as_str()) {
+                matched.insert(vec![a.clone()]);
+            }
+            continue;
+        }
+        if let Some(key) = extract_key(fact, on, rule_id, errors)
+            && needed.contains(key.as_slice())
+        {
+            matched.insert(key);
+        }
+    }
     matched
 }
 

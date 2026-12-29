@@ -241,18 +241,25 @@ fn describe_cross_step(
             source_index,
             fact_index,
             field_index,
-        } => {
-            let field = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index].name;
-            let detail = CrossStepDetail {
-                on: "[]".to_string(),
-                max_depth: "null".to_string(),
-                has_filter: false,
-                reason: "Computes a field that references other facts before dependent rules run.".to_string(),
-            };
-            ("computed", format!("{source}.{fact}.{field}"), detail)
-        }
+        } => describe_fact_field_step(source, fact, &plans[*source_index].facts[*fact_index], *field_index),
         CrossEvalStep::Derive(idx) => describe_derive_step(&derives[*idx]),
     }
+}
+
+fn describe_fact_field_step(
+    source: &str,
+    fact: &str,
+    fact_def: &FactDef,
+    field_index: usize,
+) -> (&'static str, String, CrossStepDetail) {
+    let field = &fact_def.deferred_computed[field_index].name;
+    let detail = CrossStepDetail {
+        on: "[]".to_string(),
+        max_depth: "null".to_string(),
+        has_filter: false,
+        reason: "Computes a field that references other facts before dependent rules run.".to_string(),
+    };
+    ("computed", format!("{source}.{fact}.{field}"), detail)
 }
 
 fn describe_derive_step(rule: &DerivedRule) -> (&'static str, String, CrossStepDetail) {

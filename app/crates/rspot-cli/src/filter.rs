@@ -86,29 +86,22 @@ fn parse_selectors(value: Option<&str>, flag: &str) -> Result<Vec<Selector>, Str
     let Some(raw) = value else {
         return Ok(Vec::new());
     };
+    raw.split(',').map(|part| parse_single_selector(part, flag)).collect()
+}
 
-    let mut selectors = Vec::new();
-
-    for part in raw.split(',') {
-        let trimmed = part.trim();
-        if trimmed.is_empty() {
-            return Err(format!("Empty selector in '{flag}'."));
-        }
-
-        let selector = if let Some(tag) = trimmed.strip_prefix("tag:") {
-            let tag = tag.trim();
-            if tag.is_empty() {
-                return Err(format!("Empty tag selector in '{flag}'."));
-            }
-            Selector::Tag(tag.to_string())
-        } else {
-            Selector::RuleOrTag(trimmed.to_string())
-        };
-
-        selectors.push(selector);
+fn parse_single_selector(part: &str, flag: &str) -> Result<Selector, String> {
+    let trimmed = part.trim();
+    if trimmed.is_empty() {
+        return Err(format!("Empty selector in '{flag}'."));
     }
-
-    Ok(selectors)
+    let Some(tag) = trimmed.strip_prefix("tag:") else {
+        return Ok(Selector::RuleOrTag(trimmed.to_string()));
+    };
+    let tag = tag.trim();
+    if tag.is_empty() {
+        return Err(format!("Empty tag selector in '{flag}'."));
+    }
+    Ok(Selector::Tag(tag.to_string()))
 }
 
 fn parse_min_severity(value: Option<&str>) -> Result<Option<Severity>, String> {
@@ -128,44 +121,47 @@ fn parse_min_severity(value: Option<&str>) -> Result<Option<Severity>, String> {
 
 pub(crate) fn collect_rule_tags(suite: &CompiledSuite) -> BTreeMap<Symbol, Vec<String>> {
     let mut map: BTreeMap<Symbol, Vec<String>> = BTreeMap::new();
-    let mut record = |id: Symbol, tags: &[String]| {
-        if tags.is_empty() {
-            return;
-        }
-        let entry = map.entry(id).or_default();
-        for tag in tags {
-            if !entry.contains(tag) {
-                entry.push(tag.clone());
-            }
-        }
-    };
-
     for plan in &suite.plans {
-        for rule in &plan.rules {
-            record(rule.id, &rule.tags);
-        }
-        for rule in &plan.fact_rules {
-            record(rule.id, &rule.tags);
-        }
-        for rule in &plan.unique_rules {
-            record(rule.id, &rule.tags);
-        }
+        plan.rules
+            .iter()
+            .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+        plan.fact_rules
+            .iter()
+            .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+        plan.unique_rules
+            .iter()
+            .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
     }
-
-    for rule in &suite.joins {
-        record(rule.id, &rule.tags);
-    }
-    for rule in &suite.groups {
-        record(rule.id, &rule.tags);
-    }
-    for rule in &suite.queries {
-        record(rule.id, &rule.tags);
-    }
-    for rule in &suite.require_any {
-        record(rule.id, &rule.tags);
-    }
+    suite
+        .joins
+        .iter()
+        .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+    suite
+        .groups
+        .iter()
+        .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+    suite
+        .queries
+        .iter()
+        .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+    suite
+        .require_any
+        .iter()
+        .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
 
     map
+}
+
+fn record_rule_tags(map: &mut BTreeMap<Symbol, Vec<String>>, id: Symbol, tags: &[String]) {
+    if tags.is_empty() {
+        return;
+    }
+    let entry = map.entry(id).or_default();
+    for tag in tags {
+        if !entry.contains(tag) {
+            entry.push(tag.clone());
+        }
+    }
 }
 
 #[cfg(test)]

@@ -31,22 +31,7 @@ impl<'a> Parser<'a> {
         self.expect_keyword("define")?;
         let name_token = self.expect_kind(DefTokenKind::Ident, "a definition name")?;
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
-        let mut params = Vec::new();
-
-        if !self.peek().is_some_and(|token| token.kind == DefTokenKind::CloseParen) {
-            loop {
-                let param_tok = self.expect_kind(DefTokenKind::Ident, "a parameter name")?;
-                params.push(LiteralAst {
-                    value: param_tok.span.slice(self.source).to_string(),
-                    span: param_tok.span,
-                });
-                if !self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
-                    break;
-                }
-                self.cursor += 1;
-            }
-        }
-
+        let params = self.parse_define_params()?;
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
         self.expect_kind(DefTokenKind::Equals, "'='")?;
         let body = self.parse_expr_or()?;
@@ -57,6 +42,22 @@ impl<'a> Parser<'a> {
             params,
             body,
         })
+    }
+
+    fn parse_define_params(&mut self) -> Result<Vec<LiteralAst>, DefParseError> {
+        let mut params = Vec::new();
+        while !self.peek().is_some_and(|token| token.kind == DefTokenKind::CloseParen) {
+            let param_tok = self.expect_kind(DefTokenKind::Ident, "a parameter name")?;
+            params.push(LiteralAst {
+                value: param_tok.span.slice(self.source).to_string(),
+                span: param_tok.span,
+            });
+            if !self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+                break;
+            }
+            self.cursor += 1;
+        }
+        Ok(params)
     }
 
     pub(super) fn parse_file_set_decl(&mut self) -> Result<FileSetDeclAst, DefParseError> {
@@ -89,37 +90,7 @@ impl<'a> Parser<'a> {
             if token.kind == DefTokenKind::CloseBrace {
                 break;
             }
-
-            if self.peek_is_keyword("preset") {
-                self.parse_preset_directive(&mut seen_presets, &mut body)?;
-                continue;
-            }
-
-            if self.peek_is_keyword("ignore") {
-                self.parse_ignore(&mut body.comments, &mut body.strings, &mut body.interpolations)?;
-                continue;
-            }
-
-            if self.peek_is_keyword("token") {
-                body.token_decls.push(self.parse_token_decl()?);
-                continue;
-            }
-
-            if self.peek_is_keyword("pattern") {
-                body.pattern_decls.push(self.parse_pattern_decl()?);
-                continue;
-            }
-
-            if self.peek_is_keyword("fact") {
-                body.fact_decls.push(self.parse_fact_decl()?);
-                continue;
-            }
-
-            match self.parse_rule()? {
-                ParsedRule::Pattern(rule) => body.rules.push(rule),
-                ParsedRule::Fact(rule) => body.fact_rules.push(rule),
-                ParsedRule::Unique(rule) => body.unique_rules.push(rule),
-            }
+            self.parse_source_item(&mut seen_presets, &mut body)?;
         }
 
         self.expect_kind(DefTokenKind::CloseBrace, "'}'")?;
@@ -141,6 +112,40 @@ impl<'a> Parser<'a> {
             fact_rules: body.fact_rules,
             unique_rules: body.unique_rules,
         })
+    }
+
+    fn parse_source_item<'b>(
+        &mut self,
+        seen_presets: &mut std::collections::BTreeSet<&'b str>,
+        body: &mut SourceBody,
+    ) -> Result<(), DefParseError>
+    where
+        'a: 'b,
+    {
+        if self.peek_is_keyword("preset") {
+            return self.parse_preset_directive(seen_presets, body);
+        }
+        if self.peek_is_keyword("ignore") {
+            return self.parse_ignore(&mut body.comments, &mut body.strings, &mut body.interpolations);
+        }
+        if self.peek_is_keyword("token") {
+            body.token_decls.push(self.parse_token_decl()?);
+            return Ok(());
+        }
+        if self.peek_is_keyword("pattern") {
+            body.pattern_decls.push(self.parse_pattern_decl()?);
+            return Ok(());
+        }
+        if self.peek_is_keyword("fact") {
+            body.fact_decls.push(self.parse_fact_decl()?);
+            return Ok(());
+        }
+        match self.parse_rule()? {
+            ParsedRule::Pattern(rule) => body.rules.push(rule),
+            ParsedRule::Fact(rule) => body.fact_rules.push(rule),
+            ParsedRule::Unique(rule) => body.unique_rules.push(rule),
+        }
+        Ok(())
     }
 
     pub(super) fn parse_source_target(&mut self) -> Result<(Option<LiteralAst>, Vec<String>), DefParseError> {
@@ -347,32 +352,10 @@ impl<'a> Parser<'a> {
         };
 
         match token.kind {
-            DefTokenKind::OpenParen => {
-                self.cursor += 1;
-                let inner = self.parse_token_alt()?;
-                self.expect_kind(DefTokenKind::CloseParen, "')'")?;
-
-                Ok(inner)
-            }
-            DefTokenKind::Tilde => {
-                self.cursor += 1;
-                let inner = self.parse_token_atom()?;
-                let end_span = self.tokens[self.cursor - 1].span;
-
-                Ok(TokenExprAst::Negated {
-                    inner: Box::new(inner),
-                    span: token.span.merge(end_span),
-                })
-            }
+            DefTokenKind::OpenParen => self.parse_grouped_token_atom(),
+            DefTokenKind::Tilde => self.parse_negated_token_atom(token.span),
             DefTokenKind::Char => self.parse_char_or_range(),
-            DefTokenKind::String => {
-                let lit = self.expect_literal("a string literal")?;
-
-                Ok(TokenExprAst::Literal {
-                    value: lit.value,
-                    span: lit.span,
-                })
-            }
+            DefTokenKind::String => self.parse_string_token_atom(),
             _ => Err(DefParseError::new(
                 format!(
                     "expected a token pattern expression, found '{}'",
@@ -381,6 +364,31 @@ impl<'a> Parser<'a> {
                 token.span,
             )),
         }
+    }
+
+    fn parse_grouped_token_atom(&mut self) -> Result<TokenExprAst, DefParseError> {
+        self.cursor += 1;
+        let inner = self.parse_token_alt()?;
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+        Ok(inner)
+    }
+
+    fn parse_negated_token_atom(&mut self, start_span: crate::Span) -> Result<TokenExprAst, DefParseError> {
+        self.cursor += 1;
+        let inner = self.parse_token_atom()?;
+        let end_span = self.tokens[self.cursor - 1].span;
+        Ok(TokenExprAst::Negated {
+            inner: Box::new(inner),
+            span: start_span.merge(end_span),
+        })
+    }
+
+    fn parse_string_token_atom(&mut self) -> Result<TokenExprAst, DefParseError> {
+        let lit = self.expect_literal("a string literal")?;
+        Ok(TokenExprAst::Literal {
+            value: lit.value,
+            span: lit.span,
+        })
     }
 
     pub(super) fn parse_char_or_range(&mut self) -> Result<TokenExprAst, DefParseError> {
@@ -415,41 +423,44 @@ impl<'a> Parser<'a> {
         let target = self.expect_kind(DefTokenKind::Ident, "'comments' or 'strings'")?;
 
         match target.span.slice(self.source) {
-            "comments" => {
-                comments.push(self.parse_comment_spec()?);
-
-                while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
-                    self.expect_kind(DefTokenKind::Comma, "','")?;
-                    comments.push(self.parse_comment_spec()?);
-                }
-
-                Ok(())
-            }
-            "strings" => {
-                strings.push(self.parse_string_spec()?);
-
-                while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
-                    self.expect_kind(DefTokenKind::Comma, "','")?;
-                    strings.push(self.parse_string_spec()?);
-                }
-
-                if self.peek_is_keyword("except") {
-                    self.expect_keyword("except")?;
-                    interpolations.push(self.parse_interp_spec()?);
-
-                    while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
-                        self.expect_kind(DefTokenKind::Comma, "','")?;
-                        interpolations.push(self.parse_interp_spec()?);
-                    }
-                }
-
-                Ok(())
-            }
+            "comments" => self.parse_ignore_comments(comments),
+            "strings" => self.parse_ignore_strings(strings, interpolations),
             other => Err(DefParseError::new(
                 format!("expected 'comments' or 'strings', found '{other}'"),
                 target.span,
             )),
         }
+    }
+
+    fn parse_ignore_comments(&mut self, comments: &mut Vec<CommentSpecAst>) -> Result<(), DefParseError> {
+        comments.push(self.parse_comment_spec()?);
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            comments.push(self.parse_comment_spec()?);
+        }
+        Ok(())
+    }
+
+    fn parse_ignore_strings(
+        &mut self,
+        strings: &mut Vec<StringSpecAst>,
+        interpolations: &mut Vec<InterpSpecAst>,
+    ) -> Result<(), DefParseError> {
+        strings.push(self.parse_string_spec()?);
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            strings.push(self.parse_string_spec()?);
+        }
+        if !self.peek_is_keyword("except") {
+            return Ok(());
+        }
+        self.expect_keyword("except")?;
+        interpolations.push(self.parse_interp_spec()?);
+        while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+            self.expect_kind(DefTokenKind::Comma, "','")?;
+            interpolations.push(self.parse_interp_spec()?);
+        }
+        Ok(())
     }
 
     pub(super) fn parse_interp_spec(&mut self) -> Result<InterpSpecAst, DefParseError> {

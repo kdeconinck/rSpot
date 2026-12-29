@@ -121,13 +121,13 @@ fn reachable_imports(
         if !visited.insert(idx) {
             continue;
         }
-        for import in &files[idx].ast.imports {
-            if let Some(target) = index.resolve_import(&files[idx], &import.value)
-                && needed.contains(&target)
-            {
-                stack.push(target);
-            }
-        }
+        let next = files[idx]
+            .ast
+            .imports
+            .iter()
+            .filter_map(|import| index.resolve_import(&files[idx], &import.value))
+            .filter(|target| needed.contains(target));
+        stack.extend(next);
     }
     visited
 }
@@ -189,22 +189,34 @@ fn rewrite_imports(
     let from_path = &zip_paths[&file_idx];
     let mut imports: Vec<_> = file.ast.imports.iter().collect();
     imports.sort_by_key(|item| std::cmp::Reverse(item.span.start));
-
     for import in imports {
-        let target = index.resolve_import(file, &import.value);
-        match target.filter(|idx| needed.contains(idx)) {
-            Some(target_idx) => {
-                let rel = relative_zip_path(from_path, &zip_paths[&target_idx]);
-                let start = import.span.start as usize;
-                let end = import.span.end as usize;
-                if end <= text.len() && start <= end {
-                    text.replace_range(start..end, &format!("\"{rel}\""));
-                }
-            }
-            None => remove_line_containing(&mut text, import.span.start as usize),
-        }
+        rewrite_single_import(&mut text, file, import, from_path, needed, zip_paths, index);
     }
     text
+}
+
+fn rewrite_single_import(
+    text: &mut String,
+    file: &DefinitionOriginFile,
+    import: &rspot_core::LiteralAst,
+    from_path: &str,
+    needed: &BTreeSet<usize>,
+    zip_paths: &BTreeMap<usize, String>,
+    index: &OriginIndex,
+) {
+    let target = index
+        .resolve_import(file, &import.value)
+        .filter(|idx| needed.contains(idx));
+    let Some(target_idx) = target else {
+        remove_line_containing(text, import.span.start as usize);
+        return;
+    };
+    let rel = relative_zip_path(from_path, &zip_paths[&target_idx]);
+    let start = import.span.start as usize;
+    let end = import.span.end as usize;
+    if end <= text.len() && start <= end {
+        text.replace_range(start..end, &format!("\"{rel}\""));
+    }
 }
 
 fn relative_zip_path(from_file: &str, to_file: &str) -> String {

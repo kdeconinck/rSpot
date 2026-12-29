@@ -20,16 +20,16 @@ pub fn evaluate_require_any(
         let has_any = facts_by_source
             .get(&rule.source)
             .is_some_and(|facts| facts.iter().any(|fact| fact.fact_name == rule.fact));
-
-        if !has_any {
-            diagnostics.push(Diagnostic {
-                rule_id: rule.id,
-                severity: rule.severity,
-                location: None,
-                message: rule.message.render_values(&empty),
-                why: rule.why.as_ref().map(|tpl| tpl.render_values(&empty)),
-            });
+        if has_any {
+            continue;
         }
+        diagnostics.push(Diagnostic {
+            rule_id: rule.id,
+            severity: rule.severity,
+            location: None,
+            message: rule.message.render_values(&empty),
+            why: rule.why.as_ref().map(|tpl| tpl.render_values(&empty)),
+        });
     }
 
     diagnostics

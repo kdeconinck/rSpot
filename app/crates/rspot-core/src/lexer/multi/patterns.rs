@@ -18,44 +18,61 @@ pub(super) fn find_longest_match_dispatch<'a>(
 ) -> Option<(&'a TokenDef, usize)> {
     match dispatch {
         TokenDispatch::Small(table) => {
-            let mut mask = table[cur as usize];
-            let mut best: Option<(&TokenDef, usize)> = None;
-
-            while mask != 0 {
-                let idx = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                let def = &tokens[idx];
-
-                let Some(len) = match_pattern_len_with_skips(source, cursor, &def.pattern, ignore, skip_starts) else {
-                    continue;
-                };
-
-                if is_better_match(best, def, len) {
-                    best = Some((def, len));
-                }
-            }
-
-            best
+            find_longest_small(table[cur as usize], source, cursor, tokens, ignore, skip_starts)
         }
-        TokenDispatch::Large(starts) => {
-            if !starts.contains(cur) {
-                return None;
-            }
+        TokenDispatch::Large(starts) => find_longest_large(starts, cur, source, cursor, tokens, ignore, skip_starts),
+    }
+}
 
-            let mut best: Option<(&TokenDef, usize)> = None;
+fn find_longest_small<'a>(
+    mut mask: u64,
+    source: &str,
+    cursor: usize,
+    tokens: &'a [TokenDef],
+    ignore: IgnoreRules<'_>,
+    skip_starts: ByteSet,
+) -> Option<(&'a TokenDef, usize)> {
+    let mut best = None;
+    while mask != 0 {
+        let idx = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        update_best(&mut best, &tokens[idx], source, cursor, ignore, skip_starts);
+    }
+    best
+}
 
-            for def in tokens {
-                let Some(len) = match_pattern_len_with_skips(source, cursor, &def.pattern, ignore, skip_starts) else {
-                    continue;
-                };
+fn find_longest_large<'a>(
+    starts: &ByteSet,
+    cur: u8,
+    source: &str,
+    cursor: usize,
+    tokens: &'a [TokenDef],
+    ignore: IgnoreRules<'_>,
+    skip_starts: ByteSet,
+) -> Option<(&'a TokenDef, usize)> {
+    if !starts.contains(cur) {
+        return None;
+    }
+    let mut best = None;
+    for def in tokens {
+        update_best(&mut best, def, source, cursor, ignore, skip_starts);
+    }
+    best
+}
 
-                if is_better_match(best, def, len) {
-                    best = Some((def, len));
-                }
-            }
-
-            best
-        }
+fn update_best<'a>(
+    best: &mut Option<(&'a TokenDef, usize)>,
+    def: &'a TokenDef,
+    source: &str,
+    cursor: usize,
+    ignore: IgnoreRules<'_>,
+    skip_starts: ByteSet,
+) {
+    let Some(len) = match_pattern_len_with_skips(source, cursor, &def.pattern, ignore, skip_starts) else {
+        return;
+    };
+    if is_better_match(*best, def, len) {
+        *best = Some((def, len));
     }
 }
 
@@ -137,10 +154,9 @@ fn match_paired_len(
             depth += 1;
         } else if cur == close {
             depth -= 1;
-
-            if depth == 0 {
-                return Some(pos + 1 - cursor);
-            }
+        }
+        if depth == 0 {
+            return Some(pos + 1 - cursor);
         }
 
         pos += step_utf8(source, pos, cur);
@@ -200,33 +216,32 @@ fn match_str_len(source: &str, cursor: usize) -> Option<usize> {
 
     while pos < bytes.len() {
         let cur = bytes[pos];
-
         if cur == b'\\' {
-            pos += 1;
-
-            if pos < bytes.len() {
-                if bytes[pos] == b'\n' {
-                    return None;
-                }
-
-                pos += step_utf8(rest, pos, bytes[pos]);
-            }
-
+            pos = step_str_escape(rest, pos)?;
             continue;
         }
-
         if cur == b'"' {
             return Some(pos + 1);
         }
-
         if cur == b'\n' {
             return None;
         }
-
         pos += step_utf8(rest, pos, cur);
     }
 
     None
+}
+
+fn step_str_escape(rest: &str, pos: usize) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    let next = pos + 1;
+    if next >= bytes.len() {
+        return Some(next);
+    }
+    if bytes[next] == b'\n' {
+        return None;
+    }
+    Some(next + step_utf8(rest, next, bytes[next]))
 }
 
 fn match_newline_len(source: &str, cursor: usize) -> Option<usize> {

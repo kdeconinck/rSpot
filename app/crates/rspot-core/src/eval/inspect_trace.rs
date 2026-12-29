@@ -208,26 +208,7 @@ fn build_group_trace(
     let group_sums = compute_group_sums(rule, &group.members, errors)?;
     let count = group.members.len() as i64;
     let values = build_group_values(rule, group.representative, count, &key, secondary_counts, &group_sums);
-    let ctx = EvalCtx {
-        captures: empty_caps,
-        values: Some(&values),
-        source: "",
-        ignore: IgnoreRules::default(),
-        patterns: &[],
-        cross_facts: None,
-    };
-    let violated = match rule.filter.try_matches_with(ctx) {
-        Ok(flag) => flag,
-        Err(message) => {
-            errors.push(EvalError::for_rule(
-                group.representative.file_path.to_string(),
-                group.representative.span,
-                rule.id,
-                message,
-            ));
-            return None;
-        }
-    };
+    let violated = eval_group_trace_filter(rule, group.representative, &values, empty_caps, errors)?;
     let sec = secondary_counts
         .iter()
         .map(|(name, map)| (name.clone(), map.get(&key).copied().unwrap_or(0)))
@@ -244,6 +225,35 @@ fn build_group_trace(
         representative: group.representative.clone(),
         violated,
     })
+}
+
+fn eval_group_trace_filter(
+    rule: &GroupRule,
+    representative: &FactInstance,
+    values: &BTreeMap<String, Value>,
+    empty_caps: &BTreeMap<String, crate::Span>,
+    errors: &mut Vec<EvalError>,
+) -> Option<bool> {
+    let ctx = EvalCtx {
+        captures: empty_caps,
+        values: Some(values),
+        source: "",
+        ignore: IgnoreRules::default(),
+        patterns: &[],
+        cross_facts: None,
+    };
+    match rule.filter.try_matches_with(ctx) {
+        Ok(flag) => Some(flag),
+        Err(message) => {
+            errors.push(EvalError::for_rule(
+                representative.file_path.to_string(),
+                representative.span,
+                rule.id,
+                message,
+            ));
+            None
+        }
+    }
 }
 
 /// Evaluation outcome for a single left-hand fact inside a join rule.

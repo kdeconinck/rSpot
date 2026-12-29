@@ -56,14 +56,8 @@ impl MessageTemplate {
 
         while let Some(ch) = chars.next() {
             match ch {
-                '{' if chars.peek() == Some(&'{') => {
-                    let _ = chars.next();
-                    literal.push('{');
-                }
-                '}' if chars.peek() == Some(&'}') => {
-                    let _ = chars.next();
-                    literal.push('}');
-                }
+                '{' if chars.peek() == Some(&'{') => push_escaped(&mut chars, '{', &mut literal),
+                '}' if chars.peek() == Some(&'}') => push_escaped(&mut chars, '}', &mut literal),
                 '}' => {
                     return Err(LowerError::new(
                         "unmatched '}' in message template; escape with '}}'",
@@ -72,27 +66,7 @@ impl MessageTemplate {
                 }
                 '{' => {
                     flush_literal(&mut parts, &mut literal);
-                    let expr_text = read_placeholder(&mut chars, span)?;
-                    let trimmed = expr_text.trim();
-
-                    if allowed.contains(trimmed) {
-                        parts.push(TemplatePart::Placeholder {
-                            name: trimmed.to_string(),
-                            calls: Vec::new(),
-                        });
-                        continue;
-                    }
-
-                    let (name, calls) = parse_placeholder_expr(&expr_text, span)?;
-
-                    if !allowed.contains(&name) {
-                        return Err(LowerError::new(
-                            format!("unknown placeholder '{{{name}}}' in message template"),
-                            span,
-                        ));
-                    }
-
-                    parts.push(TemplatePart::Placeholder { name, calls });
+                    parts.push(compile_placeholder(&mut chars, allowed, span)?);
                 }
                 other => literal.push(other),
             }
@@ -118,33 +92,7 @@ impl MessageTemplate {
         let mut output = String::new();
 
         for part in &self.parts {
-            match part {
-                TemplatePart::Literal(text) => output.push_str(text),
-                TemplatePart::Placeholder { name, calls } => {
-                    let Some(initial) = values.get(name) else {
-                        continue;
-                    };
-
-                    let mut current = initial.clone();
-
-                    for call in calls {
-                        let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
-                            break;
-                        };
-
-                        match apply_string_method(call.method, text, &call.args) {
-                            Ok(next) => current = next,
-                            Err(_) => break,
-                        }
-                    }
-
-                    match current {
-                        Value::Str(text) | Value::IntText(text) => output.push_str(&text),
-                        Value::Int(num) => output.push_str(&num.to_string()),
-                        Value::Bool(flag) => output.push_str(&flag.to_string()),
-                    }
-                }
-            }
+            render_part_lenient(part, values, &mut output);
         }
 
         output
@@ -156,30 +104,7 @@ impl MessageTemplate {
         let mut output = String::new();
 
         for part in &self.parts {
-            match part {
-                TemplatePart::Literal(text) => output.push_str(text),
-                TemplatePart::Placeholder { name, calls } => {
-                    let Some(initial) = values.get(name) else {
-                        return Err(format!("unbound placeholder '{{{name}}}' in format template"));
-                    };
-
-                    let mut current = initial.clone();
-
-                    for call in calls {
-                        let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
-                            return Err(format!("string method receiver must be a string, got '{current:?}'"));
-                        };
-
-                        current = apply_string_method(call.method, text, &call.args)?;
-                    }
-
-                    match current {
-                        Value::Str(text) | Value::IntText(text) => output.push_str(&text),
-                        Value::Int(num) => output.push_str(&num.to_string()),
-                        Value::Bool(flag) => output.push_str(&flag.to_string()),
-                    }
-                }
-            }
+            render_part_strict(part, values, &mut output)?;
         }
 
         Ok(output)
@@ -203,38 +128,145 @@ impl MessageTemplate {
         let mut output = String::new();
 
         for part in &self.parts {
-            match part {
-                TemplatePart::Literal(text) => output.push_str(text),
-                TemplatePart::Placeholder { name, calls } => {
-                    output.push('{');
-                    output.push_str(name);
-                    for call in calls {
-                        output.push('.');
-                        output.push_str(call.method.name());
-                        output.push('(');
-                        for (idx, arg) in call.args.iter().enumerate() {
-                            if idx > 0 {
-                                output.push_str(", ");
-                            }
-                            match arg {
-                                Value::Str(text) => {
-                                    output.push('"');
-                                    output.push_str(text);
-                                    output.push('"');
-                                }
-                                Value::IntText(text) => output.push_str(text),
-                                Value::Int(num) => output.push_str(&num.to_string()),
-                                Value::Bool(flag) => output.push_str(&flag.to_string()),
-                            }
-                        }
-                        output.push(')');
-                    }
-                    output.push('}');
-                }
-            }
+            push_part_display(part, &mut output);
         }
 
         output
+    }
+}
+
+fn push_escaped(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, ch: char, literal: &mut String) {
+    let _ = chars.next();
+    literal.push(ch);
+}
+
+fn compile_placeholder(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    allowed: &BTreeSet<String>,
+    span: Span,
+) -> Result<TemplatePart, LowerError> {
+    let expr_text = read_placeholder(chars, span)?;
+    let trimmed = expr_text.trim();
+
+    if allowed.contains(trimmed) {
+        return Ok(TemplatePart::Placeholder {
+            name: trimmed.to_string(),
+            calls: Vec::new(),
+        });
+    }
+
+    let (name, calls) = parse_placeholder_expr(&expr_text, span)?;
+    if !allowed.contains(&name) {
+        return Err(LowerError::new(
+            format!("unknown placeholder '{{{name}}}' in message template"),
+            span,
+        ));
+    }
+
+    Ok(TemplatePart::Placeholder { name, calls })
+}
+
+fn render_part_lenient(part: &TemplatePart, values: &BTreeMap<String, Value>, output: &mut String) {
+    let TemplatePart::Placeholder { name, calls } = part else {
+        if let TemplatePart::Literal(text) = part {
+            output.push_str(text);
+        }
+        return;
+    };
+    let Some(initial) = values.get(name) else {
+        return;
+    };
+    let current = apply_calls_lenient(initial.clone(), calls);
+    push_value(current, output);
+}
+
+fn apply_calls_lenient(mut current: Value, calls: &[TemplateCall]) -> Value {
+    for call in calls {
+        let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
+            break;
+        };
+        let Ok(next) = apply_string_method(call.method, text, &call.args) else {
+            break;
+        };
+        current = next;
+    }
+    current
+}
+
+fn render_part_strict(
+    part: &TemplatePart,
+    values: &BTreeMap<String, Value>,
+    output: &mut String,
+) -> Result<(), String> {
+    let TemplatePart::Placeholder { name, calls } = part else {
+        if let TemplatePart::Literal(text) = part {
+            output.push_str(text);
+        }
+        return Ok(());
+    };
+    let Some(initial) = values.get(name) else {
+        return Err(format!("unbound placeholder '{{{name}}}' in format template"));
+    };
+    let current = apply_calls_strict(initial.clone(), calls)?;
+    push_value(current, output);
+    Ok(())
+}
+
+fn apply_calls_strict(mut current: Value, calls: &[TemplateCall]) -> Result<Value, String> {
+    for call in calls {
+        let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
+            return Err(format!("string method receiver must be a string, got '{current:?}'"));
+        };
+        current = apply_string_method(call.method, text, &call.args)?;
+    }
+    Ok(current)
+}
+
+fn push_value(value: Value, output: &mut String) {
+    match value {
+        Value::Str(text) | Value::IntText(text) => output.push_str(&text),
+        Value::Int(num) => output.push_str(&num.to_string()),
+        Value::Bool(flag) => output.push_str(&flag.to_string()),
+    }
+}
+
+fn push_part_display(part: &TemplatePart, output: &mut String) {
+    match part {
+        TemplatePart::Literal(text) => output.push_str(text),
+        TemplatePart::Placeholder { name, calls } => {
+            output.push('{');
+            output.push_str(name);
+            for call in calls {
+                push_call_display(call, output);
+            }
+            output.push('}');
+        }
+    }
+}
+
+fn push_call_display(call: &TemplateCall, output: &mut String) {
+    output.push('.');
+    output.push_str(call.method.name());
+    output.push('(');
+    for (idx, arg) in call.args.iter().enumerate() {
+        if idx > 0 {
+            output.push_str(", ");
+        }
+        push_arg_display(arg, output);
+    }
+    output.push(')');
+}
+
+fn push_arg_display(arg: &Value, output: &mut String) {
+    match arg {
+        Value::Str(text) => {
+            output.push('"');
+            output.push_str(text);
+            output.push('"');
+        }
+        Value::IntText(text) => output.push_str(text),
+        Value::Int(num) => output.push_str(&num.to_string()),
+        Value::Bool(flag) => output.push_str(&flag.to_string()),
     }
 }
 
@@ -242,28 +274,32 @@ impl MessageTemplate {
 pub(crate) fn extract_placeholder_names(raw: &str) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut chars = raw.chars().peekable();
-    let dummy = Span::new(0, 0);
 
     while let Some(ch) = chars.next() {
-        match ch {
-            '{' if chars.peek() == Some(&'{') => {
-                let _ = chars.next();
-            }
-            '}' if chars.peek() == Some(&'}') => {
-                let _ = chars.next();
-            }
-            '{' => {
-                if let Ok(expr_text) = read_placeholder(&mut chars, dummy)
-                    && let Ok((name, _)) = parse_placeholder_expr(&expr_text, dummy)
-                {
-                    names.insert(name);
-                }
-            }
-            _ => {}
+        if ch == '{' && chars.peek() == Some(&'{') {
+            let _ = chars.next();
+            continue;
+        }
+        if ch == '}' && chars.peek() == Some(&'}') {
+            let _ = chars.next();
+            continue;
+        }
+        if ch != '{' {
+            continue;
+        }
+        if let Some(name) = read_placeholder_name(&mut chars) {
+            names.insert(name);
         }
     }
 
     names
+}
+
+fn read_placeholder_name(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    let dummy = Span::new(0, 0);
+    let expr_text = read_placeholder(chars, dummy).ok()?;
+    let (name, _) = parse_placeholder_expr(&expr_text, dummy).ok()?;
+    Some(name)
 }
 
 fn flush_literal(parts: &mut Vec<TemplatePart>, literal: &mut String) {
@@ -276,15 +312,14 @@ fn read_placeholder(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, span: 
     let mut name = String::new();
 
     for ch in chars.by_ref() {
-        if ch == '}' {
-            if name.is_empty() {
-                return Err(LowerError::new("empty placeholder '{}' in message template", span));
-            }
-
-            return Ok(name);
+        if ch != '}' {
+            name.push(ch);
+            continue;
         }
-
-        name.push(ch);
+        if name.is_empty() {
+            return Err(LowerError::new("empty placeholder '{}' in message template", span));
+        }
+        return Ok(name);
     }
 
     Err(LowerError::new(
@@ -301,15 +336,20 @@ fn split_outside_quotes(raw: &str) -> Vec<&str> {
     let mut paren_depth = 0usize;
 
     for (idx, ch) in raw.char_indices() {
-        match ch {
-            '"' => quoted = !quoted,
-            '(' if !quoted => paren_depth += 1,
-            ')' if !quoted => paren_depth = paren_depth.saturating_sub(1),
-            '.' if !quoted && paren_depth == 0 => {
-                parts.push(&raw[start..idx]);
-                start = idx + 1;
-            }
-            _ => {}
+        if ch == '"' {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted {
+            continue;
+        }
+        if ch == '(' {
+            paren_depth += 1;
+        } else if ch == ')' {
+            paren_depth = paren_depth.saturating_sub(1);
+        } else if ch == '.' && paren_depth == 0 {
+            parts.push(&raw[start..idx]);
+            start = idx + 1;
         }
     }
 
@@ -323,13 +363,13 @@ fn split_outside_quotes_on(raw: &str, separator: char) -> Vec<&str> {
     let mut quoted = false;
 
     for (idx, ch) in raw.char_indices() {
-        match ch {
-            '"' => quoted = !quoted,
-            ch if ch == separator && !quoted => {
-                parts.push(&raw[start..idx]);
-                start = idx + 1;
-            }
-            _ => {}
+        if ch == '"' {
+            quoted = !quoted;
+            continue;
+        }
+        if ch == separator && !quoted {
+            parts.push(&raw[start..idx]);
+            start = idx + 1;
         }
     }
 
@@ -367,48 +407,49 @@ fn parse_placeholder_expr(raw: &str, span: Span) -> Result<(String, Vec<Template
 
     for segment in segments {
         let trimmed = segment.trim();
-
         // Treat leading `.ident` segments without `(` as dotted field paths (e.g. `{r.file.path}`).
         if !in_calls && !trimmed.contains('(') {
             name.push('.');
             name.push_str(trimmed);
             continue;
         }
-
         in_calls = true;
-        let Some((method_name, rest)) = trimmed.split_once('(') else {
-            return Err(LowerError::new(
-                format!("invalid method call '.{trimmed}' in message template"),
-                span,
-            ));
-        };
-        let Some(arg_text) = rest.strip_suffix(')') else {
-            return Err(LowerError::new(
-                format!("unterminated method call '.{trimmed}' in message template"),
-                span,
-            ));
-        };
-        let Some((method, arity)) = StringMethod::from_name(method_name.trim()) else {
-            return Err(LowerError::new(
-                format!("unknown string helper '.{}()' in message template", method_name.trim()),
-                span,
-            ));
-        };
-        let args = parse_call_args(arg_text, span)?;
-
-        if args.len() != arity {
-            return Err(LowerError::new(
-                format!(
-                    "'.{}()' takes {arity} argument(s), got {}",
-                    method_name.trim(),
-                    args.len()
-                ),
-                span,
-            ));
-        }
-
-        calls.push(TemplateCall { method, args });
+        calls.push(parse_template_call(trimmed, span)?);
     }
 
     Ok((name, calls))
+}
+
+fn parse_template_call(trimmed: &str, span: Span) -> Result<TemplateCall, LowerError> {
+    let Some((method_name, rest)) = trimmed.split_once('(') else {
+        return Err(LowerError::new(
+            format!("invalid method call '.{trimmed}' in message template"),
+            span,
+        ));
+    };
+    let Some(arg_text) = rest.strip_suffix(')') else {
+        return Err(LowerError::new(
+            format!("unterminated method call '.{trimmed}' in message template"),
+            span,
+        ));
+    };
+    let Some((method, arity)) = StringMethod::from_name(method_name.trim()) else {
+        return Err(LowerError::new(
+            format!("unknown string helper '.{}()' in message template", method_name.trim()),
+            span,
+        ));
+    };
+    let args = parse_call_args(arg_text, span)?;
+    if args.len() != arity {
+        return Err(LowerError::new(
+            format!(
+                "'.{}()' takes {arity} argument(s), got {}",
+                method_name.trim(),
+                args.len()
+            ),
+            span,
+        ));
+    }
+
+    Ok(TemplateCall { method, args })
 }

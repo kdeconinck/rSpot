@@ -63,44 +63,12 @@ pub fn lower_source_with_defines(
         pattern_indices: &pattern_indices,
         pattern_decls: &ast.pattern_decls,
     };
-    let mut tokens: Vec<TokenDef> = Vec::new();
-    let mut patterns = Vec::with_capacity(ast.pattern_decls.len());
-
-    for decl in &ast.pattern_decls {
-        patterns.push(lower_pattern_item(&decl.body, &ctx, &mut tokens, None)?);
-    }
-
-    let mut facts = Vec::with_capacity(ast.fact_decls.len());
-    let mut fact_names = BTreeSet::new();
-
-    for decl in &ast.fact_decls {
-        if !fact_names.insert(decl.name.clone()) {
-            return Err(LowerError::new(
-                format!("duplicate fact '{}'", decl.name),
-                decl.name_span,
-            ));
-        }
-
-        facts.push(lower_fact_decl(decl, &ctx, defines, &mut tokens)?);
-    }
-
-    let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
-
-    for rule in &ast.rules {
-        rules.push(lower_forbid_rule(rule, &ctx, defines, &mut tokens, interner)?);
-    }
-
-    let mut fact_rules = Vec::with_capacity(ast.fact_rules.len());
-
-    for rule in &ast.fact_rules {
-        fact_rules.push(lower_fact_rule(rule, &facts, &ctx, defines, interner)?);
-    }
-
-    let mut unique_rules = Vec::with_capacity(ast.unique_rules.len());
-
-    for rule in &ast.unique_rules {
-        unique_rules.push(lower_unique_rule(rule, &facts, interner)?);
-    }
+    let mut tokens = Vec::new();
+    let patterns = lower_pattern_decls(&ast.pattern_decls, &ctx, &mut tokens)?;
+    let facts = lower_fact_decls(&ast.fact_decls, &ctx, defines, &mut tokens)?;
+    let rules = lower_forbid_rules(&ast.rules, &ctx, defines, &mut tokens, interner)?;
+    let fact_rules = lower_source_fact_rules(&ast.fact_rules, &facts, &ctx, defines, interner)?;
+    let unique_rules = lower_source_unique_rules(&ast.unique_rules, &facts, interner)?;
 
     validate_custom_token_overlaps(&tokens, &ast.token_decls)?;
 
@@ -122,6 +90,74 @@ pub fn lower_source_with_defines(
     })
 }
 
+fn lower_pattern_decls(
+    decls: &[PatternDeclAst],
+    ctx: &LowerCtx<'_>,
+    tokens: &mut Vec<TokenDef>,
+) -> Result<Vec<super::RuleStep>, LowerError> {
+    decls
+        .iter()
+        .map(|decl| lower_pattern_item(&decl.body, ctx, tokens, None))
+        .collect()
+}
+
+fn lower_fact_decls(
+    decls: &[crate::FactDeclAst],
+    ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
+    tokens: &mut Vec<TokenDef>,
+) -> Result<Vec<super::FactDef>, LowerError> {
+    let mut facts = Vec::with_capacity(decls.len());
+    let mut fact_names = BTreeSet::new();
+    for decl in decls {
+        if !fact_names.insert(decl.name.as_str()) {
+            return Err(LowerError::new(
+                format!("duplicate fact '{}'", decl.name),
+                decl.name_span,
+            ));
+        }
+        facts.push(lower_fact_decl(decl, ctx, defines, tokens)?);
+    }
+    Ok(facts)
+}
+
+fn lower_forbid_rules(
+    rule_asts: &[RuleAst],
+    ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
+    tokens: &mut Vec<TokenDef>,
+    interner: &mut Interner,
+) -> Result<Vec<ForbidRule>, LowerError> {
+    rule_asts
+        .iter()
+        .map(|rule| lower_forbid_rule(rule, ctx, defines, tokens, interner))
+        .collect()
+}
+
+fn lower_source_fact_rules(
+    rule_asts: &[crate::FactRuleAst],
+    facts: &[super::FactDef],
+    ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
+    interner: &mut Interner,
+) -> Result<Vec<super::FactRule>, LowerError> {
+    rule_asts
+        .iter()
+        .map(|rule| lower_fact_rule(rule, facts, ctx, defines, interner))
+        .collect()
+}
+
+fn lower_source_unique_rules(
+    rule_asts: &[crate::UniqueRuleAst],
+    facts: &[super::FactDef],
+    interner: &mut Interner,
+) -> Result<Vec<super::UniqueRule>, LowerError> {
+    rule_asts
+        .iter()
+        .map(|rule| lower_unique_rule(rule, facts, interner))
+        .collect()
+}
+
 fn lower_forbid_rule(
     rule: &RuleAst,
     ctx: &LowerCtx<'_>,
@@ -131,18 +167,7 @@ fn lower_forbid_rule(
 ) -> Result<ForbidRule, LowerError> {
     let mut captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
     let steps = lower_rule_steps(&rule.pattern, ctx, tokens, None)?;
-    let inner_match = match &rule.inner_match {
-        Some(inner_items) => {
-            captures.extend(validate_guaranteed_captures(inner_items, rule.id_span)?);
-            let sub = lower_subpattern(inner_items, ctx)?;
-            Some(InnerMatch {
-                steps: sub.steps,
-                tokens: sub.tokens,
-                patterns: sub.patterns,
-            })
-        }
-        None => None,
-    };
+    let inner_match = lower_inner_match(rule, ctx, &mut captures)?;
     let filter = lower_forbid_filter(rule.filter.as_ref(), &captures, ctx, defines)?;
     let report = lower_report(rule, &captures)?;
     let message = MessageTemplate::compile(&rule.message.value, &captures, rule.message.span)?;
@@ -161,6 +186,23 @@ fn lower_forbid_rule(
         why,
         tags: rule.tags.clone(),
     })
+}
+
+fn lower_inner_match(
+    rule: &RuleAst,
+    ctx: &LowerCtx<'_>,
+    captures: &mut BTreeSet<String>,
+) -> Result<Option<InnerMatch>, LowerError> {
+    let Some(inner_items) = &rule.inner_match else {
+        return Ok(None);
+    };
+    captures.extend(validate_guaranteed_captures(inner_items, rule.id_span)?);
+    let sub = lower_subpattern(inner_items, ctx)?;
+    Ok(Some(InnerMatch {
+        steps: sub.steps,
+        tokens: sub.tokens,
+        patterns: sub.patterns,
+    }))
 }
 
 fn lower_forbid_filter(
