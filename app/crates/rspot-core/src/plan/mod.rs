@@ -52,7 +52,9 @@ pub use lower::{
     lower_join_rules, lower_join_rules_with_defines, lower_join_rules_with_derived, lower_source,
     lower_source_with_defines,
 };
-pub use lower_cross::{CrossEvalPlan, CrossEvalStep, lower_cross_fact_plan, lower_cross_fact_plan_located};
+pub use lower_cross::{
+    CrossEvalPlan, CrossEvalStep, collect_expr_fact_refs, lower_cross_fact_plan, lower_cross_fact_plan_located,
+};
 pub use lower_derive::{
     lower_derived_rules, lower_derived_rules_located, lower_derived_rules_located_with_defines, lower_query_rules,
     lower_query_rules_with_defines,

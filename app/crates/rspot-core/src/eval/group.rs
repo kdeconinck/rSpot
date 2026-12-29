@@ -77,7 +77,7 @@ pub fn evaluate_groups(
                 }),
                 Ok(false) => {}
                 Err(message) => errors.push(EvalError::for_rule(
-                    group.representative.file_path.clone(),
+                    group.representative.file_path.to_string(),
                     group.representative.span,
                     rule.id,
                     message,
@@ -153,7 +153,7 @@ fn extract_key(
     for field in fields {
         let Some(val) = fact.get(field) else {
             errors.push(EvalError::for_rule(
-                fact.file_path.clone(),
+                fact.file_path.to_string(),
                 fact.span,
                 rule_id,
                 format!("missing group key field '{field}' on fact '{}'", fact.fact_name),
@@ -184,7 +184,7 @@ pub(super) fn compute_group_sums(
         for member in members {
             let Some(val) = member.get(&sum_ref.field) else {
                 errors.push(EvalError::for_rule(
-                    member.file_path.clone(),
+                    member.file_path.to_string(),
                     member.span,
                     rule.id,
                     format!("missing field '{}' on fact '{}'", sum_ref.field, member.fact_name),
@@ -195,7 +195,7 @@ pub(super) fn compute_group_sums(
                 Ok(num) => num,
                 Err(message) => {
                     errors.push(EvalError::for_rule(
-                        member.file_path.clone(),
+                        member.file_path.to_string(),
                         member.span,
                         rule.id,
                         message,
@@ -207,7 +207,7 @@ pub(super) fn compute_group_sums(
                 Some(next) => next,
                 None => {
                     errors.push(EvalError::for_rule(
-                        member.file_path.clone(),
+                        member.file_path.to_string(),
                         member.span,
                         rule.id,
                         format!("integer overflow summing '{}'", sum_ref.field),

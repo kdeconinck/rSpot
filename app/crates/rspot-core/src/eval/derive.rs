@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use super::cross_fact_cache::CrossFactCache;
 use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
-use crate::{CrossFactCtx, DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx, IgnoreRules, QueryRule, Value, WhereExpr};
+use crate::{
+    CrossFactCtx, DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx, IgnoreRules, QueryRule, Value, WhereExpr,
+};
 
 /// Evaluates `derived_rules` in topological order, appending derived facts into `facts_by_source`.
 pub fn evaluate_derives(
@@ -50,15 +52,8 @@ pub(super) fn evaluate_single_derive(
     let empty = Vec::new();
     let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
 
-    let mut right_index: HashMap<Vec<String>, Vec<&FactInstance>> = HashMap::new();
     let right_keys: Vec<&str> = rule.on.iter().map(|pair| pair.right.as_str()).collect();
     let left_keys: Vec<&str> = rule.on.iter().map(|pair| pair.left.as_str()).collect();
-
-    for fact in right_all.iter().filter(|fact| fact.fact_name == rule.right_fact) {
-        if let Some(key) = extract_key_values(fact, &right_keys, rule, errors) {
-            right_index.entry(key).or_default().push(fact);
-        }
-    }
 
     let mut left_facts: Vec<&FactInstance> = left_all
         .iter()
@@ -70,17 +65,25 @@ pub(super) fn evaluate_single_derive(
             .then_with(|| a.span.start.cmp(&b.span.start))
     });
 
+    let left_key_values: Vec<Option<Vec<String>>> = left_facts
+        .iter()
+        .map(|left| extract_key_values(left, &left_keys, rule, errors))
+        .collect();
+    let needed_keys: HashSet<&[String]> = left_key_values.iter().filter_map(|key| key.as_deref()).collect();
+
+    let right_index = build_filtered_right_index(right_all, &rule.right_fact, &right_keys, &needed_keys, rule, errors);
+
     let mut produced = Vec::new();
     let cache = CrossFactCache::new();
     let filter_keys = derive_filter_keys(rule);
     let mut filter_values = BTreeMap::new();
 
-    for left in left_facts {
-        let Some(key) = extract_key_values(left, &left_keys, rule, errors) else {
+    for (left, maybe_key) in left_facts.into_iter().zip(left_key_values) {
+        let Some(key) = maybe_key else {
             continue;
         };
 
-        if let Some(matches) = right_index.get(&key) {
+        if let Some(matches) = right_index.get(key.as_slice()) {
             for right in matches {
                 if let Some(instance) = build_derived_instance_filtered(
                     rule,
@@ -114,6 +117,56 @@ pub(super) fn evaluate_single_derive(
     }
 
     produced
+}
+
+fn build_filtered_right_index<'a>(
+    right_all: &'a [FactInstance],
+    right_fact: &str,
+    right_keys: &[&str],
+    needed_keys: &HashSet<&[String]>,
+    rule: &DerivedRule,
+    errors: &mut Vec<EvalError>,
+) -> HashMap<Vec<String>, Vec<&'a FactInstance>> {
+    let mut right_index: HashMap<Vec<String>, Vec<&FactInstance>> = HashMap::new();
+    if right_keys.len() == 1 && !META_FIELDS.contains(&right_keys[0]) {
+        let key_field = right_keys[0];
+        let needed_single: HashSet<&str> = needed_keys.iter().map(|key| key[0].as_str()).collect();
+        for fact in right_all.iter().filter(|fact| fact.fact_name == right_fact) {
+            match fact.field(key_field) {
+                Some(Value::Str(text) | Value::IntText(text)) => {
+                    if needed_single.contains(text.as_str()) {
+                        right_index.entry(vec![text.clone()]).or_default().push(fact);
+                    }
+                }
+                Some(value) => {
+                    let key_str = value_to_key(value.clone());
+                    if needed_single.contains(key_str.as_str()) {
+                        right_index.entry(vec![key_str]).or_default().push(fact);
+                    }
+                }
+                None => {
+                    errors.push(EvalError::for_subject(
+                        fact.file_path.to_string(),
+                        fact.span,
+                        format!("{}.{}", rule.output_source, rule.output_fact),
+                        format!("missing join key field '{key_field}' on fact '{}'", fact.fact_name),
+                    ));
+                }
+            }
+        }
+
+        return right_index;
+    }
+
+    for fact in right_all.iter().filter(|fact| fact.fact_name == right_fact) {
+        if let Some(key) = extract_key_values(fact, right_keys, rule, errors)
+            && needed_keys.contains(key.as_slice())
+        {
+            right_index.entry(key).or_default().push(fact);
+        }
+    }
+
+    right_index
 }
 
 fn evaluate_transitive_derive(
@@ -207,6 +260,58 @@ fn evaluate_transitive_derive(
     produced
 }
 
+/// Moves inputs of a pure `union` derive out of `facts_by_source` without cloning any facts.
+pub(super) fn evaluate_union_derive_moving(
+    rule: &DerivedRule,
+    facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
+) -> Vec<FactInstance> {
+    let inputs: Vec<(&str, &str)> = std::iter::once((rule.left_source.as_str(), rule.left_fact.as_str()))
+        .chain(rule.unions.iter().map(|(src, fact)| (src.as_str(), fact.as_str())))
+        .collect();
+
+    // Collect source names once so we can remove and partition each Vec in place without borrowing conflicts.
+    let mut source_order: Vec<String> = Vec::new();
+    for &(src, _) in &inputs {
+        if !source_order.iter().any(|existing| existing == src) {
+            source_order.push(src.to_string());
+        }
+    }
+
+    let mut tagged: Vec<(usize, FactInstance)> = Vec::new();
+    for source_name in source_order {
+        let Some(mut all_facts) = facts_by_source.remove(&source_name) else {
+            continue;
+        };
+        let mut kept = Vec::with_capacity(all_facts.len());
+        for mut fact in all_facts.drain(..) {
+            if let Some(input_idx) = inputs
+                .iter()
+                .position(|&(src, name)| src == source_name && name == fact.fact_name)
+            {
+                fact.fact_name.clear();
+                fact.fact_name.push_str(&rule.output_fact);
+                tagged.push((input_idx, fact));
+            } else {
+                kept.push(fact);
+            }
+        }
+        if !kept.is_empty() {
+            facts_by_source.insert(source_name, kept);
+        }
+    }
+
+    tagged.sort_unstable_by(|(idx_a, a), (idx_b, b)| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+            .then_with(|| a.span.end.cmp(&b.span.end))
+            .then_with(|| inputs[*idx_a].0.cmp(inputs[*idx_b].0))
+            .then_with(|| inputs[*idx_a].1.cmp(inputs[*idx_b].1))
+    });
+
+    tagged.into_iter().map(|(_, fact)| fact).collect()
+}
+
 fn evaluate_union_derive(
     rule: &DerivedRule,
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
@@ -225,7 +330,7 @@ fn evaluate_union_derive(
         }
     }
 
-    entries.sort_by(|(src_a, a), (src_b, b)| {
+    entries.sort_unstable_by(|(src_a, a), (src_b, b)| {
         a.file_path
             .cmp(&b.file_path)
             .then_with(|| a.span.start.cmp(&b.span.start))
@@ -234,11 +339,30 @@ fn evaluate_union_derive(
             .then_with(|| a.fact_name.cmp(&b.fact_name))
     });
 
-    let mut produced = Vec::new();
+    let mut produced = Vec::with_capacity(entries.len());
+    if rule.filter.is_none() && rule.computed.is_empty() {
+        for (_, fact) in entries {
+            produced.push(FactInstance {
+                fact_name: rule.output_fact.clone(),
+                source_id: fact.source_id,
+                file_path: fact.file_path.clone(),
+                file_dir: fact.file_dir.clone(),
+                file_name: fact.file_name.clone(),
+                file_ext: fact.file_ext.clone(),
+                line: fact.line,
+                end_line: fact.end_line,
+                span: fact.span,
+                fields: fact.fields.clone(),
+            });
+        }
+
+        return produced;
+    }
+
     let cache = CrossFactCache::new();
 
     for (source_name, fact) in entries {
-        let fields = fact.fields.clone();
+        let fields = fact.fields_map();
         if let Some(instance) =
             finalize_derived_instance(rule, source_name, fact, fields, facts_by_source, &cache, false, errors)
         {
@@ -335,7 +459,7 @@ fn build_derived_instance_filtered(
             Ok(false) => return None,
             Err(message) => {
                 errors.push(EvalError::for_subject(
-                    left.file_path.clone(),
+                    left.file_path.to_string(),
                     left.span,
                     format!("{}.{}", rule.output_source, rule.output_fact),
                     message,
@@ -369,7 +493,7 @@ fn materialize_derived_instance(
     filter_passed: bool,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
-    let mut fields = left.fields.clone();
+    let mut fields = left.fields_map();
     if let Some(hops) = depth {
         fields.insert("depth".to_string(), Value::Int(hops));
     } else {
@@ -426,7 +550,7 @@ fn finalize_derived_instance(
             line: left.line,
             end_line: left.end_line,
             span: left.span,
-            fields,
+            fields: fields.into_iter().collect(),
         });
     }
 
@@ -457,7 +581,7 @@ fn finalize_derived_instance(
             Ok(false) => return None,
             Err(message) => {
                 errors.push(EvalError::for_subject(
-                    left.file_path.clone(),
+                    left.file_path.to_string(),
                     left.span,
                     format!("{}.{}", rule.output_source, rule.output_fact),
                     message,
@@ -489,7 +613,7 @@ fn finalize_derived_instance(
             }
             Err(message) => {
                 errors.push(EvalError::for_subject(
-                    left.file_path.clone(),
+                    left.file_path.to_string(),
                     left.span,
                     format!("{}.{}", rule.output_source, rule.output_fact),
                     message,
@@ -509,7 +633,7 @@ fn finalize_derived_instance(
         line: left.line,
         end_line: left.end_line,
         span: left.span,
-        fields,
+        fields: fields.into_iter().collect(),
     })
 }
 
@@ -524,7 +648,7 @@ fn extract_key_values(
     for &field in fields {
         let Some(val) = fact.get(field) else {
             errors.push(EvalError::for_subject(
-                fact.file_path.clone(),
+                fact.file_path.to_string(),
                 fact.span,
                 format!("{}.{}", rule.output_source, rule.output_fact),
                 format!("missing join key field '{field}' on fact '{}'", fact.fact_name),
@@ -567,7 +691,10 @@ pub fn evaluate_queries(
                 .then_with(|| a.span.start.cmp(&b.span.start))
         });
 
-        let filter_keys = rule.filter.as_ref().and_then(|filter| query_filter_keys(&rule.var, filter));
+        let filter_keys = rule
+            .filter
+            .as_ref()
+            .and_then(|filter| query_filter_keys(&rule.var, filter));
         let mut filter_values = BTreeMap::new();
         let mut full_values = BTreeMap::new();
 
@@ -605,7 +732,12 @@ pub fn evaluate_queries(
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(message) => {
-                        errors.push(EvalError::for_rule(fact.file_path.clone(), fact.span, rule.id, message));
+                        errors.push(EvalError::for_rule(
+                            fact.file_path.to_string(),
+                            fact.span,
+                            rule.id,
+                            message,
+                        ));
                         continue;
                     }
                 }

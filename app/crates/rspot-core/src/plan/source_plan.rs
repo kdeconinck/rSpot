@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Lowered execution plan for a single `source` block.
 use super::{CommentSpec, FactDef, FactRule, ForbidRule, InterpSpec, RuleStep, StringSpec, TokenDef, UniqueRule};
-use crate::{Symbol, glob_match};
+use crate::{Symbol, glob_excludes_subtree, glob_match, glob_may_match_dir};
 
 /// Inspectable execution plan produced by lowering a [`SourceAst`](crate::SourceAst).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,12 @@ impl SourcePlan {
     pub fn matches_path(&self, path: &str) -> bool {
         self.includes.iter().any(|pattern| glob_match(pattern, path))
             && !self.excludes.iter().any(|pattern| glob_match(pattern, path))
+    }
+
+    /// Returns `true` if some file strictly inside `dir` could match this plan.
+    pub fn may_match_dir(&self, dir: &str) -> bool {
+        self.includes.iter().any(|pattern| glob_may_match_dir(pattern, dir))
+            && !self.excludes.iter().any(|pattern| glob_excludes_subtree(pattern, dir))
     }
 
     /// Returns `true` if any fact in this source declares cross-fact computed fields.

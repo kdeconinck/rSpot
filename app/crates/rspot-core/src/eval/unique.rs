@@ -37,7 +37,7 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<
             for field in &rule.keys {
                 let Some(value) = fact.get(field) else {
                     errors.push(EvalError::for_rule(
-                        fact.file_path.clone(),
+                        fact.file_path.to_string(),
                         fact.span,
                         rule.id,
                         format!("missing key field '{field}' on fact '{}'", fact.fact_name),

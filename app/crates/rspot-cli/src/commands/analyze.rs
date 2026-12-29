@@ -3,10 +3,11 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Handler for the `rspot analyze <def> <dir>` subcommand.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,17 +15,17 @@ use std::time::{Duration, Instant};
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
-    Diagnostic, EvalError, FactInstance, Interner, Severity, SourceEval, SourceFile, SourcePlan, SourceTable,
-    SuppressedDiagnostic, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins,
-    evaluate_queries, evaluate_require_any, evaluate_source_with_facts, evaluate_unique,
-    filter_suppressed_diagnostics_detailed,
+    CompiledGlob, Diagnostic, EvalError, FactInstance, Interner, Severity, SourceEval, SourceFile, SourceId,
+    SourcePlan, SourceTable, SuppressedDiagnostic, collect_expr_fact_refs, evaluate_cross_plan_with_liveness,
+    evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_require_any,
+    evaluate_source_with_facts, evaluate_unique, filter_suppressed_diagnostics_detailed,
 };
 use rspot_output::Table;
 
 use crate::baseline::Baseline;
-use crate::cache::{AnalysisCache, CacheOptions};
+use crate::cache::{AnalysisCache, CacheOptions, FileMeta};
 use crate::definition::{CompiledSuite, load_definition};
-use crate::files::collect_files_matching;
+use crate::files::collect_files_matching_entries;
 use crate::filter::RuleFilter;
 use crate::machine_output::{OutputFormat, ReportOptions, format_github, format_html, format_json, format_sarif};
 use crate::snippet::format_snippet;
@@ -135,35 +136,49 @@ impl Command for AnalyzeCommand {
         let cache = (!args.has_flag("no-cache")).then(|| AnalysisCache::new(target_dir, &loaded.text));
         let suite = loaded.suite;
 
-        let files = match load_sources(&suite, target_dir) {
-            Ok(table) => table,
-            Err(message) => {
-                io.write_error(&message);
+        let (files, mut diagnostics, suppressed_entries) = match cache.as_ref() {
+            Some(cache) => {
+                let discovered = match discover_sources(&suite, target_dir) {
+                    Ok(items) => items,
+                    Err(message) => {
+                        io.write_error(&message);
 
-                return ExitCode::FAILURE;
+                        return ExitCode::FAILURE;
+                    }
+                };
+                match run_suite_cached(&suite, &discovered, cache, &rule_filter) {
+                    Ok(outcome) => outcome,
+                    Err(RunFailure::Io(message)) => {
+                        io.write_error(&message);
+
+                        return ExitCode::FAILURE;
+                    }
+                    Err(RunFailure::Eval { files, errors }) => {
+                        write_eval_errors(&errors, &files, &suite.interner, io);
+
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            None => {
+                let files = match load_sources(&suite, target_dir) {
+                    Ok(table) => table,
+                    Err(message) => {
+                        io.write_error(&message);
+
+                        return ExitCode::FAILURE;
+                    }
+                };
+                match run_suite_detailed(&suite, &files, None, None, &rule_filter) {
+                    Ok((diagnostics, suppressed)) => (files, diagnostics, suppressed),
+                    Err(errors) => {
+                        write_eval_errors(&errors, &files, &suite.interner, io);
+
+                        return ExitCode::FAILURE;
+                    }
+                }
             }
         };
-
-        let (mut diagnostics, suppressed_entries) =
-            match run_suite_detailed(&suite, &files, None, cache.as_ref(), &rule_filter) {
-                Ok(outcome) => outcome,
-                Err(errors) => {
-                    for err in errors {
-                        let location = files
-                            .iter()
-                            .find(|file| file.path() == err.file_path)
-                            .map(|file| {
-                                let pos = file.position(err.span.start);
-                                format!("{}@{}:{}", err.file_path, pos.line, pos.column)
-                            })
-                            .unwrap_or_else(|| err.file_path.clone());
-                        let subject = err.display_subject(&suite.interner);
-                        io.write_error(&format!("{location}: {subject}: {}", err.message));
-                    }
-
-                    return ExitCode::FAILURE;
-                }
-            };
         let suppressed = suppressed_entries.len();
 
         if let Some(path) = write_baseline_path {
@@ -276,9 +291,90 @@ struct SeverityCounts {
     info: usize,
 }
 
+struct DiscoveredFile {
+    path: std::path::PathBuf,
+    relative: String,
+    meta: FileMeta,
+}
+
+enum RunFailure {
+    Io(String),
+    Eval { files: SourceTable, errors: Vec<EvalError> },
+}
+
+struct PlanGlobMatcher {
+    includes: Vec<CompiledGlob>,
+    excludes: Vec<CompiledGlob>,
+}
+
+impl PlanGlobMatcher {
+    fn from_plans(plans: &[SourcePlan]) -> Vec<Self> {
+        plans
+            .iter()
+            .map(|plan| Self {
+                includes: plan.includes.iter().map(|pattern| CompiledGlob::new(pattern)).collect(),
+                excludes: plan.excludes.iter().map(|pattern| CompiledGlob::new(pattern)).collect(),
+            })
+            .collect()
+    }
+
+    fn may_match_dir_entry(&self, dir: &[&str], entry: &str) -> bool {
+        self.includes.iter().any(|glob| glob.may_match_dir_entry(dir, entry))
+            && !self.excludes.iter().any(|glob| glob.excludes_subtree_entry(dir, entry))
+    }
+
+    fn matches_entry(&self, dir: &[&str], entry: &str) -> bool {
+        self.includes.iter().any(|glob| glob.matches_entry(dir, entry))
+            && !self.excludes.iter().any(|glob| glob.matches_entry(dir, entry))
+    }
+}
+
+fn discover_sources(suite: &CompiledSuite, root: &Path) -> Result<Vec<DiscoveredFile>, String> {
+    let matchers = PlanGlobMatcher::from_plans(&suite.plans);
+    let paths = collect_files_matching_entries(
+        root,
+        |dir, entry| matchers.iter().any(|matcher| matcher.may_match_dir_entry(dir, entry)),
+        |dir, entry| matchers.iter().any(|matcher| matcher.matches_entry(dir, entry)),
+    )
+    .map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
+
+    let mut discovered = Vec::with_capacity(paths.len());
+    for path in paths {
+        let metadata = fs::metadata(&path).map_err(|err| format!("Cannot stat '{}': {err}.", path.display()))?;
+        let relative = relative_display(root, &path);
+        discovered.push(DiscoveredFile {
+            path,
+            relative,
+            meta: FileMeta::from_metadata(&metadata),
+        });
+    }
+
+    Ok(discovered)
+}
+
+fn write_eval_errors(errors: &[EvalError], files: &SourceTable, interner: &Interner, io: &mut CommandIo<'_>) {
+    for err in errors {
+        let location = files
+            .iter()
+            .find(|file| file.path() == err.file_path)
+            .map(|file| {
+                let pos = file.position(err.span.start);
+                format!("{}@{}:{}", err.file_path, pos.line, pos.column)
+            })
+            .unwrap_or_else(|| err.file_path.clone());
+        let subject = err.display_subject(interner);
+        io.write_error(&format!("{location}: {subject}: {}", err.message));
+    }
+}
+
 pub(super) fn load_sources(suite: &CompiledSuite, root: &Path) -> Result<SourceTable, String> {
-    let paths = collect_files_matching(root, |path| suite.plans.iter().any(|plan| plan.matches_path(path)))
-        .map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
+    let matchers = PlanGlobMatcher::from_plans(&suite.plans);
+    let paths = collect_files_matching_entries(
+        root,
+        |dir, entry| matchers.iter().any(|matcher| matcher.may_match_dir_entry(dir, entry)),
+        |dir, entry| matchers.iter().any(|matcher| matcher.matches_entry(dir, entry)),
+    )
+    .map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
 
     let mut table = SourceTable::new();
 
@@ -337,6 +433,281 @@ fn run_suite_with_workers(
         .map(|(diagnostics, suppressed)| (diagnostics, suppressed.len()))
 }
 
+struct CrossFlags {
+    has_cross_computed: bool,
+    has_deferred_rules: bool,
+    has_cross_plan: bool,
+    has_joins: bool,
+    has_groups: bool,
+    has_queries: bool,
+    has_require_any: bool,
+}
+
+impl CrossFlags {
+    fn from_suite(suite: &CompiledSuite) -> Self {
+        Self {
+            has_cross_computed: suite.plans.iter().any(SourcePlan::has_cross_computed),
+            has_deferred_rules: suite
+                .plans
+                .iter()
+                .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred)),
+            has_cross_plan: !suite.cross_plan.is_empty(),
+            has_joins: !suite.joins.is_empty(),
+            has_groups: !suite.groups.is_empty(),
+            has_queries: !suite.queries.is_empty(),
+            has_require_any: !suite.require_any.is_empty(),
+        }
+    }
+
+    fn has_cross_source(&self) -> bool {
+        self.has_cross_computed
+            || self.has_deferred_rules
+            || self.has_cross_plan
+            || self.has_joins
+            || self.has_groups
+            || self.has_queries
+            || self.has_require_any
+    }
+}
+
+fn collect_live_after_cross(suite: &CompiledSuite) -> HashSet<(String, String)> {
+    let mut live = HashSet::new();
+
+    for plan in &suite.plans {
+        let source = suite.interner.resolve(plan.name);
+        for rule in &plan.unique_rules {
+            live.insert((source.to_string(), rule.fact_name.clone()));
+        }
+        for rule in plan.fact_rules.iter().filter(|rule| rule.deferred) {
+            live.insert((source.to_string(), rule.fact_name.clone()));
+            if let Some(filter) = &rule.filter {
+                collect_expr_fact_refs(filter, &mut live);
+            }
+        }
+    }
+    for rule in &suite.joins {
+        live.insert((rule.left_source.clone(), rule.left_fact.clone()));
+        live.insert((rule.right_source.clone(), rule.right_fact.clone()));
+        for exemption in &rule.exemptions {
+            match exemption {
+                rspot_core::JoinExemption::Condition(expr) => collect_expr_fact_refs(expr, &mut live),
+                rspot_core::JoinExemption::Related { source, fact, .. } => {
+                    live.insert((source.clone(), fact.clone()));
+                }
+            }
+        }
+    }
+    for rule in &suite.groups {
+        live.insert((rule.target_source.clone(), rule.target_fact.clone()));
+        for count in &rule.counts {
+            live.insert((count.source.clone(), count.fact.clone()));
+        }
+        collect_expr_fact_refs(&rule.filter, &mut live);
+    }
+    for rule in &suite.queries {
+        live.insert((rule.source.clone(), rule.fact.clone()));
+        if let Some(filter) = &rule.filter {
+            collect_expr_fact_refs(filter, &mut live);
+        }
+    }
+    for rule in &suite.require_any {
+        live.insert((rule.source.clone(), rule.fact.clone()));
+    }
+
+    live
+}
+
+fn evaluate_cross_rules(
+    suite: &CompiledSuite,
+    flags: &CrossFlags,
+    facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) {
+    if flags.has_cross_plan {
+        let live_after_cross = collect_live_after_cross(suite);
+        if let Err(found) = evaluate_cross_plan_with_liveness(
+            &suite.cross_plan,
+            &suite.plans,
+            &suite.derives,
+            facts_by_source,
+            &live_after_cross,
+        ) {
+            errors.extend(found);
+        }
+    }
+
+    if flags.has_cross_computed {
+        for plan in &suite.plans {
+            if !plan.unique_rules.is_empty() {
+                let source_name = suite.interner.resolve(plan.name);
+                if let Some(plan_facts) = facts_by_source.get(source_name) {
+                    match evaluate_unique(plan, plan_facts) {
+                        Ok(found) => diagnostics.extend(found),
+                        Err(found) => errors.extend(found),
+                    }
+                }
+            }
+        }
+    }
+
+    if flags.has_deferred_rules {
+        match evaluate_deferred_fact_rules(&suite.plans, &suite.interner, facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if flags.has_joins {
+        match evaluate_joins(&suite.joins, facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if flags.has_groups {
+        match evaluate_groups(&suite.groups, facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if flags.has_queries {
+        match evaluate_queries(&suite.queries, facts_by_source) {
+            Ok(found) => diagnostics.extend(found),
+            Err(found) => errors.extend(found),
+        }
+    }
+
+    if flags.has_require_any {
+        diagnostics.extend(evaluate_require_any(&suite.require_any, facts_by_source));
+    }
+}
+
+fn run_suite_cached(
+    suite: &CompiledSuite,
+    discovered: &[DiscoveredFile],
+    cache: &AnalysisCache,
+    rule_filter: &RuleFilter,
+) -> Result<(SourceTable, Vec<Diagnostic>, Vec<SuppressedDiagnostic>), RunFailure> {
+    let mut diagnostics = Vec::new();
+    let mut errors = Vec::new();
+    let flags = CrossFlags::from_suite(suite);
+    let has_cross_source = flags.has_cross_source();
+    let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
+    let texts: Vec<Mutex<Option<String>>> = (0..discovered.len()).map(|_| Mutex::new(None)).collect();
+    let mut moved_evals: Vec<(usize, CacheOptions, SourceEval)> = Vec::new();
+
+    for (plan_index, plan) in suite.plans.iter().enumerate() {
+        let need_facts = has_cross_source || !plan.unique_rules.is_empty();
+        let matching: Vec<usize> = discovered
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, file)| plan.matches_path(&file.relative).then_some(idx))
+            .collect();
+        let workers = default_worker_count(matching.len());
+        let options = CacheOptions {
+            plan_index,
+            need_facts,
+            symbol_count: suite.interner.len(),
+        };
+        let evaluation = CachedFileEvaluation {
+            plan,
+            cache,
+            discovered,
+            texts: &texts,
+            options,
+        };
+
+        for (idx, outcome) in matching
+            .iter()
+            .copied()
+            .zip(evaluate_cached_plan_files(evaluation, &matching, workers))
+        {
+            match outcome {
+                Ok(eval) => moved_evals.push((idx, options, eval)),
+                Err(CachedOutcomeErr::Io(message)) => return Err(RunFailure::Io(message)),
+                Err(CachedOutcomeErr::Eval(found)) => errors.extend(found),
+            }
+        }
+    }
+
+    let live_paths: HashSet<&str> = discovered.iter().map(|item| item.relative.as_str()).collect();
+    if cache.needs_flush(Some(&live_paths)) {
+        let moved_refs: Vec<(&str, CacheOptions, &SourceEval)> = moved_evals
+            .iter()
+            .map(|(idx, opts, eval)| (discovered[*idx].relative.as_str(), *opts, eval))
+            .collect();
+        cache.flush_with_evals(Some(&live_paths), &moved_refs);
+    }
+
+    let mut by_plan: Vec<Vec<FactInstance>> = (0..suite.plans.len()).map(|_| Vec::new()).collect();
+    for (_, opts, eval) in moved_evals {
+        diagnostics.extend(eval.diagnostics);
+        by_plan[opts.plan_index].extend(eval.facts);
+    }
+    for (plan_index, plan_facts) in by_plan.into_iter().enumerate() {
+        let plan = &suite.plans[plan_index];
+        if !flags.has_cross_computed && !plan.unique_rules.is_empty() {
+            match evaluate_unique(plan, &plan_facts) {
+                Ok(found) => diagnostics.extend(found),
+                Err(found) => errors.extend(found),
+            }
+        }
+        if has_cross_source {
+            let source_name = suite.interner.resolve(plan.name).to_string();
+            facts_by_source.insert(source_name, plan_facts);
+        }
+    }
+
+    evaluate_cross_rules(suite, &flags, &mut facts_by_source, &mut diagnostics, &mut errors);
+
+    if !errors.is_empty() {
+        let files = build_source_table(discovered, texts);
+        return Err(RunFailure::Eval { files, errors });
+    }
+
+    rule_filter.filter_diagnostics(&mut diagnostics, suite);
+    load_diagnostic_texts(discovered, &texts, &diagnostics).map_err(RunFailure::Io)?;
+    let files = build_source_table(discovered, texts);
+    let suppressed = filter_suppressed_diagnostics_detailed(&mut diagnostics, &suite.plans, &files, &suite.interner);
+    sort_diagnostics(&mut diagnostics, &files, &suite.interner);
+
+    Ok((files, diagnostics, suppressed))
+}
+
+fn load_diagnostic_texts(
+    discovered: &[DiscoveredFile],
+    texts: &[Mutex<Option<String>>],
+    diagnostics: &[Diagnostic],
+) -> Result<(), String> {
+    for diagnostic in diagnostics {
+        let Some(location) = diagnostic.location else {
+            continue;
+        };
+        let idx = location.source.0 as usize;
+        let mut slot = texts[idx].lock().expect("text slot lock poisoned");
+        if slot.is_none() {
+            let path = &discovered[idx].path;
+            let content =
+                fs::read_to_string(path).map_err(|err| format!("Cannot read '{}': {err}.", path.display()))?;
+            *slot = Some(content);
+        }
+    }
+
+    Ok(())
+}
+
+fn build_source_table(discovered: &[DiscoveredFile], texts: Vec<Mutex<Option<String>>>) -> SourceTable {
+    let mut table = SourceTable::new();
+    for (item, slot) in discovered.iter().zip(texts) {
+        let text = slot.into_inner().expect("text slot lock poisoned").unwrap_or_default();
+        table.add(item.relative.clone(), text);
+    }
+
+    table
+}
+
 fn run_suite_detailed(
     suite: &CompiledSuite,
     sources: &SourceTable,
@@ -346,23 +717,8 @@ fn run_suite_detailed(
 ) -> Result<(Vec<Diagnostic>, Vec<SuppressedDiagnostic>), Vec<EvalError>> {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
-    let has_cross_computed = suite.plans.iter().any(SourcePlan::has_cross_computed);
-    let has_deferred_rules = suite
-        .plans
-        .iter()
-        .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
-    let has_cross_plan = !suite.cross_plan.is_empty();
-    let has_joins = !suite.joins.is_empty();
-    let has_groups = !suite.groups.is_empty();
-    let has_queries = !suite.queries.is_empty();
-    let has_require_any = !suite.require_any.is_empty();
-    let has_cross_source = has_cross_computed
-        || has_deferred_rules
-        || has_cross_plan
-        || has_joins
-        || has_groups
-        || has_queries
-        || has_require_any;
+    let flags = CrossFlags::from_suite(suite);
+    let has_cross_source = flags.has_cross_source();
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
 
     for (plan_index, plan) in suite.plans.iter().enumerate() {
@@ -392,7 +748,7 @@ fn run_suite_detailed(
             }
         }
 
-        if !has_cross_computed && !plan.unique_rules.is_empty() {
+        if !flags.has_cross_computed && !plan.unique_rules.is_empty() {
             match evaluate_unique(plan, &plan_facts) {
                 Ok(found) => diagnostics.extend(found),
                 Err(found) => errors.extend(found),
@@ -405,57 +761,11 @@ fn run_suite_detailed(
         }
     }
 
-    if has_cross_plan
-        && let Err(found) = evaluate_cross_plan(&suite.cross_plan, &suite.plans, &suite.derives, &mut facts_by_source)
-    {
-        errors.extend(found);
+    if let Some(cache) = cache {
+        cache.flush(None);
     }
 
-    if has_cross_computed {
-        for plan in &suite.plans {
-            if !plan.unique_rules.is_empty() {
-                let source_name = suite.interner.resolve(plan.name);
-                if let Some(plan_facts) = facts_by_source.get(source_name) {
-                    match evaluate_unique(plan, plan_facts) {
-                        Ok(found) => diagnostics.extend(found),
-                        Err(found) => errors.extend(found),
-                    }
-                }
-            }
-        }
-    }
-
-    if has_deferred_rules {
-        match evaluate_deferred_fact_rules(&suite.plans, &suite.interner, &facts_by_source) {
-            Ok(found) => diagnostics.extend(found),
-            Err(found) => errors.extend(found),
-        }
-    }
-
-    if has_joins {
-        match evaluate_joins(&suite.joins, &facts_by_source) {
-            Ok(found) => diagnostics.extend(found),
-            Err(found) => errors.extend(found),
-        }
-    }
-
-    if has_groups {
-        match evaluate_groups(&suite.groups, &facts_by_source) {
-            Ok(found) => diagnostics.extend(found),
-            Err(found) => errors.extend(found),
-        }
-    }
-
-    if has_queries {
-        match evaluate_queries(&suite.queries, &facts_by_source) {
-            Ok(found) => diagnostics.extend(found),
-            Err(found) => errors.extend(found),
-        }
-    }
-
-    if has_require_any {
-        diagnostics.extend(evaluate_require_any(&suite.require_any, &facts_by_source));
-    }
+    evaluate_cross_rules(suite, &flags, &mut facts_by_source, &mut diagnostics, &mut errors);
 
     if !errors.is_empty() {
         return Err(errors);
@@ -509,6 +819,124 @@ fn render_suppressed(
     );
 }
 
+struct CachedFileEvaluation<'a> {
+    plan: &'a SourcePlan,
+    cache: &'a AnalysisCache,
+    discovered: &'a [DiscoveredFile],
+    texts: &'a [Mutex<Option<String>>],
+    options: CacheOptions,
+}
+
+enum CachedOutcomeErr {
+    Io(String),
+    Eval(Vec<EvalError>),
+}
+
+impl CachedFileEvaluation<'_> {
+    fn evaluate(&self, idx: usize) -> Result<SourceEval, CachedOutcomeErr> {
+        let item = &self.discovered[idx];
+        let source_id = SourceId(u32::try_from(idx).expect("source table exceeds u32::MAX"));
+        let cached_text = self.texts[idx].lock().expect("text slot lock poisoned").clone();
+
+        if cached_text.is_none()
+            && let Some(eval) = self
+                .cache
+                .try_take_fast(source_id, &item.relative, item.meta, self.options)
+        {
+            return Ok(eval);
+        }
+
+        let (text, meta) = match cached_text {
+            Some(text) => (text, item.meta),
+            None => {
+                let loaded = read_file_with_meta(&item.path)
+                    .map_err(|err| CachedOutcomeErr::Io(format!("Cannot read '{}': {err}.", item.path.display())))?;
+                *self.texts[idx].lock().expect("text slot lock poisoned") = Some(loaded.0.clone());
+                loaded
+            }
+        };
+
+        let mut single = SourceTable::new();
+        let local_id = single.add(item.relative.clone(), text);
+        let file = single.get(local_id);
+        let eval = self
+            .cache
+            .evaluate_with_text(file, meta, self.options, || {
+                evaluate_source_with_facts(self.plan, file, self.options.need_facts)
+            })
+            .map_err(CachedOutcomeErr::Eval)?;
+
+        Ok(remap_source_id(eval, source_id))
+    }
+}
+
+fn read_file_with_meta(path: &Path) -> std::io::Result<(String, FileMeta)> {
+    use std::io::Read;
+
+    let mut file = fs::File::open(path)?;
+    let meta = FileMeta::from_metadata(&file.metadata()?);
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+
+    Ok((text, meta))
+}
+
+fn remap_source_id(mut eval: SourceEval, target: SourceId) -> SourceEval {
+    for diagnostic in &mut eval.diagnostics {
+        if let Some(location) = diagnostic.location.as_mut() {
+            location.source = target;
+        }
+    }
+    for fact in &mut eval.facts {
+        fact.source_id = target;
+    }
+
+    eval
+}
+
+fn evaluate_cached_plan_files(
+    evaluation: CachedFileEvaluation<'_>,
+    indices: &[usize],
+    workers: usize,
+) -> Vec<Result<SourceEval, CachedOutcomeErr>> {
+    if workers <= 1 || indices.len() <= 1 {
+        return indices.iter().map(|&idx| evaluation.evaluate(idx)).collect();
+    }
+
+    let next_index = AtomicUsize::new(0);
+    let mut indexed: Vec<(usize, Result<SourceEval, CachedOutcomeErr>)> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let next_index = &next_index;
+                let evaluation = &evaluation;
+                scope.spawn(move || {
+                    let mut local = Vec::new();
+                    loop {
+                        let pos = next_index.fetch_add(1, Ordering::Relaxed);
+                        if pos >= indices.len() {
+                            break;
+                        }
+                        let outcome = evaluation.evaluate(indices[pos]);
+                        local.push((pos, outcome));
+                    }
+                    local
+                })
+            })
+            .collect();
+
+        let mut merged = Vec::with_capacity(indices.len());
+        for handle in handles {
+            merged.extend(handle.join().expect("analysis worker panicked"));
+        }
+
+        merged
+    });
+
+    indexed.sort_by_key(|(pos, _)| *pos);
+
+    indexed.into_iter().map(|(_, outcome)| outcome).collect()
+}
+
 struct FileEvaluation<'a> {
     plan: &'a SourcePlan,
     cache: Option<&'a AnalysisCache>,
@@ -517,8 +945,12 @@ struct FileEvaluation<'a> {
 
 impl FileEvaluation<'_> {
     fn evaluate(&self, file: &SourceFile) -> Result<SourceEval, Vec<EvalError>> {
+        let meta = FileMeta {
+            len: file.text().len() as u64,
+            mtime: None,
+        };
         match self.cache {
-            Some(cache) => cache.evaluate(file, self.options, || {
+            Some(cache) => cache.evaluate_with_text(file, meta, self.options, || {
                 evaluate_source_with_facts(self.plan, file, self.options.need_facts)
             }),
             None => evaluate_source_with_facts(self.plan, file, self.options.need_facts),

@@ -4,6 +4,7 @@
 // =====================================================================================================================
 //! Extracts [`FactInstance`] records from a target source file.
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::forbid::{MatchState, find_inner_scope_span};
 use super::{EvalError, FactInstance, MatchCtx, StartFilter, StreamCache, match_from};
@@ -48,6 +49,16 @@ pub(crate) fn extract_facts_with_cache(
     };
     let mut facts = Vec::new();
     let mut errors = Vec::new();
+    let shared_path: Arc<str> = Arc::from(file.path());
+    let shared_dir: Arc<str> = Arc::from(file.dir());
+    let shared_name: Arc<str> = Arc::from(file.name());
+    let shared_ext: Arc<str> = Arc::from(file.ext());
+    let file_meta = FileMetaArcs {
+        path: &shared_path,
+        dir: &shared_dir,
+        name: &shared_name,
+        ext: &shared_ext,
+    };
 
     for def in &plan.facts {
         if def.per_file {
@@ -56,7 +67,7 @@ pub(crate) fn extract_facts_with_cache(
                 int_captures: BTreeSet::new(),
                 span: Span::new(0, 0),
             };
-            facts.push(build_instance(plan, def, file, ignore, hit, &mut errors));
+            facts.push(build_instance(plan, def, file, file_meta, ignore, hit, &mut errors));
             continue;
         }
 
@@ -84,7 +95,7 @@ pub(crate) fn extract_facts_with_cache(
                 let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
 
                 for hit in fact_hits(def, &state, outer_span, file, ignore) {
-                    facts.push(build_instance(plan, def, file, ignore, hit, &mut errors));
+                    facts.push(build_instance(plan, def, file, file_meta, ignore, hit, &mut errors));
                 }
 
                 index = state.tok_idx;
@@ -173,10 +184,19 @@ fn shift(span: Span, offset: u32) -> Span {
     Span::new(offset + span.start, offset + span.end)
 }
 
+#[derive(Clone, Copy)]
+struct FileMetaArcs<'a> {
+    path: &'a Arc<str>,
+    dir: &'a Arc<str>,
+    name: &'a Arc<str>,
+    ext: &'a Arc<str>,
+}
+
 fn build_instance(
     plan: &SourcePlan,
     def: &FactDef,
     file: &SourceFile,
+    file_meta: FileMetaArcs<'_>,
     ignore: IgnoreRules<'_>,
     hit: FactHit,
     errors: &mut Vec<EvalError>,
@@ -236,14 +256,14 @@ fn build_instance(
     FactInstance {
         fact_name: def.name.clone(),
         source_id: file.id(),
-        file_path: file.path().to_string(),
-        file_dir: file.dir().to_string(),
-        file_name: file.name().to_string(),
-        file_ext: file.ext().to_string(),
+        file_path: Arc::clone(file_meta.path),
+        file_dir: Arc::clone(file_meta.dir),
+        file_name: Arc::clone(file_meta.name),
+        file_ext: Arc::clone(file_meta.ext),
         line: file.position(hit.span.start).line,
         end_line: file.end_line(hit.span),
         span: hit.span,
-        fields,
+        fields: fields.into_iter().collect(),
     }
 }
 
@@ -531,7 +551,7 @@ source cs from "**/*.cs" {
         let facts = extract_facts(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert!(!facts[0].fields.contains_key("file.dir"));
+        assert!(facts[0].field("file.dir").is_none());
     }
 
     #[test]

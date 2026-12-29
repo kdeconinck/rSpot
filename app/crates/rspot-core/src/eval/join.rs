@@ -37,15 +37,6 @@ pub fn evaluate_joins(
         let empty = Vec::new();
         let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
 
-        let right = RightFacts::collect(
-            rule.relation,
-            &rule.right_fact,
-            &rule.on,
-            rule.id,
-            right_all,
-            &mut errors,
-        );
-
         let mut left_facts: Vec<&FactInstance> = left_all
             .iter()
             .filter(|fact| fact.fact_name == rule.left_fact)
@@ -58,6 +49,50 @@ pub fn evaluate_joins(
 
         let exemptions = Exemptions::collect(rule, facts_by_source, &mut errors);
         let same_kind = rule.left_source == rule.right_source && rule.left_fact == rule.right_fact;
+
+        let right = if rule.relation == JoinRelation::Matching {
+            let left_keys: Vec<Option<Vec<String>>> = left_facts
+                .iter()
+                .map(|fact| extract_key(fact, &rule.on, rule.id, &mut errors))
+                .collect();
+            let needed: HashSet<&[String]> = left_keys.iter().filter_map(|key| key.as_deref()).collect();
+            let matched_keys =
+                collect_matching_right_keys(&rule.right_fact, &rule.on, rule.id, right_all, &needed, &mut errors);
+            for (fact, maybe_key) in left_facts.into_iter().zip(left_keys) {
+                let Some(key) = maybe_key else {
+                    continue;
+                };
+                let matched = matched_keys.contains(&key);
+                let violated = match rule.kind {
+                    JoinKind::Require => !matched,
+                    JoinKind::Forbid => matched,
+                };
+                if !violated || exemptions.exempts(rule, fact, None, &mut errors) {
+                    continue;
+                }
+                let values = build_template_values(fact, None);
+                diagnostics.push(Diagnostic {
+                    rule_id: rule.id,
+                    severity: rule.severity,
+                    location: Some(crate::DiagnosticLocation {
+                        source: fact.source_id,
+                        span: fact.span,
+                    }),
+                    message: rule.message.render_values(&values),
+                    why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+                });
+            }
+            continue;
+        } else {
+            RightFacts::collect(
+                rule.relation,
+                &rule.right_fact,
+                &rule.on,
+                rule.id,
+                right_all,
+                &mut errors,
+            )
+        };
 
         for fact in left_facts {
             let Some((matched, parent)) =
@@ -127,7 +162,7 @@ impl<'a> RightFacts<'a> {
             let mut by_file: HashMap<&str, Vec<&FactInstance>> = HashMap::new();
 
             for fact in facts {
-                by_file.entry(fact.file_path.as_str()).or_default().push(fact);
+                by_file.entry(&*fact.file_path).or_default().push(fact);
             }
 
             return Self::ByFile(by_file);
@@ -153,7 +188,7 @@ impl<'a> RightFacts<'a> {
         match self {
             Self::Keys(keys) => extract_key(fact, on, rule_id, errors).map(|key| (keys.contains(&key), None)),
             Self::ByFile(by_file) => {
-                let candidates = by_file.get(fact.file_path.as_str()).map_or(&[][..], Vec::as_slice);
+                let candidates = by_file.get(&*fact.file_path).map_or(&[][..], Vec::as_slice);
 
                 if relation == JoinRelation::Within {
                     let parent = find_innermost_container(candidates, fact, same_kind);
@@ -207,6 +242,74 @@ fn matches_positional(
     })
 }
 
+fn collect_matching_right_keys(
+    right_fact: &str,
+    on: &[String],
+    rule_id: crate::Symbol,
+    right_all: &[FactInstance],
+    needed: &HashSet<&[String]>,
+    errors: &mut Vec<EvalError>,
+) -> HashSet<Vec<String>> {
+    let mut matched = HashSet::new();
+    let facts = right_all.iter().filter(|fact| fact.fact_name == right_fact);
+
+    if on.len() == 2 && !META_FIELDS.contains(&on[0].as_str()) && !META_FIELDS.contains(&on[1].as_str()) {
+        let (f0, f1) = (on[0].as_str(), on[1].as_str());
+        let needed_pairs: HashSet<(&str, &str)> = needed.iter().map(|key| (key[0].as_str(), key[1].as_str())).collect();
+        for fact in facts {
+            match (fact.field(f0), fact.field(f1)) {
+                (Some(Value::Str(a) | Value::IntText(a)), Some(Value::Str(b) | Value::IntText(b))) => {
+                    if needed_pairs.contains(&(a.as_str(), b.as_str())) {
+                        matched.insert(vec![a.clone(), b.clone()]);
+                    }
+                }
+                _ => {
+                    if let Some(key) = extract_key(fact, on, rule_id, errors)
+                        && needed.contains(key.as_slice())
+                    {
+                        matched.insert(key);
+                    }
+                }
+            }
+        }
+
+        return matched;
+    }
+
+    if on.len() == 1 && !META_FIELDS.contains(&on[0].as_str()) {
+        let f0 = on[0].as_str();
+        let needed_single: HashSet<&str> = needed.iter().map(|key| key[0].as_str()).collect();
+        for fact in facts {
+            match fact.field(f0) {
+                Some(Value::Str(a) | Value::IntText(a)) => {
+                    if needed_single.contains(a.as_str()) {
+                        matched.insert(vec![a.clone()]);
+                    }
+                }
+                _ => {
+                    if let Some(key) = extract_key(fact, on, rule_id, errors)
+                        && needed.contains(key.as_slice())
+                    {
+                        matched.insert(key);
+                    }
+                }
+            }
+        }
+
+        return matched;
+    }
+
+    for fact in facts {
+        if let Some(key) = extract_key(fact, on, rule_id, errors)
+            && needed.contains(key.as_slice())
+        {
+            matched.insert(key);
+        }
+    }
+
+    matched
+}
+
 fn extract_key(
     fact: &FactInstance,
     fields: &[String],
@@ -218,7 +321,7 @@ fn extract_key(
     for field in fields {
         let Some(val) = fact.get(field) else {
             errors.push(EvalError::for_rule(
-                fact.file_path.clone(),
+                fact.file_path.to_string(),
                 fact.span,
                 rule_id,
                 format!("missing join key field '{field}' on fact '{}'", fact.fact_name),
@@ -237,7 +340,7 @@ fn extract_key(
 }
 
 fn build_template_values(fact: &FactInstance, parent: Option<&FactInstance>) -> BTreeMap<String, Value> {
-    let mut values: BTreeMap<String, Value> = fact.fields.clone();
+    let mut values: BTreeMap<String, Value> = fact.fields_map();
 
     for meta in META_FIELDS {
         if let Some(val) = fact.get(meta) {
@@ -682,26 +785,26 @@ warn IN_BLOCK
         let block = |name: &str, start, end| crate::FactInstance {
             fact_name: "Block".to_string(),
             source_id: id,
-            file_path: "a.code".to_string(),
-            file_dir: String::new(),
-            file_name: "a.code".to_string(),
-            file_ext: "code".to_string(),
+            file_path: "a.code".into(),
+            file_dir: "".into(),
+            file_name: "a.code".into(),
+            file_ext: "code".into(),
             line: 1,
             end_line: 1,
             span: crate::Span::new(start, end),
-            fields: BTreeMap::from([("name".to_string(), crate::Value::Str(name.to_string()))]),
+            fields: vec![("name".to_string(), crate::Value::Str(name.to_string()))],
         };
         let target = crate::FactInstance {
             fact_name: "Target".to_string(),
             source_id: id,
-            file_path: "a.code".to_string(),
-            file_dir: String::new(),
-            file_name: "a.code".to_string(),
-            file_ext: "code".to_string(),
+            file_path: "a.code".into(),
+            file_dir: "".into(),
+            file_name: "a.code".into(),
+            file_ext: "code".into(),
             line: 1,
             end_line: 1,
             span: crate::Span::new(16, 20),
-            fields: BTreeMap::new(),
+            fields: Vec::new(),
         };
         let facts_by_source = BTreeMap::from([(
             "Code".to_string(),

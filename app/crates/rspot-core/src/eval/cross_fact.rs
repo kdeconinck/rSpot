@@ -4,15 +4,15 @@
 // =====================================================================================================================
 //! Evaluates cross-fact expressions (`exists`, `count`, `lookup`), deferred computed fields, and deferred rules.
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::cross_fact_cache::{CrossFactCache, ResolveIndex, is_same_fact, value_to_key};
-use super::derive::evaluate_single_derive;
+use super::derive::{evaluate_single_derive, evaluate_union_derive_moving};
 use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
 use crate::{
-    CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery, DerivedRule, Diagnostic, EvalCtx, IgnoreRules,
-    Interner, JoinRelation, ResolveQuery, SourcePlan, Value,
+    CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery, DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx,
+    IgnoreRules, Interner, JoinRelation, ResolveQuery, SourcePlan, Value, collect_expr_fact_refs,
 };
 
 /// Maximum recursion depth allowed while expanding nested holes in `resolve(...)`.
@@ -413,10 +413,31 @@ pub fn evaluate_cross_plan(
     derives: &[DerivedRule],
     facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
 ) -> Result<(), Vec<EvalError>> {
+    evaluate_cross_plan_inner(cross_plan, plans, derives, facts_by_source, None)
+}
+
+/// Evaluates [`evaluate_cross_plan`] using `live_after_cross` to move dead pure-union inputs without cloning.
+pub fn evaluate_cross_plan_with_liveness(
+    cross_plan: &CrossEvalPlan,
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
+    live_after_cross: &HashSet<(String, String)>,
+) -> Result<(), Vec<EvalError>> {
+    evaluate_cross_plan_inner(cross_plan, plans, derives, facts_by_source, Some(live_after_cross))
+}
+
+fn evaluate_cross_plan_inner(
+    cross_plan: &CrossEvalPlan,
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
+    live_after_cross: Option<&HashSet<(String, String)>>,
+) -> Result<(), Vec<EvalError>> {
     let mut errors = Vec::new();
     let cache = CrossFactCache::new();
 
-    for step in &cross_plan.steps {
+    for (step_idx, step) in cross_plan.steps.iter().enumerate() {
         match step {
             CrossEvalStep::FactField {
                 source,
@@ -431,7 +452,18 @@ pub fn evaluate_cross_plan(
             }
             CrossEvalStep::Derive(index) => {
                 let rule = &derives[*index];
-                let produced = evaluate_single_derive(rule, facts_by_source, &mut errors);
+                let can_move = live_after_cross.is_some_and(|external| {
+                    can_move_union_inputs(rule, &cross_plan.steps[step_idx + 1..], plans, derives, external)
+                });
+                let produced = if can_move {
+                    cache.invalidate_source(&rule.left_source);
+                    for (src, _) in &rule.unions {
+                        cache.invalidate_source(src);
+                    }
+                    evaluate_union_derive_moving(rule, facts_by_source)
+                } else {
+                    evaluate_single_derive(rule, facts_by_source, &mut errors)
+                };
                 facts_by_source
                     .entry(rule.output_source.clone())
                     .or_default()
@@ -446,6 +478,71 @@ pub fn evaluate_cross_plan(
     }
 
     Ok(())
+}
+
+fn can_move_union_inputs(
+    rule: &DerivedRule,
+    remaining_steps: &[CrossEvalStep],
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    external_live: &HashSet<(String, String)>,
+) -> bool {
+    if rule.kind != DerivedJoinKind::Union || rule.filter.is_some() || !rule.computed.is_empty() {
+        return false;
+    }
+
+    let mut inputs = HashSet::new();
+    if !inputs.insert((rule.left_source.as_str(), rule.left_fact.as_str())) {
+        return false;
+    }
+    for (src, fact) in &rule.unions {
+        if !inputs.insert((src.as_str(), fact.as_str())) {
+            return false;
+        }
+    }
+
+    for &(src, fact) in &inputs {
+        if external_live.contains(&(src.to_string(), fact.to_string())) {
+            return false;
+        }
+    }
+
+    let mut later_refs: HashSet<(String, String)> = HashSet::new();
+    for step in remaining_steps {
+        match step {
+            CrossEvalStep::FactField {
+                source,
+                fact,
+                source_index,
+                fact_index,
+                field_index,
+            } => {
+                later_refs.insert((source.clone(), fact.clone()));
+                let computed = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index];
+                collect_expr_fact_refs(&computed.expr, &mut later_refs);
+            }
+            CrossEvalStep::Derive(index) => {
+                let next = &derives[*index];
+                later_refs.insert((next.left_source.clone(), next.left_fact.clone()));
+                if !next.right_source.is_empty() {
+                    later_refs.insert((next.right_source.clone(), next.right_fact.clone()));
+                }
+                for (src, fact) in &next.unions {
+                    later_refs.insert((src.clone(), fact.clone()));
+                }
+                if let Some(filter) = &next.filter {
+                    collect_expr_fact_refs(filter, &mut later_refs);
+                }
+                for computed in &next.computed {
+                    collect_expr_fact_refs(&computed.expr, &mut later_refs);
+                }
+            }
+        }
+    }
+
+    !inputs
+        .iter()
+        .any(|&(src, fact)| later_refs.contains(&(src.to_string(), fact.to_string())))
 }
 
 fn evaluate_deferred_field(
@@ -517,7 +614,7 @@ fn evaluate_deferred_field(
             Ok(value) => updates.push((idx, value)),
             Err(message) => {
                 errors.push(EvalError::for_subject(
-                    fact.file_path.clone(),
+                    fact.file_path.to_string(),
                     fact.span,
                     format!("{fact_name}.{}", computed.name),
                     message,
@@ -528,7 +625,7 @@ fn evaluate_deferred_field(
 
     if let Some(source_facts) = facts_by_source.get_mut(source_name) {
         for (idx, value) in updates {
-            source_facts[idx].fields.insert(computed.name.clone(), value);
+            source_facts[idx].set_field(computed.name.clone(), value);
         }
     }
 }
@@ -590,7 +687,12 @@ pub fn evaluate_deferred_fact_rules(
                         Ok(true) => {}
                         Ok(false) => continue,
                         Err(message) => {
-                            errors.push(EvalError::for_rule(fact.file_path.clone(), fact.span, rule.id, message));
+                            errors.push(EvalError::for_rule(
+                                fact.file_path.to_string(),
+                                fact.span,
+                                rule.id,
+                                message,
+                            ));
                             continue;
                         }
                     }
@@ -842,15 +944,14 @@ source Code from "**/*.txt" {
         let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
 
         let make = |name: &str, path: &str, start: u32, end: u32, field: (&str, &str)| {
-            let mut fields = BTreeMap::new();
-            fields.insert(field.0.to_string(), Value::Str(field.1.to_string()));
+            let fields = vec![(field.0.to_string(), Value::Str(field.1.to_string()))];
             crate::FactInstance {
                 fact_name: name.to_string(),
                 source_id: crate::SourceId(0),
-                file_path: path.to_string(),
-                file_dir: String::new(),
-                file_name: path.to_string(),
-                file_ext: "txt".to_string(),
+                file_path: path.into(),
+                file_dir: "".into(),
+                file_name: path.into(),
+                file_ext: "txt".into(),
                 line: 1,
                 end_line: 1,
                 span: crate::Span::new(start, end),
@@ -963,6 +1064,74 @@ source Items from "**/*.txt" {
     }
 
     #[test]
+    fn evaluate_cross_plan_with_liveness_moves_dead_union_inputs() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact One match "a" name:ident
+  fact Two match "b" name:ident
+}
+derive Code.All from Code.One union Code.Two
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let mut interner = crate::Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| crate::lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = crate::lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+        let mut table = crate::SourceTable::new();
+        let id = table.add("f.txt", "a x b y");
+        let mut facts = BTreeMap::from([(
+            "Code".to_string(),
+            crate::extract_facts(&plans[0], table.get(id)).unwrap(),
+        )]);
+        let live = std::collections::HashSet::new();
+
+        // Act.
+        super::evaluate_cross_plan_with_liveness(&cross_plan, &plans, &derives, &mut facts, &live).unwrap();
+        let names: Vec<&str> = facts["Code"].iter().map(|fact| fact.fact_name.as_str()).collect();
+
+        // Assert.
+        assert_eq!(names, vec!["All", "All"]);
+    }
+
+    #[test]
+    fn evaluate_cross_plan_with_liveness_preserves_live_union_inputs() {
+        // Arrange.
+        let def = r#"
+source Code from "**/*.txt" {
+  fact One match "a" name:ident
+  fact Two match "b" name:ident
+}
+derive Code.All from Code.One union Code.Two
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let mut interner = crate::Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| crate::lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = crate::lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+        let mut table = crate::SourceTable::new();
+        let id = table.add("f.txt", "a x b y");
+        let mut facts = BTreeMap::from([(
+            "Code".to_string(),
+            crate::extract_facts(&plans[0], table.get(id)).unwrap(),
+        )]);
+        let live = std::collections::HashSet::from([("Code".to_string(), "One".to_string())]);
+
+        // Act.
+        super::evaluate_cross_plan_with_liveness(&cross_plan, &plans, &derives, &mut facts, &live).unwrap();
+        let names: Vec<&str> = facts["Code"].iter().map(|fact| fact.fact_name.as_str()).collect();
+
+        // Assert.
+        assert_eq!(names, vec!["One", "Two", "All", "All"]);
+    }
+
+    #[test]
     fn evaluate_cross_plan_lookup_matching_picks_first_sorted_and_excludes_self() {
         // Arrange.
         let def = r#"
@@ -982,7 +1151,7 @@ source Items from "**/*.txt" {
         let by_file = |path: &str| {
             items
                 .iter()
-                .find(|fact| fact.file_path == path)
+                .find(|fact| &*fact.file_path == path)
                 .and_then(|fact| fact.get("other"))
         };
 
@@ -1022,26 +1191,26 @@ source Docs from "**/*.md" {
         let route = crate::FactInstance {
             fact_name: "Route".to_string(),
             source_id: crate::SourceId(0),
-            file_path: "r.api".to_string(),
-            file_dir: String::new(),
-            file_name: "r.api".to_string(),
-            file_ext: "api".to_string(),
+            file_path: "r.api".into(),
+            file_dir: "".into(),
+            file_name: "r.api".into(),
+            file_ext: "api".into(),
             line: 1,
             end_line: 1,
             span: crate::Span::new(0, 1),
-            fields: BTreeMap::from([("key".to_string(), Value::Str("a".to_string()))]),
+            fields: vec![("key".to_string(), Value::Str("a".to_string()))],
         };
         let incomplete_doc = crate::FactInstance {
             fact_name: "Doc".to_string(),
             source_id: crate::SourceId(1),
-            file_path: "d.md".to_string(),
-            file_dir: String::new(),
-            file_name: "d.md".to_string(),
-            file_ext: "md".to_string(),
+            file_path: "d.md".into(),
+            file_dir: "".into(),
+            file_name: "d.md".into(),
+            file_ext: "md".into(),
             line: 1,
             end_line: 1,
             span: crate::Span::new(0, 1),
-            fields: BTreeMap::new(),
+            fields: Vec::new(),
         };
         let mut facts = BTreeMap::from([
             ("Routes".to_string(), vec![route]),
@@ -1660,7 +1829,7 @@ source Code from "**/*.txt" {
         let by_file = |path: &str| {
             res.facts["Code"]
                 .iter()
-                .find(|fact| fact.file_path == path)
+                .find(|fact| &*fact.file_path == path)
                 .and_then(|fact| fact.get("resolved"))
         };
 

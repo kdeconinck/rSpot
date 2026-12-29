@@ -2809,7 +2809,7 @@ source S from "**/*.s" {
 
         // Assert.
         assert_eq!(
-            facts[0].fields.get("component"),
+            facts[0].field("component"),
             Some(&crate::Value::Str("billing_api".to_string()))
         );
     }

@@ -241,7 +241,7 @@ fn build_file_index(target_all: &[FactInstance], fact_name: &str) -> HashMap<Str
             continue;
         }
 
-        by_file.entry(cand.file_path.clone()).or_default().push(idx);
+        by_file.entry(cand.file_path.to_string()).or_default().push(idx);
     }
 
     // Sort by span start so `SameLine` and `Adjacent` preserve deterministic order on ties.

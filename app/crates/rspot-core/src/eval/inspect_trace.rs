@@ -62,7 +62,7 @@ pub fn trace_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<Uni
             for field in &rule.keys {
                 let Some(value) = fact.get(field) else {
                     errors.push(EvalError::for_rule(
-                        fact.file_path.clone(),
+                        fact.file_path.to_string(),
                         fact.span,
                         rule.id,
                         format!("missing key field '{field}' on fact '{}'", fact.fact_name),
@@ -177,7 +177,7 @@ pub fn trace_groups(
                 Ok(flag) => flag,
                 Err(message) => {
                     errors.push(EvalError::for_rule(
-                        group.representative.file_path.clone(),
+                        group.representative.file_path.to_string(),
                         group.representative.span,
                         rule.id,
                         message,
@@ -381,7 +381,7 @@ source s from "**/*.txt" {
 
         // Assert.
         let alpha = buckets.iter().find(|b| b.key == vec!["alpha"]).unwrap();
-        assert_eq!(alpha.kept.file_path, "a.txt");
+        assert_eq!(&*alpha.kept.file_path, "a.txt");
         assert_eq!(alpha.duplicates.len(), 1);
     }
 

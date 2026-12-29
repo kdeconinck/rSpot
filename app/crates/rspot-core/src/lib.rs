@@ -31,12 +31,12 @@ pub use diagnostic::{Diagnostic, DiagnosticLocation, Severity, format_diagnostic
 pub use eval::{
     EvalError, FactInstance, GroupTrace, JoinTrace, JoinTraceEntry, MatchedStep, ParseReport, ParseTrace, RuleMatch,
     SourceEval, SuppressedDiagnostic, Suppression, SuppressionTarget, TracedFactMatch, TracedRuleMatch, UniqueBucket,
-    collect_suppressions, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_forbid,
-    evaluate_groups, evaluate_joins, evaluate_queries, evaluate_require_any, evaluate_source,
-    evaluate_source_with_facts, evaluate_unique, extract_facts, filter_suppressed_diagnostics,
+    collect_suppressions, evaluate_cross_plan, evaluate_cross_plan_with_liveness, evaluate_deferred_fact_rules,
+    evaluate_derives, evaluate_forbid, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_require_any,
+    evaluate_source, evaluate_source_with_facts, evaluate_unique, extract_facts, filter_suppressed_diagnostics,
     filter_suppressed_diagnostics_detailed, parse_source, parse_source_trace, trace_groups, trace_joins, trace_unique,
 };
-pub use glob::{glob_match, wildcard_match};
+pub use glob::{CompiledGlob, glob_excludes_subtree, glob_match, glob_may_match_dir, wildcard_match};
 pub use interner::{Interner, Symbol};
 pub use lexer::{
     IgnoreRules, SkippedKind, SkippedSpan, lex_literal, lex_literals, lex_literals_ignoring,
@@ -50,12 +50,12 @@ pub use plan::{
     FactDef, FactRule, FileSetEnv, ForbidRule, GroupCountRef, GroupRule, GroupSumRef, InnerMatch, InterpSpec,
     JoinExemption, JoinRule, LocatedLowerError, LowerError, MessageTemplate, QueryRule, RequireAnyRule, ResolveQuery,
     RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr, TokenPattern,
-    UniqueRule, Value, WhereExpr, collect_define_expansions, format_define, format_expr_ast, format_file_set,
-    lower_cross_fact_plan, lower_cross_fact_plan_located, lower_derived_rules, lower_derived_rules_located,
-    lower_derived_rules_located_with_defines, lower_group_rules, lower_group_rules_with_defines,
-    lower_group_rules_with_derived, lower_join_rules, lower_join_rules_with_defines, lower_join_rules_with_derived,
-    lower_query_rules, lower_query_rules_with_defines, lower_require_any_rules, lower_source,
-    lower_source_with_defines,
+    UniqueRule, Value, WhereExpr, collect_define_expansions, collect_expr_fact_refs, format_define, format_expr_ast,
+    format_file_set, lower_cross_fact_plan, lower_cross_fact_plan_located, lower_derived_rules,
+    lower_derived_rules_located, lower_derived_rules_located_with_defines, lower_group_rules,
+    lower_group_rules_with_defines, lower_group_rules_with_derived, lower_join_rules, lower_join_rules_with_defines,
+    lower_join_rules_with_derived, lower_query_rules, lower_query_rules_with_defines, lower_require_any_rules,
+    lower_source, lower_source_with_defines,
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;

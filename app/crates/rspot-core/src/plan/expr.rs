@@ -328,20 +328,14 @@ impl WhereExpr {
             | Self::And(left, right)
             | Self::Or(left, right)
             | Self::Concat(left, right)
-            | Self::Sub(left, right) => {
-                left.collect_referenced_captures(out) && right.collect_referenced_captures(out)
-            }
+            | Self::Sub(left, right) => left.collect_referenced_captures(out) && right.collect_referenced_captures(out),
             Self::In { value, items, .. } => {
-                value.collect_referenced_captures(out)
-                    && items.iter().all(|item| item.collect_referenced_captures(out))
+                value.collect_referenced_captures(out) && items.iter().all(|item| item.collect_referenced_captures(out))
             }
             Self::Call { receiver, args, .. } => {
-                receiver.collect_referenced_captures(out)
-                    && args.iter().all(|arg| arg.collect_referenced_captures(out))
+                receiver.collect_referenced_captures(out) && args.iter().all(|arg| arg.collect_referenced_captures(out))
             }
-            Self::Contains { target, .. }
-            | Self::Count { target, .. }
-            | Self::ItemCount { target, .. } => {
+            Self::Contains { target, .. } | Self::Count { target, .. } | Self::ItemCount { target, .. } => {
                 out.insert(target.clone());
                 true
             }
@@ -384,16 +378,12 @@ impl WhereExpr {
             | Self::And(left, right)
             | Self::Or(left, right)
             | Self::Concat(left, right)
-            | Self::Sub(left, right) => {
-                left.collect_deferred_value_refs(out) && right.collect_deferred_value_refs(out)
-            }
+            | Self::Sub(left, right) => left.collect_deferred_value_refs(out) && right.collect_deferred_value_refs(out),
             Self::In { value, items, .. } => {
-                value.collect_deferred_value_refs(out)
-                    && items.iter().all(|item| item.collect_deferred_value_refs(out))
+                value.collect_deferred_value_refs(out) && items.iter().all(|item| item.collect_deferred_value_refs(out))
             }
             Self::Call { receiver, args, .. } => {
-                receiver.collect_deferred_value_refs(out)
-                    && args.iter().all(|arg| arg.collect_deferred_value_refs(out))
+                receiver.collect_deferred_value_refs(out) && args.iter().all(|arg| arg.collect_deferred_value_refs(out))
             }
             Self::Resolve { text, .. } => text.collect_deferred_value_refs(out),
             Self::Contains { .. }

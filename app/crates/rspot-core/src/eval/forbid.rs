@@ -158,7 +158,10 @@ fn evaluate_fact_rule(
 ) -> Vec<Diagnostic> {
     let empty_caps = BTreeMap::new();
     let mut diagnostics = Vec::new();
-    let filter_keys = rule.filter.as_ref().and_then(|filter| fact_filter_keys(&rule.var, filter));
+    let filter_keys = rule
+        .filter
+        .as_ref()
+        .and_then(|filter| fact_filter_keys(&rule.var, filter));
     let mut filter_values = BTreeMap::new();
     let mut full_values = BTreeMap::new();
 
@@ -734,9 +737,10 @@ impl<'a> StartFilter<'a> {
         }
 
         let ids: Vec<TokenId> = ids.into_iter().collect();
-        let id_mask = ids.iter().all(|id| id.0 < 64).then(|| {
-            ids.iter().fold(0u64, |mask, id| mask | (1u64 << id.0))
-        });
+        let id_mask = ids
+            .iter()
+            .all(|id| id.0 < 64)
+            .then(|| ids.iter().fold(0u64, |mask, id| mask | (1u64 << id.0)));
         let mut literal_len_mask = 0u64;
         let mut literals = Vec::new();
         let mut other_ids = Vec::new();

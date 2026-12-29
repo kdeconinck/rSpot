@@ -256,7 +256,11 @@ fn step_utf8(source: &str, cursor: usize, byte: u8) -> usize {
     if byte < 0x80 {
         1
     } else {
-        source[cursor..].chars().next().expect("cursor < source.len()").len_utf8()
+        source[cursor..]
+            .chars()
+            .next()
+            .expect("cursor < source.len()")
+            .len_utf8()
     }
 }
 

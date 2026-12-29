@@ -4,6 +4,7 @@
 // =====================================================================================================================
 //! Extracted typed fact record carrying implicit `file.*`, `line`, `end_line`, `start`, `end`, and `span` metadata.
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::{SourceId, Span, Value};
 
@@ -17,16 +18,16 @@ pub struct FactInstance {
     pub source_id: SourceId,
 
     /// Normalized relative path of the source file (`file.path`).
-    pub file_path: String,
+    pub file_path: Arc<str>,
 
     /// Parent directory of the source file (`file.dir`).
-    pub file_dir: String,
+    pub file_dir: Arc<str>,
 
     /// Base file name including extension (`file.name`).
-    pub file_name: String,
+    pub file_name: Arc<str>,
 
     /// File extension without leading dot (`file.ext`).
-    pub file_ext: String,
+    pub file_ext: Arc<str>,
 
     /// 1-based starting line number (`line`).
     pub line: u32,
@@ -37,25 +38,48 @@ pub struct FactInstance {
     /// Byte span covering the matched fact in the source file (`span`).
     pub span: Span,
 
-    /// Captured field values keyed by field name.
-    pub fields: BTreeMap<String, Value>,
+    /// Captured field values stored contiguously in sorted key order.
+    pub fields: Vec<(String, Value)>,
 }
 
 impl FactInstance {
+    /// Looks up a declared field value without cloning.
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        self.fields.iter().find_map(|(key, val)| (key == name).then_some(val))
+    }
+
+    /// Inserts or updates a declared field value while keeping keys sorted.
+    pub fn set_field(&mut self, name: String, value: Value) {
+        if let Some((_, existing)) = self.fields.iter_mut().find(|(key, _)| *key == name) {
+            *existing = value;
+            return;
+        }
+        let pos = self
+            .fields
+            .binary_search_by(|(key, _)| key.as_str().cmp(name.as_str()))
+            .unwrap_or_else(|idx| idx);
+        self.fields.insert(pos, (name, value));
+    }
+
+    /// Materializes declared fields into a [`BTreeMap`] for expression or template evaluation.
+    pub fn fields_map(&self) -> BTreeMap<String, Value> {
+        self.fields.iter().cloned().collect()
+    }
+
     /// Looks up either an implicit metadata key (`file.path`, `file.dir`, `file.name`,
     /// `file.ext`, `line`, `end_line`, `start`, `end`, `span`) or a declared field value.
     pub fn get(&self, name: &str) -> Option<Value> {
         match name {
-            "file.path" => Some(Value::Str(self.file_path.clone())),
-            "file.dir" => Some(Value::Str(self.file_dir.clone())),
-            "file.name" => Some(Value::Str(self.file_name.clone())),
-            "file.ext" => Some(Value::Str(self.file_ext.clone())),
+            "file.path" => Some(Value::Str(self.file_path.to_string())),
+            "file.dir" => Some(Value::Str(self.file_dir.to_string())),
+            "file.name" => Some(Value::Str(self.file_name.to_string())),
+            "file.ext" => Some(Value::Str(self.file_ext.to_string())),
             "line" => Some(Value::Int(i64::from(self.line))),
             "end_line" => Some(Value::Int(i64::from(self.end_line))),
             "start" => Some(Value::Int(i64::from(self.span.start))),
             "end" => Some(Value::Int(i64::from(self.span.end))),
             "span" => Some(Value::Str(format!("{}..{}", self.span.start, self.span.end))),
-            _ => self.fields.get(name).cloned(),
+            _ => self.field(name).cloned(),
         }
     }
 }

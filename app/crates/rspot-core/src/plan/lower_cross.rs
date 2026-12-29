@@ -421,6 +421,21 @@ fn add_resolve_deps(
     }
 }
 
+/// Inserts every `(source, fact)` pair referenced by cross-fact queries or `resolve(...)` inside `expr`.
+pub fn collect_expr_fact_refs(expr: &WhereExpr, out: &mut std::collections::HashSet<(String, String)>) {
+    let mut captures = BTreeSet::new();
+    let mut queries = Vec::new();
+    let mut resolves = Vec::new();
+    collect_expr_deps(expr, &mut captures, &mut queries, &mut resolves);
+
+    for (query, _) in queries {
+        out.insert((query.source.clone(), query.fact.clone()));
+    }
+    for resolve in resolves {
+        out.insert((resolve.source.clone(), resolve.fact.clone()));
+    }
+}
+
 fn collect_expr_deps<'a>(
     expr: &'a WhereExpr,
     captures: &mut BTreeSet<String>,

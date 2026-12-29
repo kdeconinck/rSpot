@@ -99,7 +99,7 @@ fn condition_holds(
     parent: Option<&FactInstance>,
     errors: &mut Vec<EvalError>,
 ) -> bool {
-    let mut values: BTreeMap<String, Value> = fact.fields.clone();
+    let mut values: BTreeMap<String, Value> = fact.fields_map();
 
     for meta in META_FIELDS {
         if let Some(val) = fact.get(meta) {
@@ -121,7 +121,12 @@ fn condition_holds(
     };
 
     expr.try_matches_with(ctx).unwrap_or_else(|message| {
-        errors.push(EvalError::for_rule(fact.file_path.clone(), fact.span, rule.id, message));
+        errors.push(EvalError::for_rule(
+            fact.file_path.to_string(),
+            fact.span,
+            rule.id,
+            message,
+        ));
         false
     })
 }
