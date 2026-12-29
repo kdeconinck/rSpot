@@ -4,6 +4,7 @@
 // =====================================================================================================================
 //! Command-line entry point for rSpot.
 mod banner;
+mod baseline;
 mod cache;
 mod commands;
 mod definition;

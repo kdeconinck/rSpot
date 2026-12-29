@@ -517,6 +517,26 @@ FIXME(); // spot:ignore NO_FIXME
   in `analyze`, `test`, and `rspot-wasm` (while `rspot parse` continues to show raw pattern matches).
 - Text summaries from `rspot analyze` append `(N suppressed)` when at least one finding is suppressed.
 
+## Baseline Files (`--write-baseline` / `--baseline`)
+
+Adopt rSpot incrementally on existing repositories by recording accepted findings in a versioned, content-fingerprinted
+baseline file:
+
+```sh
+rspot analyze rules.rspot src --write-baseline .rspot/baseline.json
+rspot analyze rules.rspot src --baseline .rspot/baseline.json
+```
+
+- `--write-baseline <path>` writes deterministic JSON keyed by `(path, ruleId, fingerprint)` with occurrence `count`
+  and exits `0` even when error findings are present.
+- Fingerprints hash the rule ID, normalized matched text, and normalized message rather than line numbers, so shifting
+  lines does not invalidate entries, while adding a new duplicate beyond `count` is still reported.
+- `--baseline <path>` suppresses matching findings across `text`, `json`, `sarif`, and `html` reports and exits `1`
+  only when new error findings remain.
+- Text summaries append `(N baselined)` when at least one finding is suppressed by the baseline (or
+  `(M suppressed, N baselined)` together with inline suppressions).
+- `--baseline` and `--write-baseline` cannot be combined.
+
 ## Important Rules & Gotchas
 
 - **Rule isolation & token priority:** Balanced groups (`parens`, `braces`, `brackets`) match structurally over
@@ -586,6 +606,6 @@ from disk with no server or network access. Workspaces stay in memory; export a 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
-- Transitive dependency closure, numeric aggregations (`min`, `max`, `sum`), baselines, and CLI rule/severity filters
+- Transitive dependency closure, numeric aggregations (`min`, `max`, `sum`), and CLI rule/severity filters
 
 For the full list of planned phases, see [ROADMAP.md](../ROADMAP.md).

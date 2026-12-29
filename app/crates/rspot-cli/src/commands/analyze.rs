@@ -20,6 +20,7 @@ use rspot_core::{
 };
 use rspot_output::Table;
 
+use crate::baseline::Baseline;
 use crate::cache::{AnalysisCache, CacheOptions};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching;
@@ -43,6 +44,14 @@ impl Command for AnalyzeCommand {
                 "show-snippets",
                 "Include source snippets in text, SARIF, or HTML reports.",
             ))
+            .flag(FlagSpec::option(
+                "baseline",
+                "Ignore findings recorded in a baseline JSON file.",
+            ))
+            .flag(FlagSpec::option(
+                "write-baseline",
+                "Write current findings to a baseline JSON file and exit 0.",
+            ))
             .flag(FlagSpec::flag("no-cache", "Bypass analysis cache reads and writes."))
             .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
     }
@@ -64,6 +73,24 @@ impl Command for AnalyzeCommand {
 
                 return ExitCode::FAILURE;
             }
+        };
+        let baseline_path = args.option("baseline").map(Path::new);
+        let write_baseline_path = args.option("write-baseline").map(Path::new);
+        if baseline_path.is_some() && write_baseline_path.is_some() {
+            io.write_error("Cannot combine '--baseline' and '--write-baseline'.");
+
+            return ExitCode::FAILURE;
+        }
+        let baseline = match baseline_path {
+            Some(path) => match Baseline::load(path) {
+                Ok(loaded) => Some(loaded),
+                Err(message) => {
+                    io.write_error(&message);
+
+                    return ExitCode::FAILURE;
+                }
+            },
+            None => None,
         };
         let def_path = Path::new(&args.positionals()[0]);
         let target_dir = Path::new(&args.positionals()[1]);
@@ -90,7 +117,7 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let (diagnostics, suppressed) = match run_suite_with_workers(&suite, &files, None, cache.as_ref()) {
+        let (mut diagnostics, suppressed) = match run_suite_with_workers(&suite, &files, None, cache.as_ref()) {
             Ok(outcome) => outcome,
             Err(errors) => {
                 for err in errors {
@@ -109,6 +136,29 @@ impl Command for AnalyzeCommand {
                 return ExitCode::FAILURE;
             }
         };
+
+        if let Some(path) = write_baseline_path {
+            let snapshot = Baseline::from_diagnostics(&diagnostics, &files, &suite.interner);
+            if let Err(message) = snapshot.save(path) {
+                io.write_error(&message);
+
+                return ExitCode::FAILURE;
+            }
+            if format == OutputFormat::Text {
+                let _ = writeln!(
+                    io.stdout,
+                    "Wrote baseline with {} finding(s) to '{}'.",
+                    diagnostics.len(),
+                    path.display()
+                );
+            }
+
+            return ExitCode::SUCCESS;
+        }
+
+        let baselined = baseline
+            .as_ref()
+            .map_or(0, |b| b.filter_diagnostics(&mut diagnostics, &files, &suite.interner));
         let counts = count_severities(&diagnostics);
         let elapsed = started.elapsed();
 
@@ -118,7 +168,7 @@ impl Command for AnalyzeCommand {
                 &files,
                 &suite.interner,
                 &counts,
-                suppressed,
+                SummaryNotes { suppressed, baselined },
                 elapsed,
                 group_by,
                 FindingOptions {
@@ -430,13 +480,19 @@ fn count_severities(diagnostics: &[Diagnostic]) -> SeverityCounts {
     counts
 }
 
+#[derive(Clone, Copy, Default)]
+struct SummaryNotes {
+    suppressed: usize,
+    baselined: usize,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_output(
     diagnostics: &[Diagnostic],
     sources: &SourceTable,
     interner: &Interner,
     counts: &SeverityCounts,
-    suppressed: usize,
+    notes: SummaryNotes,
     elapsed: Duration,
     group_by: GroupBy,
     options: FindingOptions,
@@ -453,7 +509,7 @@ fn render_output(
     let _ = writeln!(
         io.stdout,
         "{}",
-        format_summary(sources.len(), counts, suppressed, elapsed, options.color)
+        format_summary(sources.len(), counts, notes, elapsed, options.color)
     );
 }
 
@@ -598,21 +654,28 @@ fn indent_lines(text: &str, prefix: &str) -> String {
 fn format_summary(
     file_count: usize,
     counts: &SeverityCounts,
-    suppressed: usize,
+    notes: SummaryNotes,
     elapsed: Duration,
     color: bool,
 ) -> String {
     let errors = format_count(counts.errors, "error(s)", Severity::Error, color);
     let warnings = format_count(counts.warnings, "warning(s)", Severity::Warn, color);
     let info = format_count(counts.info, "info", Severity::Info, color);
-    let suppressed_note = if suppressed > 0 {
-        format!(" ({suppressed} suppressed)")
-    } else {
+    let mut parts = Vec::new();
+    if notes.suppressed > 0 {
+        parts.push(format!("{} suppressed", notes.suppressed));
+    }
+    if notes.baselined > 0 {
+        parts.push(format!("{} baselined", notes.baselined));
+    }
+    let note = if parts.is_empty() {
         String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
     };
 
     format!(
-        "Analyzed {file_count} file(s): {errors}, {warnings}, {info}{suppressed_note} - Analysis took {:.3} seconds.",
+        "Analyzed {file_count} file(s): {errors}, {warnings}, {info}{note} - Analysis took {:.3} seconds.",
         elapsed.as_secs_f64()
     )
 }
@@ -646,7 +709,7 @@ mod tests {
     };
 
     use super::{
-        FindingOptions, GroupBy, SeverityCounts, default_worker_count, format_grouped_by_diagnostic,
+        FindingOptions, GroupBy, SeverityCounts, SummaryNotes, default_worker_count, format_grouped_by_diagnostic,
         format_grouped_by_file, format_summary, parse_group_by, run_suite_with_workers,
     };
     use crate::definition::CompiledSuite;
@@ -940,7 +1003,7 @@ source Txt from "**/*.txt" {
         };
 
         // Act.
-        let line = format_summary(156, &counts, 0, Duration::from_millis(422), false);
+        let line = format_summary(156, &counts, SummaryNotes::default(), Duration::from_millis(422), false);
 
         // Assert.
         assert_eq!(
@@ -959,7 +1022,7 @@ source Txt from "**/*.txt" {
         };
 
         // Act.
-        let line = format_summary(156, &counts, 0, Duration::from_millis(422), true);
+        let line = format_summary(156, &counts, SummaryNotes::default(), Duration::from_millis(422), true);
 
         // Assert.
         assert_eq!(
@@ -984,7 +1047,7 @@ source Txt from "**/*.txt" {
         };
 
         // Act.
-        let line = format_summary(10, &counts, 0, Duration::from_millis(12), true);
+        let line = format_summary(10, &counts, SummaryNotes::default(), Duration::from_millis(12), true);
 
         // Assert.
         assert_eq!(

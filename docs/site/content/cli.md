@@ -16,7 +16,7 @@ See [Start with Docker](installation.md#start-with-docker) to mount your files a
 
 ```sh
 rspot analyze <def> <dir> [--format text|json|sarif|html] [--group-by file|diagnostic]
-  [--show-snippets] [--no-cache] [-n|--no-color]
+  [--baseline <file> | --write-baseline <file>] [--show-snippets] [--no-cache] [-n|--no-color]
 ```
 
 `<def>` is the entry `.rspot` file. `<dir>` is the analysis root. Source globs and report paths are relative to that
@@ -26,11 +26,18 @@ order deterministic. Inline `spot:ignore` comments suppress matching findings ac
 is suppressed, the text summary appends `(N suppressed)`. See
 [inline suppressions](language.md#inline-suppressions-spot-ignore) for syntax details.
 
+Use `--write-baseline <file>` on an existing codebase to snapshot current findings as a deterministic JSON file keyed
+by `(path, ruleId, fingerprint)` and occurrence `count`, and exit `0`. Pass `--baseline <file>` in CI to suppress those
+accepted findings and fail only on new errors. Fingerprints are independent of line numbers, and text summaries append
+`(N baselined)` when findings are skipped. `--baseline` and `--write-baseline` cannot be combined.
+
 | Option | Default | Behavior |
 | --- | --- | --- |
 | `--format` | `text` | Text findings, versioned JSON, SARIF 2.1.0, or an offline HTML dashboard. |
 | `-g`, `--group-by` | `file` | Organize text findings by file or diagnostic. |
 | `--show-snippets` | Off | Show source in text reports; embed snippets in SARIF and HTML. JSON is unchanged. |
+| `--baseline` | Off | Ignore findings recorded in a baseline JSON file (fails only on new errors). |
+| `--write-baseline` | Off | Write current findings to a baseline JSON file and exit `0`. |
 | `--no-cache` | Off | Bypass per-file cache reads and writes. |
 | `-n`, `--no-color` | Automatic | Disable terminal escape colors. |
 | `-h`, `--help` | — | Show command usage. |

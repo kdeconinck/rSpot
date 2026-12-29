@@ -914,3 +914,96 @@ source Code from "**/*.cs" {
             && !stdout.contains("NO_FIXME")
     );
 }
+
+#[test]
+fn analyze_write_baseline_creates_file_and_exits_zero() {
+    // Arrange.
+    let ws = TempWorkspace::new("baseline_write");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("a.txt", "TODO\n");
+    let baseline_path = ws.root.join("baseline.json");
+    let baseline_arg = baseline_path.to_str().unwrap();
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--write-baseline", baseline_arg]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(0)
+            && baseline_path.exists()
+            && stdout.contains("Wrote baseline with 1 finding(s)")
+    );
+}
+
+#[test]
+fn analyze_baseline_suppresses_existing_and_flags_new_finding_after_line_shift() {
+    // Arrange.
+    let ws = TempWorkspace::new("baseline_filter");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("a.txt", "TODO\n");
+    let baseline_path = ws.root.join("baseline.json");
+    let baseline_arg = baseline_path.to_str().unwrap();
+    let write_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--write-baseline", baseline_arg]);
+    assert_eq!(write_out.status.code(), Some(0));
+
+    ws.write("a.txt", "header\n\nTODO\n");
+    let shifted = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--baseline", baseline_arg]);
+    let shifted_stdout = String::from_utf8(shifted.stdout).unwrap();
+    assert_eq!(shifted.status.code(), Some(0));
+    assert!(shifted_stdout.contains("0 error(s), 0 warning(s), 0 info (1 baselined)"));
+
+    // Act.
+    ws.write("a.txt", "header\n\nTODO\nTODO\n");
+    let added = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--baseline", baseline_arg]);
+    let added_stdout = String::from_utf8(added.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        added.status.code() == Some(1)
+            && added_stdout.contains("1 error(s), 0 warning(s), 0 info (1 baselined)")
+            && added_stdout.contains("4:1 NO_TODO")
+    );
+}
+
+#[test]
+fn analyze_baseline_and_write_baseline_together_fails() {
+    // Arrange.
+    let ws = TempWorkspace::new("baseline_conflict");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("a.txt", "TODO\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--baseline", "b.json", "--write-baseline", "b.json"]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+
+    // Assert.
+    assert!(output.status.code() == Some(1) && stderr.contains("Cannot combine '--baseline' and '--write-baseline'."));
+}
+
+#[test]
+fn analyze_missing_baseline_file_exits_with_failure() {
+    // Arrange.
+    let ws = TempWorkspace::new("baseline_missing");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
+    );
+    ws.write("a.txt", "TODO\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--baseline", "missing.json"]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+
+    // Assert.
+    assert!(output.status.code() == Some(1) && stderr.contains("Cannot read baseline 'missing.json'"));
+}
