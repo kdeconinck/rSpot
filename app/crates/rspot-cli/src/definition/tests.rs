@@ -288,3 +288,69 @@ fn load_definition_cross_file_define_recursion_reports_originating_file() {
         format!("{}@2:15 - recursive definition cycle: b -> a -> b.", root.display())
     );
 }
+
+#[test]
+fn load_definition_file_sets_work_across_imports_in_any_order() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write(
+        "rules.rspot",
+        concat!(
+            "import \"sources.rspot\"\n",
+            "files ProductionCode = \"**/*.cs\" excluding \"**/*Tests/**\", \"**/obj/**\"\n",
+        ),
+    );
+    ws.write(
+        "sources.rspot",
+        "source Api from ProductionCode excluding \"**/Generated/**\" {}\n",
+    );
+
+    // Act.
+    let loaded = load_definition(&root).unwrap();
+
+    // Assert.
+    assert_eq!(loaded.suite.file_sets.len(), 1);
+    assert_eq!(loaded.suite.plans[0].file_set.as_deref(), Some("ProductionCode"));
+    assert_eq!(loaded.suite.plans[0].includes, vec!["**/*.cs"]);
+    assert_eq!(
+        loaded.suite.plans[0].excludes,
+        vec!["**/*Tests/**", "**/obj/**", "**/Generated/**"]
+    );
+}
+
+#[test]
+fn load_definition_duplicate_file_set_reports_second_declaration() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write(
+        "rules.rspot",
+        "import \"sets.rspot\"\nfiles ProductionCode = \"**/*.fs\"\nsource Code from ProductionCode {}\n",
+    );
+    ws.write("sets.rspot", "files ProductionCode = \"**/*.cs\"\n");
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert_eq!(
+        error,
+        format!("{}@2:7 - duplicate file set 'ProductionCode'.", root.display())
+    );
+}
+
+#[test]
+fn load_definition_unknown_file_set_reports_exact_location() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write("rules.rspot", "import \"sources.rspot\"\n");
+    let sources = ws.write("sources.rspot", "\nsource Api from Missing {}\n");
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert_eq!(
+        error,
+        format!("{}@2:17 - unknown file set 'Missing'.", sources.display())
+    );
+}

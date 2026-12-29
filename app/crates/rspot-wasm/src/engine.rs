@@ -6,9 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
-    CompiledDefine, CrossEvalPlan, CrossSourceRules, DefineEnv, DefineExpansion, DerivedRule, ErrorOrigin, EvalError,
-    FactInstance, GroupRule, Interner, JoinRule, LocatedLowerError, MultiTestAst, QueryRule, RequireAnyRule,
-    SourcePlan, SourceTable, Span, TestAst, collect_define_expansions, evaluate_cross_plan,
+    CompiledDefine, CompiledFileSet, CrossEvalPlan, CrossSourceRules, DefineEnv, DefineExpansion, DerivedRule,
+    ErrorOrigin, EvalError, FactInstance, FileSetEnv, GroupRule, Interner, JoinRule, LocatedLowerError, MultiTestAst,
+    QueryRule, RequireAnyRule, SourcePlan, SourceTable, Span, TestAst, collect_define_expansions, evaluate_cross_plan,
     evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_require_any,
     evaluate_source_with_facts, evaluate_unique, extract_facts, filter_suppressed_diagnostics_detailed,
     lower_cross_fact_plan_located, lower_derived_rules_located_with_defines, lower_group_rules_with_defines,
@@ -26,6 +26,7 @@ pub(crate) struct ImportEntry {
 pub(crate) struct Engine {
     imports: Vec<ImportEntry>,
     defines: Vec<CompiledDefine>,
+    file_sets: Vec<CompiledFileSet>,
     expansions: Vec<DefineExpansion>,
     tests: Vec<TestAst>,
     multi_tests: Vec<MultiTestAst>,
@@ -65,14 +66,36 @@ impl Engine {
             .collect();
         let mut all_defines = Vec::new();
         let mut define_files = Vec::new();
+        let mut all_file_sets = Vec::new();
+        let mut file_set_files = Vec::new();
         for (file_idx, file) in files.iter().enumerate() {
             for decl in &file.ast.defines {
                 all_defines.push(decl.clone());
                 define_files.push(file_idx);
             }
+            for decl in &file.ast.file_sets {
+                all_file_sets.push(decl.clone());
+                file_set_files.push(file_idx);
+            }
         }
-        let defines = DefineEnv::compile(&all_defines)
-            .map_err(|err| located_error(&files, &[], &[], &define_files, &err))?;
+        let defines = DefineEnv::compile(&all_defines).map_err(|err| {
+            let origins = ErrorFiles {
+                sources: &[],
+                derives: &[],
+                defines: &define_files,
+                file_sets: &file_set_files,
+            };
+            located_error(&files, &origins, &err)
+        })?;
+        let file_sets = FileSetEnv::compile(&all_file_sets).map_err(|err| {
+            let origins = ErrorFiles {
+                sources: &[],
+                derives: &[],
+                defines: &define_files,
+                file_sets: &file_set_files,
+            };
+            located_error(&files, &origins, &err)
+        })?;
 
         let mut interner = Interner::new();
         let mut plans = Vec::new();
@@ -87,7 +110,10 @@ impl Engine {
                         Some(source.name_span),
                     ));
                 }
-                let plan = lower_source_with_defines(source, &defines, &mut interner)
+                let resolved = file_sets
+                    .resolve_source(source)
+                    .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?;
+                let plan = lower_source_with_defines(&resolved, &defines, &mut interner)
                     .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?;
                 plans.push(plan);
                 source_files.push(file_idx);
@@ -102,11 +128,25 @@ impl Engine {
             }
         }
         let (derives, derive_order) =
-            lower_derived_rules_located_with_defines(&all_derives, &plans, &defines, &interner)
-                .map_err(|err| located_error(&files, &source_files, &derive_ast_files, &define_files, &err))?;
+            lower_derived_rules_located_with_defines(&all_derives, &plans, &defines, &interner).map_err(|err| {
+                let origins = ErrorFiles {
+                    sources: &source_files,
+                    derives: &derive_ast_files,
+                    defines: &define_files,
+                    file_sets: &file_set_files,
+                };
+                located_error(&files, &origins, &err)
+            })?;
         let derive_files: Vec<usize> = derive_order.into_iter().map(|idx| derive_ast_files[idx]).collect();
-        let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner)
-            .map_err(|err| located_error(&files, &source_files, &derive_files, &define_files, &err))?;
+        let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner).map_err(|err| {
+            let origins = ErrorFiles {
+                sources: &source_files,
+                derives: &derive_files,
+                defines: &define_files,
+                file_sets: &file_set_files,
+            };
+            located_error(&files, &origins, &err)
+        })?;
         let mut joins = Vec::new();
         let mut groups = Vec::new();
         let mut queries = Vec::new();
@@ -154,6 +194,7 @@ impl Engine {
         Ok(Self {
             imports,
             defines: defines.defs().to_vec(),
+            file_sets: file_sets.sets().to_vec(),
             expansions,
             tests,
             multi_tests,
@@ -175,6 +216,7 @@ impl Engine {
             "plan" => Ok(report::plan(
                 &self.imports,
                 &self.defines,
+                &self.file_sets,
                 &self.expansions,
                 &self.plans,
                 &self.derives,
@@ -405,17 +447,23 @@ fn definition_error(message: &str, span: Span) -> Vec<String> {
     vec![report::error("definition", message, Some(span))]
 }
 
+struct ErrorFiles<'a> {
+    sources: &'a [usize],
+    derives: &'a [usize],
+    defines: &'a [usize],
+    file_sets: &'a [usize],
+}
+
 fn located_error(
     files: &[definitions::DefinitionFile],
-    source_files: &[usize],
-    derive_files: &[usize],
-    define_files: &[usize],
+    origins: &ErrorFiles<'_>,
     err: &LocatedLowerError,
 ) -> Vec<String> {
     let file_idx = match err.origin {
-        ErrorOrigin::Source(idx) => source_files[idx],
-        ErrorOrigin::Derive(idx) => derive_files[idx],
-        ErrorOrigin::Define(idx) => define_files[idx],
+        ErrorOrigin::Source(idx) => origins.sources[idx],
+        ErrorOrigin::Derive(idx) => origins.derives[idx],
+        ErrorOrigin::Define(idx) => origins.defines[idx],
+        ErrorOrigin::FileSet(idx) => origins.file_sets[idx],
     };
     definitions::error(
         files[file_idx].path.as_deref(),

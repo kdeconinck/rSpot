@@ -5,11 +5,11 @@
 //! Top-level AST for a complete `.rspot` definition file.
 
 use super::{
-    DefineDeclAst, DeriveRuleAst, GroupRuleAst, JoinRuleAst, LiteralAst, MultiTestAst, QueryRuleAst,
+    DefineDeclAst, DeriveRuleAst, FileSetDeclAst, GroupRuleAst, JoinRuleAst, LiteralAst, MultiTestAst, QueryRuleAst,
     RequireAnyRuleAst, SourceAst, TestAst,
 };
 
-/// Parsed representation of a `.rspot` file containing imports, definitions, `source` blocks, joins, and tests.
+/// Parsed representation of a `.rspot` file containing imports, definitions, `files`, `source` blocks, and rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinitionAst {
     /// Imported definition paths and their local string spans, in declaration order.
@@ -17,6 +17,9 @@ pub struct DefinitionAst {
 
     /// Top-level named expression declarations (`define name(...) = expr`).
     pub defines: Vec<DefineDeclAst>,
+
+    /// Top-level named file set declarations (`files Name = "<glob>", ... [excluding ...]`).
+    pub file_sets: Vec<FileSetDeclAst>,
 
     /// First locally declared `source` block, absent in import-only suites.
     pub source: Option<SourceAst>,

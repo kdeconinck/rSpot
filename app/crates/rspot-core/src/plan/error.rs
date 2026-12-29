@@ -46,6 +46,9 @@ pub enum ErrorOrigin {
 
     /// Error originated in the `define` declaration at this index.
     Define(usize),
+
+    /// Error originated in the `files` declaration at this index.
+    FileSet(usize),
 }
 
 /// Lowering error paired with its originating source plan or derive rule index.

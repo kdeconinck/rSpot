@@ -4,12 +4,12 @@
 // =====================================================================================================================
 //! Parsed AST node for a `source` block in a `.rspot` definition.
 use super::{
-    CommentSpecAst, FactDeclAst, FactRuleAst, InterpSpecAst, PatternDeclAst, RuleAst, StringSpecAst, TokenDeclAst,
-    UniqueRuleAst,
+    CommentSpecAst, FactDeclAst, FactRuleAst, InterpSpecAst, LiteralAst, PatternDeclAst, RuleAst, StringSpecAst,
+    TokenDeclAst, UniqueRuleAst,
 };
 use crate::Span;
 
-/// Parsed representation of a `source <name> from "<glob>", ... [excluding "<glob>", ...] { ... }` block.
+/// Parsed representation of a `source <name> from <target> [excluding "<glob>", ...] { ... }` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceAst {
     /// Declared source block name.
@@ -17,6 +17,9 @@ pub struct SourceAst {
 
     /// Span covering the source block name.
     pub name_span: Span,
+
+    /// Optional named file set referenced by `from <SetName>`.
+    pub file_set: Option<LiteralAst>,
 
     /// Unescaped glob patterns selecting target files.
     pub includes: Vec<String>,

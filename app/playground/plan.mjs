@@ -200,6 +200,22 @@ function renderDefinitions(container, defines, expansions, query) {
   return visible.length + visibleExpansions.length;
 }
 
+function renderFileSets(container, fileSets, query) {
+  if (!fileSets?.length) return 0;
+  const visible = fileSets.filter(item => includesQuery(item, query));
+  if (!visible.length) return 0;
+  const section = planSection("File sets", visible.length,
+    "Named glob sets expanded into each referencing source before file discovery.");
+  for (const fileSet of visible) {
+    const node = dom("div", undefined, "plan-card");
+    const excludes = fileSet.excludes?.length ? ` excluding ${fileSet.excludes.join(", ")}` : "";
+    node.append(dom("strong", `${fileSet.name} = ${fileSet.includes.join(", ")}${excludes}`));
+    section.append(node);
+  }
+  container.append(section);
+  return visible.length;
+}
+
 function renderSources(container, sources, query) {
   const visible = sources.filter(item => includesQuery(item, query));
   if (!visible.length) return 0;
@@ -213,6 +229,7 @@ function renderSources(container, sources, query) {
     node.append(title);
 
     const meta = [];
+    if (item.fileSet) meta.push(`file set: ${item.fileSet}`);
     if (item.excludes?.length) meta.push(`excluding: ${item.excludes.join(", ")}`);
     if (item.presets?.length) meta.push(`presets: ${item.presets.join(", ")}`);
     meta.push(...ignoredChips(item.ignored));
@@ -298,6 +315,7 @@ export function renderPlanResults(container, plan, context) {
   let count = 0;
   count += renderImports(container, plan.imports ?? [], context.query);
   count += renderDefinitions(container, plan.defines ?? [], plan.expansions ?? [], context.query);
+  count += renderFileSets(container, plan.fileSets ?? [], context.query);
   count += renderSources(container, plan.sources ?? [], context.query);
   let stepNumber = 2;
   if (plan.crossPlan?.length) {

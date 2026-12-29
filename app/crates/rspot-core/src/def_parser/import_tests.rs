@@ -127,6 +127,6 @@ fn parse_definition_file_empty_file_reports_eof_span() {
     // Assert.
     assert_eq!(
         (error.message.as_str(), error.span),
-        ("expected 'source', 'define', or 'import'", Span::new(0, 0))
+        ("expected 'source', 'define', 'files', or 'import'", Span::new(0, 0))
     );
 }

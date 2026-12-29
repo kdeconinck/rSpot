@@ -12,6 +12,7 @@ mod error;
 mod expr_ast;
 mod fact_decl_ast;
 mod fact_rule_ast;
+mod file_set_decl_ast;
 mod group_rule_ast;
 #[cfg(test)]
 mod import_tests;
@@ -41,6 +42,7 @@ pub use error::DefParseError;
 pub use expr_ast::{CmpOp, CrossFactQueryAst, ExprAst, QuantifierKind, StringMethod};
 pub use fact_decl_ast::{ComputedFieldAst, FactDeclAst};
 pub use fact_rule_ast::FactRuleAst;
+pub use file_set_decl_ast::FileSetDeclAst;
 pub use group_rule_ast::GroupRuleAst;
 pub use interp_spec_ast::InterpSpecAst;
 pub use join_rule_ast::{FactRefAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst};

@@ -1,0 +1,4 @@
+// Shared named file sets imported by rules.rspot.
+// File sets can be declared in any imported file and referenced in any order.
+
+files ProductionCode = "**/*.cs" excluding "**/*Tests/**", "**/*.Tests.*/**", "**/obj/**", "**/bin/**"

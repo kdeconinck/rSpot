@@ -103,6 +103,16 @@ cargo run -- analyze ../examples/defines-demo/rules.rspot ../examples/defines-de
 cargo run -- test ../examples/defines-demo/rules.rspot
 ```
 
+## `files-demo` (`plan` & `analyze`)
+
+Demonstrates top-level `files` named file sets shared across `import`, extended with per-source `excluding` globs,
+and shown resolved in `rspot plan`:
+
+```sh
+cargo run -- plan ../examples/files-demo/rules.rspot
+cargo run -- analyze ../examples/files-demo/rules.rspot ../examples/files-demo/sample --no-cache
+```
+
 ## `json-config-suite` (`analyze` & `test`)
 
 Real-world JSON configuration suite checking for missing `appsettings.Development.json` companion files per directory

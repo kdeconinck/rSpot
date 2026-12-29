@@ -34,6 +34,14 @@ pub fn lower_source_with_defines(
     defines: &DefineEnv,
     interner: &mut Interner,
 ) -> Result<SourcePlan, LowerError> {
+    if let Some(set_ref) = &ast.file_set {
+        if ast.includes.is_empty() {
+            return Err(LowerError::new(
+                format!("unknown file set '{}'", set_ref.value),
+                set_ref.span,
+            ));
+        }
+    }
     let name = interner.intern(&ast.name);
     let comments = lower_comments(&ast.comments)?;
     let strings = lower_strings(&ast.strings)?;
@@ -132,6 +140,7 @@ pub fn lower_source_with_defines(
 
     Ok(SourcePlan {
         name,
+        file_set: ast.file_set.as_ref().map(|lit| lit.value.clone()),
         includes: ast.includes.clone(),
         excludes: ast.excludes.clone(),
         presets: ast.presets.clone(),

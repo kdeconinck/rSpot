@@ -264,3 +264,74 @@ source Code from "**/*.cs" {
     assert!(stdout.contains(r#"expanded: is_banned(id) => id.startsWith("tmp_")"#));
     assert!(stdout.contains("2 definitions"));
 }
+
+#[test]
+fn plan_command_displays_file_sets_and_resolved_source_globs() {
+    // Arrange.
+    let dir = temp_dir("plan_file_sets");
+    let def_path = dir.join("rules.rspot");
+    fs::write(
+        &def_path,
+        r#"
+files ProductionCode = "**/*.cs" excluding "**/*Tests/**", "**/*.Tests.*/**", "**/obj/**", "**/bin/**"
+source Api from ProductionCode excluding "**/Generated/**" {
+  warn NO_TODO forbid "TODO" message "no todo"
+}
+"#,
+    )
+    .unwrap();
+
+    // Act.
+    let out = rspot(&["plan", "--no-color", def_path.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("File sets"));
+    assert!(stdout.contains("ProductionCode = **/*.cs excluding **/*Tests/**, **/*.Tests.*/**, **/obj/**, **/bin/**"));
+    assert!(stdout.contains("from file set: ProductionCode"));
+    assert!(stdout.contains("excluding: **/*Tests/**, **/*.Tests.*/**, **/obj/**, **/bin/**, **/Generated/**"));
+    assert!(stdout.contains("1 file set"));
+}
+
+#[test]
+fn analyze_command_applies_file_set_and_source_exclusions() {
+    // Arrange.
+    let dir = temp_dir("analyze_file_sets");
+    let def_path = dir.join("rules.rspot");
+    let sample_dir = dir.join("sample");
+    fs::create_dir_all(sample_dir.join("src")).unwrap();
+    fs::create_dir_all(sample_dir.join("src/Generated")).unwrap();
+    fs::create_dir_all(sample_dir.join("AppTests")).unwrap();
+    fs::write(sample_dir.join("src/app.cs"), "// TODO live\n").unwrap();
+    fs::write(sample_dir.join("src/Generated/gen.cs"), "// TODO gen\n").unwrap();
+    fs::write(sample_dir.join("AppTests/test.cs"), "// TODO test\n").unwrap();
+    fs::write(
+        &def_path,
+        r#"
+files ProductionCode = "**/*.cs" excluding "**/*Tests/**"
+source Api from ProductionCode excluding "**/Generated/**" {
+  warn NO_TODO forbid "TODO" message "no todo"
+}
+"#,
+    )
+    .unwrap();
+
+    // Act.
+    let out = rspot(&[
+        "analyze",
+        "--no-cache",
+        "--no-color",
+        def_path.to_str().unwrap(),
+        sample_dir.to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("src/app.cs"));
+    assert!(!stdout.contains("Generated/gen.cs"));
+    assert!(!stdout.contains("AppTests/test.cs"));
+}

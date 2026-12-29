@@ -64,16 +64,29 @@ source Code from "**/*.cs" {
   `lookup`, `format`, `resolve`, `item`, `item_count`), duplicate parameters, unknown names in bodies, unknown
   definitions, wrong argument counts, and direct/indirect recursion. Errors caused by arguments point to the call.
 
-## File Selection (`source`, `from`, `excluding`)
+## File Selection (`source`, `from`, `excluding`, `files`)
 
 A `.rspot` file can contain one or more `source` blocks. Each `source` scans matching files in a single pass:
 
 ```rspot
-source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/**" {
+files ProductionCode = "**/*.cs" excluding "**/*Tests/**", "**/*.Tests.*/**", "**/obj/**", "**/bin/**"
+
+source Code from ProductionCode {
   // rules, tokens, patterns, facts, ignores...
+}
+
+source Api from ProductionCode excluding "**/Generated/**" {
+  // inherits ProductionCode exclusions and adds "**/Generated/**"
 }
 ```
 
+- Top-level `files` declarations use the same comma-separated include and `excluding` glob lists as `source`.
+- A `source` uses either one named file set or literal globs; its own `excluding` list is appended to the set's.
+- File sets expand before file discovery, and `rspot plan` displays each file set plus the name and resolved globs
+  on each referencing source.
+- Works across `import` in any order; `files`-only files are allowed; `files` remains usable as a capture, field, and
+  fact name.
+- Compile-time errors report exact positions for duplicate file set names and unknown file set references.
 - You can list multiple comma-separated globs in both `from` and `excluding`.
 - Individual rules can also exclude files with `excluding "<glob>"` placed **after** `forbid` (or `unique` /
   `for each`).

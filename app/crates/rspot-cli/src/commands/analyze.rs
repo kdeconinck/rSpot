@@ -874,6 +874,7 @@ mod tests {
 
         CompiledSuite {
             defines: Vec::new(),
+            file_sets: Vec::new(),
             expansions: Vec::new(),
             plans,
             derives,

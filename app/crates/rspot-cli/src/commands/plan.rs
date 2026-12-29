@@ -11,6 +11,7 @@ use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
     CommentSpec, CrossEvalStep, DefineExpansion, DerivedJoinKind, DerivedRule, FactDef, FactRule, ForbidRule,
     JoinExemption, JoinKind, JoinRelation, JoinRule, MessageTemplate, Severity, SourcePlan, UniqueRule, format_define,
+    format_file_set,
 };
 use rspot_output::TreeNode;
 
@@ -59,6 +60,9 @@ impl Command for PlanCommand {
         }
         if !loaded.suite.defines.is_empty() {
             render_definitions(&loaded.suite, color, io);
+        }
+        if !loaded.suite.file_sets.is_empty() {
+            render_file_sets(&loaded.suite, color, io);
         }
 
         render_extract_phase(&ctx, io);
@@ -138,6 +142,17 @@ fn render_definitions(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>
     let _ = writeln!(io.stdout, "{}\n", root.render());
 }
 
+fn render_file_sets(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) {
+    let header = Style::new().bold();
+    let mut root = TreeNode::new(header.paint("File sets", color));
+
+    for file_set in &suite.file_sets {
+        root = root.child(TreeNode::new(format_file_set(file_set)));
+    }
+
+    let _ = writeln!(io.stdout, "{}\n", root.render());
+}
+
 fn attach_expansions<'a>(
     mut node: TreeNode,
     expansions: impl IntoIterator<Item = &'a DefineExpansion>,
@@ -166,6 +181,9 @@ fn render_extract_phase(ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
         let label = format!("{}  ({})", cyan.paint(name, ctx.color), plan.includes.join(", "));
         let mut node = TreeNode::new(label);
 
+        if let Some(file_set) = &plan.file_set {
+            node = node.child(TreeNode::new(format!("from file set: {file_set}")));
+        }
         if !plan.excludes.is_empty() {
             node = node.child(TreeNode::new(format!("excluding: {}", plan.excludes.join(", "))));
         }
@@ -378,6 +396,9 @@ fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
     }
     if !suite.defines.is_empty() {
         parts.push(plural(suite.defines.len(), "definition", "definitions"));
+    }
+    if !suite.file_sets.is_empty() {
+        parts.push(plural(suite.file_sets.len(), "file set", "file sets"));
     }
     parts.push(format_rule_totals(total_rules, errors, warnings, infos));
     let _ = writeln!(io.stdout, "Summary: {}.", parts.join(", "));

@@ -12,6 +12,9 @@ pub struct SourcePlan {
     /// Interned source block name.
     pub name: Symbol,
 
+    /// Optional named file set expanded into `includes` and `excludes`.
+    pub file_set: Option<String>,
+
     /// Include globs selecting target files for this source.
     pub includes: Vec<String>,
 

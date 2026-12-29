@@ -61,7 +61,7 @@ bytes throw `RangeError`.
 | `parse(definition, file)` | Array of `{ source, data: { stream, matches, factMatches } }`. |
 | `inspect(definition, file)` | Array of `{ source, data: facts }` (local computed fields only). |
 | `inspectAll(definition, files)` | `{ facts, unique, groups, joins }` across the full workspace. |
-| `plan(def)` | `{ imports, defines, expansions, sources, crossPlan, uniqueRules, joins, groups, queries, ... }`. |
+| `plan(def)` | `{ imports, defines, fileSets, expansions, sources, crossPlan, uniqueRules, joins, groups, ... }`. |
 | `test(definition)` | Array of `{ name, passed, failure }` for single-file and multi-file inline tests. |
 | `analyze(definition, files)` | Diagnostic array sorted by path, byte offset, and rule ID. |
 | `suppressed(definition, files)` | Array of `{ diagnostic, directiveLine, reason }` for `spot:ignore` hits. |
@@ -73,8 +73,9 @@ Inside those payloads: `tokens` items are `{ id, span, text }`, `unknown` items 
 spans and `steps` items are `{ kind: "token", id, span }` or `{ kind: "skip", tokenCount, span }`).
 `facts` items are `{ name, path, dir, fileName, ext, line, span, fields }`. `inspectAll` evaluates cross-fact
 computed fields and `derive`/`transitive` rules before returning `{ source, data }` fact groups plus `unique`,
-`groups`, and `joins` traces. `plan` returns load-ordered `imports`, validated `defines` and call `expansions`,
-lowered `sources`, topologically ordered
+`groups`, and `joins` traces. `plan` returns load-ordered `imports`, validated `defines`, `fileSets`, and call
+`expansions`, lowered `sources` (with optional `fileSet` name alongside resolved `includes`/`excludes`), topologically
+ordered
 `crossPlan` steps (with `on`, `maxDepth`, `reason`, and `dependencies`), and cross-file rule metadata.
 
 Files are `{ path, text }` objects with UTF-8 text and paths relative to a virtual workspace. Backslash path

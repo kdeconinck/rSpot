@@ -12,6 +12,7 @@ mod expr;
 mod expr_fmt;
 mod fact_def;
 mod fact_rule;
+mod file_sets;
 mod forbid_rule;
 mod group_rule;
 mod inner_match;
@@ -41,6 +42,7 @@ pub use expr::{CrossFactCtx, CrossFactQuery, EvalCtx, ResolveQuery, Value, Where
 pub use expr_fmt::{format_define, format_expr_ast};
 pub use fact_def::{ComputedField, FactDef};
 pub use fact_rule::FactRule;
+pub use file_sets::{CompiledFileSet, FileSetEnv, format_file_set};
 pub use forbid_rule::ForbidRule;
 pub use group_rule::{GroupCountRef, GroupRule, GroupSumRef};
 pub use inner_match::InnerMatch;

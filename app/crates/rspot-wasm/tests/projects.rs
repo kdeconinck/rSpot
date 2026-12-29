@@ -361,3 +361,51 @@ fn analyze_imported_define_error_reports_originating_file() {
     assert!(response.contains(r#""path":"helpers.rspot""#));
     assert!(response.contains("unknown name 'missing' in definition 'bad'"));
 }
+
+#[test]
+fn plan_imported_file_sets_reports_sets_and_resolved_sources() {
+    // Arrange.
+    let project = DefinitionProject {
+        entry: "rules.rspot",
+        files: &[
+            (
+                "rules.rspot",
+                concat!(
+                    "import \"sets.rspot\"\n",
+                    "source Api from ProductionCode excluding \"**/Generated/**\" {}\n",
+                ),
+            ),
+            (
+                "sets.rspot",
+                "files ProductionCode = \"**/*.cs\" excluding \"**/*Tests/**\"\n",
+            ),
+        ],
+    };
+
+    // Act.
+    let response = execute_project("plan", &project, &[]);
+
+    // Assert.
+    assert!(response.contains(
+        r#""fileSets":[{"name":"ProductionCode","includes":["**/*.cs"],"excludes":["**/*Tests/**"]}]"#
+    ));
+    assert!(response.contains(r#""fileSet":"ProductionCode""#));
+    assert!(response.contains(r#""excludes":["**/*Tests/**","**/Generated/**"]"#));
+}
+
+#[test]
+fn analyze_imported_file_set_error_reports_originating_file() {
+    // Arrange.
+    let definitions = [
+        ("rules.rspot", "import \"sources.rspot\"\n"),
+        ("sources.rspot", "source Api from Missing {}\n"),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"sources.rspot""#));
+    assert!(response.contains(r#""message":"unknown file set 'Missing'""#));
+    assert!(response.contains(r#""span":{"start":16,"end":23}"#));
+}

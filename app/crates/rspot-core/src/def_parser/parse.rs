@@ -7,7 +7,7 @@ use super::dedent::dedent_triple_string;
 use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefineDeclAst,
     DefinitionAst, DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst,
-    GroupRuleAst,
+    FileSetDeclAst, GroupRuleAst,
     InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
     PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
     TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
@@ -27,6 +27,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     let mut parser = Parser::new(source, &tokens);
     let mut imports = Vec::new();
     let mut defines = Vec::new();
+    let mut file_sets = Vec::new();
     let mut sources = Vec::new();
     let mut derive_rules = Vec::new();
     let mut join_rules = Vec::new();
@@ -44,6 +45,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
         match token.span.slice(source) {
             "import" => imports.push(parser.parse_import()?),
             "define" => defines.push(parser.parse_define_decl()?),
+            "files" => file_sets.push(parser.parse_file_set_decl()?),
             "source" => sources.push(parser.parse_source()?),
             "derive" => derive_rules.push(parser.parse_derive_rule()?),
             "error" | "warn" | "info" => {
@@ -66,9 +68,9 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     }
 
     parser.expect_eof()?;
-    if imports.is_empty() && defines.is_empty() && sources.is_empty() {
+    if imports.is_empty() && defines.is_empty() && file_sets.is_empty() && sources.is_empty() {
         return Err(DefParseError::new(
-            "expected 'source', 'define', or 'import'",
+            "expected 'source', 'define', 'files', or 'import'",
             parser.eof_span(),
         ));
     }
@@ -77,6 +79,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     Ok(DefinitionAst {
         imports,
         defines,
+        file_sets,
         source: sources.next(),
         extra_sources: sources.collect(),
         derive_rules,
@@ -167,11 +170,37 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn parse_file_set_decl(&mut self) -> Result<FileSetDeclAst, DefParseError> {
+        self.expect_keyword("files")?;
+        let name_token = self.expect_kind(DefTokenKind::Ident, "a file set name")?;
+        self.expect_kind(DefTokenKind::Equals, "'='")?;
+        let includes = self.parse_string_list("a file glob string")?;
+        let excludes = self.parse_optional_excludes()?;
+
+        Ok(FileSetDeclAst {
+            name: name_token.span.slice(self.source).to_string(),
+            name_span: name_token.span,
+            includes,
+            excludes,
+        })
+    }
+
     fn parse_source(&mut self) -> Result<SourceAst, DefParseError> {
         self.expect_keyword("source")?;
         let name_token = self.expect_kind(DefTokenKind::Ident, "a source name")?;
         self.expect_keyword("from")?;
-        let includes = self.parse_string_list("a file glob string")?;
+        let (file_set, includes) = if self.peek().is_some_and(|token| token.kind == DefTokenKind::Ident) {
+            let set_token = self.expect_kind(DefTokenKind::Ident, "a file set name")?;
+            (
+                Some(LiteralAst {
+                    value: set_token.span.slice(self.source).to_string(),
+                    span: set_token.span,
+                }),
+                Vec::new(),
+            )
+        } else {
+            (None, self.parse_string_list("a file glob string")?)
+        };
         let excludes = self.parse_optional_excludes()?;
         self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
 
@@ -240,6 +269,7 @@ impl<'a> Parser<'a> {
         Ok(SourceAst {
             name: name_token.span.slice(self.source).to_string(),
             name_span: name_token.span,
+            file_set,
             includes,
             excludes,
             presets: preset_names,
@@ -3130,5 +3160,73 @@ source s from "*.s" {
             Some(crate::ExprAst::Compare { left, .. })
                 if matches!(left.as_ref(), crate::ExprAst::Capture { name, .. } if name == "define")
         ));
+    }
+
+    #[test]
+    fn parse_definition_file_files_only_is_valid() {
+        // Arrange.
+        let source = r#"files ProductionCode = "**/*.cs" excluding "**/obj/**", "**/bin/**""#;
+
+        // Act.
+        let parsed = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert_eq!(parsed.file_sets.len(), 1);
+        assert_eq!(parsed.file_sets[0].name, "ProductionCode");
+        assert_eq!(parsed.file_sets[0].includes, vec!["**/*.cs"]);
+        assert_eq!(parsed.file_sets[0].excludes, vec!["**/obj/**", "**/bin/**"]);
+    }
+
+    #[test]
+    fn parse_definition_file_source_from_file_set_preserves_reference_and_excludes() {
+        // Arrange.
+        let source = r#"
+files ProductionCode = "**/*.cs"
+source Api from ProductionCode excluding "**/Generated/**" {}
+"#;
+
+        // Act.
+        let parsed = super::parse_definition_file(source).unwrap();
+        let src = parsed.source.unwrap();
+
+        // Assert.
+        assert_eq!(src.file_set.as_ref().map(|lit| lit.value.as_str()), Some("ProductionCode"));
+        assert!(src.includes.is_empty());
+        assert_eq!(src.excludes, vec!["**/Generated/**"]);
+    }
+
+    #[test]
+    fn parse_definition_file_source_mixing_file_set_and_glob_reports_comma_span() {
+        // Arrange.
+        let source = r#"source Api from ProductionCode, "**/*.cs" {}"#;
+
+        // Act.
+        let err = super::parse_definition_file(source).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "expected '{', found ','");
+        assert_eq!(err.span, crate::Span::new(30, 31));
+    }
+
+    #[test]
+    fn parse_definition_file_files_remains_usable_as_capture_field_and_fact_name() {
+        // Arrange.
+        let source = r#"
+source s from "*.s" {
+  fact files match files:ident {
+    files = files
+  }
+  warn R for each f in files where f.files == "x" message "{f.files}"
+}
+"#;
+
+        // Act.
+        let parsed = super::parse_definition_file(source).unwrap();
+        let src = parsed.source.unwrap();
+
+        // Assert.
+        assert_eq!(src.fact_decls[0].name, "files");
+        assert_eq!(src.fact_decls[0].computed[0].name, "files");
+        assert_eq!(src.fact_rules[0].fact_name, "files");
     }
 }

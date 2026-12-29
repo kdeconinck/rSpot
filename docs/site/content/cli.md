@@ -93,11 +93,13 @@ Prints the compiled pipeline in ordered phases without scanning target files:
 1. **Definition files (load order)** when imports are present.
 2. **Definitions** when `define` named expressions are declared, with inline `expanded:` lines showing what each call
    expands to on the owning fact field or rule.
-3. **Scan & extract**: each `source` block's globs, exclusions, presets, ignore directives, facts (including computed
+3. **File sets** when `files` declarations exist, showing each set's include and `excluding` globs and marking each
+   referencing source with its file set name and resolved globs.
+4. **Scan & extract**: each `source` block's globs, exclusions, presets, ignore directives, facts (including computed
    and cross-fact fields), and per-file rules with tags, exclusions, and `why` text.
-4. **Derive & compute (topological order)** when cross-fact computed fields or `derive` rules exist, showing
+5. **Derive & compute (topological order)** when cross-fact computed fields or `derive` rules exist, showing
    dependencies and why each step runs.
-5. **Cross-file & cross-source rules** for `unique`, deferred `for each`, joins (with `unless` clauses), `group`,
+6. **Cross-file & cross-source rules** for `unique`, deferred `for each`, joins (with `unless` clauses), `group`,
    and top-level `for each` queries.
 
 | Option | Default | Behavior |

@@ -6,12 +6,12 @@
 use std::collections::BTreeMap;
 
 use rspot_core::{
-    CommentSpec, CompiledDefine, CrossEvalPlan, CrossEvalStep, DefineExpansion, DerivedJoinKind, DerivedRule,
-    Diagnostic, EvalError, FactDef, FactInstance, GroupRule, GroupTrace, IgnoreRules, Interner, JoinExemption,
-    JoinKind, JoinRelation, JoinRule, JoinTrace, MatchedStep, MessageTemplate, QueryRule, RequireAnyRule, Severity,
-    SkippedKind, SkippedSpan, SourceFile, SourcePlan, SourceTable, Span, SuppressedDiagnostic, TestOutcome, TestResult,
-    TokenStream, TracedFactMatch, TracedRuleMatch, UniqueBucket, extract_facts, format_expr_ast,
-    lex_literals_with_skipped, parse_source_trace,
+    CommentSpec, CompiledDefine, CompiledFileSet, CrossEvalPlan, CrossEvalStep, DefineExpansion, DerivedJoinKind,
+    DerivedRule, Diagnostic, EvalError, FactDef, FactInstance, GroupRule, GroupTrace, IgnoreRules, Interner,
+    JoinExemption, JoinKind, JoinRelation, JoinRule, JoinTrace, MatchedStep, MessageTemplate, QueryRule,
+    RequireAnyRule, Severity, SkippedKind, SkippedSpan, SourceFile, SourcePlan, SourceTable, Span,
+    SuppressedDiagnostic, TestOutcome, TestResult, TokenStream, TracedFactMatch, TracedRuleMatch, UniqueBucket,
+    extract_facts, format_expr_ast, lex_literals_with_skipped, parse_source_trace,
 };
 
 use crate::engine::ImportEntry;
@@ -63,6 +63,7 @@ pub(crate) fn debug(
 pub(crate) fn plan(
     imports: &[ImportEntry],
     defines: &[CompiledDefine],
+    file_sets: &[CompiledFileSet],
     expansions: &[DefineExpansion],
     plans: &[SourcePlan],
     derives: &[DerivedRule],
@@ -78,6 +79,13 @@ pub(crate) fn plan(
             ("name", string(&def.name)),
             ("params", array(def.params.iter().map(|param| string(param)))),
             ("body", string(&format_expr_ast(&def.body))),
+        ])
+    });
+    let file_set_rows = file_sets.iter().map(|file_set| {
+        object([
+            ("name", string(&file_set.name)),
+            ("includes", array(file_set.includes.iter().map(|glob| string(glob)))),
+            ("excludes", array(file_set.excludes.iter().map(|glob| string(glob)))),
         ])
     });
     let expansion_rows = expansions.iter().map(|entry| {
@@ -114,6 +122,10 @@ pub(crate) fn plan(
         ]);
         object([
             ("name", string(interner.resolve(item.name))),
+            (
+                "fileSet",
+                item.file_set.as_deref().map_or_else(|| "null".into(), string),
+            ),
             ("includes", array(item.includes.iter().map(|glob| string(glob)))),
             ("excludes", array(item.excludes.iter().map(|glob| string(glob)))),
             ("presets", array(item.presets.iter().map(|name| string(name)))),
@@ -214,6 +226,7 @@ pub(crate) fn plan(
     object([
         ("imports", array(import_rows)),
         ("defines", array(define_rows)),
+        ("fileSets", array(file_set_rows)),
         ("expansions", array(expansion_rows)),
         ("sources", array(source_rows)),
         ("crossPlan", array(cross_rows)),

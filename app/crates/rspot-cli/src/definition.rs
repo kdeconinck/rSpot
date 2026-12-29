@@ -13,11 +13,11 @@ use std::fmt::Write;
 use std::path::Path;
 
 use rspot_core::{
-    CompiledDefine, CrossEvalPlan, DefineEnv, DefineExpansion, DefinitionAst, DerivedRule, ErrorOrigin, GroupRule,
-    Interner, JoinRule, LineMap, LocatedLowerError, QueryRule, RequireAnyRule, SourcePlan, Span,
-    collect_define_expansions, lower_cross_fact_plan_located, lower_derived_rules_located_with_defines,
-    lower_group_rules_with_defines, lower_join_rules_with_defines, lower_query_rules_with_defines,
-    lower_require_any_rules, lower_source_with_defines,
+    CompiledDefine, CompiledFileSet, CrossEvalPlan, DefineEnv, DefineExpansion, DefinitionAst, DerivedRule,
+    ErrorOrigin, FileSetEnv, GroupRule, Interner, JoinRule, LineMap, LocatedLowerError, QueryRule, RequireAnyRule,
+    SourcePlan, Span, collect_define_expansions, lower_cross_fact_plan_located,
+    lower_derived_rules_located_with_defines, lower_group_rules_with_defines, lower_join_rules_with_defines,
+    lower_query_rules_with_defines, lower_require_any_rules, lower_source_with_defines,
 };
 
 use imports::{DefinitionFile, load_files};
@@ -46,6 +46,8 @@ pub struct LoadedDefinition {
 pub struct CompiledSuite {
     /// Validated `define` declarations shared across all imported files.
     pub defines: Vec<CompiledDefine>,
+    /// Validated `files` declarations shared across all imported files.
+    pub file_sets: Vec<CompiledFileSet>,
     /// Recorded call expansions for `rspot plan`.
     pub expansions: Vec<DefineExpansion>,
     /// Lowered plans for every `source` block in declaration order.
@@ -116,14 +118,36 @@ pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
 fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
     let mut all_define_asts = Vec::new();
     let mut define_files = Vec::new();
+    let mut all_file_set_asts = Vec::new();
+    let mut file_set_files = Vec::new();
     for (file_idx, file) in files.iter().enumerate() {
         for decl in &file.ast.defines {
             all_define_asts.push(decl.clone());
             define_files.push(file_idx);
         }
+        for decl in &file.ast.file_sets {
+            all_file_set_asts.push(decl.clone());
+            file_set_files.push(file_idx);
+        }
     }
-    let defines = DefineEnv::compile(&all_define_asts)
-        .map_err(|err| format_located_error(files, &[], &[], &define_files, &err))?;
+    let defines = DefineEnv::compile(&all_define_asts).map_err(|err| {
+        let origin_files = ErrorFiles {
+            sources: &[],
+            derives: &[],
+            defines: &define_files,
+            file_sets: &file_set_files,
+        };
+        format_located_error(files, &origin_files, &err)
+    })?;
+    let file_sets = FileSetEnv::compile(&all_file_set_asts).map_err(|err| {
+        let origin_files = ErrorFiles {
+            sources: &[],
+            derives: &[],
+            defines: &define_files,
+            file_sets: &file_set_files,
+        };
+        format_located_error(files, &origin_files, &err)
+    })?;
 
     let mut interner = Interner::new();
     let mut plans = Vec::new();
@@ -135,7 +159,10 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
                 let message = format!("duplicate source '{}'", source.name);
                 return Err(format_span_error(&file.path, &file.text, &message, source.name_span));
             }
-            let plan = lower_source_with_defines(source, &defines, &mut interner)
+            let resolved = file_sets
+                .resolve_source(source)
+                .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+            let plan = lower_source_with_defines(&resolved, &defines, &mut interner)
                 .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
             plans.push(plan);
             source_files.push(file_idx);
@@ -150,11 +177,25 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
         }
     }
     let (derives, derive_order) =
-        lower_derived_rules_located_with_defines(&all_derive_asts, &plans, &defines, &interner)
-            .map_err(|err| format_located_error(files, &source_files, &derive_ast_files, &define_files, &err))?;
+        lower_derived_rules_located_with_defines(&all_derive_asts, &plans, &defines, &interner).map_err(|err| {
+            let origin_files = ErrorFiles {
+                sources: &source_files,
+                derives: &derive_ast_files,
+                defines: &define_files,
+                file_sets: &file_set_files,
+            };
+            format_located_error(files, &origin_files, &err)
+        })?;
     let derive_files: Vec<usize> = derive_order.into_iter().map(|idx| derive_ast_files[idx]).collect();
-    let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner)
-        .map_err(|err| format_located_error(files, &source_files, &derive_files, &define_files, &err))?;
+    let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner).map_err(|err| {
+        let origin_files = ErrorFiles {
+            sources: &source_files,
+            derives: &derive_files,
+            defines: &define_files,
+            file_sets: &file_set_files,
+        };
+        format_located_error(files, &origin_files, &err)
+    })?;
     let mut joins = Vec::new();
     let mut groups = Vec::new();
     let mut queries = Vec::new();
@@ -193,6 +234,7 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
     );
     Ok(CompiledSuite {
         defines: defines.defs().to_vec(),
+        file_sets: file_sets.sets().to_vec(),
         expansions,
         plans,
         derives,
@@ -218,6 +260,7 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
     let mut ast = DefinitionAst {
         imports: Vec::new(),
         defines: Vec::new(),
+        file_sets: Vec::new(),
         source: None,
         extra_sources: Vec::new(),
         derive_rules: Vec::new(),
@@ -239,6 +282,7 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
         }
         ast.derive_rules.extend(local.derive_rules);
         ast.defines.extend(local.defines);
+        ast.file_sets.extend(local.file_sets);
         ast.join_rules.extend(local.join_rules);
         ast.group_rules.extend(local.group_rules);
         ast.query_rules.extend(local.query_rules);
@@ -249,17 +293,19 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
     ast
 }
 
-fn format_located_error(
-    files: &[DefinitionFile],
-    source_files: &[usize],
-    derive_files: &[usize],
-    define_files: &[usize],
-    err: &LocatedLowerError,
-) -> String {
+struct ErrorFiles<'a> {
+    sources: &'a [usize],
+    derives: &'a [usize],
+    defines: &'a [usize],
+    file_sets: &'a [usize],
+}
+
+fn format_located_error(files: &[DefinitionFile], origins: &ErrorFiles<'_>, err: &LocatedLowerError) -> String {
     let file_idx = match err.origin {
-        ErrorOrigin::Source(idx) => source_files[idx],
-        ErrorOrigin::Derive(idx) => derive_files[idx],
-        ErrorOrigin::Define(idx) => define_files[idx],
+        ErrorOrigin::Source(idx) => origins.sources[idx],
+        ErrorOrigin::Derive(idx) => origins.derives[idx],
+        ErrorOrigin::Define(idx) => origins.defines[idx],
+        ErrorOrigin::FileSet(idx) => origins.file_sets[idx],
     };
     let file = &files[file_idx];
     format_span_error(&file.path, &file.text, &err.error.message, err.error.span)

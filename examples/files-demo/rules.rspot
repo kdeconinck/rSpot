@@ -1,0 +1,14 @@
+// Demonstrates top-level 'files' named file sets shared across imports.
+// Run 'rspot plan ../examples/files-demo/rules.rspot' to inspect file sets and resolved globs.
+
+import "file-sets.rspot"
+
+source Code from ProductionCode {
+  preset csharp
+  warn NO_THREAD_SLEEP forbid "Thread" "." "Sleep" message "Avoid blocking threads in production code."
+}
+
+source Api from ProductionCode excluding "**/Generated/**" {
+  preset csharp
+  warn NO_CONSOLE_WRITE forbid "Console" "." "WriteLine" message "Use structured logging instead of Console.WriteLine."
+}

@@ -64,6 +64,28 @@ source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/*
 }
 ```
 
+You can also name reusable glob lists at the top level with `files`:
+
+```rspot
+files ProductionCode = "**/*.cs" excluding "**/*Tests/**", "**/*.Tests.*/**", "**/obj/**", "**/bin/**"
+
+source Code from ProductionCode {
+  // scans ProductionCode
+}
+
+source Api from ProductionCode excluding "**/Generated/**" {
+  // scans ProductionCode and also excludes "**/Generated/**"
+}
+```
+
+- `files` is a top-level declaration with the same comma-separated include and `excluding` glob lists as `source`.
+- A `source` uses either one named file set or literal globs (never both in the same `from` list). Its own `excluding`
+  globs are appended to the set's exclusions.
+- Named file sets are replaced with their globs before file discovery; `rspot plan` prints each file set declaration
+  along with the set name and resolved globs on every referencing source.
+- File sets work across `import` in any order, and files may contain only `files` declarations.
+- `files` stays usable as a capture, field, and fact name.
+- Compile-time errors report exact positions for duplicate file set names and unknown file set references.
 - You can list multiple comma-separated globs in both `from` and `excluding`.
 - Individual rules can also exclude files with `excluding "<glob>"` placed **after** `forbid` (or `unique` /
   `for each`).
