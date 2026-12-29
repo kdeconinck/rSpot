@@ -227,6 +227,36 @@ warn NO_GET
 reserved word inside patterns. `forbid` rules cannot reference `file.*`, `line`, `end_line`, or `span` in `where`
 or templates.
 
+#### Automatic fixes (`fix`)
+
+`forbid` rules can attach a single safe edit after `message` (and optional `why`), before optional `tags`:
+
+```rspot
+warn USE_MAP_GET
+  forbid "app" "." verb:ident
+  where verb == "Get"
+  report verb
+  message "Use MapGet instead of '{verb}'."
+  why "Standardize route registration calls."
+  fix "MapGet"
+  tags "style"
+```
+
+Supported forms (with `fix`, `delete`, `before`, `after`, and `with` as contextual keywords):
+
+| Form | Effect |
+| --- | --- |
+| `fix "<template>"` | Replaces the diagnostic span (`report` if set, else the whole match). |
+| `fix <capture> with "<template>"` | Replaces the named capture span. |
+| `fix before [<capture>] "<template>"` | Inserts immediately before the target span. |
+| `fix after [<capture>] "<template>"` | Inserts immediately after the target span. |
+| `fix delete [<capture>]` | Deletes the target span. |
+
+Templates reuse `message` interpolation (`{capture}` and chained string helpers), stay strictly literal with no
+automatic indentation, decode `\n`, `\r`, `\t`, `\\`, and `\"`, and accept dedented `"""..."""` strings. Target
+captures and placeholders must be guaranteed bound on every match. Apply fixes with `rspot analyze --fix`; default
+runs never modify files. `rspot plan` prints each lowered `fix:` clause.
+
 ### 2. `fact` & `for each` (structured extraction + rules)
 
 **When to use it:** Extract named records once when you need computed flags, duplicate detection, counts, or joins

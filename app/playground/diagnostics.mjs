@@ -27,6 +27,7 @@ function diagnosticCard(item, context) {
   const content = dom("div");
   const title = dom("div", undefined, "diagnostic-title");
   title.append(dom("span", item.message, "diagnostic-message"), dom("span", item.ruleId, "rule-id"));
+  if (item.fix) title.append(dom("span", "fix available", "fix-pill"));
   content.append(title);
   const position = item.startLine ? `${item.startLine}:${item.startColumn}`
     : item.span ? `${item.span.start}..${item.span.end}` : "";

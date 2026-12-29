@@ -63,7 +63,9 @@ rspot analyze policies/rules.rspot . --group-by diagnostic --show-snippets
 
 JSON has `version: 1`, `diagnostics`, and `summary` (`files`, `errors`, `warnings`, `info`). Diagnostics contain
 `ruleId`, `severity`, `path`, `span` (`start`, `end`), `startLine`, `startColumn`, `endLine`, `endColumn`, `message`,
-and nullable `why`. Unlocated repository-level findings (`require any`) set all location fields to `null` in JSON,
+and nullable `why`. When running without `--fix`, diagnostics with a rule `fix` also include `fix` (`span` and
+`replacement`) in JSON and a standard SARIF 2.1.0 `fixes` array. Unlocated repository-level findings (`require any`) set
+all location fields to `null` in JSON,
 omit `locations` in SARIF, omit `file`/`line`/`endLine` in GitHub output, and appear under `Repository` in text and
 HTML reports. Spans are zero-based UTF-8 byte ranges with exclusive ends. Lines and columns are one-based;
 columns count Unicode characters. SARIF 2.1.0 (`$schema`, `version: "2.1.0"`, `tool.driver.{name,version}`,
@@ -139,8 +141,10 @@ are merged with the current collection. Rule indices, artifact indices, and dire
 project-level results without physical locations are retained. Plain-text messages are preferred, and Markdown
 messages are shown as literal text. Imported `contextRegion.snippet.text` is preferred over `region.snippet.text`.
 The dashboard uses each run's column convention to highlight matches, including Unicode characters and multiline
-regions. Importing a report with snippets enriches matching findings without counting them again. The dashboard
-does not render fixes or code flows, and does not fetch source files when snippets are missing.
+regions. Importing a report with snippets enriches matching findings without counting them again. Findings whose
+SARIF result includes `fixes` display a read-only `fix available` pill next to the rule ID; running
+`rspot analyze --fix` omits `fixes` so the pill is hidden. The dashboard does not apply fixes or render code flows,
+and does not fetch source files when snippets are missing.
 
 Matching tool names, rule IDs, severity, messages, explanations, and physical locations identify duplicates.
 Duplicates retain their report names and count once. Paths are not rebased across different checkout roots,

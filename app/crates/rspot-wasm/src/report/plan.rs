@@ -384,6 +384,7 @@ fn plan_forbid_rule(rule: &rspot_core::ForbidRule, interner: &Interner) -> Strin
     if let Some(capture) = &rule.report {
         detail.push_str(&format!(" · report {capture}"));
     }
+    let fix_text = rule.fix.as_ref().map(rspot_core::FixSpec::display_text);
     object([
         ("id", string(interner.resolve(rule.id))),
         ("severity", string(severity_label(rule.severity))),
@@ -394,6 +395,7 @@ fn plan_forbid_rule(rule: &rspot_core::ForbidRule, interner: &Interner) -> Strin
         ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
         ("excludes", array(rule.excludes.iter().map(|glob| string(glob)))),
         ("why", optional_template(rule.why.as_ref())),
+        ("fix", opt_string(fix_text.as_deref())),
     ])
 }
 

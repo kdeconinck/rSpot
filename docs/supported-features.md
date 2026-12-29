@@ -18,7 +18,11 @@ Color output is enabled automatically when stdout is a terminal, disabled when p
 non-empty value, and always disabled with `-n` / `--no-color`.
 
 `analyze` supports `--format text|json|sarif|html|github`, `-g`/`--group-by file|diagnostic`, `--show-snippets`,
-`--show-suppressed`, `--select`, `--ignore`, `--severity`, `--baseline`, `--write-baseline`, and `--no-cache`.
+`--show-suppressed`, `--select`, `--ignore`, `--severity`, `--baseline`, `--write-baseline`, `--fix`, and `--no-cache`.
+`--fix` applies declared `forbid` rule fixes per file in a bounded loop (10 passes) with cycle rollback, respecting
+filters, inline suppressions, and baselines; it cannot be combined with `--write-baseline`. Without `--fix`, JSON
+emits `fix` objects, SARIF emits `fixes`, and the HTML dashboard shows a read-only `fix available` pill next to the
+rule ID (omitted whenever `--fix` is used).
 `--show-snippets` adds source lines, caret underlines, and rule explanations to text findings, and embeds matched text
 and nearby context in SARIF and HTML reports. JSON, SARIF, HTML, and GitHub emit reports without the terminal banner
 or color. The HTML dashboard supports local SARIF import, duplicate merging, filters, and saving the combined file.
@@ -215,6 +219,13 @@ warn NO_GET
 `report` must name a capture bound on every match and cannot be combined with a nested `match`. `report` is a
 reserved word inside patterns. `forbid` rules cannot reference `file.*`, `line`, `end_line`, or `span` in `where`
 or templates.
+
+`forbid` rules also accept an optional single-edit `fix` clause after `message` (and optional `why`), before optional
+`tags`: `fix "<template>"`, `fix <capture> with "<template>"`, `fix before [<capture>] "<template>"`,
+`fix after [<capture>] "<template>"`, or `fix delete [<capture>]`. All declared fixes are treated as safe, templates
+stay strictly literal (decoding `\n`, `\r`, `\t`, `\\`, `\"` and supporting `"""..."""`), and `rspot plan` prints
+each lowered `fix:` clause. Inline tests can assert fixed output and convergence with
+`expect RULE at <line> fix """..."""`.
 
 ### 2. `fact` & `for each` (structured extraction + rules)
 

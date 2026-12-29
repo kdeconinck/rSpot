@@ -60,7 +60,7 @@ mod tests {
             concat!(
                 r#"{"ok":true,"result":[{"ruleId":"A","severity":"warn","path":"a.txt","#,
                 r#""span":{"start":0,"end":1},"startLine":1,"startColumn":1,"endLine":1,"endColumn":2,"#,
-                r#""message":"found","why":null}]}"#,
+                r#""message":"found","why":null,"fix":null}]}"#,
             )
         );
     }

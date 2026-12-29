@@ -365,3 +365,30 @@ source S from "*.s" {
         "analyze_fact_err: {analyze_fact_err}"
     );
 }
+
+#[test]
+fn plan_and_analyze_serialize_rule_fix_and_diagnostic_edit() {
+    // Arrange.
+    let def = r#"
+source S from "*.s" {
+  warn USE_MAP_GET
+    forbid "app" "." verb:ident
+    where verb == "Get"
+    report verb
+    message "Use MapGet."
+    fix "MapGet"
+}
+"#;
+    let files = [("a.s", "app.Get()")];
+
+    // Act.
+    let plan = execute("plan", def, &[]);
+    let analyzed = execute("analyze", def, &files);
+
+    // Assert.
+    assert!(plan.contains(r#""fix":"\"MapGet\"""#), "plan: {plan}");
+    assert!(
+        analyzed.contains(r#""fix":{"span":{"start":4,"end":7},"replacement":"MapGet"}"#),
+        "analyzed: {analyzed}"
+    );
+}

@@ -110,8 +110,9 @@ files. No imports are fetched or loaded from the host filesystem. Legacy string 
 
 Spans contain zero-based UTF-8 byte offsets with exclusive ends. Diagnostic positions are one-based lines and
 Unicode character columns. Severities are `error`, `warn`, and `info`. Diagnostics include rule ID, file path,
-span, start/end positions (all `null` for unlocated `require any` findings), interpolated message, and nullable
-`why`. Parse matches retain captures and token/skip
+span, start/end positions (all `null` for unlocated `require any` findings), interpolated message, nullable
+`why`, and nullable `fix` (`{ span, replacement }`). `plan` rule entries on `forbid` rules include nullable `fix`
+display text. Parse matches retain captures and token/skip
 steps. Facts retain typed fields and file metadata. Token definitions include IDs and Rust debug labels for their
 lowered patterns; treat these labels as display text rather than a stable machine-readable grammar.
 

@@ -245,6 +245,8 @@ kbd { font: var(--font-small) var(--code-font); padding: 4px 6px; border: 1px so
 .diagnostic-title { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 12px; }
 .rule-id { font: var(--font-small) var(--code-font); border-radius: 3px; color: var(--muted);
   background: var(--soft); padding: 2px 5px; max-width: 100%; overflow-wrap: anywhere; }
+.fix-pill { font: var(--font-small) var(--code-font); color: var(--positive); border: 1px solid currentColor;
+  border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
 .diagnostic-message { font-weight: 550; overflow-wrap: anywhere; }
 .diagnostic-location { display: block; max-width: 100%; font: var(--font-small) var(--code-font);
   color: var(--blue); margin-top: 8px; padding: 0; text-align: left; overflow-wrap: anywhere; }

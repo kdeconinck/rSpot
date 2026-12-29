@@ -82,7 +82,7 @@ The five views answer different debugging questions:
 
 | View | Scope | Shows |
 | --- | --- | --- |
-| Findings | Every source file | Severity, rule ID, location, source preview, and why text. |
+| Findings | Every source file | Severity, rule ID, `fix available` pill, location, preview, and why text. |
 | Tokens | Active file | Recognized tokens, lowered token definitions, unknown text, and byte spans. |
 | Parse tree | Active file | Matched pattern rules, captures, token steps, and explicit skips. |
 | Facts | Active file | Selectable record cards and a typed field and metadata inspector. |

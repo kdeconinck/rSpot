@@ -17,7 +17,7 @@ See [Start with Docker](installation.md#start-with-docker) to mount your files a
 ```sh
 rspot analyze <def> <dir> [--format text|json|sarif|html|github] [--group-by file|diagnostic]
   [--select <list>] [--ignore <list>] [--severity info|warn|error]
-  [--baseline <file> | --write-baseline <file>] [--show-snippets] [--show-suppressed]
+  [--baseline <file> | --write-baseline <file>] [--fix] [--show-snippets] [--show-suppressed]
   [--no-cache] [-n|--no-color]
 ```
 
@@ -47,6 +47,7 @@ and exit-code calculation. See [rule tags](language.md#rule-tags) for declaratio
 | `--show-suppressed` | Off | List findings suppressed by inline `spot:ignore` comments and reasons in text output. |
 | `--baseline` | Off | Ignore findings recorded in a baseline JSON file (fails only on new errors). |
 | `--write-baseline` | Off | Write current findings to a baseline JSON file and exit `0`. |
+| `--fix` | Off | Apply declared rule fixes (10-pass cap, cycle rollback; not with `--write-baseline`). |
 | `--no-cache` | Off | Bypass per-file cache reads and writes. |
 | `-n`, `--no-color` | Automatic | Disable terminal escape colors. |
 | `-h`, `--help` | — | Show command usage. |

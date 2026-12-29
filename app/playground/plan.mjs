@@ -34,7 +34,7 @@ function collectCrossRules(plan) {
       items.push({
         id: rule.id, severity: rule.severity, kind: "deferred",
         detail: `${rule.detail} [after derive/compute]`,
-        tags: rule.tags ?? [], excludes: rule.excludes ?? [], exemptions: [], why: rule.why, raw: rule,
+        tags: rule.tags ?? [], excludes: rule.excludes ?? [], exemptions: [], why: rule.why, fix: rule.fix, raw: rule,
       });
     }
   }
@@ -136,6 +136,7 @@ function renderRuleRow(rule) {
     row.append(list);
   }
   if (rule.why) row.append(dom("p", `Why: ${rule.why}`, "plan-why"));
+  if (rule.fix) row.append(dom("p", `Fix: ${rule.fix}`, "plan-why"));
   return row;
 }
 

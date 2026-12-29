@@ -71,6 +71,21 @@ Use one `expect` per test block. Prefer separate tests over a large mixed snippe
 reasons. `expect none` checks that all active rules stay quiet on that snippet, making it a useful regression check.
 For repository-level `require any` rules (which have no file or line), write `expect RULE` without `at <line>`.
 
+To verify a rule's `fix` output and confirm cycle-free convergence, append `fix """..."""` (or a single-line string):
+
+```rspot
+test "Adds blank line before rule." on api """
+  rule A {}
+  rule B {}
+""" expect BLANK_LINE_BEFORE_RULE at 2 fix """
+  rule A {}
+
+  rule B {}
+"""
+```
+
+`fix` cannot be combined with `expect none`.
+
 ## Diagnose a failed test
 
 Read the named test and the unexpected diagnostic first. Reproduce the snippet as an input file and run the
