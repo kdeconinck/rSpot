@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::lexer::{CommentSpan, scan_comments};
-use crate::{Diagnostic, IgnoreRules, Interner, SourceFile, SourceId, SourcePlan, SourceTable};
+use crate::{Diagnostic, IgnoreRules, Interner, SourceFile, SourceId, SourcePlan, SourceTable, Span};
 
 const DIRECTIVE: &str = "spot:ignore";
 
@@ -168,9 +168,8 @@ pub fn filter_suppressed_diagnostics(
 
 fn resolve_target_lines(file: &SourceFile, comment: CommentSpan) -> Vec<u32> {
     let text = file.text();
-    let start_line = file.position(comment.outer_start as u32).line;
-    let end_offset = comment.outer_end.saturating_sub(1).max(comment.outer_start);
-    let end_line = file.position(end_offset as u32).line;
+    let start_line = file.line_at(comment.outer_start as u32);
+    let end_line = file.end_line(Span::new(comment.outer_start as u32, comment.outer_end as u32));
     let code_before = has_code_before_on_line(text, comment.outer_start);
     let code_after = has_code_after_on_line(text, comment.outer_end);
 
@@ -591,6 +590,24 @@ mod tests {
 
         // Assert.
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn collect_suppressions_comment_ending_with_multibyte_char_targets_next_line() {
+        // Arrange.
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.cs", "// spot:ignore NO_TODO -- café —\nTODO\n");
+        let comments = line_and_block_comments();
+        let ignore = IgnoreRules {
+            comments: &comments,
+            ..IgnoreRules::default()
+        };
+
+        // Act.
+        let found = collect_suppressions(sources.get(id), ignore);
+
+        // Assert.
+        assert_eq!(found[0].line, 2);
     }
 
     #[test]

@@ -1094,3 +1094,28 @@ source txt from "**/*.txt" {
             && stdout.contains("NO_FIXME")
     );
 }
+
+#[test]
+fn analyze_comment_ending_with_multibyte_char_reports_warning() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_multibyte_comment");
+    ws.write(
+        "rules.rspot",
+        r#"
+source S from "**/*.cs" {
+  preset csharp
+  warn R forbid "BAD" message "x"
+}
+"#,
+    );
+    ws.write("src/a.cs", "BAD\n// a —\nint x;\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(0) && stdout.contains("0 error(s), 1 warning(s), 0 info") && stdout.contains("R")
+    );
+}
