@@ -51,6 +51,7 @@ impl Engine {
 
     pub(crate) fn execute(&self, operation: &str, files: &[(&str, &str)]) -> Result<String, Vec<String>> {
         let sources = virtual_files(files)?;
+
         match operation {
             "test" => Ok(self.tests()),
             "plan" => Ok(report::plan(&report::PlanReport {
@@ -83,16 +84,20 @@ impl Engine {
                 None,
             )]);
         }
+
         let file = sources.get(rspot_core::SourceId(0));
         let mut results = Vec::new();
+
         for plan in self.plans.iter().filter(|plan| plan.matches_path(file.path())) {
             let result =
                 report::debug(operation, plan, file, &self.interner).map_err(|errors| self.eval_errors(errors))?;
+
             results.push(json::object([
                 ("source", json::string(self.interner.resolve(plan.name))),
                 ("data", result),
             ]));
         }
+
         if results.is_empty() {
             return Err(vec![report::error(
                 "request",
@@ -100,22 +105,26 @@ impl Engine {
                 None,
             )]);
         }
+
         Ok(json::array(results))
     }
 
     fn inspect_all(&self, sources: &SourceTable) -> Result<String, Vec<String>> {
         let mut errors = Vec::new();
         let mut facts_by_source = self.extract_all_facts(sources, &mut errors);
+
         if !self.cross_plan.is_empty()
             && let Err(found) = evaluate_cross_plan(&self.cross_plan, &self.plans, &self.derives, &mut facts_by_source)
         {
             errors.extend(found);
         }
+
         if !errors.is_empty() {
             return Err(self.eval_errors(errors));
         }
 
         let (unique, groups, joins) = self.collect_all_traces(&facts_by_source, &mut errors);
+
         if !errors.is_empty() {
             return Err(self.eval_errors(errors));
         }
@@ -136,11 +145,14 @@ impl Engine {
         errors: &mut Vec<EvalError>,
     ) -> BTreeMap<String, Vec<FactInstance>> {
         let mut facts_by_source = BTreeMap::new();
+
         for plan in &self.plans {
             let mut facts = Vec::new();
+
             for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
                 collect(extract_facts(plan, file), &mut facts, errors);
             }
+
             facts.sort_by(|a, b| {
                 a.file_path
                     .cmp(&b.file_path)
@@ -162,14 +174,18 @@ impl Engine {
         Vec<rspot_core::JoinTrace>,
     ) {
         let mut unique = Vec::new();
+
         for plan in &self.plans {
             if let Some(facts) = facts_by_source.get(self.interner.resolve(plan.name)) {
                 collect(trace_unique(plan, facts), &mut unique, errors);
             }
         }
+
         let mut groups = Vec::new();
+
         collect(trace_groups(&self.groups, facts_by_source), &mut groups, errors);
         let mut joins = Vec::new();
+
         collect(trace_joins(&self.joins, facts_by_source), &mut joins, errors);
 
         (unique, groups, joins)
@@ -185,12 +201,14 @@ impl Engine {
             queries: &self.queries,
             require_any: &self.require_any,
         };
+
         results.extend(run_multi_tests_with_rules(
             &self.plans,
             rules,
             &self.multi_tests,
             &self.interner,
         ));
+
         json::array(results.iter().map(report::test))
     }
 
@@ -200,6 +218,7 @@ impl Engine {
             .plans
             .iter()
             .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
+
         let has_cross_source = has_cross_computed
             || has_deferred_rules
             || !self.cross_plan.is_empty()
@@ -213,9 +232,12 @@ impl Engine {
             has_cross_computed,
             has_deferred_rules,
         };
+
         let mut outputs = AnalysisOutputs::default();
         let mut facts_by_source = self.evaluate_source_plans(sources, flags, &mut outputs);
+
         self.evaluate_cross_analysis(flags, &mut facts_by_source, &mut outputs);
+
         if !outputs.errors.is_empty() {
             return Err(self.eval_errors(outputs.errors));
         }
@@ -230,13 +252,16 @@ impl Engine {
         outputs: &mut AnalysisOutputs,
     ) -> BTreeMap<String, Vec<FactInstance>> {
         let mut facts_by_source = BTreeMap::new();
+
         for plan in &self.plans {
             let collection = if !plan.unique_rules.is_empty() || flags.has_cross_source {
                 FactCollection::Collect
             } else {
                 FactCollection::Skip
             };
+
             let facts = evaluate_plan_files(plan, sources, collection, outputs);
+
             if !flags.has_cross_computed {
                 collect(
                     evaluate_unique(plan, &facts),
@@ -244,6 +269,7 @@ impl Engine {
                     &mut outputs.errors,
                 );
             }
+
             facts_by_source.insert(self.interner.resolve(plan.name).to_string(), facts);
         }
 
@@ -261,28 +287,35 @@ impl Engine {
         {
             outputs.errors.extend(found);
         }
+
         if flags.has_cross_computed {
             self.evaluate_deferred_unique(facts_by_source, &mut outputs.diagnostics, &mut outputs.errors);
         }
+
         if flags.has_deferred_rules {
             let found = evaluate_deferred_fact_rules(&self.plans, &self.interner, facts_by_source);
+
             collect(found, &mut outputs.diagnostics, &mut outputs.errors);
         }
+
         collect(
             evaluate_joins(&self.joins, facts_by_source),
             &mut outputs.diagnostics,
             &mut outputs.errors,
         );
+
         collect(
             evaluate_groups(&self.groups, facts_by_source),
             &mut outputs.diagnostics,
             &mut outputs.errors,
         );
+
         collect(
             evaluate_queries(&self.queries, facts_by_source),
             &mut outputs.diagnostics,
             &mut outputs.errors,
         );
+
         outputs
             .diagnostics
             .extend(evaluate_require_any(&self.require_any, facts_by_source));
@@ -298,6 +331,7 @@ impl Engine {
             let Some(facts) = facts_by_source.get(self.interner.resolve(plan.name)) else {
                 continue;
             };
+
             collect(evaluate_unique(plan, facts), diagnostics, errors);
         }
     }
@@ -308,9 +342,11 @@ impl Engine {
         sources: &SourceTable,
     ) -> (String, String) {
         let suppressed = filter_suppressed_diagnostics_detailed(&mut diagnostics, &self.plans, sources, &self.interner);
+
         diagnostics.sort_by(|a, b| {
             let key_a = a.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
             let key_b = b.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+
             key_a
                 .cmp(&key_b)
                 .then_with(|| self.interner.resolve(a.rule_id).cmp(self.interner.resolve(b.rule_id)))
@@ -320,6 +356,7 @@ impl Engine {
                 .iter()
                 .map(|entry| report::diagnostic(entry, sources, &self.interner)),
         );
+
         let suppressed_json = json::array(
             suppressed
                 .iter()
@@ -348,13 +385,17 @@ impl Engine {
 fn virtual_files(files: &[(&str, &str)]) -> Result<SourceTable, Vec<String>> {
     let mut sources = SourceTable::new();
     let mut paths = BTreeSet::new();
+
     for &(path, text) in files {
         let path = path.replace('\\', "/");
+
         if !paths.insert(path.clone()) {
             return Err(vec![report::error("request", "Duplicate file path", None)]);
         }
+
         sources.add(path, text);
     }
+
     Ok(sources)
 }
 
@@ -384,14 +425,17 @@ fn evaluate_plan_files(
 ) -> Vec<FactInstance> {
     let mut facts = Vec::new();
     let include_facts = matches!(collection, FactCollection::Collect);
+
     for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
         let result = match evaluate_source_with_facts(plan, file, include_facts) {
             Ok(result) => result,
             Err(found) => {
                 outputs.errors.extend(found);
+
                 continue;
             }
         };
+
         outputs.diagnostics.extend(result.diagnostics);
         facts.extend(result.facts);
     }

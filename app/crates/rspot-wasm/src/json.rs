@@ -9,6 +9,7 @@ use rspot_core::{Span, Value};
 
 pub(crate) fn string(text: &str) -> String {
     let mut output = String::from("\"");
+
     for ch in text.chars() {
         match ch {
             '"' => output.push_str("\\\""),
@@ -17,19 +18,25 @@ pub(crate) fn string(text: &str) -> String {
             _ => output.push(ch),
         }
     }
+
     output.push('"');
+
     output
 }
 
 pub(crate) fn array(items: impl IntoIterator<Item = String>) -> String {
     let mut output = String::from("[");
+
     for (index, item) in items.into_iter().enumerate() {
         if index > 0 {
             output.push(',');
         }
+
         output.push_str(&item);
     }
+
     output.push(']');
+
     output
 }
 
@@ -39,15 +46,19 @@ pub(crate) fn object<const N: usize>(fields: [(&str, String); N]) -> String {
 
 pub(crate) fn map<K: AsRef<str>>(fields: impl IntoIterator<Item = (K, String)>) -> String {
     let mut output = String::from("{");
+
     for (index, (key, value)) in fields.into_iter().enumerate() {
         if index > 0 {
             output.push(',');
         }
+
         output.push_str(&string(key.as_ref()));
         output.push(':');
         output.push_str(&value);
     }
+
     output.push('}');
+
     output
 }
 

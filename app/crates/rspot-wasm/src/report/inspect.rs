@@ -55,6 +55,7 @@ fn inspect_groups(groups: &[GroupTrace], interner: &Interner) -> String {
             .secondary_counts
             .iter()
             .map(|(name, count)| object([("target", string(name)), ("count", count.to_string())]));
+
         object([
             ("ruleId", string(interner.resolve(entry.rule_id))),
             (
@@ -77,7 +78,9 @@ fn inspect_joins(joins: &[JoinTrace], join_rules: &[JoinRule], interner: &Intern
             JoinKind::Require => "require",
             JoinKind::Forbid => "forbid",
         };
+
         let entries = trace.entries.iter().map(|entry| inspect_join_entry(entry, rule));
+
         object([
             ("ruleId", string(interner.resolve(trace.rule_id))),
             ("kind", string(kind)),
@@ -91,6 +94,7 @@ fn inspect_joins(joins: &[JoinTrace], join_rules: &[JoinRule], interner: &Intern
 
 fn inspect_join_entry(entry: &rspot_core::JoinTraceEntry, rule: &JoinRule) -> String {
     let exempted = entry.exempted_by.map(|idx| format_exemption(&rule.exemptions[idx]));
+
     object([
         ("left", fact(&entry.left)),
         ("matched", entry.matched.to_string()),

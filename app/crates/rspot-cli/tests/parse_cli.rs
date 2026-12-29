@@ -18,6 +18,7 @@ impl TempWorkspace {
     fn new(name: &str) -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("rspot_parse_{name}_{}_{id}", std::process::id()));
+
         fs::create_dir_all(&root).unwrap();
 
         Self { root }
@@ -25,6 +26,7 @@ impl TempWorkspace {
 
     fn write(&self, relative: &str, content: &str) -> PathBuf {
         let path = self.root.join(relative);
+
         fs::write(&path, content).unwrap();
 
         path
@@ -50,6 +52,7 @@ impl Drop for TempWorkspace {
 fn parse_matching_rule_with_skip_prints_tree_and_counts() {
     // Arrange.
     let ws = TempWorkspace::new("tree");
+
     ws.write(
         "rules.rspot",
         r#"

@@ -40,6 +40,7 @@ impl Command for InspectCommand {
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
         let color = io.color && !args.has_flag("no-color");
+
         io.color = color;
         let def_path = Path::new(&args.positionals()[0]);
         let target_path = Path::new(&args.positionals()[1]);
@@ -93,6 +94,7 @@ fn inspect_single_file(
     }
 
     let show_header = plans.len() > 1;
+
     for (index, plan) in plans.into_iter().enumerate() {
         let ctx = FileInspectCtx {
             suite,
@@ -103,6 +105,7 @@ fn inspect_single_file(
             index,
             color,
         };
+
         if !inspect_file_with_plan(plan, &ctx, io) {
             return ExitCode::FAILURE;
         }
@@ -126,9 +129,11 @@ fn inspect_file_with_plan(plan: &rspot_core::SourcePlan, ctx: &FileInspectCtx<'_
         Ok(facts) => facts,
         Err(errors) => {
             write_eval_errors(io, ctx.sources, &ctx.suite.interner, errors);
+
             return false;
         }
     };
+
     let source_name = ctx.suite.interner.resolve(plan.name);
     let filtered: Vec<&FactInstance> = facts
         .iter()
@@ -139,11 +144,13 @@ fn inspect_file_with_plan(plan: &rspot_core::SourcePlan, ctx: &FileInspectCtx<'_
         if ctx.index > 0 {
             let _ = writeln!(io.stdout);
         }
+
         let _ = writeln!(io.stdout, "Source {source_name}:");
     }
 
     render_facts(ctx.sources, &filtered, &plan.facts, ctx.color, io);
     let _ = writeln!(io.stdout, "Inspected {}: {} fact(s).", ctx.file.path(), filtered.len());
+
     true
 }
 
@@ -158,6 +165,7 @@ fn inspect_directory(
         Ok(table) => table,
         Err(message) => {
             io.write_error(&message);
+
             return ExitCode::FAILURE;
         }
     };
@@ -166,6 +174,7 @@ fn inspect_directory(
         Ok(facts) => facts,
         Err(errors) => {
             write_eval_errors(io, &sources, &suite.interner, errors);
+
             return ExitCode::FAILURE;
         }
     };
@@ -175,6 +184,7 @@ fn inspect_directory(
         Ok(traces) => traces,
         Err(errors) => {
             write_eval_errors(io, &sources, &suite.interner, errors);
+
             return ExitCode::FAILURE;
         }
     };
@@ -203,9 +213,11 @@ fn extract_directory_facts(
 ) -> Result<BTreeMap<String, Vec<FactInstance>>, Vec<EvalError>> {
     let mut facts_by_source = BTreeMap::new();
     let mut errors = Vec::new();
+
     for plan in &suite.plans {
         let source_name = suite.interner.resolve(plan.name).to_string();
         let plan_facts = extract_plan_facts(plan, sources, &mut errors);
+
         facts_by_source.insert(source_name, plan_facts);
     }
 
@@ -228,17 +240,20 @@ fn extract_plan_facts(
     errors: &mut Vec<EvalError>,
 ) -> Vec<FactInstance> {
     let mut plan_facts = Vec::new();
+
     for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
         match extract_facts(plan, file) {
             Ok(found) => plan_facts.extend(found),
             Err(found) => errors.extend(found),
         }
     }
+
     plan_facts.sort_by(|a, b| {
         a.file_path
             .cmp(&b.file_path)
             .then_with(|| a.span.start.cmp(&b.span.start))
     });
+
     plan_facts
 }
 
@@ -256,10 +271,12 @@ fn trace_directory_rules(
     let unique_buckets = trace_unique_rules(suite, facts_by_source, &mut errors);
     let group_traces = trace_groups(&suite.groups, facts_by_source).unwrap_or_else(|found| {
         errors.extend(found);
+
         Vec::new()
     });
     let join_traces = trace_joins(&suite.joins, facts_by_source).unwrap_or_else(|found| {
         errors.extend(found);
+
         Vec::new()
     });
 
@@ -276,16 +293,19 @@ fn trace_unique_rules(
     errors: &mut Vec<EvalError>,
 ) -> Vec<rspot_core::UniqueBucket> {
     let mut unique_buckets = Vec::new();
+
     for plan in &suite.plans {
         let source_name = suite.interner.resolve(plan.name);
         let Some(facts) = facts_by_source.get(source_name) else {
             continue;
         };
+
         match trace_unique(plan, facts) {
             Ok(found) => unique_buckets.extend(found),
             Err(found) => errors.extend(found),
         }
     }
+
     unique_buckets
 }
 
@@ -293,9 +313,11 @@ pub(super) fn matches_fact_filter(source: &str, fact: &str, filter: Option<&str>
     let Some(filter) = filter else {
         return true;
     };
+
     if let Some((want_source, want_fact)) = filter.split_once('.') {
         return source == want_source && fact == want_fact;
     }
+
     fact == filter || source == filter
 }
 
@@ -306,10 +328,13 @@ fn write_eval_errors(io: &mut CommandIo<'_>, sources: &SourceTable, interner: &I
             .find(|file| file.path() == err.file_path)
             .map(|file| {
                 let pos = file.position(err.span.start);
+
                 format!("{}@{}:{}", err.file_path, pos.line, pos.column)
             })
             .unwrap_or_else(|| err.file_path.clone());
+
         let subject = err.display_subject(interner);
+
         io.write_error(&format!("{location}: {subject}: {}", err.message));
     }
 }

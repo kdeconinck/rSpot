@@ -42,25 +42,30 @@ pub(super) fn collect_matches(scan: ForbidScan<'_>, errors: &mut Vec<EvalError>)
         ignore: scan.ignore,
         source: scan.file.text(),
     };
+
     let filter_env = ForbidFilterEnv {
         rule: scan.rule,
         patterns: scan.patterns,
         ignore: scan.ignore,
         file: scan.file,
     };
+
     let mut index = 0;
 
     while index < tokens.len() {
         let Some(state) = try_match_rule_at(match_ctx, &start_filter, steps, index) else {
             index += 1;
+
             continue;
         };
+
         let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
         let candidate = OuterMatch {
             state,
             span: outer_span,
             start_tok: index,
         };
+
         index = finish_outer_match(&filter_env, candidate, &mut matches, errors);
     }
 
@@ -76,6 +81,7 @@ fn try_match_rule_at(
     if !start_filter.matches(match_ctx, match_ctx.tokens[index]) {
         return None;
     }
+
     let state = match_from(match_ctx, index, steps)?;
     (state.tok_idx > index).then_some(state)
 }
@@ -93,6 +99,7 @@ fn finish_outer_match(
     errors: &mut Vec<EvalError>,
 ) -> usize {
     let end_tok = candidate.state.tok_idx;
+
     if let Some(inner) = &env.rule.inner_match {
         let inner_ctx = InnerMatchCtx {
             rule: env.rule,
@@ -103,17 +110,22 @@ fn finish_outer_match(
             ignore: env.ignore,
             file: env.file,
         };
+
         matches.extend(collect_inner_matches(&inner_ctx, errors));
+
         return end_tok;
     }
+
     let matched_caps = MatchCaptures {
         captures: &candidate.state.captures,
         int_captures: &candidate.state.int_captures,
         span: candidate.span,
     };
+
     match eval_forbid_filter(env, matched_caps, errors) {
         Some(true) => {
             matches.push(build_outer_rule_match(env.rule, candidate.state, candidate.span));
+
             end_tok
         }
         Some(false) => candidate.start_tok + 1,
@@ -161,20 +173,24 @@ fn collect_inner_matches(ctx: &InnerMatchCtx<'_>, errors: &mut Vec<EvalError>) -
         ignore: ctx.ignore,
         source: inner_text,
     };
+
     let filter_env = ForbidFilterEnv {
         rule: ctx.rule,
         patterns: ctx.patterns,
         ignore: ctx.ignore,
         file: ctx.file,
     };
+
     let mut results = Vec::new();
     let mut idx = 0;
 
     while idx < match_ctx.tokens.len() {
         let Some(inner_state) = match_from(match_ctx, idx, &ctx.inner.steps).filter(|s| s.tok_idx > idx) else {
             idx += 1;
+
             continue;
         };
+
         let candidate = InnerMatchCandidate {
             outer_state: ctx.outer_state,
             inner_state,
@@ -182,7 +198,9 @@ fn collect_inner_matches(ctx: &InnerMatchCtx<'_>, errors: &mut Vec<EvalError>) -
             offset: scope_span.start,
             start_tok: idx,
         };
+
         let (matched, next_idx) = finish_inner_match(&filter_env, candidate, errors);
+
         results.extend(matched);
         idx = next_idx;
     }
@@ -210,15 +228,18 @@ fn finish_inner_match(
         &candidate.inner_state.int_captures,
         candidate.offset,
     );
+
     let match_span = Span::new(
         candidate.offset + candidate.inner_tokens[candidate.start_tok].span.start,
         candidate.offset + candidate.inner_tokens[end_tok - 1].span.end,
     );
+
     let matched_caps = MatchCaptures {
         captures: &merged_captures,
         int_captures: &merged_int_captures,
         span: match_span,
     };
+
     match eval_forbid_filter(filter_env, matched_caps, errors) {
         Some(true) => {}
         Some(false) => return (None, candidate.start_tok + 1),
@@ -230,6 +251,7 @@ fn finish_inner_match(
         .into_iter()
         .map(|step| shift_matched_step(step, candidate.offset))
         .collect();
+
     let rule_match = RuleMatch {
         rule_id: filter_env.rule.id,
         severity: filter_env.rule.severity,
@@ -282,6 +304,7 @@ fn eval_forbid_filter(
     let Some(filter) = &ctx.rule.filter else {
         return Some(true);
     };
+
     let source = ctx.file.text();
     let eval_values = build_capture_values(matched.captures, matched.int_captures, source);
     let eval_ctx = EvalCtx {
@@ -302,6 +325,7 @@ fn eval_forbid_filter(
                 ctx.rule.id,
                 message,
             ));
+
             None
         }
     }
@@ -312,6 +336,7 @@ pub(crate) fn find_inner_scope_span(steps: &[MatchedStep], fallback: Span, sourc
         let MatchedStep::Token { span, .. } = *step else {
             continue;
         };
+
         if let Some(inner) = inner_delim_span(span, source) {
             return inner;
         }
@@ -323,11 +348,13 @@ pub(crate) fn find_inner_scope_span(steps: &[MatchedStep], fallback: Span, sourc
 fn inner_delim_span(span: Span, source: &str) -> Option<Span> {
     let mut chars = span.slice(source).chars();
     let (first, last) = (chars.next()?, chars.next_back()?);
+
     if !matches!((first, last), ('(', ')') | ('{', '}') | ('[', ']')) {
         return None;
     }
     let start = span.start + u32::try_from(first.len_utf8()).expect("delimiter fits in u32");
     let end = span.end - u32::try_from(last.len_utf8()).expect("delimiter fits in u32");
+
     Some(Span::new(start, end))
 }
 

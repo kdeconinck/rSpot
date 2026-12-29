@@ -22,6 +22,7 @@ pub(crate) fn error(path: Option<&str>, message: &str, span: Option<Span>) -> Ve
     let Some(path) = path else {
         return vec![report::error("definition", message, span)];
     };
+
     vec![json::object([
         ("kind", json::string("definition")),
         ("path", json::string(path)),
@@ -33,19 +34,24 @@ pub(crate) fn error(path: Option<&str>, message: &str, span: Option<Span>) -> Ve
 /// Parses the entry and each imported file once, visiting dependencies before their importers.
 pub(crate) fn load(project: &DefinitionProject<'_>) -> Result<Vec<DefinitionFile>, Vec<String>> {
     let mut inputs = BTreeMap::new();
+
     for &(path, text) in project.files {
         let canonical = normalize(path).ok_or_else(|| error(Some(path), "Invalid definition path", None))?;
+
         if inputs.insert(canonical, text).is_some() {
             return Err(error(Some(path), "Duplicate definition path", None));
         }
     }
+
     let mut resolver = Resolver {
         inputs,
         active: Vec::new(),
         loaded: BTreeSet::new(),
         files: Vec::new(),
     };
+
     resolver.visit(project.entry, None)?;
+
     Ok(resolver.files)
 }
 
@@ -68,7 +74,9 @@ impl Resolver<'_> {
         let Some(text) = self.load_pending_text(&canonical, path, site)? else {
             return Ok(());
         };
+
         let ast = parse_definition_file(text).map_err(|err| error(Some(&canonical), &err.message, Some(err.span)))?;
+
         self.active.push(canonical.clone());
         self.visit_imports(&canonical, &ast.imports)?;
         self.active.pop();
@@ -77,16 +85,20 @@ impl Resolver<'_> {
             path: Some(canonical),
             ast,
         });
+
         Ok(())
     }
 
     fn resolve_visit_path(&self, path: &str, site: Option<ImportSite<'_>>) -> Result<String, Vec<String>> {
         let canonical = normalize(path).ok_or_else(|| import_error(path, site, "Invalid definition path"))?;
+
         if self.active.contains(&canonical) {
             let chain = self.active.iter().map(String::as_str).chain([canonical.as_str()]);
             let message = format!("Import cycle: {}", chain.collect::<Vec<_>>().join(" -> "));
+
             return Err(import_error(path, site, &message));
         }
+
         Ok(canonical)
     }
 
@@ -99,9 +111,11 @@ impl Resolver<'_> {
         if self.loaded.contains(canonical) {
             return Ok(None);
         }
+
         if self.active.len() >= 128 {
             return Err(import_error(path, site, "Definition import nesting exceeds 128 files"));
         }
+
         self.inputs
             .get(canonical)
             .copied()
@@ -111,14 +125,17 @@ impl Resolver<'_> {
 
     fn visit_imports(&mut self, canonical: &str, imports: &[LiteralAst]) -> Result<(), Vec<String>> {
         let parent = canonical.rsplit_once('/').map_or("", |(parent, _)| parent);
+
         for import in imports {
             let target = resolve_import_target(canonical, parent, import)?;
             let site = ImportSite {
                 path: canonical,
                 span: import.span,
             };
+
             self.visit(&target, Some(site))?;
         }
+
         Ok(())
     }
 }
@@ -131,9 +148,11 @@ fn resolve_import_target(canonical: &str, parent: &str, import: &LiteralAst) -> 
             Some(import.span),
         ));
     }
+
     if parent.is_empty() {
         return Ok(import.value.clone());
     }
+
     Ok(format!("{parent}/{}", import.value))
 }
 
@@ -146,18 +165,24 @@ fn import_error(path: &str, site: Option<ImportSite<'_>>, message: &str) -> Vec<
 
 fn normalize(path: &str) -> Option<String> {
     let path = path.replace('\\', "/");
+
     if path.starts_with('/') || path.contains(':') || path.chars().any(char::is_control) {
         return None;
     }
+
     let mut parts = Vec::new();
+
     for part in path.split('/') {
         if part.is_empty() || part == "." {
             continue;
         }
+
         if part == ".." {
             parts.pop()?;
+
             continue;
         }
+
         parts.push(part);
     }
     (!parts.is_empty()).then(|| parts.join("/"))

@@ -111,6 +111,7 @@ impl StoredPayload {
             .iter()
             .filter_map(|diagnostic| {
                 let location = diagnostic.location?;
+
                 Some(StoredDiagnostic {
                     rule_id: diagnostic.rule_id.0,
                     severity: diagnostic.severity,
@@ -157,8 +158,10 @@ impl StoredPayload {
             file_text,
             symbols,
         };
+
         let diagnostics = decode_diagnostics(self.diagnostics, &target)?;
         let facts = decode_facts(self.facts, &target)?;
+
         Some(SourceEval { diagnostics, facts })
     }
 }
@@ -173,6 +176,7 @@ struct DecodeTarget<'a> {
 
 fn decode_diagnostics(stored_diags: Vec<StoredDiagnostic>, target: &DecodeTarget<'_>) -> Option<Vec<Diagnostic>> {
     let mut diagnostics = Vec::with_capacity(stored_diags.len());
+
     for stored in stored_diags {
         if stored.rule_id as usize >= target.symbols
             || !span_valid(stored.span, target.file_len, target.file_text)
@@ -183,6 +187,7 @@ fn decode_diagnostics(stored_diags: Vec<StoredDiagnostic>, target: &DecodeTarget
         {
             return None;
         }
+
         diagnostics.push(Diagnostic {
             rule_id: Symbol(stored.rule_id),
             severity: stored.severity,
@@ -195,6 +200,7 @@ fn decode_diagnostics(stored_diags: Vec<StoredDiagnostic>, target: &DecodeTarget
             fix: stored.fix,
         });
     }
+
     Some(diagnostics)
 }
 
@@ -205,10 +211,12 @@ fn decode_facts(stored_facts: Vec<StoredFact>, target: &DecodeTarget<'_>) -> Opt
     let shared_name: Arc<str> = Arc::from(file_name);
     let shared_ext: Arc<str> = Arc::from(file_ext);
     let mut facts = Vec::with_capacity(stored_facts.len());
+
     for stored in stored_facts {
         if !span_valid(stored.span, target.file_len, target.file_text) {
             return None;
         }
+
         facts.push(FactInstance {
             fact_name: stored.fact_name,
             source_id: target.source_id,
@@ -222,6 +230,7 @@ fn decode_facts(stored_facts: Vec<StoredFact>, target: &DecodeTarget<'_>) -> Opt
             fields: stored.fields,
         });
     }
+
     Some(facts)
 }
 
@@ -229,6 +238,7 @@ fn span_valid(span: Span, file_len: u64, file_text: Option<&str>) -> bool {
     if span.start > span.end || u64::from(span.end) > file_len {
         return false;
     }
+
     if let Some(text) = file_text {
         return text.get(span.start as usize..span.end as usize).is_some();
     }

@@ -35,6 +35,7 @@ fn run_single_on_plans(plans: &[SourcePlan], test: &TestAst, interner: &Interner
             }),
         };
     };
+
     run_single(plan, test, interner)
 }
 
@@ -76,9 +77,11 @@ fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> T
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
+
     filter_file_suppressions(&mut diagnostics, sources.get(id), ignore, interner);
 
     let outcome = check_expect(&diagnostics, &sources, interner, &test.expect);
+
     if outcome != TestOutcome::Passed {
         return outcome;
     }
@@ -98,6 +101,7 @@ fn check_expected_fix(
     expected: &str,
 ) -> TestOutcome {
     let rule_id = interner.resolve(diagnostics[0].rule_id).to_string();
+
     if diagnostics[0].fix.is_none() {
         return TestOutcome::Failed(TestFailure::MissingFix { rule_id });
     }
@@ -109,6 +113,7 @@ fn check_expected_fix(
                 .iter()
                 .map(|err| format!("{}: {}", err.display_subject(interner), err.message))
                 .collect();
+
             return TestOutcome::Failed(TestFailure::EvaluationFailed { errors: formatted });
         }
     };
@@ -266,7 +271,9 @@ impl TestContext<'_> {
         let Some(loc) = diag.location else {
             return rule.to_string();
         };
+
         let line = self.sources.get(loc.source).position(loc.span.start).line;
+
         format!("{rule}@{line}")
     }
 }

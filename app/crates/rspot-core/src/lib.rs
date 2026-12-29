@@ -27,6 +27,7 @@ pub use def_parser::{
     RequireAnyRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst,
     TokenDeclAst, TokenExprAst, UniqueRuleAst, parse_definition, parse_definition_file,
 };
+
 pub use diagnostic::{Diagnostic, DiagnosticLocation, Severity, TextEdit, format_diagnostic};
 pub use eval::{
     EditPassResult, EvalError, FactInstance, FixOptions, FixOutcome, FixStatus, GroupTrace, JoinTrace, JoinTraceEntry,
@@ -37,12 +38,14 @@ pub use eval::{
     evaluate_source, evaluate_source_with_facts, evaluate_unique, extract_facts, filter_suppressed_diagnostics,
     filter_suppressed_diagnostics_detailed, parse_source, parse_source_trace, trace_groups, trace_joins, trace_unique,
 };
+
 pub use glob::{CompiledGlob, glob_excludes_subtree, glob_match, glob_may_match_dir, wildcard_match};
 pub use interner::{Interner, Symbol};
 pub use lexer::{
     IgnoreRules, SkippedKind, SkippedSpan, lex_literal, lex_literals, lex_literals_ignoring,
     lex_literals_with_comments, lex_literals_with_skipped, split_top_level,
 };
+
 pub use line_map::{LineCol, LineMap};
 pub use path::resolve_path;
 pub use plan::{
@@ -58,12 +61,14 @@ pub use plan::{
     lower_join_rules_with_derived, lower_query_rules, lower_query_rules_with_defines, lower_require_any_rules,
     lower_source, lower_source_with_defines,
 };
+
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;
 pub use test_runner::{
     CrossSourceRules, TestFailure, TestOutcome, TestResult, run_multi_tests, run_multi_tests_with_rules, run_tests,
     run_tests_on_plans,
 };
+
 pub use token::{Token, TokenId, TokenStream};
 
 /// Returns the crate version string.

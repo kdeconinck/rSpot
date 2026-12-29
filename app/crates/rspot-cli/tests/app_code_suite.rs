@@ -104,14 +104,17 @@ fn analyze_app_code_suite_reports_style_violations_and_exclusions() {
         && stdout
             .lines()
             .any(|line| line.contains("8:9") && line.contains("Avoid 'Console.WriteLine' in application code."));
+
     let has_billing_now = stdout.contains("src/Billing/BillingEndpoints.cs (")
         && stdout
             .lines()
             .any(|line| line.contains("12:21") && line.contains("Use 'DateTime.UtcNow' instead of 'DateTime.Now'."));
+
     let has_interp_now = stdout.contains("src/Health/HealthEndpoints.cs (")
         && stdout
             .lines()
             .any(|line| line.contains("8:31") && line.contains("Use 'DateTime.UtcNow' instead of 'DateTime.Now'."));
+
     let has_excluded = stdout.contains("src/Tests/") || stdout.contains("src/Generated/");
 
     assert!(has_console && has_billing_now && has_interp_now && !has_excluded);
@@ -163,6 +166,7 @@ fn analyze_app_code_suite_reports_missing_chained_calls_and_duplicate_route() {
         && stdout
             .lines()
             .any(|line| line.contains("10:13") && line.contains("Route 'MapGet /orders' must declare auth policy."));
+
     let has_missing_tags = stdout.contains("src/Orders/OrdersEndpoints.cs (")
         && stdout.lines().any(|line| {
             line.contains("13:13") && line.contains("Route 'MapPost /orders' is missing '.WithTags(...)'.")

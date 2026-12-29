@@ -24,6 +24,7 @@ fn reports() -> (Vec<Diagnostic>, SourceTable, Interner) {
         ("ERR", Severity::Error, Span::new(3, 14), "Remove both.", None),
         ("INFO", Severity::Info, Span::new(9, 14), "Info.", None),
     ];
+
     let diagnostics = findings
         .into_iter()
         .map(|(rule, severity, span, message, why)| Diagnostic {
@@ -110,6 +111,7 @@ fn format_json_no_findings_matches_empty_snapshot() {
 fn format_json_control_characters_escapes_entire_control_range() {
     // Arrange.
     let (mut diagnostics, sources, interner) = reports();
+
     diagnostics[0].message = "\0\u{8}\u{c}\r\u{1b}\u{1f}".into();
 
     // Act.
@@ -173,6 +175,7 @@ fn format_sarif_rule_tags_emits_driver_rules_sorted_by_id() {
     // Assert.
     let err_pos = output.find(r#""id": "ERR""#).unwrap();
     let warn_pos = output.find(r#""id": "WARN""#).unwrap();
+
     assert!(
         err_pos < warn_pos
             && output.contains(concat!(
@@ -248,6 +251,7 @@ fn format_html_findings_embeds_report_and_offline_assets() {
 fn format_html_hostile_message_escapes_script_delimiters() {
     // Arrange.
     let (mut diagnostics, sources, interner) = reports();
+
     diagnostics[0].message = "</script><img src=x onerror=alert(1)> & {{style}}".into();
 
     // Act.
@@ -347,6 +351,7 @@ fn format_github_no_findings_returns_empty_string() {
 fn format_github_special_characters_escapes_text_per_toolkit_rules() {
     // Arrange.
     let (mut diagnostics, sources, interner) = reports();
+
     diagnostics[0].message = "100% bad: a,b\r\n%0A".into();
     diagnostics[0].why = Some("50%\r\nnext: one,two".into());
 
@@ -473,6 +478,7 @@ fn format_sarif_and_html_include_fixes_only_when_enabled() {
         include_fixes: true,
         ..Default::default()
     };
+
     let off = ReportOptions {
         include_fixes: false,
         ..Default::default()

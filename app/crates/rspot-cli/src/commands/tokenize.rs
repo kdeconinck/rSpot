@@ -13,6 +13,7 @@ use rspot_core::{
     IgnoreRules, SkippedKind, SkippedSpan, SourceFile, SourceTable, Span, TokenPattern, TokenStream,
     lex_literals_with_skipped,
 };
+
 use rspot_output::Table;
 
 use crate::definition::load_definition;
@@ -35,6 +36,7 @@ impl Command for TokenizeCommand {
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
         let color = io.color && !args.has_flag("no-color");
+
         io.color = color;
         let def_path = Path::new(&args.positionals()[0]);
         let target_path = Path::new(&args.positionals()[1]);
@@ -43,13 +45,16 @@ impl Command for TokenizeCommand {
             Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
+
                 return ExitCode::FAILURE;
             }
         };
+
         let content = match fs::read_to_string(target_path) {
             Ok(text) => text,
             Err(err) => {
                 io.write_error(&format!("Cannot read '{}': {err}.", target_path.display()));
+
                 return ExitCode::FAILURE;
             }
         };
@@ -60,8 +65,10 @@ impl Command for TokenizeCommand {
         let source_id = sources.add(display_path.clone(), content);
         let file = sources.get(source_id);
         let plans = suite.matching_plans(&display_path);
+
         if plans.is_empty() {
             io.write_error(&format!("No source block matches '{display_path}'."));
+
             return ExitCode::FAILURE;
         }
 
@@ -70,9 +77,11 @@ impl Command for TokenizeCommand {
             show_header: plans.len() > 1,
             color,
         };
+
         for (index, plan) in plans.into_iter().enumerate() {
             tokenize_with_plan(file, plan, &suite.interner, opts, index, io);
         }
+
         ExitCode::SUCCESS
     }
 }
@@ -102,18 +111,22 @@ fn tokenize_with_plan(
             interpolations: &plan.interpolations,
         },
     );
+
     if opts.show_header {
         if index > 0 {
             let _ = writeln!(io.stdout);
         }
+
         let _ = writeln!(io.stdout, "Source {}:", interner.resolve(plan.name));
     }
+
     let visible_skipped = if opts.show_ignored { skipped.as_slice() } else { &[] };
     let ignored_view = if opts.show_ignored {
         IgnoredVisibility::Show
     } else {
         IgnoredVisibility::Hide
     };
+
     let view = StreamView {
         file,
         stream: &stream,
@@ -122,6 +135,7 @@ fn tokenize_with_plan(
         ignored: ignored_view,
         color: opts.color,
     };
+
     render_stream(&view, io);
 }
 
@@ -186,8 +200,10 @@ fn collect_stream_entries<'a>(
     skipped: &[SkippedSpan],
 ) -> Vec<StreamEntry<'a>> {
     let mut entries = Vec::with_capacity(stream.len() + stream.unknown_spans().len() + skipped.len());
+
     entries.extend(stream.tokens().iter().filter_map(|token| {
         let def = patterns.iter().find(|def| def.id == token.id)?;
+
         Some(StreamEntry {
             span: token.span,
             kind: EntryKind::Token(&def.pattern),
@@ -202,6 +218,7 @@ fn collect_stream_entries<'a>(
         kind: EntryKind::Skipped(item.kind),
     }));
     entries.sort_by_key(|entry| entry.span.start);
+
     entries
 }
 
@@ -229,6 +246,7 @@ fn format_stream_table(file: &SourceFile, entries: &[StreamEntry<'_>], color: bo
             EntryKind::Skipped(SkippedKind::Interpolation) => ignored_style.paint("ignored interpolation", color),
             EntryKind::Unknown => unknown_style.paint("unknown", color),
         };
+
         table.row([kind, location, span_text, preview]);
     }
 

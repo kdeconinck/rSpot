@@ -110,6 +110,7 @@ fn lex_literals_with_comments_and_skipped_classifies_comments_and_strings() {
             end: "*/".to_string(),
         },
     ];
+
     let strings = [StringSpec {
         start: "\"".to_string(),
         end: "\"".to_string(),
@@ -134,6 +135,7 @@ fn lex_literals_with_comments_and_skipped_classifies_comments_and_strings() {
         strings: &strings,
         interpolations: &interp,
     };
+
     let (stream, skipped) = lex_literals_with_skipped(source, &defs, ignore);
     let ignoring = lex_literals_ignoring(source, &defs, ignore);
 
@@ -161,6 +163,7 @@ fn split_top_level_respects_nested_delimiters_and_quotes() {
         strings: &strings,
         interpolations: &[],
     };
+
     let input = r#"a(1, 2), "b,c", d[3, 4], e"#;
 
     // Act.

@@ -23,7 +23,9 @@ pub(super) fn validate_custom_token_overlaps(tokens: &[TokenDef], decls: &[Token
     }
 
     let first_span = decls.first().map_or(Span::new(0, 0), |decl| decl.name_span);
+
     check_custom_pair_overlaps(&custom_defs, first_span)?;
+
     check_symbol_literal_overlaps(&custom_defs, tokens, first_span)
 }
 
@@ -31,6 +33,7 @@ fn check_custom_pair_overlaps(custom_defs: &[&TokenExpr], first_span: Span) -> R
     for (i, left) in custom_defs.iter().enumerate() {
         check_custom_against(left, &custom_defs[i + 1..], first_span)?;
     }
+
     Ok(())
 }
 
@@ -46,6 +49,7 @@ fn check_custom_against(left: &TokenExpr, others: &[&TokenExpr], first_span: Spa
             ));
         }
     }
+
     Ok(())
 }
 
@@ -57,6 +61,7 @@ fn check_symbol_literal_overlaps(
     for expr in custom_defs {
         check_expr_against_literals(expr, tokens, first_span)?;
     }
+
     Ok(())
 }
 
@@ -65,9 +70,11 @@ fn check_expr_against_literals(expr: &TokenExpr, tokens: &[TokenDef], first_span
         let TokenPattern::Literal(lit) = &def.pattern else {
             continue;
         };
+
         if lit.chars().any(char::is_alphanumeric) || !expr_can_contain_literal(expr, lit) {
             continue;
         }
+
         return Err(LowerError::new(
             format!(
                 "custom token can match symbol literal '{lit}' used by another rule; \
@@ -76,6 +83,7 @@ fn check_expr_against_literals(expr: &TokenExpr, tokens: &[TokenDef], first_span
             first_span,
         ));
     }
+
     Ok(())
 }
 
@@ -103,10 +111,12 @@ fn seq_can_start_with(items: &[TokenExpr], ch: char) -> bool {
         if expr_can_start_with(item, ch) {
             return true;
         }
+
         if !expr_is_nullable(item) {
             break;
         }
     }
+
     false
 }
 
@@ -125,6 +135,7 @@ fn expr_can_contain_literal(expr: &TokenExpr, lit: &str) -> bool {
     let Some(first) = chars.next() else {
         return false;
     };
+
     if chars.next().is_some() {
         return expr_can_contain_multi(expr, lit);
     }
@@ -163,12 +174,14 @@ fn lower_interpolation_spec(spec: &InterpSpecAst) -> Result<InterpSpec, LowerErr
             spec.prefix.span,
         ));
     };
+
     let Some(open_char) = spec.expr_open.value.chars().next_back() else {
         return Err(LowerError::new(
             "interpolation opening delimiter must not be empty",
             spec.expr_open.span,
         ));
     };
+
     let expr_close = match open_char {
         '{' => '}',
         '(' => ')',
@@ -199,13 +212,16 @@ fn lower_string_spec(spec: &StringSpecAst) -> Result<StringSpec, LowerError> {
     if spec.start.value.is_empty() {
         return Err(LowerError::new("string delimiter must not be empty", spec.start.span));
     }
+
     let end = match &spec.end {
         Some(end_lit) if end_lit.value.is_empty() => {
             return Err(LowerError::new("string end delimiter must not be empty", end_lit.span));
         }
+
         Some(end_lit) => end_lit.value.clone(),
         None => spec.start.value.clone(),
     };
+
     let escape = if end != spec.start.value {
         StringEscape::DoubledEnd
     } else if spec.start.value == "`" {
@@ -263,6 +279,7 @@ fn lower_token_range(start: char, end: char, span: Span) -> Result<TokenExpr, Lo
             span,
         ));
     }
+
     Ok(TokenExpr::Range { start, end })
 }
 
@@ -270,17 +287,20 @@ fn lower_token_literal(value: &str, span: Span) -> Result<TokenExpr, LowerError>
     if value.is_empty() {
         return Err(LowerError::new("token literal must not be empty", span));
     }
+
     Ok(TokenExpr::Literal(value.to_string()))
 }
 
 fn lower_token_negated(inner: &TokenExprAst, span: Span) -> Result<TokenExpr, LowerError> {
     let lowered = lower_token_expr(inner)?;
+
     if !is_char_class(&lowered) {
         return Err(LowerError::new(
             "negation '~' can only be applied to a single-character class",
             span,
         ));
     }
+
     Ok(TokenExpr::Negated(Box::new(lowered)))
 }
 
@@ -302,15 +322,18 @@ fn lower_comment_spec(spec: &CommentSpecAst) -> Result<CommentSpec, LowerError> 
         CommentSpecAst::Line { prefix } if prefix.value.is_empty() => {
             Err(LowerError::new("comment marker must not be empty", prefix.span))
         }
+
         CommentSpecAst::Line { prefix } => Ok(CommentSpec::Line {
             prefix: prefix.value.clone(),
         }),
         CommentSpecAst::Block { start, .. } if start.value.is_empty() => {
             Err(LowerError::new("comment start marker must not be empty", start.span))
         }
+
         CommentSpecAst::Block { end, .. } if end.value.is_empty() => {
             Err(LowerError::new("comment end marker must not be empty", end.span))
         }
+
         CommentSpecAst::Block { start, end } => Ok(CommentSpec::Block {
             start: start.value.clone(),
             end: end.value.clone(),

@@ -79,6 +79,7 @@ impl<'a> Scanner<'a> {
             '*' => DefTokenKind::Star,
             _ => DefTokenKind::Plus,
         };
+
         DefToken::new(kind, span(start, self.cursor))
     }
 
@@ -100,6 +101,7 @@ impl<'a> Scanner<'a> {
                 });
             }
         };
+
         Ok(DefToken::new(kind, span(start, self.cursor)))
     }
 
@@ -111,14 +113,17 @@ impl<'a> Scanner<'a> {
         } else {
             DefTokenKind::Dot
         };
+
         DefToken::new(kind, span(start, self.cursor))
     }
 
     fn eat_prefix(&mut self, prefix: &str) -> bool {
         if self.source[self.cursor..].starts_with(prefix) {
             self.cursor += prefix.len();
+
             return true;
         }
+
         false
     }
 
@@ -187,6 +192,7 @@ impl<'a> Scanner<'a> {
         while let Some(ch) = self.bump() {
             if ch == '\\' {
                 let _ = self.bump();
+
                 continue;
             }
 
@@ -204,6 +210,7 @@ impl<'a> Scanner<'a> {
         while let Some(ch) = self.bump() {
             if ch == '\\' {
                 let _ = self.bump();
+
                 continue;
             }
 
@@ -223,6 +230,7 @@ impl<'a> Scanner<'a> {
 
     fn bump(&mut self) -> Option<char> {
         let ch = self.peek()?;
+
         self.cursor += ch.len_utf8();
 
         Some(ch)

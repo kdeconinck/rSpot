@@ -17,9 +17,11 @@ pub(super) fn source_region(file: &SourceFile, span: Span, show_snippet: bool) -
         ("endLine", end.line.to_string()),
         ("endColumn", end.column.to_string()),
     ];
+
     if show_snippet {
         fields.push(("snippet", object(&[("text", string(span.slice(file.text())))])));
     }
+
     object(&fields)
 }
 

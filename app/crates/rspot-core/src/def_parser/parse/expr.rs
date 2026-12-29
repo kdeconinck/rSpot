@@ -13,7 +13,9 @@ impl<'a> Parser<'a> {
 
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::OrOr) {
             self.cursor += 1;
+
             let right = self.parse_expr_and()?;
+
             left = ExprAst::Or(Box::new(left), Box::new(right));
         }
 
@@ -25,7 +27,9 @@ impl<'a> Parser<'a> {
 
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::AndAnd) {
             self.cursor += 1;
+
             let right = self.parse_expr_cmp()?;
+
             left = ExprAst::And(Box::new(left), Box::new(right));
         }
 
@@ -50,6 +54,7 @@ impl<'a> Parser<'a> {
         };
 
         self.cursor += 1;
+
         let right = self.parse_expr_concat()?;
 
         Ok(ExprAst::Compare {
@@ -81,8 +86,11 @@ impl<'a> Parser<'a> {
             vec![PatternItemAst::Literal(self.expect_literal("a sub-pattern string")?)]
         } else {
             self.expect_kind(DefTokenKind::OpenParen, "'(' or a string literal")?;
+
             let sub = self.parse_pattern_alt()?;
+
             self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
             match sub {
                 PatternItemAst::Seq(items) => items,
                 other => vec![other],
@@ -104,6 +112,7 @@ impl<'a> Parser<'a> {
             if !self.is_concat_op(token) {
                 break;
             }
+
             left = self.parse_concat_step(token, left)?;
         }
 
@@ -119,12 +128,16 @@ impl<'a> Parser<'a> {
         match token.kind {
             DefTokenKind::Plus => {
                 self.cursor += 1;
+
                 let right = self.parse_expr_unary()?;
+
                 Ok(ExprAst::Concat(Box::new(left), Box::new(right)))
             }
             DefTokenKind::Minus => {
                 self.cursor += 1;
+
                 let right = self.parse_expr_unary()?;
+
                 Ok(ExprAst::Sub(Box::new(left), Box::new(right)))
             }
             // The lexer attaches '-' to immediately following digits, so `a -1` and `a-1`
@@ -134,7 +147,9 @@ impl<'a> Parser<'a> {
                 let magnitude = raw[1..]
                     .parse::<i64>()
                     .map_err(|_| DefParseError::new(format!("invalid integer literal '{raw}'"), token.span))?;
+
                 self.cursor += 1;
+
                 Ok(ExprAst::Sub(Box::new(left), Box::new(ExprAst::Int(magnitude))))
             }
         }
@@ -159,10 +174,12 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_in_items(&mut self, value: ExprAst, negated: bool) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let mut items = vec![self.parse_expr_concat()?];
 
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
             self.cursor += 1;
+
             items.push(self.parse_expr_concat()?);
         }
 
@@ -215,6 +232,7 @@ impl<'a> Parser<'a> {
 
     fn parse_method_call(&mut self, receiver: ExprAst) -> Result<ExprAst, DefParseError> {
         self.cursor += 1;
+
         let method_tok = self.expect_kind(DefTokenKind::Ident, "a method name")?;
         let method_name = method_tok.span.slice(self.source);
         let Some((method, arity)) = StringMethod::from_name(method_name) else {
@@ -225,13 +243,17 @@ impl<'a> Parser<'a> {
         };
 
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let mut args = Vec::new();
+
         for index in 0..arity {
             if index > 0 {
                 self.expect_kind(DefTokenKind::Comma, "','")?;
             }
+
             args.push(self.parse_expr_or()?);
         }
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::Call {
@@ -253,7 +275,9 @@ impl<'a> Parser<'a> {
         match token.kind {
             DefTokenKind::OpenParen => {
                 self.cursor += 1;
+
                 let inner = self.parse_expr_or()?;
+
                 self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
                 Ok(inner)
@@ -265,6 +289,7 @@ impl<'a> Parser<'a> {
             }
             DefTokenKind::Number => {
                 self.cursor += 1;
+
                 let raw = token.span.slice(self.source);
                 let num = raw
                     .parse::<i64>()
@@ -282,6 +307,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_expr_ident(&mut self, token: DefToken) -> Result<ExprAst, DefParseError> {
         self.cursor += 1;
+
         let text = token.span.slice(self.source);
         let starts_call = self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen);
 
@@ -302,6 +328,7 @@ impl<'a> Parser<'a> {
             _ if starts_call => self.parse_define_call(text.to_string(), token.span),
             _ => {
                 let (name, span) = self.read_dotted_field_suffix(text.to_string(), token.span);
+
                 Ok(ExprAst::Capture { name, span })
             }
         }
@@ -317,6 +344,7 @@ impl<'a> Parser<'a> {
             "any" => QuantifierKind::Any,
             _ => QuantifierKind::None,
         };
+
         self.parse_quantify_expr(kind)
     }
 
@@ -334,8 +362,11 @@ impl<'a> Parser<'a> {
                 .is_some_and(|tok| tok.kind == DefTokenKind::OpenParen)
         {
             self.cursor += 1;
+
             let field_tok = self.tokens[self.cursor];
+
             self.cursor += 1;
+
             name.push('.');
             name.push_str(field_tok.span.slice(self.source));
             span = Span::new(span.start, field_tok.span.end);
@@ -355,6 +386,7 @@ impl<'a> Parser<'a> {
 
         if self.starts_join_relation() {
             let query = self.parse_cross_fact_query()?;
+
             self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
             return Ok(ExprAst::CountFact { query });
@@ -366,6 +398,7 @@ impl<'a> Parser<'a> {
             && self.peek_at_is_kind(3, DefTokenKind::CloseParen)
         {
             let fact = self.parse_fact_ref()?;
+
             self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
             return Ok(ExprAst::GroupCount { fact: Some(fact), span });
@@ -375,8 +408,11 @@ impl<'a> Parser<'a> {
         let target = self
             .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
             .0;
+
         self.expect_kind(DefTokenKind::Comma, "','")?;
+
         let sub = self.parse_pattern_alt()?;
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         let pattern = match sub {
@@ -396,14 +432,18 @@ impl<'a> Parser<'a> {
 
         if self.starts_join_relation() {
             let query = self.parse_cross_fact_query()?;
+
             self.expect_kind(DefTokenKind::Comma, "','")?;
+
             let field = self.parse_dotted_key()?;
+
             self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
             return Ok(ExprAst::SumFact { query, field });
         }
 
         let field = self.parse_dotted_key()?;
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::GroupSum { field, span })
@@ -411,9 +451,13 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_lookup_fact_expr(&mut self) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let query = self.parse_cross_fact_query()?;
+
         self.expect_kind(DefTokenKind::Comma, "','")?;
+
         let field = self.parse_dotted_key()?;
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::LookupFact { query, field })
@@ -421,7 +465,9 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_format_expr(&mut self) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let template = self.expect_literal("a format template string")?;
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::Format { template })
@@ -429,21 +475,31 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_resolve_expr(&mut self) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let text = Box::new(self.parse_expr_or()?);
+
         self.expect_kind(DefTokenKind::Comma, "','")?;
         self.expect_keyword("matching")?;
+
         let target = self.parse_fact_ref()?;
+
         self.expect_keyword("on")?;
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let key = self.parse_dotted_key()?;
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
         self.expect_kind(DefTokenKind::Comma, "','")?;
+
         let value = self.parse_dotted_key()?;
 
         let (open, close) = if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Comma) {
             self.cursor += 1;
+
             let open = self.expect_literal("an opening delimiter string")?;
+
             self.expect_kind(DefTokenKind::Comma, "','")?;
+
             let close = self.expect_literal("a closing delimiter string")?;
             (Some(open), Some(close))
         } else {
@@ -464,15 +520,22 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_quantify_expr(&mut self, kind: QuantifierKind) -> Result<ExprAst, DefParseError> {
         let var_tok = self.expect_kind(DefTokenKind::Ident, "a loop variable name")?;
+
         self.expect_keyword("in")?;
+
         let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
         let target = self
             .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
             .0;
+
         self.expect_keyword("by")?;
+
         let sep = self.expect_literal("a separator string")?;
+
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let predicate = self.parse_expr_or()?;
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::Quantify {
@@ -488,14 +551,20 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_item_expr(&mut self) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
         let target = self
             .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
             .0;
+
         self.expect_kind(DefTokenKind::Comma, "','")?;
+
         let sep = self.expect_literal("a separator string")?;
+
         self.expect_kind(DefTokenKind::Comma, "','")?;
+
         let index = self.parse_expr_or()?;
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::Item {
@@ -509,12 +578,16 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_item_count_expr(&mut self) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
         let target = self
             .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
             .0;
+
         self.expect_kind(DefTokenKind::Comma, "','")?;
+
         let sep = self.expect_literal("a separator string")?;
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::ItemCount {
@@ -527,14 +600,19 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_define_call(&mut self, name: String, span: Span) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
         let mut args = Vec::new();
+
         while !self.peek().is_some_and(|tok| tok.kind == DefTokenKind::CloseParen) {
             args.push(self.parse_expr_or()?);
+
             if !self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Comma) {
                 break;
             }
+
             self.cursor += 1;
         }
+
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
         Ok(ExprAst::CallDefine { name, span, args })

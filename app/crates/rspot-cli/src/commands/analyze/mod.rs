@@ -25,6 +25,7 @@ use crate::filter::{RuleFilter, collect_rule_tags};
 use crate::machine_output::{
     OutputFormat, ReportOptions, format_github, format_html, format_json_with_fixes, format_sarif,
 };
+
 use crate::playground_bundle::build_playground_bundles;
 
 use discovery::discover_sources;
@@ -34,6 +35,7 @@ use render::{
     FindingOptions, SeverityCounts, SummaryNotes, TextReport, count_severities, format_summary, render_output,
     render_suppressed,
 };
+
 use runner::{RunFailure, run_suite_cached, run_suite_detailed};
 
 /// Runs a `.rspot` definition against every matching file in a directory.
@@ -89,6 +91,7 @@ impl Command for AnalyzeCommand {
         let Some((opts, loaded)) = load_analyze_inputs(args, io) else {
             return ExitCode::FAILURE;
         };
+
         let target_dir = Path::new(&args.positionals()[1]);
         let started = Instant::now();
         let suite = &loaded.suite;
@@ -96,10 +99,12 @@ impl Command for AnalyzeCommand {
             let Some(summary) = apply_suite_fixes(suite, target_dir, &opts, io) else {
                 return ExitCode::FAILURE;
             };
+
             summary
         } else {
             FixSummary::default()
         };
+
         let cache = (opts.use_cache && !opts.apply_fixes).then(|| AnalysisCache::new(target_dir, &loaded.text));
         let Some((files, mut diagnostics, suppressed_entries)) =
             run_analysis(suite, target_dir, cache.as_ref(), &opts.rule_filter, io)
@@ -118,6 +123,7 @@ impl Command for AnalyzeCommand {
                 .as_ref()
                 .map_or(0, |b| b.filter_diagnostics(&mut diagnostics, &files, &suite.interner)),
         };
+
         let counts = count_severities(&diagnostics);
         let report = AnalysisReport {
             loaded: &loaded,
@@ -130,7 +136,9 @@ impl Command for AnalyzeCommand {
             elapsed: started.elapsed(),
             opts: &opts,
         };
+
         emit_analysis_report(&report, io);
+
         if opts.format == OutputFormat::Text && fix_summary.fixed_edits > 0 {
             let _ = writeln!(
                 io.stdout,
@@ -155,15 +163,19 @@ fn load_analyze_inputs<'a>(
         Ok(opts) => opts,
         Err(message) => {
             io.write_error(&message);
+
             return None;
         }
     };
+
     io.color = opts.color;
     let def_path = Path::new(&args.positionals()[0]);
+
     match load_definition(def_path) {
         Ok(loaded) => Some((opts, loaded)),
         Err(message) => {
             io.write_error(&message);
+
             None
         }
     }
@@ -194,6 +206,7 @@ impl<'a> AnalyzeOptions<'a> {
         if baseline_path.is_some() && write_baseline_path.is_some() {
             return Err("Cannot combine '--baseline' and '--write-baseline'.".to_string());
         }
+
         if apply_fixes && write_baseline_path.is_some() {
             return Err("Cannot combine '--fix' and '--write-baseline'.".to_string());
         }
@@ -241,6 +254,7 @@ fn run_analysis(
     if let Some(cache) = cache {
         return run_cached_analysis(suite, target_dir, cache, rule_filter, io);
     }
+
     run_uncached_analysis(suite, target_dir, rule_filter, io)
 }
 
@@ -255,17 +269,21 @@ fn run_cached_analysis(
         Ok(items) => items,
         Err(message) => {
             io.write_error(&message);
+
             return None;
         }
     };
+
     match run_suite_cached(suite, &discovered, cache, rule_filter) {
         Ok(outcome) => Some(outcome),
         Err(RunFailure::Io(message)) => {
             io.write_error(&message);
+
             None
         }
         Err(RunFailure::Eval { files, errors }) => {
             write_eval_errors(&errors, &files, &suite.interner, io);
+
             None
         }
     }
@@ -281,13 +299,16 @@ fn run_uncached_analysis(
         Ok(table) => table,
         Err(message) => {
             io.write_error(&message);
+
             return None;
         }
     };
+
     match run_suite_detailed(suite, &files, None, None, rule_filter) {
         Ok((diagnostics, suppressed)) => Some((files, diagnostics, suppressed)),
         Err(errors) => {
             write_eval_errors(&errors, &files, &suite.interner, io);
+
             None
         }
     }
@@ -302,10 +323,13 @@ fn save_baseline(
     io: &mut CommandIo<'_>,
 ) -> ExitCode {
     let snapshot = Baseline::from_diagnostics(diagnostics, files, interner);
+
     if let Err(message) = snapshot.save(path) {
         io.write_error(&message);
+
         return ExitCode::FAILURE;
     }
+
     if format == OutputFormat::Text {
         let _ = writeln!(
             io.stdout,
@@ -341,6 +365,7 @@ fn emit_analysis_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
 fn emit_text_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
     let suite = &report.loaded.suite;
     let opts = report.opts;
+
     render_output(
         &TextReport {
             diagnostics: report.diagnostics,
@@ -357,6 +382,7 @@ fn emit_text_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
         },
         io,
     );
+
     if opts.show_suppressed && !report.suppressed_entries.is_empty() {
         render_suppressed(report.suppressed_entries, report.files, &suite.interner, opts.color, io);
     }
@@ -371,9 +397,11 @@ fn emit_github_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
         &report.loaded.suite.interner,
         prefix.as_deref(),
     );
+
     if !body.is_empty() {
         let _ = writeln!(io.stdout, "{body}");
     }
+
     let _ = writeln!(
         io.stdout,
         "{}",
@@ -394,6 +422,7 @@ fn emit_machine_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
         rule_tags: rule_tags.as_ref(),
         playground_bundles: playground_json.as_deref(),
     };
+
     let rendered = match opts.format {
         OutputFormat::Json => {
             format_json_with_fixes(report.diagnostics, report.files, &suite.interner, !opts.apply_fixes)
@@ -402,6 +431,7 @@ fn emit_machine_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
         OutputFormat::Html => format_html(report.diagnostics, report.files, &suite.interner, options),
         OutputFormat::Text | OutputFormat::Github => unreachable!(),
     };
+
     let _ = writeln!(io.stdout, "{rendered}");
 }
 
@@ -412,10 +442,13 @@ fn write_eval_errors(errors: &[EvalError], files: &SourceTable, interner: &Inter
             .find(|file| file.path() == err.file_path)
             .map(|file| {
                 let pos = file.position(err.span.start);
+
                 format!("{}@{}:{}", err.file_path, pos.line, pos.column)
             })
             .unwrap_or_else(|| err.file_path.clone());
+
         let subject = err.display_subject(interner);
+
         io.write_error(&format!("{location}: {subject}: {}", err.message));
     }
 }
@@ -425,6 +458,7 @@ fn github_path_prefix(workspace: Option<&Path>, target_dir: &Path) -> Option<Str
     let workspace = fs::canonicalize(workspace).ok()?;
     let target = fs::canonicalize(target_dir).ok()?;
     let relative = target.strip_prefix(&workspace).ok()?;
+
     if relative.as_os_str().is_empty() {
         return None;
     }

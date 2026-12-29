@@ -97,11 +97,13 @@ fn plan_sources(plans: &[SourcePlan], interner: &Interner) -> String {
             ("interpolations", item.interpolations.len().to_string()),
         ]);
         let mut rules: Vec<String> = item.rules.iter().map(|rule| plan_forbid_rule(rule, interner)).collect();
+
         rules.extend(item.fact_rules.iter().map(|rule| plan_fact_rule(rule, interner)));
         let internal = object([
             ("tokens", item.tokens.len().to_string()),
             ("patterns", item.patterns.len().to_string()),
         ]);
+
         object([
             ("name", string(interner.resolve(item.name))),
             ("fileSet", opt_string(item.file_set.as_deref())),
@@ -119,6 +121,7 @@ fn plan_sources(plans: &[SourcePlan], interner: &Interner) -> String {
 fn plan_unique_rules(plans: &[SourcePlan], interner: &Interner) -> String {
     array(plans.iter().flat_map(|item| {
         let source_name = interner.resolve(item.name);
+
         item.unique_rules.iter().map(move |rule| {
             object([
                 ("ruleId", string(interner.resolve(rule.id))),
@@ -143,6 +146,7 @@ fn plan_cross_steps(cross_plan: &CrossEvalPlan, plans: &[SourcePlan], derives: &
             .map_or(&[][..], Vec::as_slice)
             .iter()
             .map(ToString::to_string);
+
         object([
             ("index", idx.to_string()),
             ("kind", string(kind)),
@@ -162,7 +166,9 @@ fn plan_joins(joins: &[JoinRule], interner: &Interner) -> String {
             JoinKind::Require => "require",
             JoinKind::Forbid => "forbid",
         };
+
         let exemption_labels = rule.exemptions.iter().map(format_exemption);
+
         object([
             ("ruleId", string(interner.resolve(rule.id))),
             ("severity", string(severity_label(rule.severity))),
@@ -269,6 +275,7 @@ fn describe_derive_step(rule: &DerivedRule) -> (&'static str, String, CrossStepD
         DerivedJoinKind::Union => describe_union_derive(rule),
         DerivedJoinKind::Inner | DerivedJoinKind::Left => describe_join_derive(rule),
     };
+
     let detail = CrossStepDetail {
         on: array(on_pairs.map(|pair| string(&pair))),
         max_depth: rule.max_depth.map_or_else(|| "null".into(), |d| d.to_string()),
@@ -283,10 +290,12 @@ fn describe_transitive_derive(rule: &DerivedRule) -> (String, String) {
     let limit = rule
         .max_depth
         .map_or_else(String::new, |depth| format!(" max depth {depth}"));
+
     let reason = rule.max_depth.map_or_else(
         || "Follows linked facts transitively (cycle-safe) so rules can query reachability.".to_string(),
         |depth| format!("Follows linked facts up to {depth} hop(s) so rules can query reachability."),
     );
+
     let label = format!(
         "{}.{} from {}.{} transitive as {}{limit}",
         rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
@@ -301,6 +310,7 @@ fn describe_union_derive(rule: &DerivedRule) -> (String, String) {
         .iter()
         .map(|(src, fact)| format!("union {src}.{fact}"))
         .collect();
+
     let label = format!(
         "{}.{} from {}.{} {}",
         rule.output_source,
@@ -309,6 +319,7 @@ fn describe_union_derive(rule: &DerivedRule) -> (String, String) {
         rule.left_fact,
         others.join(" ")
     );
+
     let reason = "Combines facts with matching fields from all input sources without deduplication.".to_string();
 
     (label, reason)
@@ -326,6 +337,7 @@ fn describe_join_derive(rule: &DerivedRule) -> (String, String) {
             "Joins matching facts into a derived fact before downstream rules run.".to_string(),
         )
     };
+
     let label = format!(
         "{}.{} from {}.{} {join} {}.{} as {}",
         rule.output_source,
@@ -378,13 +390,17 @@ fn plan_fact(fact: &FactDef) -> String {
 
 fn plan_forbid_rule(rule: &rspot_core::ForbidRule, interner: &Interner) -> String {
     let mut detail = "forbid pattern".to_string();
+
     if rule.filter.is_some() {
         detail.push_str(" (where)");
     }
+
     if let Some(capture) = &rule.report {
         detail.push_str(&format!(" · report {capture}"));
     }
+
     let fix_text = rule.fix.as_ref().map(rspot_core::FixSpec::display_text);
+
     object([
         ("id", string(interner.resolve(rule.id))),
         ("severity", string(severity_label(rule.severity))),
@@ -402,6 +418,7 @@ fn plan_forbid_rule(rule: &rspot_core::ForbidRule, interner: &Interner) -> Strin
 fn plan_fact_rule(rule: &rspot_core::FactRule, interner: &Interner) -> String {
     let filter = if rule.filter.is_some() { " (where)" } else { "" };
     let detail = format!("for each {} in {}{filter}", rule.var, rule.fact_name);
+
     object([
         ("id", string(interner.resolve(rule.id))),
         ("severity", string(severity_label(rule.severity))),

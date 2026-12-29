@@ -43,6 +43,7 @@ fn evaluate_forbid_no_matching_tokens_returns_empty() {
     let mut sources = SourceTable::new();
     let id = sources.add("a.txt", "x");
     let mut stream = TokenStream::new();
+
     stream.push_token(Token::new(TokenId(1), Span::new(0, 1)));
 
     // Act.
@@ -455,6 +456,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", "call a.b; drop c.d");
 
@@ -478,6 +480,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", "( ( ) ( ) )");
 
@@ -500,6 +503,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", "x");
 
@@ -705,6 +709,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", r#""  EmPtY  " "other" """#);
 
@@ -730,6 +735,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", "tests_foo_ok test_foo_ok tests_foo_bad");
 
@@ -755,6 +761,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", "input . request . path");
 
@@ -1253,6 +1260,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", "ab abcd");
 
@@ -1278,6 +1286,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", r#""éé" "abc""#);
 
@@ -1303,6 +1312,7 @@ source x from "*.x" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.x", "a_b_c a-b");
 
@@ -1721,6 +1731,7 @@ source cs from "**/*.cs" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("app.cs", "foo /* comment */ ()");
 
@@ -1806,6 +1817,7 @@ source cs from "**/*.cs" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("app.cs", "foo()");
 
@@ -2150,6 +2162,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "allow /* ok */ if\nallow ??? if");
 
@@ -2176,6 +2189,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "log \"ok\"\nlog x");
 
@@ -2202,6 +2216,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "allow if x\nallow rule");
 
@@ -2225,6 +2240,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "eval\nunsafe eval\nsafe eval");
 
@@ -2251,6 +2267,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "class A\npublic class B");
 
@@ -2277,6 +2294,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "x = 1\nvar a b = 2");
 
@@ -2304,6 +2322,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "unsafe /* ok */ eval\nunsafe ??? eval");
 
@@ -2330,6 +2349,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "public static fn a\nstatic fn b\npublic fn c");
 
@@ -2359,6 +2379,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add(
         "a.s",
@@ -2456,6 +2477,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "{ }");
 
@@ -2481,6 +2503,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut sources = SourceTable::new();
     let id = sources.add("a.s", "{ ok: a, bad; }\n{ call: a, bad; }");
 
@@ -2605,6 +2628,7 @@ source cs from "**/*.cs" {
 }
 "#,
     );
+
     let items: Vec<&str> = std::iter::repeat_n("a", 2000).collect();
     let text = format!("< {}", items.join(", "));
     let mut sources = SourceTable::new();
@@ -2828,6 +2852,7 @@ source txt from "**/*.txt" {
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["one:3..10"]);
 }
 

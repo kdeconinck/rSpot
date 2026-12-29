@@ -55,6 +55,7 @@ impl FixSpec {
 
 fn escape_display(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
+
     for ch in text.chars() {
         match ch {
             '\n' => output.push_str("\\n"),
@@ -65,5 +66,6 @@ fn escape_display(text: &str) -> String {
             other => output.push(other),
         }
     }
+
     output
 }

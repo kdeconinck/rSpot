@@ -24,34 +24,42 @@ fn run_suite(definition: &str, files: &[(&str, &str)]) -> RunResult {
         .all_sources()
         .map(|src| lower_source(src, &mut interner).unwrap())
         .collect();
+
     let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
     let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
     let queries = lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap();
 
     let mut sources = SourceTable::new();
+
     for (path, text) in files {
         sources.add(*path, *text);
     }
 
     let mut facts = BTreeMap::new();
+
     for plan in &plans {
         let name = interner.resolve(plan.name).to_string();
         let mut extracted = Vec::new();
+
         for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
             extracted.extend(extract_facts(plan, file).unwrap());
         }
+
         facts.insert(name, extracted);
     }
 
     evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap();
 
     let mut diagnostics = evaluate_deferred_fact_rules(&plans, &interner, &facts).unwrap();
+
     for plan in &plans {
         if !plan.unique_rules.is_empty() {
             let name = interner.resolve(plan.name);
+
             diagnostics.extend(evaluate_unique(plan, &facts[name]).unwrap());
         }
     }
+
     diagnostics.extend(evaluate_queries(&queries, &facts).unwrap());
 
     RunResult {
@@ -65,28 +73,35 @@ fn compile_err(definition: &str) -> String {
     let parsed = parse_definition_file(definition).unwrap();
     let mut interner = Interner::new();
     let mut plans = Vec::new();
+
     for src in parsed.all_sources() {
         match lower_source(src, &mut interner) {
             Ok(plan) => plans.push(plan),
             Err(err) => return err.message,
         }
     }
+
     let derives = match lower_derived_rules(&parsed.derive_rules, &plans, &interner) {
         Ok(derives) => derives,
         Err(err) => return err.message,
     };
+
     if let Err(err) = lower_cross_fact_plan(&plans, &derives, &interner) {
         return err.message;
     }
+
     if let Err(err) = lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner) {
         return err.message;
     }
+
     if let Err(err) = crate::lower_join_rules_with_derived(&parsed.join_rules, &plans, &derives, &mut interner) {
         return err.message;
     }
+
     if let Err(err) = crate::lower_group_rules_with_derived(&parsed.group_rules, &plans, &derives, &mut interner) {
         return err.message;
     }
+
     panic!("expected a lowering error");
 }
 
@@ -109,6 +124,7 @@ source Docs from "**/*.md" {
         def,
         &[("routes.api", "GET users\nPOST orders"), ("docs.md", "GET users")],
     );
+
     let routes = &out.facts["Routes"];
 
     // Assert.
@@ -140,6 +156,7 @@ source Docs from "**/*.md" {
             ("docs.md", "users v1\nusers v2\norders v1"),
         ],
     );
+
     let routes = &out.facts["Routes"];
 
     // Assert.
@@ -222,11 +239,13 @@ source Code from "**/*.txt" {
         .all_sources()
         .map(|src| lower_source(src, &mut interner).unwrap())
         .collect();
+
     let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
     let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
 
     let make = |name: &str, path: &str, start: u32, end: u32, field: (&str, &str)| {
         let fields = vec![(field.0.to_string(), Value::Str(field.1.to_string()))];
+
         crate::FactInstance {
             fact_name: name.to_string(),
             source_id: crate::SourceId(0),
@@ -242,6 +261,7 @@ source Code from "**/*.txt" {
     };
 
     let mut facts = BTreeMap::new();
+
     facts.insert(
         "Code".to_string(),
         vec![
@@ -395,6 +415,7 @@ derive Code.All from Code.One union Code.Two
         .all_sources()
         .map(|src| crate::lower_source(src, &mut interner).unwrap())
         .collect();
+
     let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
     let cross_plan = crate::lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
     let mut table = crate::SourceTable::new();
@@ -573,6 +594,7 @@ warn MISSING_DOC
             ("docs.md", "users"),
         ],
     );
+
     let derived = &out.facts["Flow"];
 
     // Assert.
@@ -752,25 +774,31 @@ fn run_suite_err(definition: &str, files: &[(&str, &str)]) -> String {
         .all_sources()
         .map(|src| lower_source(src, &mut interner).unwrap())
         .collect();
+
     let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
     let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
 
     let mut sources = SourceTable::new();
+
     for (path, text) in files {
         sources.add(*path, *text);
     }
 
     let mut facts = BTreeMap::new();
+
     for plan in &plans {
         let name = interner.resolve(plan.name).to_string();
         let mut extracted = Vec::new();
+
         for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
             extracted.extend(extract_facts(plan, file).unwrap());
         }
+
         facts.insert(name, extracted);
     }
 
     let errs = evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap_err();
+
     errs[0].message.clone()
 }
 
@@ -1357,6 +1385,7 @@ source Routing from "**/*.cfg" {
         .all_sources()
         .map(|src| lower_source(src, &mut interner).unwrap())
         .collect();
+
     let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
     let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
     let mut sources = SourceTable::new();
@@ -1395,6 +1424,7 @@ source Routing from "**/*.cfg" {
         .all_sources()
         .map(|src| lower_source(src, &mut interner).unwrap())
         .collect();
+
     let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
     let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
     let mut sources = SourceTable::new();

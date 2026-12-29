@@ -10,6 +10,7 @@ use crate::{CommandSpec, FlagKind, FlagSpec};
 pub fn parse_args(root: &CommandSpec, raw_args: &[String]) -> Result<ParsedArgs, ParseError> {
     let resolved = resolve_command(root, raw_args);
     let mut parser = ArgParser::new(resolved);
+
     parser.parse_remaining()?;
     validate_positionals(parser.command, parser.parsed.positionals())?;
 
@@ -51,6 +52,7 @@ impl<'a, 'b> ArgParser<'a, 'b> {
 
             if token == "--" {
                 after_terminator = true;
+
                 self.index += 1;
 
                 continue;
@@ -138,6 +140,7 @@ impl<'a, 'b> ArgParser<'a, 'b> {
         }
 
         let value = self.args.get(self.index + 1).ok_or(ParseError::MissingValue(name))?;
+
         self.parsed.set_option(name, value.clone());
         self.index += 2;
 

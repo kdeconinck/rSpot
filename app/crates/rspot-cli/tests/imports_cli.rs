@@ -16,25 +16,31 @@ impl Workspace {
     fn new() -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("rspot_import_cli_{}_{id}", std::process::id()));
+
         fs::create_dir_all(&root).unwrap();
+
         Self(root)
     }
 
     fn write(&self, name: &str, content: &str) {
         let path = self.0.join(name);
+
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }
 
     fn run(&self, command: &str, target: Option<&str>, flags: &[&str]) -> Output {
         let mut process = Command::new(env!("CARGO_BIN_EXE_rspot"));
+
         process
             .args([command, "--no-color"])
             .args(flags)
             .arg(self.0.join("rules.rspot"));
+
         if let Some(target) = target {
             process.arg(self.0.join(target));
         }
+
         process.current_dir(&self.0).output().unwrap()
     }
 }
@@ -47,11 +53,13 @@ impl Drop for Workspace {
 
 fn imported_suite() -> Workspace {
     let ws = Workspace::new();
+
     ws.write(
         "rules.rspot",
         r#"import "defs/shared.rspot"
 test "root test" on Txt """clean""" expect none"#,
     );
+
     ws.write(
         "defs/shared.rspot",
         r#"source Txt from "**/*.txt" {
@@ -119,6 +127,7 @@ fn analyze_imported_join_resolves_later_source() {
         r#"source Left from "**/*.left" { fact Item match "item" name:ident }
 warn MISSING require Left.Item matching Right.Item on (name) message "Missing {name}.""#,
     );
+
     ws.write(
         "right.rspot",
         r#"source Right from "**/*.right" { fact Item match "item" name:ident }"#,
@@ -187,6 +196,7 @@ fn analyze_warm_cache_import_change_reports_new_rule() {
 fn analyze_import_cycle_exits_with_failure() {
     // Arrange.
     let ws = Workspace::new();
+
     ws.write("rules.rspot", "import \"rules.rspot\"");
 
     // Act.
@@ -200,6 +210,7 @@ fn analyze_import_cycle_exits_with_failure() {
 fn analyze_missing_import_reports_declaration_location() {
     // Arrange.
     let ws = Workspace::new();
+
     ws.write("rules.rspot", "\nimport \"missing.rspot\"");
 
     // Act.

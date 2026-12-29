@@ -14,6 +14,7 @@ use rspot_core::{
     Interner, MatchedStep, ParseTrace, SourceFile, SourcePlan, SourceTable, Span, TracedFactMatch, TracedRuleMatch,
     parse_source_trace,
 };
+
 use rspot_output::TreeNode;
 
 use crate::definition::load_definition;
@@ -32,6 +33,7 @@ impl Command for ParseCommand {
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
         let color = io.color && !args.has_flag("no-color");
+
         io.color = color;
         let def_path = Path::new(&args.positionals()[0]);
         let target_path = Path::new(&args.positionals()[1]);
@@ -40,13 +42,16 @@ impl Command for ParseCommand {
             Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
+
                 return ExitCode::FAILURE;
             }
         };
+
         let content = match fs::read_to_string(target_path) {
             Ok(text) => text,
             Err(err) => {
                 io.write_error(&format!("Cannot read '{}': {err}.", target_path.display()));
+
                 return ExitCode::FAILURE;
             }
         };
@@ -57,8 +62,10 @@ impl Command for ParseCommand {
         let source_id = sources.add(display_path.clone(), content);
         let file = sources.get(source_id);
         let plans = suite.matching_plans(&display_path);
+
         if plans.is_empty() {
             io.write_error(&format!("No source block matches '{display_path}'."));
+
             return ExitCode::FAILURE;
         }
 
@@ -67,6 +74,7 @@ impl Command for ParseCommand {
         } else {
             HeaderMode::Hide
         };
+
         for (index, plan) in plans.into_iter().enumerate() {
             let ctx = ParseRenderCtx {
                 file,
@@ -74,10 +82,12 @@ impl Command for ParseCommand {
                 interner: &suite.interner,
                 color,
             };
+
             if !parse_file_with_plan(&ctx, header_mode, index, io) {
                 return ExitCode::FAILURE;
             }
         }
+
         ExitCode::SUCCESS
     }
 }
@@ -105,16 +115,21 @@ fn parse_file_with_plan(
         Ok(trace) => trace,
         Err(errors) => {
             write_parse_errors(ctx.file, ctx.interner, errors, io);
+
             return false;
         }
     };
+
     if matches!(header_mode, HeaderMode::Show) {
         if index > 0 {
             let _ = writeln!(io.stdout);
         }
+
         let _ = writeln!(io.stdout, "Source {}:", ctx.interner.resolve(ctx.plan.name));
     }
+
     render_trace(ctx, &trace, io);
+
     true
 }
 
@@ -127,6 +142,7 @@ fn write_parse_errors(
     for err in errors {
         let pos = file.position(err.span.start);
         let subject = err.display_subject(interner);
+
         io.write_error(&format!(
             "{}@{}:{}: {subject}: {}",
             err.file_path, pos.line, pos.column, err.message
@@ -142,6 +158,7 @@ fn render_trace(ctx: &ParseRenderCtx<'_>, trace: &ParseTrace, io: &mut CommandIo
         if matched.where_passed != Some(false) {
             active_rules += 1;
         }
+
         skipped_tokens += count_skipped_tokens(&matched.steps);
         let tree = build_rule_tree(ctx, matched);
         let _ = writeln!(io.stdout, "{}\n", tree.render());
@@ -159,6 +176,7 @@ fn render_trace(ctx: &ParseRenderCtx<'_>, trace: &ParseTrace, io: &mut CommandIo
     } else {
         String::new()
     };
+
     let fact_suffix = if trace.facts.is_empty() {
         String::new()
     } else {
@@ -186,13 +204,16 @@ fn count_skipped_tokens(steps: &[MatchedStep]) -> usize {
 
 fn build_rule_tree(ctx: &ParseRenderCtx<'_>, matched: &TracedRuleMatch) -> TreeNode {
     let mut root = TreeNode::new(rule_tree_label(ctx.file, matched, ctx.interner, ctx.color));
+
     if let Some(capture) = &matched.report_capture {
         root = root.child(TreeNode::new(format!(
             "report {capture} (outer {}..{})",
             matched.outer_span.start, matched.outer_span.end
         )));
     }
+
     root = append_captures(root, ctx.file, &matched.captures, ctx.color);
+
     append_steps(root, ctx, &matched.steps)
 }
 
@@ -202,9 +223,11 @@ fn rule_tree_label(file: &SourceFile, matched: &TracedRuleMatch, interner: &Inte
     let pos = file.position(matched.span.start);
     let rule_name = interner.resolve(matched.rule_id);
     let mut tags = Vec::new();
+
     if matched.is_inner {
         tags.push("inner");
     }
+
     match matched.where_passed {
         Some(true) => tags.push("where: pass"),
         Some(false) => tags.push("where: fail"),
@@ -215,6 +238,7 @@ fn rule_tree_label(file: &SourceFile, matched: &TracedRuleMatch, interner: &Inte
     } else {
         format!(" {}", dim_style.paint(&format!("[{}]", tags.join(", ")), color))
     };
+
     format!(
         "{} ({}) {}@{}:{} [{}..{}]{tag_text}",
         header_style.paint(rule_name, color),
@@ -242,8 +266,10 @@ fn build_fact_tree(ctx: &ParseRenderCtx<'_>, matched: &TracedFactMatch) -> TreeN
         matched.span.start,
         matched.span.end
     );
+
     let root = TreeNode::new(label);
     let root = append_captures(root, ctx.file, &matched.captures, ctx.color);
+
     append_steps(root, ctx, &matched.steps)
 }
 
@@ -258,6 +284,7 @@ fn append_captures(mut root: TreeNode, file: &SourceFile, captures: &BTreeMap<St
             span.start,
             span.end
         );
+
         root = root.child(TreeNode::new(text));
     }
 
@@ -273,6 +300,7 @@ fn append_steps(mut root: TreeNode, ctx: &ParseRenderCtx<'_>, steps: &[MatchedSt
             ctx.color,
         )));
     }
+
     root
 }
 
@@ -283,7 +311,9 @@ fn format_matched_step(file: &SourceFile, step: &MatchedStep, defs: &[rspot_core
                 .iter()
                 .find(|def| def.id == *token_id)
                 .map_or_else(|| "token".to_string(), |def| format_pattern(&def.pattern));
+
             let preview = escape_preview(span.slice(file.text()));
+
             format!(
                 "{} {}..{} \"{preview}\"",
                 Style::new().fg(Color::Cyan).paint(&kind, color),
@@ -297,6 +327,7 @@ fn format_matched_step(file: &SourceFile, step: &MatchedStep, defs: &[rspot_core
                 "skip ({token_count} token(s)) {}..{} \"{preview}\"",
                 span.start, span.end
             );
+
             Style::new().fg(Color::BrightBlack).paint(&text, color)
         }
     }

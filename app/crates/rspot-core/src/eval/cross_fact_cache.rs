@@ -62,6 +62,7 @@ impl ResolveIndex {
         let Self::Ready(entries) = self else {
             return None;
         };
+
         let (first, second) = entries.get(key)?;
 
         if same_kind && is_same_fact(&target_all[first.index], current) {
@@ -87,6 +88,7 @@ impl CrossFactCache {
     /// Drops cached indexes targeting `source` after a field update or derived append mutates it.
     pub(crate) fn invalidate_source(&self, source: &str) {
         let mut inner = self.inner.borrow_mut();
+
         inner.matching.retain(|((src, _, _), _)| src != source);
         inner.by_file.retain(|((src, _), _)| src != source);
         inner.resolve.retain(|((src, _, _, _), _)| src != source);
@@ -102,6 +104,7 @@ impl CrossFactCache {
     ) -> R {
         let index_pos = {
             let mut inner = self.inner.borrow_mut();
+
             match inner.matching.iter().position(|((src, fact, fields), _)| {
                 src == &query.source
                     && fact == &query.fact
@@ -114,9 +117,11 @@ impl CrossFactCache {
                 None => {
                     let right_fields: Vec<String> = query.on.iter().map(|pair| pair.right.clone()).collect();
                     let built = build_matching_index(target_all, &query.fact, &right_fields);
+
                     inner
                         .matching
                         .push(((query.source.clone(), query.fact.clone(), right_fields), built));
+
                     inner.matching.len() - 1
                 }
             }
@@ -138,6 +143,7 @@ impl CrossFactCache {
     ) -> R {
         let index_pos = {
             let mut inner = self.inner.borrow_mut();
+
             match inner
                 .by_file
                 .iter()
@@ -146,6 +152,7 @@ impl CrossFactCache {
                 Some(pos) => pos,
                 None => {
                     let built = build_file_index(target_all, &query.fact);
+
                     inner.by_file.push(((query.source.clone(), query.fact.clone()), built));
                     inner.by_file.len() - 1
                 }
@@ -167,6 +174,7 @@ impl CrossFactCache {
     ) -> R {
         let index_pos = self.ensure_resolve_index(facts_by_source, query);
         let inner = self.inner.borrow();
+
         visitor(&inner.resolve[index_pos].1)
     }
 
@@ -176,6 +184,7 @@ impl CrossFactCache {
         query: &ResolveQuery,
     ) -> usize {
         let mut inner = self.inner.borrow_mut();
+
         if let Some(pos) = inner.resolve.iter().position(|((src, fact, key, val), _)| {
             src == &query.source && fact == &query.fact && key == &query.key && val == &query.value
         }) {
@@ -185,6 +194,7 @@ impl CrossFactCache {
             || ResolveIndex::Ready(HashMap::new()),
             |target_all| build_resolve_index(target_all, &query.fact, &query.key, &query.value),
         );
+
         inner.resolve.push((
             (
                 query.source.clone(),
@@ -219,6 +229,7 @@ fn build_matching_index(target_all: &[FactInstance], fact_name: &str, right_fiel
         if cand.fact_name != fact_name {
             continue;
         }
+
         let Some(key) = extract_right_key(cand, right_fields) else {
             continue;
         };
@@ -243,6 +254,7 @@ fn extract_right_key(cand: &FactInstance, right_fields: &[String]) -> Option<Vec
 
     for field in right_fields {
         let val = cand.get(field)?;
+
         key.push(value_to_key(val));
     }
 
@@ -280,6 +292,7 @@ fn build_resolve_index(
         .filter(|(_, cand)| cand.fact_name == fact_name)
         .map(|(idx, _)| idx)
         .collect();
+
     candidates.sort_by(|&a, &b| {
         target_all[a]
             .file_path
@@ -294,6 +307,7 @@ fn build_resolve_index(
         let Some(key_val) = cand.get(key_field) else {
             return ResolveIndex::HasMissingField;
         };
+
         let Some(value_val) = cand.get(value_field) else {
             return ResolveIndex::HasMissingField;
         };
@@ -303,6 +317,7 @@ fn build_resolve_index(
             index: idx,
             value: value_to_key(value_val),
         };
+
         insert_resolve_entry(&mut entries, key, entry, target_all, cand);
     }
 
@@ -322,6 +337,7 @@ fn insert_resolve_entry(
         }
         Entry::Occupied(mut slot) => {
             let (first, second) = slot.get_mut();
+
             if second.is_none() && !is_same_fact(&target_all[first.index], cand) {
                 *second = Some(entry);
             }

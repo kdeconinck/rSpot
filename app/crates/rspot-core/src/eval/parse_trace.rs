@@ -86,6 +86,7 @@ pub fn parse_source_trace(plan: &SourcePlan, file: &SourceFile) -> Result<ParseT
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
+
     let mut cache = StreamCache::new(plan, file, ignore);
     let mut rules = Vec::new();
     let mut facts = Vec::new();
@@ -97,12 +98,15 @@ pub fn parse_source_trace(plan: &SourcePlan, file: &SourceFile) -> Result<ParseT
         if rule.is_excluded(file.path()) {
             continue;
         }
+
         let stream = cache.get_for_steps(&rule.steps);
+
         rules.extend(trace_forbid_rule(rule, &env, stream, &mut errors));
     }
 
     for def in &plan.facts {
         let stream = cache.get_for_steps(&def.steps);
+
         facts.extend(trace_fact_def(def, &env, stream));
     }
 
@@ -143,9 +147,11 @@ fn trace_forbid_rule(
     errors: &mut Vec<EvalError>,
 ) -> Vec<TracedRuleMatch> {
     let tokens = stream.tokens();
+
     if rule.steps.is_empty() || tokens.is_empty() {
         return Vec::new();
     }
+
     let match_ctx = MatchCtx {
         tokens,
         token_defs: &env.plan.tokens,
@@ -153,15 +159,19 @@ fn trace_forbid_rule(
         ignore: env.ignore,
         source: env.file.text(),
     };
+
     let mut results = Vec::new();
     let mut index = 0;
 
     while index < tokens.len() {
         let Some(state) = match_from(match_ctx, index, &rule.steps).filter(|s| s.tok_idx > index) else {
             index += 1;
+
             continue;
         };
+
         let outer = OuterTraceMatch { tokens, index, state };
+
         index = finish_traced_forbid(rule, env, outer, &mut results, errors);
     }
 
@@ -179,6 +189,7 @@ fn finish_traced_forbid(
         outer.tokens[outer.index].span.start,
         outer.tokens[outer.state.tok_idx - 1].span.end,
     );
+
     if let Some(inner) = &rule.inner_match {
         let inner_ctx = InnerTraceCtx {
             rule,
@@ -187,7 +198,9 @@ fn finish_traced_forbid(
             outer_span,
             env,
         };
+
         results.extend(trace_inner_forbid(&inner_ctx, errors));
+
         return outer.state.tok_idx;
     }
 
@@ -198,6 +211,7 @@ fn finish_traced_forbid(
     } else {
         outer.state.tok_idx
     };
+
     results.push(TracedRuleMatch {
         rule_id: rule.id,
         severity: rule.severity,
@@ -209,6 +223,7 @@ fn finish_traced_forbid(
         steps: outer.state.matched,
         captures: outer.state.captures,
     });
+
     next
 }
 
@@ -232,21 +247,26 @@ fn trace_inner_forbid(ctx: &InnerTraceCtx<'_>, errors: &mut Vec<EvalError>) -> V
         ignore: ctx.env.ignore,
         source: inner_text,
     };
+
     let mut results = Vec::new();
     let mut idx = 0;
 
     while idx < match_ctx.tokens.len() {
         let Some(inner_state) = match_from(match_ctx, idx, &ctx.inner.steps).filter(|s| s.tok_idx > idx) else {
             idx += 1;
+
             continue;
         };
+
         let frame = InnerMatchFrame {
             inner_tokens: match_ctx.tokens,
             offset: scope_span.start,
             start_tok: idx,
             inner_state,
         };
+
         let (traced, next_idx) = build_traced_inner_forbid(ctx, frame, errors);
+
         results.push(traced);
         idx = next_idx;
     }
@@ -264,6 +284,7 @@ fn build_traced_inner_forbid(
         frame.offset + frame.inner_tokens[frame.start_tok].span.start,
         frame.offset + frame.inner_tokens[frame.inner_state.tok_idx - 1].span.end,
     );
+
     let where_passed = eval_where(ctx.rule, &merged, match_span, ctx.env, errors);
     let shifted_steps = frame
         .inner_state
@@ -271,11 +292,13 @@ fn build_traced_inner_forbid(
         .into_iter()
         .map(|step| shift_matched_step(step, frame.offset))
         .collect();
+
     let next_idx = if where_passed == Some(false) {
         frame.start_tok + 1
     } else {
         frame.inner_state.tok_idx
     };
+
     let traced = TracedRuleMatch {
         rule_id: ctx.rule.id,
         severity: ctx.rule.severity,
@@ -296,9 +319,11 @@ fn merge_shifted_captures(
     offset: u32,
 ) -> BTreeMap<String, Span> {
     let mut merged = outer.clone();
+
     for (name, cap_span) in inner {
         merged.insert(name, Span::new(offset + cap_span.start, offset + cap_span.end));
     }
+
     merged
 }
 
@@ -310,6 +335,7 @@ fn eval_where(
     errors: &mut Vec<EvalError>,
 ) -> Option<bool> {
     let filter = rule.filter.as_ref()?;
+
     match filter.try_matches_with(EvalCtx {
         captures,
         values: None,
@@ -321,6 +347,7 @@ fn eval_where(
         Ok(passed) => Some(passed),
         Err(message) => {
             errors.push(EvalError::for_rule(env.file.path().to_string(), span, rule.id, message));
+
             Some(false)
         }
     }
@@ -328,9 +355,11 @@ fn eval_where(
 
 fn trace_fact_def(def: &FactDef, env: &TraceEnv<'_>, stream: &TokenStream) -> Vec<TracedFactMatch> {
     let tokens = stream.tokens();
+
     if def.steps.is_empty() || tokens.is_empty() {
         return Vec::new();
     }
+
     let match_ctx = MatchCtx {
         tokens,
         token_defs: &env.plan.tokens,
@@ -338,16 +367,21 @@ fn trace_fact_def(def: &FactDef, env: &TraceEnv<'_>, stream: &TokenStream) -> Ve
         ignore: env.ignore,
         source: env.file.text(),
     };
+
     let mut results = Vec::new();
     let mut index = 0;
 
     while index < tokens.len() {
         let Some(state) = match_from(match_ctx, index, &def.steps).filter(|s| s.tok_idx > index) else {
             index += 1;
+
             continue;
         };
+
         let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
+
         index = state.tok_idx;
+
         if let Some(inner) = &def.inner_match {
             let ctx = InnerFactTraceCtx {
                 def,
@@ -356,9 +390,12 @@ fn trace_fact_def(def: &FactDef, env: &TraceEnv<'_>, stream: &TokenStream) -> Ve
                 outer_span,
                 env,
             };
+
             results.extend(trace_inner_fact(&ctx));
+
             continue;
         }
+
         results.push(TracedFactMatch {
             fact_name: def.name.clone(),
             span: outer_span,
@@ -392,14 +429,17 @@ fn trace_inner_fact(ctx: &InnerFactTraceCtx<'_>) -> Vec<TracedFactMatch> {
         ignore: ctx.env.ignore,
         source: inner_text,
     };
+
     let mut results = Vec::new();
     let mut idx = 0;
 
     while idx < match_ctx.tokens.len() {
         let Some(inner_state) = match_from(match_ctx, idx, &ctx.inner.steps).filter(|s| s.tok_idx > idx) else {
             idx += 1;
+
             continue;
         };
+
         let next_idx = inner_state.tok_idx;
         let frame = InnerMatchFrame {
             inner_tokens: match_ctx.tokens,
@@ -407,6 +447,7 @@ fn trace_inner_fact(ctx: &InnerFactTraceCtx<'_>) -> Vec<TracedFactMatch> {
             start_tok: idx,
             inner_state,
         };
+
         results.push(build_traced_inner_fact(ctx, frame));
         idx = next_idx;
     }
@@ -420,12 +461,14 @@ fn build_traced_inner_fact(ctx: &InnerFactTraceCtx<'_>, frame: InnerMatchFrame<'
         frame.offset + frame.inner_tokens[frame.start_tok].span.start,
         frame.offset + frame.inner_tokens[frame.inner_state.tok_idx - 1].span.end,
     );
+
     let shifted_steps = frame
         .inner_state
         .matched
         .into_iter()
         .map(|step| shift_matched_step(step, frame.offset))
         .collect();
+
     TracedFactMatch {
         fact_name: ctx.def.name.clone(),
         span: match_span,

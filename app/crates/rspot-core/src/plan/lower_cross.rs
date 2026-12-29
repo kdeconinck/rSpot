@@ -9,6 +9,7 @@ use super::lower_derive::find_fact_fields;
 use super::{
     CrossFactQuery, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, ResolveQuery, SourcePlan, WhereExpr,
 };
+
 use crate::{FactRefAst, Interner, Span};
 
 /// One evaluation step in the unified post-extraction cross-fact dependency graph.
@@ -114,6 +115,7 @@ fn collect_source_cross_nodes(
     for (source_index, plan) in plans.iter().enumerate() {
         let origin = ErrorOrigin::Source(source_index);
         let source_name = interner.resolve(plan.name).to_string();
+
         for (fact_index, def) in plan.facts.iter().enumerate() {
             collect_fact_deferred_nodes(
                 def,
@@ -125,6 +127,7 @@ fn collect_source_cross_nodes(
                 deferred_index,
             )?;
         }
+
         validate_fact_rule_filters(&plan.fact_rules, origin, plans, derives, interner)?;
     }
 
@@ -142,14 +145,18 @@ fn collect_fact_deferred_nodes(
 ) -> Result<(), LocatedLowerError> {
     let (source_index, fact_index, source_name) = loc;
     let origin = ErrorOrigin::Source(source_index);
+
     for (field_index, field) in def.deferred_computed.iter().enumerate() {
         validate_expr_cross_refs(&field.expr, plans, derives, interner)
             .map_err(|err| LocatedLowerError::new(origin, err))?;
+
         let span = first_cross_span(&field.expr).unwrap_or(Span::new(0, 0));
+
         deferred_index.insert(
             (source_name.to_string(), def.name.clone(), field.name.clone()),
             nodes.len(),
         );
+
         nodes.push(NodeMeta {
             step: CrossEvalStep::FactField {
                 source: source_name.to_string(),
@@ -162,6 +169,7 @@ fn collect_fact_deferred_nodes(
             span,
         });
     }
+
     Ok(())
 }
 
@@ -176,9 +184,11 @@ fn validate_fact_rule_filters(
         let Some(filter) = &rule.filter else {
             continue;
         };
+
         validate_expr_cross_refs(filter, plans, derives, interner)
             .map_err(|err| LocatedLowerError::new(origin, err))?;
     }
+
     Ok(())
 }
 
@@ -191,10 +201,12 @@ fn collect_derive_cross_nodes(
 ) -> Result<(), LocatedLowerError> {
     for (idx, rule) in derives.iter().enumerate() {
         let origin = ErrorOrigin::Derive(idx);
+
         if let Some(filter) = &rule.filter {
             validate_expr_cross_refs(filter, plans, derives, interner)
                 .map_err(|err| LocatedLowerError::new(origin, err))?;
         }
+
         for field in &rule.computed {
             validate_expr_cross_refs(&field.expr, plans, derives, interner)
                 .map_err(|err| LocatedLowerError::new(origin, err))?;
@@ -213,6 +225,7 @@ fn collect_derive_cross_nodes(
 
 fn remap_dependencies(order: &[usize], deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut node_to_step = vec![0usize; order.len()];
+
     for (step_idx, &node_idx) in order.iter().enumerate() {
         node_to_step[node_idx] = step_idx;
     }
@@ -221,6 +234,7 @@ fn remap_dependencies(order: &[usize], deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
         .iter()
         .map(|&node_idx| {
             let unique: BTreeSet<usize> = deps[node_idx].iter().map(|&dep| node_to_step[dep]).collect();
+
             unique.into_iter().collect()
         })
         .collect()
@@ -236,6 +250,7 @@ pub(super) fn validate_expr_cross_refs(
     match expr {
         WhereExpr::ExistsFact { query } | WhereExpr::CountFact { query } => {
             validate_query_target(query, plans, derives, interner)?;
+
             Ok(())
         }
         WhereExpr::SumFact {
@@ -256,14 +271,17 @@ pub(super) fn validate_expr_cross_refs(
         | WhereExpr::Concat(left, right)
         | WhereExpr::Sub(left, right) => {
             validate_expr_cross_refs(left, plans, derives, interner)?;
+
             validate_expr_cross_refs(right, plans, derives, interner)
         }
         WhereExpr::In { value, items, .. } => {
             validate_expr_cross_refs(value, plans, derives, interner)?;
+
             validate_cross_slice(items, plans, derives, interner)
         }
         WhereExpr::Call { receiver, args, .. } => {
             validate_expr_cross_refs(receiver, plans, derives, interner)?;
+
             validate_cross_slice(args, plans, derives, interner)
         }
         WhereExpr::Quantify { predicate, .. } => validate_expr_cross_refs(predicate, plans, derives, interner),
@@ -281,12 +299,14 @@ fn validate_lookup_target(
     interner: &Interner,
 ) -> Result<(), LowerError> {
     let fields = validate_query_target(query, plans, derives, interner)?;
+
     if !fields.contains(field) {
         return Err(LowerError::new(
             format!("unknown field '{field}' on '{}.{}'", query.source, query.fact),
             field_span,
         ));
     }
+
     Ok(())
 }
 
@@ -303,19 +323,23 @@ fn validate_resolve_target(
         fact_name: query.fact.clone(),
         span: query.span,
     };
+
     let fields = find_fact_fields(plans, derives, interner, &fact_ref)?;
+
     if !fields.contains(&query.key) {
         return Err(LowerError::new(
             format!("unknown join key '{}' on '{}.{}'", query.key, query.source, query.fact),
             query.key_span,
         ));
     }
+
     if !fields.contains(&query.value) {
         return Err(LowerError::new(
             format!("unknown field '{}' on '{}.{}'", query.value, query.source, query.fact),
             query.value_span,
         ));
     }
+
     Ok(())
 }
 
@@ -328,6 +352,7 @@ fn validate_cross_slice(
     for expr in exprs {
         validate_expr_cross_refs(expr, plans, derives, interner)?;
     }
+
     Ok(())
 }
 
@@ -342,6 +367,7 @@ fn validate_query_target(
         fact_name: query.fact.clone(),
         span: query.span,
     };
+
     let fields = find_fact_fields(plans, derives, interner, &fact_ref)?;
 
     for pair in &query.on {
@@ -367,6 +393,7 @@ fn build_deferred_deps(
         deferred: deferred_index,
         derive: derive_index,
     };
+
     for (node_id, meta) in nodes.iter().enumerate() {
         let CrossEvalStep::FactField {
             source,
@@ -378,7 +405,9 @@ fn build_deferred_deps(
         else {
             continue;
         };
+
         let expr = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index].expr;
+
         add_deferred_field_deps(node_id, (source, fact), expr, &indices, &mut deps[node_id]);
     }
 }
@@ -399,14 +428,17 @@ fn add_deferred_field_deps(
     let mut captures = BTreeSet::new();
     let mut queries = Vec::new();
     let mut resolves = Vec::new();
+
     collect_expr_deps(expr, &mut captures, &mut queries, &mut resolves);
 
     for cap in captures {
         push_deferred_dep(indices.deferred, source, fact, &cap, out);
     }
+
     for (query, lookup_field) in queries {
         add_query_deps(Some(owner), query, lookup_field, indices, out);
     }
+
     for query in resolves {
         add_resolve_deps_vec(query, indices, out);
     }
@@ -434,12 +466,15 @@ fn add_query_deps(
     if let Some(&dep) = indices.derive.get(&(query.source.clone(), query.fact.clone())) {
         out.push(dep);
     }
+
     for pair in &query.on {
         if let Some((source, fact)) = owner {
             push_deferred_dep(indices.deferred, source, fact, &pair.left, out);
         }
+
         push_deferred_dep(indices.deferred, &query.source, &query.fact, &pair.right, out);
     }
+
     if let Some(field) = lookup_field {
         push_deferred_dep(indices.deferred, &query.source, &query.fact, field, out);
     }
@@ -449,6 +484,7 @@ fn add_resolve_deps_vec(query: &ResolveQuery, indices: &DepIndices<'_>, out: &mu
     if let Some(&dep) = indices.derive.get(&(query.source.clone(), query.fact.clone())) {
         out.push(dep);
     }
+
     push_deferred_dep(indices.deferred, &query.source, &query.fact, &query.key, out);
     push_deferred_dep(indices.deferred, &query.source, &query.fact, &query.value, out);
 }
@@ -463,8 +499,10 @@ fn build_derive_deps(
         deferred: deferred_index,
         derive: derive_index,
     };
+
     for rule in derives {
         let node_id = derive_index[&(rule.output_source.clone(), rule.output_fact.clone())];
+
         add_derive_input_deps(rule, &indices, &mut deps[node_id]);
         add_derive_expr_deps(rule, &indices, &mut deps[node_id]);
     }
@@ -474,6 +512,7 @@ fn add_derive_input_deps(rule: &DerivedRule, indices: &DepIndices<'_>, out: &mut
     if let Some(&dep) = indices.derive.get(&(rule.left_source.clone(), rule.left_fact.clone())) {
         out.push(dep);
     }
+
     if rule.kind == crate::DerivedJoinKind::Union {
         for union_ref in &rule.unions {
             if let Some(&dep) = indices.derive.get(union_ref) {
@@ -493,6 +532,7 @@ fn add_derive_input_deps(rule: &DerivedRule, indices: &DepIndices<'_>, out: &mut
         let is_right =
             rule.kind != crate::DerivedJoinKind::Union && src == &rule.right_source && fact == &rule.right_fact;
         let is_union = rule.unions.iter().any(|(u_src, u_fact)| src == u_src && fact == u_fact);
+
         if is_left || is_right || is_union {
             out.push(dep);
         }
@@ -503,15 +543,19 @@ fn add_derive_expr_deps(rule: &DerivedRule, indices: &DepIndices<'_>, out: &mut 
     let mut queries = Vec::new();
     let mut captures = BTreeSet::new();
     let mut resolves = Vec::new();
+
     if let Some(filter) = &rule.filter {
         collect_expr_deps(filter, &mut captures, &mut queries, &mut resolves);
     }
+
     for field in &rule.computed {
         collect_expr_deps(&field.expr, &mut captures, &mut queries, &mut resolves);
     }
+
     for (query, lookup_field) in queries {
         add_query_deps(None, query, lookup_field, indices, out);
     }
+
     for query in resolves {
         add_resolve_deps_vec(query, indices, out);
     }
@@ -522,11 +566,13 @@ pub fn collect_expr_fact_refs(expr: &WhereExpr, out: &mut std::collections::Hash
     let mut captures = BTreeSet::new();
     let mut queries = Vec::new();
     let mut resolves = Vec::new();
+
     collect_expr_deps(expr, &mut captures, &mut queries, &mut resolves);
 
     for (query, _) in queries {
         out.insert((query.source.clone(), query.fact.clone()));
     }
+
     for resolve in resolves {
         out.insert((resolve.source.clone(), resolve.fact.clone()));
     }
@@ -665,6 +711,7 @@ fn visit_node(
                 ),
             ));
         }
+
         if state[dep] == VisitState::Unvisited {
             visit_node(dep, nodes, deps, state, order)?;
         }

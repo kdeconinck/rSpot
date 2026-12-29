@@ -95,6 +95,7 @@ fn compile_builtin_function_name_reports_name_span() {
         err.error.message,
         "definition name 'count' conflicts with built-in function 'count'"
     );
+
     assert_eq!(err.error.span.slice(source), "count");
 }
 
@@ -129,6 +130,7 @@ fn compile_reserved_parameter_name_reports_parameter_span() {
             err.error.message,
             format!("parameter name '{name}' in definition 'f' is reserved")
         );
+
         assert_eq!(err.error.span.slice(&source), name);
     }
 }
@@ -295,7 +297,9 @@ source s from "*.s" {
     assert!(matches!(
         expanded,
         ExprAst::Call { receiver, .. }
+
             if matches!(receiver.as_ref(), ExprAst::Capture { name, span }
+
                 if name == "bad_field" && span.slice(source) == "bad_field")
     ));
 }

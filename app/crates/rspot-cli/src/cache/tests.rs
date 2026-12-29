@@ -18,6 +18,7 @@ const OPTIONS: CacheOptions = CacheOptions {
     need_facts: true,
     symbol_count: 1,
 };
+
 const OLD_MTIME: FileStamp = FileStamp { secs: 100, nanos: 500 };
 const SAFE_CHECKED_AT: FileStamp = FileStamp { secs: 102, nanos: 500 };
 const RACY_CHECKED_AT: FileStamp = FileStamp { secs: 101, nanos: 500 };
@@ -31,6 +32,7 @@ struct Workspace(PathBuf);
 impl Workspace {
     fn new() -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+
         Self(std::env::temp_dir().join(format!("rspot_cache_{}_{id}", std::process::id())))
     }
 
@@ -54,7 +56,9 @@ impl Drop for Workspace {
 
 fn sources(path: &str, text: &str) -> SourceTable {
     let mut sources = SourceTable::new();
+
     sources.add(path, text);
+
     sources
 }
 
@@ -99,11 +103,14 @@ fn try_hit_fast_matching_stat_outside_racy_window_restores_result() {
     let original = sources("src/a.txt", "a");
     let file = original.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+
     cache
         .evaluate_at(file, meta, OPTIONS, Some(SAFE_CHECKED_AT), || Ok(result(file)))
         .unwrap();
+
     cache.flush(None);
     let mut current = sources("earlier.txt", "");
+
     current.add("src/a.txt", "a");
     let current_file = current.iter().nth(1).unwrap();
     let reopened = AnalysisCache::new(&workspace.0, "definition");
@@ -115,6 +122,7 @@ fn try_hit_fast_matching_stat_outside_racy_window_restores_result() {
 
     // Assert.
     let expected = result(current_file);
+
     assert_eq!(
         (actual.diagnostics, actual.facts),
         (expected.diagnostics, expected.facts)
@@ -129,9 +137,11 @@ fn try_hit_fast_racy_clean_timestamp_returns_none() {
     let original = sources("src/a.txt", "a");
     let file = original.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+
     cache
         .evaluate_at(file, meta, OPTIONS, Some(RACY_CHECKED_AT), || Ok(result(file)))
         .unwrap();
+
     cache.flush(None);
     let reopened = AnalysisCache::new(&workspace.0, "definition");
 
@@ -150,9 +160,11 @@ fn try_hit_fast_changed_mtime_returns_none() {
     let original = sources("src/a.txt", "a");
     let file = original.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+
     cache
         .evaluate_at(file, meta, OPTIONS, Some(SAFE_CHECKED_AT), || Ok(result(file)))
         .unwrap();
+
     cache.flush(None);
     let reopened = AnalysisCache::new(&workspace.0, "definition");
     let changed = file_meta(file.text().len() as u64, Some(FileStamp { secs: 101, nanos: 0 }));
@@ -172,9 +184,11 @@ fn try_hit_fast_changed_size_returns_none() {
     let original = sources("src/a.txt", "a");
     let file = original.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+
     cache
         .evaluate_at(file, meta, OPTIONS, Some(SAFE_CHECKED_AT), || Ok(result(file)))
         .unwrap();
+
     cache.flush(None);
     let reopened = AnalysisCache::new(&workspace.0, "definition");
     let changed = file_meta(2, Some(OLD_MTIME));
@@ -194,9 +208,11 @@ fn try_hit_fast_missing_mtime_returns_none() {
     let original = sources("src/a.txt", "a");
     let file = original.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+
     cache
         .evaluate_at(file, meta, OPTIONS, Some(SAFE_CHECKED_AT), || Ok(result(file)))
         .unwrap();
+
     cache.flush(None);
     let reopened = AnalysisCache::new(&workspace.0, "definition");
     let missing_mtime = file_meta(file.text().len() as u64, None);
@@ -216,16 +232,20 @@ fn evaluate_at_content_hit_refreshes_stat_for_fast_path() {
     let original = sources("src/a.txt", "a");
     let file = original.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+
     cache
         .evaluate_at(file, meta, OPTIONS, Some(RACY_CHECKED_AT), || Ok(result(file)))
         .unwrap();
+
     cache.flush(None);
     let second = AnalysisCache::new(&workspace.0, "definition");
+
     second
         .evaluate_at(file, meta, OPTIONS, Some(SAFE_CHECKED_AT), || {
             panic!("expected a content-hash hit")
         })
         .unwrap();
+
     second.flush(None);
     let third = AnalysisCache::new(&workspace.0, "definition");
 
@@ -242,8 +262,10 @@ fn flush_multiple_files_writes_single_index_file() {
     let workspace = Workspace::new();
     let cache = AnalysisCache::new(&workspace.0, "definition");
     let mut table = sources("a.txt", "a");
+
     table.add("b.txt", "b");
     let meta = file_meta(1, Some(OLD_MTIME));
+
     for file in table.iter() {
         cache
             .evaluate_at(file, meta, OPTIONS, Some(SAFE_CHECKED_AT), || Ok(result(file)))
@@ -263,13 +285,16 @@ fn flush_prunes_paths_absent_from_live_set() {
     let workspace = Workspace::new();
     let cache = AnalysisCache::new(&workspace.0, "definition");
     let mut table = sources("keep.txt", "a");
+
     table.add("drop.txt", "b");
     let meta = file_meta(1, Some(OLD_MTIME));
+
     for file in table.iter() {
         cache
             .evaluate_at(file, meta, OPTIONS, Some(SAFE_CHECKED_AT), || Ok(result(file)))
             .unwrap();
     }
+
     cache.flush(None);
     let live = HashSet::from(["keep.txt"]);
     let reopened = AnalysisCache::new(&workspace.0, "definition");
@@ -295,19 +320,23 @@ fn try_take_fast_with_flush_preserves_moved_entries_across_reopen() {
     let workspace = Workspace::new();
     let cache = AnalysisCache::new(&workspace.0, "definition");
     let mut table = sources("keep.txt", "a");
+
     table.add("drop.txt", "b");
     let meta = file_meta(1, Some(OLD_MTIME));
+
     for file in table.iter() {
         cache
             .evaluate_at(file, meta, OPTIONS, Some(SAFE_CHECKED_AT), || Ok(result(file)))
             .unwrap();
     }
+
     cache.flush(None);
     let reopened = AnalysisCache::new(&workspace.0, "definition");
     let keep_file = table.iter().next().unwrap();
     let moved = reopened
         .try_take_fast(keep_file.id(), "keep.txt", meta, OPTIONS)
         .unwrap();
+
     let live = HashSet::from(["keep.txt"]);
 
     // Act.
@@ -319,6 +348,7 @@ fn try_take_fast_with_flush_preserves_moved_entries_across_reopen() {
 
     // Assert.
     let expected = result(keep_file);
+
     assert_eq!(
         (restored.diagnostics, restored.facts),
         (expected.diagnostics, expected.facts)
@@ -351,11 +381,14 @@ fn evaluate_existing_entry_restores_diagnostics_and_facts_with_current_source_id
     let original = sources("src/a.txt", "a");
     let file = original.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+
     cache
         .evaluate_with_text(file, meta, OPTIONS, || Ok(result(file)))
         .unwrap();
+
     cache.flush(None);
     let mut current = sources("earlier.txt", "");
+
     current.add("src/a.txt", "a");
     let file = current.iter().nth(1).unwrap();
     let reopened = AnalysisCache::new(&workspace.0, "definition");
@@ -367,6 +400,7 @@ fn evaluate_existing_entry_restores_diagnostics_and_facts_with_current_source_id
 
     // Assert.
     let expected = result(file);
+
     assert_eq!(
         (actual.diagnostics, actual.facts),
         (expected.diagnostics, expected.facts)
@@ -379,11 +413,13 @@ fn assert_miss(definition: &str, path: &str, text: &str, options: CacheOptions) 
     let cache = AnalysisCache::new(&workspace.0, "definition");
     let original = sources("a.txt", "a");
     let orig_meta = file_meta(1, Some(OLD_MTIME));
+
     cache
         .evaluate_with_text(original.iter().next().unwrap(), orig_meta, OPTIONS, || {
             Ok(SourceEval::default())
         })
         .unwrap();
+
     cache.flush(None);
     let cache = AnalysisCache::new(&workspace.0, definition);
     let current = sources(path, text);
@@ -448,9 +484,11 @@ fn evaluate_corrupt_index_runs_analysis() {
     let sources = sources("a.txt", "a");
     let file = sources.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+
     cache
         .evaluate_with_text(file, meta, OPTIONS, || Ok(SourceEval::default()))
         .unwrap();
+
     cache.flush(None);
     fs::write(workspace.index_path(), b"broken").unwrap();
     let reopened = AnalysisCache::new(&workspace.0, "definition");
@@ -468,6 +506,7 @@ fn evaluate_corrupt_index_runs_analysis() {
 fn evaluate_unwritable_cache_returns_analysis() {
     // Arrange.
     let workspace = Workspace::new();
+
     fs::create_dir_all(&workspace.0).unwrap();
     fs::write(workspace.0.join(".spot-cache"), "blocked").unwrap();
     let cache = AnalysisCache::new(&workspace.0, "definition");
@@ -479,6 +518,7 @@ fn evaluate_unwritable_cache_returns_analysis() {
     let actual = cache
         .evaluate_with_text(file, meta, OPTIONS, || Ok(result(file)))
         .unwrap();
+
     cache.flush(None);
 
     // Assert.
@@ -494,6 +534,7 @@ fn evaluate_failed_analysis_does_not_cache_errors() {
     let file = sources.iter().next().unwrap();
     let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
     let _ = cache.evaluate_with_text(file, meta, OPTIONS, || Err(Vec::new()));
+
     cache.flush(None);
     let reopened = AnalysisCache::new(&workspace.0, "definition");
 
@@ -518,6 +559,7 @@ fn evaluate_roundtrips_diagnostic_fix_edit() {
         span: Span::new(0, 3),
         replacement: "new".into(),
     };
+
     let eval = SourceEval {
         diagnostics: vec![Diagnostic {
             rule_id: Symbol(0),
@@ -532,7 +574,9 @@ fn evaluate_roundtrips_diagnostic_fix_edit() {
         }],
         facts: Vec::new(),
     };
+
     let _ = cache.evaluate_with_text(file, meta, OPTIONS, || Ok(eval)).unwrap();
+
     cache.flush(None);
     let reopened = AnalysisCache::new(&workspace.0, "definition");
 

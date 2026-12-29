@@ -73,6 +73,7 @@ impl Baseline {
         }
 
         let mut remaining: BTreeMap<(&str, &str), BTreeMap<&str, usize>> = BTreeMap::new();
+
         for entry in &self.entries {
             *remaining
                 .entry((entry.path.as_str(), entry.rule_id.as_str()))
@@ -82,16 +83,20 @@ impl Baseline {
         }
 
         let before = diagnostics.len();
+
         diagnostics.retain(|diagnostic| {
             let (path, rule_id, fingerprint) = diagnostic_key(diagnostic, sources, interner);
+
             if let Some(budget) = remaining
                 .get_mut(&(path, rule_id))
                 .and_then(|by_fp| by_fp.get_mut(fingerprint.as_str()))
                 && *budget > 0
             {
                 *budget -= 1;
+
                 return false;
             }
+
             true
         });
 
@@ -116,6 +121,7 @@ impl Baseline {
         }
 
         let text = codec::encode(self);
+
         fs::write(path, text).map_err(|err| format!("Cannot write baseline '{}': {err}.", path.display()))
     }
 }
@@ -154,6 +160,7 @@ fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
 
 fn hash_normalized(hash: &mut u64, text: &str) {
     let bytes = text.trim().as_bytes();
+
     for (index, &byte) in bytes.iter().enumerate() {
         if byte == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
             continue;

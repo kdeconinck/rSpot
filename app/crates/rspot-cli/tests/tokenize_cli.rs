@@ -18,6 +18,7 @@ impl TempWorkspace {
     fn new(name: &str) -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("rspot_tokenize_{name}_{}_{id}", std::process::id()));
+
         fs::create_dir_all(&root).unwrap();
 
         Self { root }
@@ -25,6 +26,7 @@ impl TempWorkspace {
 
     fn write(&self, relative: &str, content: &str) -> PathBuf {
         let path = self.root.join(relative);
+
         fs::write(&path, content).unwrap();
 
         path
@@ -50,6 +52,7 @@ impl Drop for TempWorkspace {
 fn tokenize_mixed_tokens_and_unknown_prints_aligned_table() {
     // Arrange.
     let ws = TempWorkspace::new("table");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -102,6 +105,7 @@ source cs from "**/*.cs" {
 fn tokenize_missing_target_file_exits_with_failure() {
     // Arrange.
     let ws = TempWorkspace::new("missing");
+
     ws.write("rules.rspot", r#"source txt from "*.txt" {}"#);
 
     // Act.
@@ -115,6 +119,7 @@ fn tokenize_missing_target_file_exits_with_failure() {
 fn tokenize_matches_second_source_block_by_file_glob() {
     // Arrange.
     let ws = TempWorkspace::new("second_source");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -126,6 +131,7 @@ source second from "**/*.second" {
 }
 "#,
     );
+
     ws.write("item.second", "bbb");
 
     // Act.

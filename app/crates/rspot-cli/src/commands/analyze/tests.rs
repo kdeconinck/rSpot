@@ -14,6 +14,7 @@ use rspot_core::{
 use super::render::{
     FindingOptions, SeverityCounts, SummaryNotes, format_grouped_by_diagnostic, format_grouped_by_file, format_summary,
 };
+
 use super::runner::{default_worker_count, run_suite_with_workers};
 use super::{GroupBy, parse_group_by};
 use crate::definition::CompiledSuite;
@@ -64,6 +65,7 @@ fn diagnostic_keys(diagnostics: &[Diagnostic], sources: &SourceTable, interner: 
                 ),
                 None => "Repository".to_string(),
             };
+
             format!("{loc}:{:?}:{}:{}", d.severity, interner.resolve(d.rule_id), d.message)
         })
         .collect()
@@ -110,15 +112,20 @@ source Doc from "docs/**/*.doc" {
 warn MISSING_DOC require App.Route matching Doc.Entry on (path) message "Missing doc for '{path}'."
 "#,
     );
+
     let mut sources = SourceTable::new();
+
     for idx in (0..24).rev() {
         let route = if idx % 6 == 0 {
             "/a".to_string()
         } else {
             format!("/r{idx:02}")
         };
+
         let todo = if idx % 3 == 0 { "\nTODO" } else { "" };
+
         sources.add(format!("src/file_{idx:02}.app"), format!("route \"{route}\"{todo}"));
+
         if idx % 2 == 0 {
             sources.add(format!("docs/file_{idx:02}.doc"), format!("doc \"{route}\""));
         }

@@ -22,6 +22,7 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactIns
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
+
     let mut cache = StreamCache::new(plan, file, ignore);
 
     extract_facts_with_cache(plan, file, &mut cache)
@@ -49,6 +50,7 @@ pub(crate) fn extract_facts_with_cache(
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
+
     let mut facts = Vec::new();
     let mut errors = Vec::new();
     let shared_path: Arc<str> = Arc::from(file.path());
@@ -95,7 +97,9 @@ fn extract_fact_def(
             int_captures: BTreeSet::new(),
             span: Span::new(0, 0),
         };
+
         facts.push(build_instance(env, def, hit, errors));
+
         return;
     }
 
@@ -109,17 +113,22 @@ fn extract_fact_def(
         ignore: env.ignore,
         source: env.file.text(),
     };
+
     let mut index = 0;
 
     while index < tokens.len() {
         let Some(state) = try_match_fact_at(match_ctx, &start_filter, &def.steps, index) else {
             index += 1;
+
             continue;
         };
+
         let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
+
         for hit in fact_hits(def, &state, outer_span, env.file, env.ignore) {
             facts.push(build_instance(env, def, hit, errors));
         }
+
         index = state.tok_idx;
     }
 }
@@ -133,6 +142,7 @@ fn try_match_fact_at(
     if !start_filter.matches(match_ctx, match_ctx.tokens[index]) {
         return None;
     }
+
     let state = match_from(match_ctx, index, steps)?;
     (state.tok_idx > index).then_some(state)
 }
@@ -164,6 +174,7 @@ fn fact_hits(
         ignore,
         source: inner_text,
     };
+
     collect_inner_fact_hits(match_ctx, &inner.steps, outer, scope.start)
 }
 
@@ -175,24 +186,30 @@ fn collect_inner_fact_hits(
 ) -> Vec<FactHit> {
     let mut hits = Vec::new();
     let mut idx = 0;
+
     while idx < match_ctx.tokens.len() {
         let Some(state) = match_from(match_ctx, idx, steps).filter(|s| s.tok_idx > idx) else {
             idx += 1;
+
             continue;
         };
+
         let span = Span::new(
             match_ctx.tokens[idx].span.start,
             match_ctx.tokens[state.tok_idx - 1].span.end,
         );
+
         hits.push(merge_inner_fact_hit(outer, &state, shift(span, offset), offset));
         idx = state.tok_idx;
     }
+
     hits
 }
 
 fn merge_inner_fact_hit(outer: &MatchState, inner: &MatchState, span: Span, offset: u32) -> FactHit {
     let mut captures = outer.captures.clone();
     let mut int_captures = outer.int_captures.clone();
+
     for (name, cap_span) in &inner.captures {
         if inner.int_captures.contains(name) {
             int_captures.insert(name.clone());
@@ -201,6 +218,7 @@ fn merge_inner_fact_hit(outer: &MatchState, inner: &MatchState, span: Span, offs
         }
         captures.insert(name.clone(), shift(*cap_span, offset));
     }
+
     FactHit {
         captures,
         int_captures,
@@ -250,6 +268,7 @@ fn build_instance(env: &FactBuildEnv<'_>, def: &FactDef, hit: FactHit, errors: &
 
 fn capture_fields(hit: &FactHit, source: &str) -> BTreeMap<String, Value> {
     let mut fields = BTreeMap::new();
+
     for (name, cap_span) in &hit.captures {
         let raw = cap_span.slice(source).to_string();
         let value = if hit.int_captures.contains(name) {
@@ -257,6 +276,7 @@ fn capture_fields(hit: &FactHit, source: &str) -> BTreeMap<String, Value> {
         } else {
             Value::Str(raw)
         };
+
         fields.insert(name.clone(), value);
     }
 
@@ -272,6 +292,7 @@ fn evaluate_computed_fields(
     errors: &mut Vec<EvalError>,
 ) {
     let mut scope = build_computed_scope(fields, env.file);
+
     for computed in &def.computed {
         let ctx = EvalCtx {
             captures: &hit.captures,
@@ -281,6 +302,7 @@ fn evaluate_computed_fields(
             patterns: &env.plan.patterns,
             cross_facts: None,
         };
+
         let value = match computed.expr.eval_with(ctx) {
             Ok(value) => value,
             Err(message) => {
@@ -290,9 +312,11 @@ fn evaluate_computed_fields(
                     format!("{}.{}", def.name, computed.name),
                     message,
                 ));
+
                 continue;
             }
         };
+
         scope.insert(computed.name.clone(), value.clone());
         fields.insert(computed.name.clone(), value);
     }
@@ -300,6 +324,7 @@ fn evaluate_computed_fields(
 
 fn build_computed_scope(fields: &BTreeMap<String, Value>, file: &SourceFile) -> BTreeMap<String, Value> {
     let mut scope = fields.clone();
+
     for (key, value) in [
         ("file.path", file.path()),
         ("file.dir", file.dir()),
@@ -308,6 +333,7 @@ fn build_computed_scope(fields: &BTreeMap<String, Value>, file: &SourceFile) -> 
     ] {
         scope.insert(key.to_string(), Value::Str(value.to_string()));
     }
+
     scope
 }
 
@@ -448,6 +474,7 @@ source cs from "**/*.cs" {
 }
 "#,
         );
+
         let mut sources = SourceTable::new();
         let id = sources.add("app.cs", "fn {\n  a\n}");
 
@@ -525,6 +552,7 @@ source json from "**/*.json" {
 
         // Assert.
         let keys: Vec<_> = facts.iter().map(|fact| fact.get("key")).collect();
+
         assert_eq!(
             keys,
             vec![
@@ -566,6 +594,7 @@ source cs from "**/*.cs" {
 }
 "#,
         );
+
         let mut sources = SourceTable::new();
         let id = sources.add("app/workspaces/x", "Run()");
 
@@ -686,6 +715,7 @@ source Readme from "**/README.md" {
 }
 "#,
         );
+
         let mut sources = SourceTable::new();
         let id = sources.add("docs/README.md", "");
 
@@ -755,6 +785,7 @@ source Docs from "**/*.md" {
 }
 "#,
         );
+
         let mut sources = SourceTable::new();
         let id = sources.add("pkg/sub/README.md", "");
 

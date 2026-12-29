@@ -21,21 +21,25 @@ pub(super) fn build_definition_entries(
     let need_shim = !owner_is_root_rules || reserved_collision || reachable_from_owner.len() < needed.len();
 
     let mut used = BTreeSet::new();
+
     if need_shim {
         used.insert("rules.rspot".to_string());
     }
+
     let zip_paths: BTreeMap<usize, String> = raw_paths
         .iter()
         .map(|(&idx, candidate)| (idx, uniquify_rspot_path(candidate, &mut used)))
         .collect();
 
     let mut result = Vec::with_capacity(needed.len() + usize::from(need_shim));
+
     if need_shim {
         let roots = entry_roots(files, owner_file, needed, &reachable_from_owner, index);
         let shim = roots
             .into_iter()
             .map(|idx| format!("import \"{}\"\n", zip_paths[&idx]))
             .collect::<String>();
+
         result.push(("rules.rspot".to_string(), shim));
     }
 
@@ -46,8 +50,10 @@ pub(super) fn build_definition_entries(
             .chain(needed.iter().copied().filter(|&idx| idx != owner_file))
             .collect()
     };
+
     for idx in ordered {
         let text = rewrite_imports(&files[idx], idx, needed, &zip_paths, index);
+
         result.push((zip_paths[&idx].clone(), text));
     }
 
@@ -72,17 +78,21 @@ fn compute_definition_paths(
             .and_then(|base| path.strip_prefix(base).ok())
             .and_then(|p| portable_path(&p.to_string_lossy()))
             .unwrap_or_else(|| fallback_def_path(path));
+
         let mut clean = if rel.ends_with(".rspot") {
             rel
         } else {
             format!("{rel}.rspot")
         };
+
         if clean.starts_with("files/") {
             clean = format!("defs/{clean}");
         }
+
         if idx != owner_file && clean == "rules.rspot" {
             reserved_collision = true;
         }
+
         raw_paths.insert(idx, clean);
     }
 
@@ -98,14 +108,18 @@ fn entry_roots(
 ) -> Vec<usize> {
     let mut covered = reachable_from_owner.clone();
     let mut roots = vec![owner_file];
+
     for &idx in needed {
         if covered.contains(&idx) {
             continue;
         }
+
         let extra = reachable_imports(files, idx, needed, index);
+
         covered.extend(extra);
         roots.push(idx);
     }
+
     roots
 }
 
@@ -117,18 +131,22 @@ fn reachable_imports(
 ) -> BTreeSet<usize> {
     let mut visited = BTreeSet::new();
     let mut stack = vec![start];
+
     while let Some(idx) = stack.pop() {
         if !visited.insert(idx) {
             continue;
         }
+
         let next = files[idx]
             .ast
             .imports
             .iter()
             .filter_map(|import| index.resolve_import(&files[idx], &import.value))
             .filter(|target| needed.contains(target));
+
         stack.extend(next);
     }
+
     visited
 }
 
@@ -136,6 +154,7 @@ fn common_ancestor_dir(paths: &[&Path]) -> Option<PathBuf> {
     let mut iter = paths.iter();
     let first = iter.next()?.parent()?.components().collect::<Vec<_>>();
     let mut prefix_len = first.len();
+
     for path in iter {
         let parent = path.parent()?;
         let shared = parent
@@ -143,15 +162,20 @@ fn common_ancestor_dir(paths: &[&Path]) -> Option<PathBuf> {
             .zip(first.iter())
             .take_while(|(a, b)| a == *b)
             .count();
+
         prefix_len = prefix_len.min(shared);
     }
+
     if prefix_len == 0 {
         return None;
     }
+
     let mut common = PathBuf::new();
+
     for component in &first[..prefix_len] {
         common.push(component.as_os_str());
     }
+
     Some(common)
 }
 
@@ -160,6 +184,7 @@ fn fallback_def_path(path: &Path) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "imported.rspot".to_string());
+
     portable_path(&name).unwrap_or_else(|| "imported.rspot".to_string())
 }
 
@@ -167,13 +192,17 @@ fn uniquify_rspot_path(candidate: &str, used: &mut BTreeSet<String>) -> String {
     if used.insert(candidate.to_string()) {
         return candidate.to_string();
     }
+
     let stem = candidate.strip_suffix(".rspot").unwrap_or(candidate);
     let mut n = 2usize;
+
     loop {
         let next = format!("{stem}_{n}.rspot");
+
         if used.insert(next.clone()) {
             return next;
         }
+
         n += 1;
     }
 }
@@ -193,11 +222,15 @@ fn rewrite_imports(
         zip_paths,
         index,
     };
+
     let mut imports: Vec<_> = file.ast.imports.iter().collect();
+
     imports.sort_by_key(|item| std::cmp::Reverse(item.span.start));
+
     for import in imports {
         rewrite_single_import(&mut text, import, &env);
     }
+
     text
 }
 
@@ -214,13 +247,17 @@ fn rewrite_single_import(text: &mut String, import: &rspot_core::LiteralAst, env
         .index
         .resolve_import(env.file, &import.value)
         .filter(|idx| env.needed.contains(idx));
+
     let Some(target_idx) = target else {
         remove_line_containing(text, import.span.start as usize);
+
         return;
     };
+
     let rel = relative_zip_path(env.from_path, &env.zip_paths[&target_idx]);
     let start = import.span.start as usize;
     let end = import.span.end as usize;
+
     if end <= text.len() && start <= end {
         text.replace_range(start..end, &format!("\"{rel}\""));
     }
@@ -233,8 +270,10 @@ fn relative_zip_path(from_file: &str, to_file: &str) -> String {
     let to_dir = &to_parts[..to_parts.len().saturating_sub(1)];
     let common = from_dir.iter().zip(to_dir.iter()).take_while(|(a, b)| a == b).count();
     let mut parts = Vec::with_capacity((from_dir.len() - common) + (to_parts.len() - common));
+
     parts.extend(std::iter::repeat_n("..", from_dir.len() - common));
     parts.extend(to_parts[common..].iter().copied());
+
     parts.join("/")
 }
 
@@ -242,11 +281,13 @@ fn remove_line_containing(text: &mut String, byte_pos: usize) {
     let pos = byte_pos.min(text.len());
     let start = text[..pos].rfind('\n').map_or(0, |idx| idx + 1);
     let end = text[pos..].find('\n').map_or(text.len(), |offset| pos + offset + 1);
+
     text.replace_range(start..end, "");
 }
 
 pub(super) fn portable_path(raw: &str) -> Option<String> {
     let normalized = raw.trim().replace('\\', "/");
+
     if normalized.is_empty()
         || normalized
             .chars()
@@ -254,19 +295,25 @@ pub(super) fn portable_path(raw: &str) -> Option<String> {
     {
         return None;
     }
+
     let path = Path::new(&normalized);
+
     if path.is_absolute() {
         return None;
     }
+
     let mut parts = Vec::new();
+
     for component in path.components() {
         match component {
             Component::Normal(part) => parts.push(part.to_str()?.to_string()),
             _ => return None,
         }
     }
+
     if parts.is_empty() {
         return None;
     }
+
     Some(parts.join("/"))
 }

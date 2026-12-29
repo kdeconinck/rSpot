@@ -18,6 +18,7 @@ impl TempWorkspace {
     fn new(name: &str) -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("rspot_cli_{name}_{}_{id}", std::process::id()));
+
         fs::create_dir_all(&root).unwrap();
 
         Self { root }
@@ -25,6 +26,7 @@ impl TempWorkspace {
 
     fn write(&self, relative: &str, content: &str) -> PathBuf {
         let path = self.root.join(relative);
+
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
@@ -61,6 +63,7 @@ impl Drop for TempWorkspace {
 fn analyze_error_rule_exits_with_failure() {
     // Arrange.
     let ws = TempWorkspace::new("err_exit");
+
     ws.write(
         "rules.rspot",
         r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
@@ -102,6 +105,7 @@ fn analyze_error_rule_reports_finding_line() {
 fn analyze_warn_only_rule_exits_with_success() {
     // Arrange.
     let ws = TempWorkspace::new("warn_exit");
+
     ws.write(
         "rules.rspot",
         r#"source txt from "**/*.txt" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#,
@@ -140,6 +144,7 @@ fn analyze_no_matches_reports_zero_findings() {
 fn analyze_ignores_non_matching_extension() {
     // Arrange.
     let ws = TempWorkspace::new("ext_filter");
+
     ws.write(
         "rules.rspot",
         r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
@@ -212,6 +217,7 @@ fn analyze_multi_source_join_reports_missing_companion_file() {
             "message \"Missing dev settings in '{file.dir}'.\"",
         ),
     );
+
     ws.write("svc-a/appsettings.json", "{}");
     ws.write("svc-a/appsettings.Development.json", "{}");
     ws.write("svc-b/appsettings.json", "{}");
@@ -231,6 +237,7 @@ fn analyze_multi_source_join_reports_missing_companion_file() {
 fn analyze_multi_source_join_counts_all_matching_files() {
     // Arrange.
     let ws = TempWorkspace::new("multi_source_count");
+
     ws.write(
         "rules.rspot",
         concat!(
@@ -240,6 +247,7 @@ fn analyze_multi_source_join_counts_all_matching_files() {
             "message \"Missing dev settings in '{file.dir}'.\"",
         ),
     );
+
     ws.write("svc-a/appsettings.json", "{}");
     ws.write("svc-a/appsettings.Development.json", "{}");
     ws.write("svc-b/appsettings.json", "{}");
@@ -257,6 +265,7 @@ fn analyze_multi_source_join_counts_all_matching_files() {
 fn analyze_group_by_diagnostic_groups_findings_under_rule_header() {
     // Arrange.
     let ws = TempWorkspace::new("group_by_diag");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -319,13 +328,16 @@ source txt from "**/*.txt" {
 }
 "#,
     );
+
     for idx in 0..32 {
         let name = if idx % 8 == 0 {
             "shared".to_string()
         } else {
             format!("item_{idx:02}")
         };
+
         let todo = if idx % 2 == 0 { "\nTODO" } else { "" };
+
         ws.write(
             &format!("sub_{}/f_{idx:02}.txt", idx % 4),
             &format!("item \"{name}\"{todo}"),
@@ -346,6 +358,7 @@ source txt from "**/*.txt" {
 fn analyze_no_cache_skips_creating_cache() {
     // Arrange.
     let ws = TempWorkspace::new("no_cache");
+
     ws.write("rules.rspot", r#"source txt from "*.txt" {}"#);
     ws.write("a.txt", "clean");
 
@@ -360,10 +373,12 @@ fn analyze_no_cache_skips_creating_cache() {
 fn analyze_no_cache_preserves_existing_entries() {
     // Arrange.
     let ws = TempWorkspace::new("bypass_cache");
+
     ws.write(
         "rules.rspot",
         r#"source txt from "*.txt" { error R forbid "TODO" message "Remove TODO." }"#,
     );
+
     ws.write("a.txt", "TODO");
     ws.run_analyze("rules.rspot");
     let entry = fs::read_dir(ws.root.join(".spot-cache"))
@@ -372,6 +387,7 @@ fn analyze_no_cache_preserves_existing_entries() {
         .unwrap()
         .unwrap()
         .path();
+
     fs::write(&entry, b"corrupt").unwrap();
 
     // Act.
@@ -385,6 +401,7 @@ fn analyze_no_cache_preserves_existing_entries() {
 fn analyze_warm_cache_rechecks_joins_after_companion_removal() {
     // Arrange.
     let ws = TempWorkspace::new("cached_join");
+
     ws.write(
         "rules.rspot",
         concat!(
@@ -393,8 +410,10 @@ fn analyze_warm_cache_rechecks_joins_after_companion_removal() {
             "error MISSING require App.Item matching Doc.Item on (file.dir) message \"Missing doc.\"",
         ),
     );
+
     ws.write("a.app", "{}");
     let doc = ws.write("a.doc", "{}");
+
     ws.run_analyze("rules.rspot");
     fs::remove_file(doc).unwrap();
 
@@ -409,6 +428,7 @@ fn analyze_warm_cache_rechecks_joins_after_companion_removal() {
 fn analyze_warm_cache_rechecks_uniqueness_after_file_changes() {
     // Arrange.
     let ws = TempWorkspace::new("cached_unique");
+
     ws.write(
         "rules.rspot",
         concat!(
@@ -416,6 +436,7 @@ fn analyze_warm_cache_rechecks_uniqueness_after_file_changes() {
             "error DUP unique Item by (name) message \"Duplicate.\" }",
         ),
     );
+
     ws.write("b.txt", "shared");
     ws.run_analyze("rules.rspot");
     ws.write("a.txt", "shared");
@@ -437,6 +458,7 @@ fn analyze_warm_cache_rechecks_uniqueness_after_file_changes() {
 fn analyze_broad_glob_excludes_cache_entries() {
     // Arrange.
     let ws = TempWorkspace::new("cache_glob");
+
     ws.write(
         "rules.rspot",
         r#"source all from "**/*" { warn R forbid "TODO" message "Remove TODO." }"#,
@@ -628,18 +650,21 @@ fn analyze_snippet_reports_disabled_omits_source_content() {
 fn analyze_sarif_and_html_tagged_rules_emit_rule_descriptor_tags() {
     // Arrange.
     let ws = TempWorkspace::new("tagged_reports");
+
     ws.write(
         "rules.rspot",
         r#"source txt from "*.txt" {
   error NO_EVAL forbid "eval" message "Avoid eval." tags "security", "ci"
 }"#,
     );
+
     ws.write("a.txt", "eval");
     let formats = ["sarif", "html"];
 
     // Act.
     let reports = formats.map(|format| {
         let output = ws.run_analyze_with_flags("rules.rspot", &["--format", format]);
+
         String::from_utf8(output.stdout).unwrap()
     });
 
@@ -657,12 +682,14 @@ fn analyze_sarif_and_html_tagged_rules_emit_rule_descriptor_tags() {
 fn analyze_html_embeds_minimal_playground_bundles_for_reported_rules() {
     // Arrange.
     let ws = TempWorkspace::new("html_playground_bundles");
+
     ws.write(
         "rules.rspot",
         r#"source js from "*.js" {
   error NO_EVAL forbid "eval" message "Avoid eval."
 }"#,
     );
+
     ws.write("bad.js", "eval();");
     ws.write("clean.js", "const ok = 1;");
 
@@ -689,6 +716,7 @@ fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
     // Act.
     let outputs = formats.map(|format| {
         let output = ws.run_analyze_with_flags("rules.rspot", &["--format", format]);
+
         String::from_utf8(output.stdout).unwrap()
     });
 
@@ -756,6 +784,7 @@ fn analyze_invalid_format_reports_expected_values() {
 fn analyze_machine_formats_invalid_definition_keeps_stdout_empty() {
     // Arrange.
     let ws = TempWorkspace::new("report_invalid_definition");
+
     ws.write("rules.rspot", "invalid");
     let formats = ["json", "sarif", "html", "github"];
 
@@ -819,6 +848,7 @@ fn analyze_github_clean_file_prints_only_summary() {
 fn analyze_github_suppression_and_baseline_reports_both_counts() {
     // Arrange.
     let ws = TempWorkspace::new("github_counts");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -860,6 +890,7 @@ fn analyze_github_workspace_containing_target_prefixes_paths() {
         "rules.rspot",
         r#"source cs from "**/*.cs" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#,
     );
+
     ws.write("src/sub/a.cs", "TODO\n");
     let def_path = ws.root.join("rules.rspot");
     let target_dir = ws.root.join("src");
@@ -872,6 +903,7 @@ fn analyze_github_workspace_containing_target_prefixes_paths() {
         .arg(target_dir)
         .output()
         .unwrap();
+
     let stdout = String::from_utf8(output.stdout).unwrap();
 
     // Assert.
@@ -883,6 +915,7 @@ fn analyze_github_workspace_outside_target_leaves_paths_unchanged() {
     // Arrange.
     let ws = TempWorkspace::new("github_workspace_outside");
     let other = TempWorkspace::new("github_workspace_other");
+
     ws.write(
         "rules.rspot",
         r#"source cs from "**/*.cs" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#,
@@ -913,6 +946,7 @@ fn analyze_github_workspace_equal_to_target_leaves_paths_unchanged() {
         "rules.rspot",
         r#"source cs from "**/*.cs" { warn NO_TODO forbid "TODO" message "Remove TODO." }"#,
     );
+
     ws.write("src/a.cs", "TODO\n");
     let def_path = ws.root.join("rules.rspot");
 
@@ -924,6 +958,7 @@ fn analyze_github_workspace_equal_to_target_leaves_paths_unchanged() {
         .arg(&ws.root)
         .output()
         .unwrap();
+
     let stdout = String::from_utf8(output.stdout).unwrap();
 
     // Assert.
@@ -950,6 +985,7 @@ fn analyze_explicit_text_format_preserves_summary() {
 fn analyze_count_and_group_rules_report_both_violations() {
     // Arrange.
     let ws = TempWorkspace::new("count_and_group");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1022,14 +1058,17 @@ error BAD_ROUTE_SERVICE
   message "Route '{r.path}' targets '{r.service}'."
 "#,
     );
+
     ws.write(
         "api.routes",
         "route users GetUsers\nroute billing Charge\nroute health Ping\n",
     );
+
     ws.write(
         "api.handlers",
         "handler GetUsers UserSvc\nhandler Charge BillingSvc\nhandler Ping MissingSvc\n",
     );
+
     ws.write("api.services", "service UserSvc platform\nservice BillingSvc legacy\n");
 
     // Act.
@@ -1049,6 +1088,7 @@ error BAD_ROUTE_SERVICE
 fn analyze_cross_fact_computed_fields_reports_lookup_and_exists_findings() {
     // Arrange.
     let ws = TempWorkspace::new("cross_fact_computed");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1079,6 +1119,7 @@ error LEGACY_ROUTE
   message "Route '{r.path}' uses legacy service '{r.service}'."
 "#,
     );
+
     ws.write("api.routes", "route users GetUsers\nroute billing Charge\n");
     ws.write("api.handlers", "handler GetUsers UserSvc\nhandler Charge BillingSvc\n");
     ws.write("api.services", "service UserSvc platform\nservice BillingSvc legacy\n");
@@ -1101,6 +1142,7 @@ error LEGACY_ROUTE
 fn analyze_inline_suppression_silences_matching_findings_and_reports_count() {
     // Arrange.
     let ws = TempWorkspace::new("inline_suppress");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1143,6 +1185,7 @@ fn analyze_write_baseline_creates_file_and_exits_zero() {
         "rules.rspot",
         r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
     );
+
     ws.write("a.txt", "TODO\n");
     let baseline_path = ws.root.join("baseline.json");
     let baseline_arg = baseline_path.to_str().unwrap();
@@ -1163,6 +1206,7 @@ fn analyze_write_baseline_creates_file_and_exits_zero() {
 fn analyze_baseline_suppresses_existing_and_flags_new_finding_after_line_shift() {
     // Arrange.
     let ws = TempWorkspace::new("baseline_filter");
+
     ws.write(
         "rules.rspot",
         r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
@@ -1200,6 +1244,7 @@ fn analyze_baseline_and_write_baseline_together_fails() {
         "rules.rspot",
         r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
     );
+
     ws.write("a.txt", "TODO\n");
 
     // Act.
@@ -1214,6 +1259,7 @@ fn analyze_baseline_and_write_baseline_together_fails() {
 fn analyze_missing_baseline_file_exits_with_failure() {
     // Arrange.
     let ws = TempWorkspace::new("baseline_missing");
+
     ws.write(
         "rules.rspot",
         r#"source txt from "**/*.txt" { error NO_TODO forbid "TODO" message "Remove TODO." }"#,
@@ -1242,6 +1288,7 @@ source txt from "**/*.txt" {
 }
 "#,
     );
+
     ws.write("a.txt", "eval\nexec\nTODO\n");
 
     // Act.
@@ -1249,6 +1296,7 @@ source txt from "**/*.txt" {
         "rules.rspot",
         &["--no-cache", "--select", "tag:security", "--ignore", "SEC_TWO"],
     );
+
     let stdout = String::from_utf8(output.stdout).unwrap();
 
     // Assert.
@@ -1264,6 +1312,7 @@ source txt from "**/*.txt" {
 fn analyze_severity_filter_skips_lower_findings() {
     // Arrange.
     let ws = TempWorkspace::new("cli_severity");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1301,6 +1350,7 @@ source txt from "**/*.txt" {
 }
 "#,
     );
+
     ws.write("a.txt", "TODO\nFIXME\n");
 
     // Act.
@@ -1319,6 +1369,7 @@ source txt from "**/*.txt" {
 fn analyze_comment_ending_with_multibyte_char_reports_warning() {
     // Arrange.
     let ws = TempWorkspace::new("cli_multibyte_comment");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1363,6 +1414,7 @@ error MISSING_MODULE
   message "Missing module '{r.target}' referenced from '{r.file.path}'."
 "#,
     );
+
     ws.write("x/mods/m.t", "module m\n");
     ws.write("x/y/app.t", "source = \"../mods/m.t\"\n");
     ws.write("root.t", "source = \"./x/mods/m.t\"\n");
@@ -1379,6 +1431,7 @@ error MISSING_MODULE
 fn analyze_resolve_path_flags_missing_and_escaping_targets() {
     // Arrange.
     let ws = TempWorkspace::new("cli_resolve_path_missing");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1433,6 +1486,7 @@ source Files from "**/*.t" {
 }
 "#,
     );
+
     ws.write("x/app.t", "source = \"../ok.t\"\nsource = \"../../escape.t\"\n");
 
     // Act.
@@ -1451,6 +1505,7 @@ source Files from "**/*.t" {
 fn analyze_resolve_path_in_template_rejects_non_literal_base_arg() {
     // Arrange.
     let ws = TempWorkspace::new("cli_resolve_path_template_err");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1491,6 +1546,7 @@ error MISSING_README
   message "Directory '{file.dir}' is missing README.md."
 "#,
     );
+
     ws.write("ok/lib.rs", "");
     ws.write("ok/README.md", "");
     ws.write("missing/lib.rs", "");
@@ -1511,6 +1567,7 @@ error MISSING_README
 fn analyze_per_file_fact_works_with_warm_cache_on_empty_files() {
     // Arrange.
     let ws = TempWorkspace::new("cli_per_file_cache");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1572,6 +1629,7 @@ warn NO_SIBLING_DOC
   message "No readme next to '{f.file.path}'."
 "#,
     );
+
     ws.write("a/one.rs", "");
     ws.write("a/two.rs", "");
     ws.write("b/only.rs", "");
@@ -1596,6 +1654,7 @@ warn NO_SIBLING_DOC
 fn analyze_per_file_fact_empty_file_renders_all_output_formats() {
     // Arrange.
     let ws = TempWorkspace::new("cli_per_file_formats");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1652,6 +1711,7 @@ error MISSING_LICENSE
   tags "compliance"
 "#,
     );
+
     ws.write("README.md", "hello\n");
 
     // Act.
@@ -1674,12 +1734,14 @@ error MISSING_LICENSE
     assert!(
         diag_text.status.code() == Some(1) && diag_out.contains("Repository - The repository has no LICENSE file.")
     );
+
     assert!(
         json.status.code() == Some(1)
             && json_out.contains(r#""path": null"#)
             && json_out.contains(r#""span": null"#)
             && json_out.contains(r#""startLine": null"#)
     );
+
     assert!(sarif.status.code() == Some(1) && !sarif_out.contains(r#""locations""#));
     assert!(html.status.code() == Some(1) && html_out.contains("Repository"));
     assert!(
@@ -1694,6 +1756,7 @@ error MISSING_LICENSE
 fn analyze_require_any_supports_empty_file_baseline_and_filters() {
     // Arrange.
     let ws = TempWorkspace::new("cli_require_any_baseline");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1706,6 +1769,7 @@ error MISSING_LICENSE
   tags "compliance"
 "#,
     );
+
     ws.write("notes.txt", "hi\n");
     let baseline = ws.root.join("baseline.json");
     let baseline_str = baseline.to_string_lossy().to_string();
@@ -1715,6 +1779,7 @@ error MISSING_LICENSE
     let base_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--baseline", &baseline_str]);
     let ignore_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--ignore", "tag:compliance"]);
     let select_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--select", "tag:compliance"]);
+
     ws.write("LICENSE", "");
     let present_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
 
@@ -1735,6 +1800,7 @@ error MISSING_LICENSE
 fn analyze_without_fix_flag_leaves_file_unchanged_and_marks_html_pill() {
     // Arrange.
     let ws = TempWorkspace::new("fix_default_readonly");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1768,6 +1834,7 @@ source s from "**/*.s" {
 }
 "#,
     );
+
     ws.write("app.s", "app.Get();\n");
 
     // Act.
@@ -1785,6 +1852,7 @@ source s from "**/*.s" {
 fn analyze_with_fix_and_html_omits_fixes_even_when_cycle_remains() {
     // Arrange.
     let ws = TempWorkspace::new("fix_cycle_html");
+
     ws.write(
         "rules.rspot",
         r#"
@@ -1821,6 +1889,7 @@ source s from "**/*.s" {
 }
 "#,
     );
+
     ws.write("app.s", "a b\n");
 
     // Act.
@@ -1836,6 +1905,7 @@ source s from "**/*.s" {
 fn analyze_with_fix_and_write_baseline_fails() {
     // Arrange.
     let ws = TempWorkspace::new("fix_baseline_conflict");
+
     ws.write("rules.rspot", r#"source s from "**/*.s" {}"#);
     let baseline = ws.root.join("b.json");
     let baseline_str = baseline.to_string_lossy().to_string();

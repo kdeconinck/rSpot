@@ -51,9 +51,12 @@ impl PlaygroundBundles {
         if let Some(&id) = self.blob_ids.get(&text) {
             return id;
         }
+
         let id = self.blobs.len();
+
         self.blob_ids.insert(text.clone(), id);
         self.blobs.push(text);
+
         id
     }
 
@@ -64,6 +67,7 @@ impl PlaygroundBundles {
             .iter()
             .map(|(name, bundle)| (name.as_str(), bundle_json(bundle)))
             .collect();
+
         object(&[
             ("rules", object(&rules)),
             ("blobs", array(self.blobs.iter().map(|b| string(b)))),
@@ -79,6 +83,7 @@ fn bundle_json(bundle: &RuleBundle) -> String {
                 .map(|item| object(&[("path", string(&item.path)), ("id", item.id.to_string())])),
         )
     };
+
     object(&[
         ("definitions", entries(&bundle.definitions)),
         ("files", entries(&bundle.files)),
@@ -99,6 +104,7 @@ pub fn build_playground_bundles(
     target_dir: Option<&Path>,
 ) -> PlaygroundBundles {
     let mut bundles = PlaygroundBundles::default();
+
     if loaded.origin_files.is_empty() || diagnostics.is_empty() {
         return bundles;
     }
@@ -110,6 +116,7 @@ pub fn build_playground_bundles(
         if !seen.insert(diagnostic.rule_id) {
             continue;
         }
+
         let rule_name = loaded.suite.interner.resolve(diagnostic.rule_id);
         let Some(bundle) = build_single_rule_bundle(
             loaded,
@@ -122,6 +129,7 @@ pub fn build_playground_bundles(
         ) else {
             continue;
         };
+
         bundles.rules.insert(rule_name.to_string(), bundle);
     }
 
@@ -153,6 +161,7 @@ fn build_single_rule_bundle(
         diagnostics,
         sources,
     );
+
     let (file_entries, omitted) =
         pack_source_entries(candidates, sources, target_dir, max_sources, &mut used_bytes, bundles);
     let def_entries = def_files
@@ -186,15 +195,21 @@ fn pack_source_entries(
         let file = sources.get(source_id);
         let Some(rel_path) = portable_path(file.path()) else {
             omitted += 1;
+
             continue;
         };
+
         if file_entries.len() >= max_sources {
             omitted += 1;
+
             continue;
         }
+
         let text = read_source_text(file.path(), file.text(), target_dir);
+
         if used_bytes.saturating_add(text.len()) > MAX_ARCHIVE_BYTES {
             omitted += 1;
+
             continue;
         }
         *used_bytes += text.len();
@@ -222,6 +237,7 @@ fn select_source_files(
         if diagnostic.rule_id != rule_id {
             continue;
         }
+
         if let Some(loc) = diagnostic.location
             && seen.insert(loc.source.0)
         {
@@ -235,14 +251,18 @@ fn select_source_files(
 
     for idx in 0..sources.len() {
         let id = rspot_core::SourceId(idx as u32);
+
         if seen.contains(&id.0) {
             continue;
         }
+
         let path = sources.get(id).path();
         let matches = suite.plans.iter().any(|plan| {
             let name = suite.interner.resolve(plan.name);
+
             eval_sources.contains(name) && (plan.matches_path(path) || suite.plans.len() == 1)
         });
+
         if matches {
             seen.insert(id.0);
             selected.push(id);
@@ -256,8 +276,10 @@ fn read_source_text(rel_path: &str, cached_text: &str, target_dir: Option<&Path>
     if !cached_text.is_empty() {
         return cached_text.to_string();
     }
+
     let Some(dir) = target_dir else {
         return String::new();
     };
+
     fs::read_to_string(dir.join(rel_path)).unwrap_or_default()
 }

@@ -20,9 +20,11 @@ pub fn evaluate_require_any(
         let has_any = facts_by_source
             .get(&rule.source)
             .is_some_and(|facts| facts.iter().any(|fact| fact.fact_name == rule.fact));
+
         if has_any {
             continue;
         }
+
         diagnostics.push(Diagnostic {
             rule_id: rule.id,
             severity: rule.severity,
@@ -64,6 +66,7 @@ error MISSING_LICENSE
             .all_sources()
             .map(|src| lower_source(src, &mut interner).unwrap())
             .collect();
+
         let rules = lower_require_any_rules(&parsed.require_any_rules, &plans, &[], &mut interner).unwrap();
 
         // Act.
@@ -128,6 +131,7 @@ test "present fails wrong expectation" {
             .all_sources()
             .map(|src| lower_source(src, &mut interner).unwrap())
             .collect();
+
         let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
         let require_any = lower_require_any_rules(&parsed.require_any_rules, &plans, &derives, &mut interner).unwrap();
         let rules = CrossSourceRules {

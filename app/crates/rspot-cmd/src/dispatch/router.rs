@@ -55,6 +55,7 @@ impl Router {
 
         let Some(index) = root_spec.subcommands.iter().position(|cmd| cmd.name == raw_args[0]) else {
             let _ = writeln!(io.stderr, "{}\n", format_usage(&root_spec, &[self.name], io.color));
+
             io.write_error(&format!("Unknown command '{}'.", raw_args[0]));
 
             return ExitCode::FAILURE;
@@ -82,6 +83,7 @@ impl Router {
                     "{}\n",
                     format_usage(sub_spec, &[self.name, sub_spec.name], io.color)
                 );
+
                 io.write_error(&err.to_string());
 
                 return ExitCode::FAILURE;
@@ -182,6 +184,7 @@ mod tests {
                 stderr: &mut stderr,
                 color: false,
             };
+
             router().dispatch(&owned, &mut io)
         };
 
@@ -353,11 +356,13 @@ mod tests {
                 stderr: &mut stderr,
                 color: true,
             };
+
             let _ = router().dispatch(&owned, &mut io);
         }
 
         // Assert.
         let output = String::from_utf8(stderr).unwrap();
+
         assert!(output.ends_with("\n\n\x1b[1;31m[Error]\x1b[0m: Missing required argument '<text>'.\n"));
     }
 }

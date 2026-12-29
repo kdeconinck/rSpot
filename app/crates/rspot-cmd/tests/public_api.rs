@@ -73,6 +73,7 @@ fn run_router(router: &Router, args: &[&str], color: bool) -> (ExitCode, String,
             stderr: &mut stderr,
             color,
         };
+
         router.dispatch(&owned_args, &mut io)
     };
 
@@ -170,6 +171,7 @@ fn parse_error_display_formats_all_variants() {
 
     // Assert.
     let expected: Vec<String> = cases.iter().map(|(_, msg)| (*msg).to_string()).collect();
+
     assert_eq!(actual, expected);
 }
 
@@ -350,6 +352,7 @@ fn parse_args_required_positional_after_optional_reports_missing_arg() {
     let cli = CommandSpec::new("cmd", "Summary.")
         .arg(ArgSpec::optional("first", "Optional."))
         .arg(ArgSpec::required("second", "Required."));
+
     let args = owned(&["only-one"]);
 
     // Act.
@@ -476,6 +479,7 @@ fn command_io_write_error_formats_plain_and_colored_badges() {
         color: false,
     }
     .write_error("boom");
+
     CommandIo {
         stdout: &mut sink,
         stderr: &mut color_err,

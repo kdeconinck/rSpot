@@ -27,6 +27,7 @@ pub(crate) fn debug(
 
 fn debug_parse(plan: &SourcePlan, file: &SourceFile, interner: &Interner) -> Result<String, Vec<EvalError>> {
     let trace = parse_source_trace(plan, file)?;
+
     Ok(object([
         ("stream", stream(&trace.stream, &[], plan, file)),
         (
@@ -48,6 +49,7 @@ fn debug_tokenize(plan: &SourcePlan, file: &SourceFile) -> String {
             interpolations: &plan.interpolations,
         },
     );
+
     stream(&tokens, &skipped, plan, file)
 }
 
@@ -58,12 +60,14 @@ fn stream(stream: &TokenStream, skipped: &[SkippedSpan], plan: &SourcePlan, file
             SkippedKind::String => "string",
             SkippedKind::Interpolation => "interpolation",
         };
+
         object([
             ("kind", string(kind)),
             ("span", span(entry.span)),
             ("text", string(entry.span.slice(file.text()))),
         ])
     });
+
     object([
         (
             "tokens",

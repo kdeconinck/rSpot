@@ -57,6 +57,7 @@ impl Table {
     /// Appends a row of cell values to the table.
     pub fn row(&mut self, cells: impl IntoIterator<Item = impl Into<String>>) -> &mut Self {
         let values = cells.into_iter().map(Into::into).collect();
+
         self.rows.push(values);
 
         self
@@ -179,6 +180,7 @@ mod tests {
     fn render_plain_rows_aligns_columns_vertically() {
         // Arrange.
         let mut table = Table::new().headers(["Kind", "Name"]);
+
         table.row(["kw", "if"]);
         table.row(["ident", "count"]);
 
@@ -193,6 +195,7 @@ mod tests {
     fn render_right_aligned_column_pads_leading_spaces() {
         // Arrange.
         let mut table = Table::new().columns([Column::left("Item"), Column::right("Line")]);
+
         table.row(["a", "7"]);
         table.row(["b", "120"]);
 
@@ -207,6 +210,7 @@ mod tests {
     fn render_custom_column_gap_separates_columns() {
         // Arrange.
         let mut table = Table::new().column_gap(4);
+
         table.row(["a", "b"]);
 
         // Act.
@@ -220,6 +224,7 @@ mod tests {
     fn render_zero_column_gap_preserves_column_alignment() {
         // Arrange.
         let mut table = Table::new().column_gap(0);
+
         table.row(["a", "b"]);
         table.row(["cc", "d"]);
 
@@ -235,6 +240,7 @@ mod tests {
         // Arrange.
         let ok = Style::new().fg(Color::Green).paint("ok", true);
         let mut table = Table::new();
+
         table.row([ok.as_str(), "done"]);
         table.row(["fail", "stop"]);
 
@@ -249,6 +255,7 @@ mod tests {
     fn render_ragged_rows_fills_missing_cells_with_empty_space() {
         // Arrange.
         let mut table = Table::new().headers(["A", "B", "C"]);
+
         table.row(["1"]);
         table.row(["2", "3", "4"]);
 
@@ -263,6 +270,7 @@ mod tests {
     fn render_rows_wider_than_headers_defaults_extra_columns_to_left_alignment() {
         // Arrange.
         let mut table = Table::new().headers(["A"]);
+
         table.row(["1", "x", "end"]);
         table.row(["2", "yy", "stop"]);
 

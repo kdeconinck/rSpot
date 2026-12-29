@@ -47,6 +47,7 @@ pub fn evaluate_forbid(
         file,
         stream,
     };
+
     let diagnostics = evaluate_forbid_with_context(scan, &mut errors);
 
     if !errors.is_empty() {
@@ -59,6 +60,7 @@ pub fn evaluate_forbid(
 fn evaluate_forbid_with_context(scan: ForbidScan<'_>, errors: &mut Vec<EvalError>) -> Vec<Diagnostic> {
     let rule = scan.rule;
     let file = scan.file;
+
     collect_matches(scan, errors)
         .into_iter()
         .map(|matched| Diagnostic {
@@ -122,6 +124,7 @@ pub fn evaluate_source_with_facts(
         .fact_rules
         .iter()
         .any(|rule| !rule.deferred && !rule.is_excluded(file.path()));
+
     let need_facts = has_active_fact_rules || include_facts;
 
     if !has_active_rules && !need_facts {
@@ -134,13 +137,17 @@ pub fn evaluate_source_with_facts(
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
+
     let mut cache = StreamCache::new(plan, file, ignore);
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
+
     if has_active_rules {
         let forbid_env = ActiveForbidsEnv { plan, file, ignore };
+
         evaluate_active_forbids(&forbid_env, &mut cache, &mut diagnostics, &mut errors);
     }
+
     let extracted_facts = if need_facts {
         let mut fact_eval = SourceFactEvalCtx {
             plan,
@@ -148,6 +155,7 @@ pub fn evaluate_source_with_facts(
             include_facts,
             ignore,
         };
+
         collect_source_facts(&mut fact_eval, &mut cache, &mut diagnostics, &mut errors)
     } else {
         Vec::new()
@@ -187,6 +195,7 @@ fn evaluate_active_forbids(
             file: env.file,
             stream,
         };
+
         diagnostics.extend(evaluate_forbid_with_context(scan, errors));
     }
 }
@@ -208,6 +217,7 @@ fn collect_source_facts(
         Ok(facts) => facts,
         Err(fact_errors) => {
             errors.extend(fact_errors);
+
             return Vec::new();
         }
     };
@@ -218,6 +228,7 @@ fn collect_source_facts(
         ignore: ctx.ignore,
         file: ctx.file,
     };
+
     for rule in ctx
         .plan
         .fact_rules
@@ -248,6 +259,7 @@ fn evaluate_fact_rule(
         .filter
         .as_ref()
         .and_then(|filter| fact_filter_keys(&rule.var, filter));
+
     let mut buffers = FactValueBuffers::default();
 
     for fact in ctx.facts.iter().filter(|fact| fact.fact_name == rule.fact_name) {
@@ -266,6 +278,7 @@ fn evaluate_fact_rule(
         if rule.filter.is_none() || filter_keys.is_some() {
             populate_fact_values(&rule.var, fact, &mut buffers.full);
         }
+
         diagnostics.push(build_fact_diagnostic(rule, ctx.file.id(), fact.span, &buffers.full));
     }
 
@@ -290,6 +303,7 @@ fn matches_fact_rule(
     let Some(filter) = &rule.filter else {
         return true;
     };
+
     let values = select_fact_filter_values(&rule.var, fact, filter_keys, buffers);
     let check = FactFilterCheck {
         rule,
@@ -298,6 +312,7 @@ fn matches_fact_rule(
         values,
         empty_caps,
     };
+
     fact_filter_matches(check, ctx, errors)
 }
 
@@ -309,10 +324,12 @@ fn select_fact_filter_values<'a>(
 ) -> &'a BTreeMap<String, crate::Value> {
     let Some(keys) = filter_keys else {
         populate_fact_values(var, fact, &mut buffers.full);
+
         return &buffers.full;
     };
 
     buffers.filter.clear();
+
     for (prefixed, field) in keys {
         if let Some(val) = fact.get(field) {
             buffers.filter.insert(prefixed.clone(), val);
@@ -347,6 +364,7 @@ fn fact_filter_matches(check: FactFilterCheck<'_>, ctx: &FactRuleEvalCtx<'_>, er
             check.rule.id,
             message,
         ));
+
         false
     })
 }
@@ -369,14 +387,17 @@ fn build_fact_diagnostic(
 
 fn fact_filter_keys(var: &str, filter: &crate::WhereExpr) -> Option<Vec<(String, String)>> {
     let mut refs = BTreeSet::new();
+
     if !filter.collect_referenced_captures(&mut refs) {
         return None;
     }
 
     let prefix = format!("{var}.");
     let mut keys = Vec::with_capacity(refs.len());
+
     for name in refs {
         let field = name.strip_prefix(&prefix)?;
+
         keys.push((name.clone(), field.to_string()));
     }
 
@@ -414,6 +435,7 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport,
         strings: &plan.strings,
         interpolations: &plan.interpolations,
     };
+
     let mut cache = StreamCache::new(plan, file, ignore);
     let mut matches = Vec::new();
     let mut errors = Vec::new();
@@ -428,6 +450,7 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport,
             file,
             stream,
         };
+
         matches.extend(collect_matches(scan, &mut errors));
     }
 

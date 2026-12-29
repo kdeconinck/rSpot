@@ -798,8 +798,10 @@ source s from "*.s" {
         parsed.rules[0].filter,
         Some(crate::ExprAst::And(ref left, ref right))
             if matches!(left.as_ref(), crate::ExprAst::Compare { left: inner, .. }
+
                 if matches!(inner.as_ref(), crate::ExprAst::ItemCount { .. }))
                 && matches!(right.as_ref(), crate::ExprAst::Compare { left: inner, .. }
+
                 if matches!(inner.as_ref(), crate::ExprAst::Item { .. }))
     ));
 }
@@ -956,6 +958,7 @@ define join_two(a, b) = a + sep() + b
     assert!(parsed.defines[0].params.is_empty());
     assert_eq!(parsed.defines[1].name, "join_two");
     let params: Vec<&str> = parsed.defines[1].params.iter().map(|p| p.value.as_str()).collect();
+
     assert_eq!(params, vec!["a", "b"]);
 }
 
@@ -1011,6 +1014,7 @@ source s from "*.s" {
     assert!(matches!(
         &src.fact_decls[0].computed[0].expr,
         crate::ExprAst::CallDefine { name, args, .. }
+
             if name == "helper"
                 && matches!(args.as_slice(), [crate::ExprAst::Capture { name: arg, .. }] if arg == "helper")
     ));

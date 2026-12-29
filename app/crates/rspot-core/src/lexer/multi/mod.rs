@@ -98,6 +98,7 @@ fn lex_inner(
     while state.cursor < source.len() {
         state.step();
     }
+
     push_unknown_if_non_empty(&mut state.stream, state.unknown_start, source.len());
 
     state.stream
@@ -121,33 +122,44 @@ struct LexState<'a, 's> {
 impl LexState<'_, '_> {
     fn step(&mut self) {
         let cur = self.source.as_bytes()[self.cursor];
+
         if self.skip_starts.contains(cur)
             && let Some((kind, next_cursor)) = self.try_apply_skip()
         {
             self.finish_skip(kind, next_cursor);
+
             return;
         }
+
         if !self.interp_stack.is_empty()
             && let Some(next_cursor) = try_step_interp(self.source, self.cursor, &mut self.interp_stack)
         {
             self.finish_skip(SkippedKind::Interpolation, next_cursor);
+
             return;
         }
+
         let scan = PatternScan {
             source: self.source,
             cursor: self.cursor,
             ignore: self.ignore,
             skip_starts: self.skip_starts,
         };
+
         if let Some((matched, match_len)) = find_longest_match_dispatch(scan, cur, self.tokens, &self.dispatch) {
             let match_end = self.cursor + match_len;
+
             push_unknown_if_non_empty(&mut self.stream, self.unknown_start, self.cursor);
+
             self.stream
                 .push_token(Token::new(matched.id, span_from_usize(self.cursor, match_end)));
+
             self.cursor = match_end;
             self.unknown_start = match_end;
+
             return;
         }
+
         self.cursor += step_utf8(self.source, self.cursor, cur);
     }
 
@@ -158,18 +170,21 @@ impl LexState<'_, '_> {
         let allow_doc_comment = self.has_doc_comment_token
             && matches!(skip, SkipMatch::Comment(_))
             && find_longest_comment_exception(self.source, self.cursor, self.ignore.comment_exceptions).is_some();
+
         if allow_str_token || allow_doc_comment {
             return None;
         }
 
         let kind = skip.skipped_kind();
         let next_cursor = apply_skip(self.source, self.cursor, skip, &mut self.interp_stack);
+
         Some((kind, next_cursor))
     }
 
     fn finish_skip(&mut self, kind: SkippedKind, next_cursor: usize) {
         push_unknown_if_non_empty(&mut self.stream, self.unknown_start, self.cursor);
         record_skipped(&mut self.skipped, kind, self.cursor, next_cursor);
+
         self.cursor = next_cursor;
         self.unknown_start = next_cursor;
     }
@@ -221,20 +236,25 @@ impl TokenDispatch {
 
 fn build_small_dispatch(tokens: &[TokenDef], comment_exceptions: &[CommentSpec]) -> TokenDispatch {
     let mut table = [0u64; 256];
+
     for (idx, def) in tokens.iter().enumerate() {
         let bit = 1u64 << idx;
+
         for_each_first_byte(&def.pattern, comment_exceptions, |byte| {
             table[byte as usize] |= bit;
         });
     }
+
     TokenDispatch::Small(table)
 }
 
 fn build_large_dispatch(tokens: &[TokenDef], comment_exceptions: &[CommentSpec]) -> TokenDispatch {
     let mut starts = ByteSet::EMPTY;
+
     for def in tokens {
         for_each_first_byte(&def.pattern, comment_exceptions, |byte| starts.insert(byte));
     }
+
     TokenDispatch::Large(starts)
 }
 

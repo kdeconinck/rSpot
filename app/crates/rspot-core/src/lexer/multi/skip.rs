@@ -18,6 +18,7 @@ pub(crate) fn try_step_interp(source: &str, cursor: usize, stack: &mut Vec<Inter
     if ch == frame.spec.expr_close {
         if frame.depth > 0 {
             frame.depth -= 1;
+
             return None;
         }
 
@@ -72,6 +73,7 @@ pub(crate) fn find_longest_comment_exception<'a>(
 
     for spec in exceptions {
         let marker = spec.start_marker();
+
         if !marker.is_empty()
             && rest.starts_with(marker)
             && best.is_none_or(|current| marker.len() > current.start_marker().len())
@@ -140,9 +142,11 @@ pub(crate) fn apply_skip<'a>(
 
 fn apply_interp_skip<'a>(source: &str, cursor: usize, spec: &'a InterpSpec, stack: &mut Vec<InterpFrame<'a>>) -> usize {
     let (next_cursor, entered_hole) = scan_interp_segment(source, cursor + spec.prefix.len(), spec);
+
     if entered_hole {
         stack.push(InterpFrame { spec, depth: 0 });
     }
+
     next_cursor
 }
 
@@ -151,22 +155,29 @@ fn scan_interp_segment(source: &str, start: usize, spec: &InterpSpec) -> (usize,
 
     while pos < source.len() {
         let rest = &source[pos..];
+
         if spec.escape == StringEscape::Backslash && rest.starts_with('\\') {
             pos = step_backslash_escape(source, pos);
+
             continue;
         }
         // In `{`-interpolated strings (e.g. C# `$"..."`), `{{` escapes a literal brace.
         if spec.expr_open == "{" && rest.starts_with("{{") {
             pos += 2;
+
             continue;
         }
+
         if rest.starts_with(&spec.expr_open) {
             return (pos + spec.expr_open.len(), true);
         }
+
         if rest.starts_with(&spec.end) {
             return (pos + spec.end.len(), false);
         }
+
         let ch = rest.chars().next().expect("pos < source.len()");
+
         pos += ch.len_utf8();
     }
 
@@ -175,6 +186,7 @@ fn scan_interp_segment(source: &str, start: usize, spec: &InterpSpec) -> (usize,
 
 fn step_backslash_escape(source: &str, pos: usize) -> usize {
     let after_slash = pos + '\\'.len_utf8();
+
     source[after_slash..]
         .chars()
         .next()
@@ -201,18 +213,24 @@ pub(crate) fn scan_comments(source: &str, ignore: IgnoreRules<'_>) -> Vec<Commen
         interp_stack: Vec::new(),
         comments: Vec::new(),
     };
+
     let mut cursor = 0;
 
     while cursor < source.len() {
         if let Some(skip) = find_longest_skip(source, cursor, ignore) {
             cursor = scanner.consume_skip(cursor, skip);
+
             continue;
         }
+
         if let Some(next_cursor) = try_step_interp(source, cursor, &mut scanner.interp_stack) {
             cursor = next_cursor;
+
             continue;
         }
+
         let ch = source[cursor..].chars().next().expect("cursor < source.len()");
+
         cursor += ch.len_utf8();
     }
 
@@ -229,9 +247,12 @@ impl<'a> CommentScanner<'a> {
     fn consume_skip(&mut self, cursor: usize, skip: SkipMatch<'a>) -> usize {
         if let SkipMatch::Comment(spec) = skip {
             let span = skip_comment_span(self.source, cursor, spec);
+
             self.comments.push(span);
+
             return span.outer_end;
         }
+
         apply_skip(self.source, cursor, skip, &mut self.interp_stack)
     }
 }
@@ -255,6 +276,7 @@ fn skip_line_comment_span(source: &str, cursor: usize, prefix: &str) -> CommentS
     while pos < bytes.len() && bytes[pos] != b'\n' && bytes[pos] != b'\r' {
         pos += 1;
     }
+
     CommentSpan {
         outer_start: cursor,
         outer_end: pos,
@@ -273,7 +295,9 @@ fn skip_block_comment_span(source: &str, cursor: usize, start: &str, end: &str) 
             body_end: source.len(),
         };
     };
+
     let body_end = body_start + rel;
+
     CommentSpan {
         outer_start: cursor,
         outer_end: body_end + end.len(),
@@ -289,19 +313,27 @@ pub(super) fn skip_string(source: &str, cursor: usize, spec: &StringSpec) -> usi
 
     while pos < bytes.len() {
         let cur = bytes[pos];
+
         if spec.escape == StringEscape::Backslash && cur == b'\\' {
             pos = step_escaped_byte(source, pos);
+
             continue;
         }
+
         let at_end = end_first.is_none_or(|first| cur == first) && source[pos..].starts_with(&spec.end);
+
         if !at_end {
             pos += step_utf8(source, pos, cur);
+
             continue;
         }
+
         let Some(finished) = step_string_end(source, pos, spec) else {
             pos += spec.end.len() * 2;
+
             continue;
         };
+
         return finished;
     }
 
@@ -310,6 +342,7 @@ pub(super) fn skip_string(source: &str, cursor: usize, spec: &StringSpec) -> usi
 
 fn step_escaped_byte(source: &str, pos: usize) -> usize {
     let next = pos + 1;
+
     if next < source.len() {
         next + step_utf8(source, next, source.as_bytes()[next])
     } else {
@@ -319,8 +352,10 @@ fn step_escaped_byte(source: &str, pos: usize) -> usize {
 
 fn step_string_end(source: &str, pos: usize, spec: &StringSpec) -> Option<usize> {
     let after = pos + spec.end.len();
+
     if spec.escape == StringEscape::DoubledEnd && source[after..].starts_with(&spec.end) {
         return None;
     }
+
     Some(after)
 }

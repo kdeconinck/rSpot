@@ -16,11 +16,13 @@ use super::{
     LiteralAst, MultiTestAst, PatternDeclAst, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst, StringSpecAst,
     TestAst, TokenDeclAst, UniqueRuleAst,
 };
+
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 
 /// Parses a `.rspot` definition and returns its `source` block.
 pub fn parse_definition(source: &str) -> Result<SourceAst, DefParseError> {
     let file = parse_definition_file(source)?;
+
     file.source
         .ok_or_else(|| DefParseError::new("expected a local source block", Span::new(0, 0)))
 }
@@ -34,12 +36,14 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     while parse_top_level_item(&mut parser, &mut file)? {}
 
     parser.expect_eof()?;
+
     if file.is_empty() {
         return Err(DefParseError::new(
             "expected 'source', 'define', 'files', or 'import'",
             parser.eof_span(),
         ));
     }
+
     Ok(file.into_ast())
 }
 
@@ -65,6 +69,7 @@ impl ParsedFile {
 
     fn into_ast(self) -> DefinitionAst {
         let mut sources = self.sources.into_iter();
+
         DefinitionAst {
             imports: self.imports,
             defines: self.defines,
@@ -86,6 +91,7 @@ fn parse_top_level_item(parser: &mut Parser<'_>, file: &mut ParsedFile) -> Resul
     let Some(token) = parser.peek() else {
         return Ok(false);
     };
+
     if token.kind != DefTokenKind::Ident {
         return Ok(false);
     }
@@ -290,6 +296,7 @@ impl<'a> Parser<'a> {
 
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
             self.expect_kind(DefTokenKind::Comma, "','")?;
+
             items.push(self.expect_string(label)?.value);
         }
 
@@ -318,8 +325,10 @@ pub(super) fn unescape_string(raw: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch != '\\' {
             result.push(ch);
+
             continue;
         }
+
         push_escape(chars.next(), &mut result);
     }
 

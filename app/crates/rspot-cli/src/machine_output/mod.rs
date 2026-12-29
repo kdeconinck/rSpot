@@ -82,6 +82,7 @@ pub fn format_json_with_fixes(
     let mut errors = 0usize;
     let mut warnings = 0usize;
     let mut info = 0usize;
+
     for diagnostic in diagnostics {
         match diagnostic.severity {
             Severity::Error => errors += 1,
@@ -89,12 +90,14 @@ pub fn format_json_with_fixes(
             Severity::Info => info += 1,
         }
     }
+
     let summary = object(&[
         ("files", sources.len().to_string()),
         ("errors", errors.to_string()),
         ("warnings", warnings.to_string()),
         ("info", info.to_string()),
     ]);
+
     object(&[
         ("version", "1".into()),
         (
@@ -115,6 +118,7 @@ fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &In
         Severity::Info => "info",
         severity => level(severity),
     };
+
     let mut fields = vec![
         ("ruleId", string(interner.resolve(diagnostic.rule_id))),
         ("severity", string(severity)),
@@ -130,6 +134,7 @@ fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &In
             diagnostic.why.as_deref().map(string).unwrap_or_else(|| "null".into()),
         ),
     ];
+
     if include_fixes && let Some(edit) = &diagnostic.fix {
         let fix_json = object(&[
             (
@@ -141,8 +146,10 @@ fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &In
             ),
             ("replacement", string(&edit.replacement)),
         ]);
+
         fields.push(("fix", fix_json));
     }
+
     object(&fields)
 }
 
@@ -160,6 +167,7 @@ fn location_json_fields(
             "null".into(),
         );
     };
+
     let file = sources.get(loc.source);
     let start = file.position(loc.span.start);
     let end = file.position(loc.span.end);

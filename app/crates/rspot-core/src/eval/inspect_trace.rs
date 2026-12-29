@@ -63,13 +63,16 @@ fn trace_unique_rule(
         .iter()
         .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
         .collect();
+
     sort_by_location(&mut candidates);
 
     let mut by_key: BTreeMap<Vec<String>, (FactInstance, Vec<FactInstance>)> = BTreeMap::new();
+
     for fact in candidates {
         let Some(key) = extract_trace_key(rule, fact, errors) else {
             continue;
         };
+
         by_key
             .entry(key)
             .and_modify(|(_, dups)| dups.push(fact.clone()))
@@ -104,9 +107,12 @@ fn extract_trace_key(
                 rule.id,
                 format!("missing key field '{field}' on fact '{}'", fact.fact_name),
             ));
+
             missing = true;
+
             continue;
         };
+
         key.push(value_key(&value));
     }
 
@@ -180,10 +186,12 @@ fn trace_group_rule(
     let Some(target_all) = facts_by_source.get(&rule.target_source) else {
         return;
     };
+
     let mut target_facts: Vec<&FactInstance> = target_all
         .iter()
         .filter(|fact| fact.fact_name == rule.target_fact)
         .collect();
+
     sort_by_location(&mut target_facts);
 
     let groups = build_groups(rule, &target_facts, errors);
@@ -213,6 +221,7 @@ fn build_group_trace(
         secondary_counts,
         group_sums: &group_sums,
     };
+
     let values = build_group_values(rule, group.representative, &metrics);
     let violated = eval_group_trace_filter(rule, group.representative, &values, empty_caps, errors)?;
     let sec = secondary_counts
@@ -248,6 +257,7 @@ fn eval_group_trace_filter(
         patterns: &[],
         cross_facts: None,
     };
+
     match rule.filter.try_matches_with(ctx) {
         Ok(flag) => Some(flag),
         Err(message) => {
@@ -257,6 +267,7 @@ fn eval_group_trace_filter(
                 rule.id,
                 message,
             ));
+
             None
         }
     }
@@ -343,6 +354,7 @@ fn trace_join_rule(
         .iter()
         .filter(|fact| fact.fact_name == rule.left_fact)
         .collect();
+
     sort_by_location(&mut left_facts);
 
     let exemptions = Exemptions::collect(rule, facts_by_source, errors);
@@ -353,6 +365,7 @@ fn trace_join_rule(
         exemptions: &exemptions,
         same_kind,
     };
+
     let entries = left_facts
         .into_iter()
         .filter_map(|fact| trace_join_entry(&ctx, fact, errors))
@@ -386,13 +399,16 @@ fn trace_join_entry(
     let (matched, parent) = ctx
         .right
         .match_fact(rule.relation, &rule.on, rule.id, fact, ctx.same_kind, errors)?;
+
     let violated = match rule.kind {
         JoinKind::Require => !matched,
         JoinKind::Forbid => matched,
     };
+
     let exposed_parent = (rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within)
         .then_some(parent)
         .flatten();
+
     let exempted_by = violated
         .then(|| ctx.exemptions.exempting_index(rule, fact, exposed_parent, errors))
         .flatten();
@@ -469,6 +485,7 @@ warn TOO_MANY group s.Def by (file.path) where count() > 1 message "{count}"
         let mut sources = SourceTable::new();
         let a = sources.add("a.txt", "def ignored def used");
         let mut facts_by_source = BTreeMap::new();
+
         facts_by_source.insert("s".to_string(), extract_facts(&plan, sources.get(a)).unwrap());
 
         // Act.

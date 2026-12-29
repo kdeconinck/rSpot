@@ -18,6 +18,7 @@ impl TempFile {
     fn new(name: &str, content: &str) -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("rspot_test_cli_{name}_{}_{id}.rspot", std::process::id()));
+
         fs::write(&path, content).unwrap();
 
         Self { path }
@@ -86,6 +87,7 @@ fn test_all_passing_prints_pass_row() {
 
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
+
     assert!(stdout.contains("[PASS]: Flags TODO"));
 }
 
@@ -99,6 +101,7 @@ fn test_all_passing_prints_summary_with_timing() {
 
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
+
     assert!(stdout.contains("Tests: 2 passed, 0 failed - Finished in "));
 }
 

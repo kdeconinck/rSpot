@@ -15,6 +15,7 @@ pub(super) fn parse_directives(line: &str) -> Vec<(Vec<SuppressionTarget>, Optio
         let start = search_from + rel;
         let preceded_ok = start == 0 || line[..start].chars().next_back().is_some_and(|ch| !is_ident_char(ch));
         let after = start + DIRECTIVE.len();
+
         search_from = after;
 
         if !preceded_ok {
@@ -44,19 +45,25 @@ fn parse_target_list(input: &str) -> Option<(Vec<SuppressionTarget>, Option<Stri
 
     loop {
         rest = rest.trim_start_matches([' ', '\t']);
+
         if rest.is_empty() {
             break;
         }
+
         if let Some(after_dash) = rest.strip_prefix("--") {
             reason = trim_non_empty(after_dash);
+
             break;
         }
+
         let (target, next) = parse_single_target(rest)?;
+
         targets.push(target);
         match advance_after_target(next) {
             TargetStep::Continue(next_rest) => rest = next_rest,
             TargetStep::Stop(found_reason) => {
                 reason = found_reason;
+
                 break;
             }
         }
@@ -74,19 +81,25 @@ fn advance_after_target(rest: &str) -> TargetStep<'_> {
     if let Some(after_colon) = rest.strip_prefix(':') {
         return TargetStep::Stop(trim_non_empty(after_colon));
     }
+
     let after_ws = rest.trim_start_matches([' ', '\t']);
+
     if after_ws.is_empty() {
         return TargetStep::Stop(None);
     }
+
     if let Some(after_dash) = after_ws.strip_prefix("--") {
         return TargetStep::Stop(trim_non_empty(after_dash));
     }
+
     if let Some(after_comma) = after_ws.strip_prefix(',') {
         return TargetStep::Continue(after_comma);
     }
+
     if after_ws.len() != rest.len() && peek_is_target(after_ws) {
         return TargetStep::Continue(after_ws);
     }
+
     TargetStep::Stop(None)
 }
 

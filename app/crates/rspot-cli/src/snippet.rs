@@ -11,6 +11,7 @@ pub fn format_snippet(diagnostic: &Diagnostic, file: &SourceFile, color: bool) -
     let Some(location) = diagnostic.location else {
         return String::new();
     };
+
     let text = file.text();
     let (line_start, line_end) = affected_line_bounds(text, location.span);
     let first_line = file.position(location.span.start).line as usize;
@@ -21,10 +22,13 @@ pub fn format_snippet(diagnostic: &Diagnostic, file: &SourceFile, color: bool) -
         first_line,
         target: location.span,
     };
+
     let mut output = format_snippet_lines(window, diagnostic.severity, color);
+
     if let Some(why) = &diagnostic.why {
         output.push(Style::new().fg(Color::Cyan).paint(&format!("why: {why}"), color));
     }
+
     output.join("\n")
 }
 
@@ -51,15 +55,18 @@ struct SnippetWindow<'a> {
 fn format_snippet_lines(mut window: SnippetWindow<'_>, severity: Severity, color: bool) -> Vec<String> {
     let gutter_width = (window.first_line + window.lines.len() - 1).to_string().len();
     let mut output = Vec::with_capacity(window.lines.len() * 2 + 1);
+
     for (index, line) in window.lines.iter().enumerate() {
         let content = line.strip_suffix('\r').unwrap_or(line);
         let span = Span::new(
             (window.target.start as usize).saturating_sub(window.offset) as u32,
             (window.target.end as usize).saturating_sub(window.offset) as u32,
         );
+
         let gutter = format!("{:>gutter_width$} |", window.first_line + index);
         let (preview, padding, width) = underline(content, span);
         let marker = format!("{}{}", " ".repeat(padding), "^".repeat(width.max(1)));
+
         output.push(format!(
             "{} {preview}",
             Style::new().fg(Color::BrightBlack).paint(&gutter, color)
@@ -71,6 +78,7 @@ fn format_snippet_lines(mut window: SnippetWindow<'_>, severity: Severity, color
         ));
         window.offset += line.len() + 1;
     }
+
     output
 }
 
@@ -86,12 +94,15 @@ fn underline(line: &str, span: Span) -> (String, usize, usize) {
             ch if ch.is_control() => ch.escape_default().to_string(),
             ch => ch.to_string(),
         };
+
         let length = rendered.chars().count();
+
         if offset < span.start as usize {
             padding += length;
         } else if offset < span.end as usize {
             width += length;
         }
+
         column += length;
         preview.push_str(&rendered);
     }
@@ -254,6 +265,7 @@ mod tests {
     fn format_snippet_explanation_without_color_emits_plain_text() {
         // Arrange.
         let (sources, mut diagnostic) = fixture("TODO", Span::new(0, 4));
+
         diagnostic.why = Some("Finish the work.".into());
 
         // Act.
@@ -267,6 +279,7 @@ mod tests {
     fn format_snippet_color_enabled_styles_each_severity() {
         // Arrange.
         let (sources, mut diagnostic) = fixture("x", Span::new(0, 1));
+
         diagnostic.why = Some("Explain.".into());
         let cases = [(Severity::Error, 31), (Severity::Warn, 33), (Severity::Info, 36)];
 

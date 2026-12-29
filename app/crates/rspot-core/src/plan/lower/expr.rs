@@ -46,11 +46,13 @@ pub(crate) fn reject_span_ordering(expr: &ExprAst, span_meta: &BTreeSet<String>)
     match expr {
         ExprAst::Compare { op, left, right } => {
             check_compare_span_ordering(*op, left, right, span_meta)?;
+
             reject_span_ordering_slice(&[left.as_ref(), right.as_ref()], span_meta)
         }
         ExprAst::Not(inner) => reject_span_ordering(inner, span_meta),
         ExprAst::In { value, items, .. } => {
             reject_span_ordering(value, span_meta)?;
+
             reject_span_ordering_all(items, span_meta)
         }
         ExprAst::And(left, right)
@@ -59,6 +61,7 @@ pub(crate) fn reject_span_ordering(expr: &ExprAst, span_meta: &BTreeSet<String>)
         | ExprAst::Sub(left, right) => reject_span_ordering_slice(&[left.as_ref(), right.as_ref()], span_meta),
         ExprAst::Call { receiver, args, .. } => {
             reject_span_ordering(receiver, span_meta)?;
+
             reject_span_ordering_all(args, span_meta)
         }
         ExprAst::Quantify { var, predicate, .. } => reject_span_ordering_quantify(var, predicate, span_meta),
@@ -73,6 +76,7 @@ fn reject_span_ordering_all(exprs: &[ExprAst], span_meta: &BTreeSet<String>) -> 
     for expr in exprs {
         reject_span_ordering(expr, span_meta)?;
     }
+
     Ok(())
 }
 
@@ -80,6 +84,7 @@ fn reject_span_ordering_slice(exprs: &[&ExprAst], span_meta: &BTreeSet<String>) 
     for expr in exprs {
         reject_span_ordering(expr, span_meta)?;
     }
+
     Ok(())
 }
 
@@ -91,8 +96,11 @@ fn reject_span_ordering_quantify(
     if !span_meta.contains(var) {
         return reject_span_ordering(predicate, span_meta);
     }
+
     let mut inner_meta = span_meta.clone();
+
     inner_meta.remove(var);
+
     reject_span_ordering(predicate, &inner_meta)
 }
 
@@ -190,6 +198,7 @@ pub(crate) fn lower_expr(
 
 fn lower_capture(name: &str, span: Span, allowed: &BTreeSet<String>) -> Result<WhereExpr, LowerError> {
     check_capture_allowed(name, span, allowed)?;
+
     Ok(WhereExpr::Capture(name.to_string()))
 }
 
@@ -217,6 +226,7 @@ fn lower_in(
         .iter()
         .map(|item| lower_expr(item, allowed, ctx))
         .collect::<Result<Vec<_>, _>>()?;
+
     Ok(WhereExpr::In {
         value: Box::new(lower_expr(value, allowed, ctx)?),
         items,
@@ -235,6 +245,7 @@ fn lower_call(
         .iter()
         .map(|expr| lower_expr(expr, allowed, ctx))
         .collect::<Result<Vec<_>, _>>()?;
+
     Ok(WhereExpr::Call {
         receiver: Box::new(lower_expr(receiver, allowed, ctx)?),
         method,
@@ -256,6 +267,7 @@ fn lower_scoped_pattern_expr(
         } => {
             check_capture_allowed(target, *target_span, allowed)?;
             let sub = lower_subpattern(pattern, ctx)?;
+
             Ok(WhereExpr::Contains {
                 target: target.clone(),
                 steps: sub.steps,
@@ -271,6 +283,7 @@ fn lower_scoped_pattern_expr(
         } => {
             check_capture_allowed(target, *target_span, allowed)?;
             let sub = lower_subpattern(pattern, ctx)?;
+
             Ok(WhereExpr::Count {
                 target: target.clone(),
                 steps: sub.steps,
@@ -298,6 +311,7 @@ fn lower_group_item_expr(
         } => {
             check_capture_allowed(target, *target_span, allowed)?;
             check_non_empty_separator(separator, *separator_span)?;
+
             Ok(WhereExpr::Item {
                 target: target.clone(),
                 separator: separator.clone(),
@@ -312,6 +326,7 @@ fn lower_group_item_expr(
         } => {
             check_capture_allowed(target, *target_span, allowed)?;
             check_non_empty_separator(separator, *separator_span)?;
+
             Ok(WhereExpr::ItemCount {
                 target: target.clone(),
                 separator: separator.clone(),
@@ -334,10 +349,13 @@ fn lower_quantify_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx
     else {
         unreachable!("called only for Quantify");
     };
+
     check_capture_allowed(target, *target_span, allowed)?;
     check_non_empty_separator(separator, *separator_span)?;
     let mut inner_allowed = allowed.clone();
+
     inner_allowed.insert(var.clone());
+
     Ok(WhereExpr::Quantify {
         kind: *kind,
         var: var.clone(),
@@ -359,6 +377,7 @@ fn lower_resolve_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx<
     else {
         unreachable!("called only for Resolve");
     };
+
     let open_str = resolve_delimiter(open.as_ref(), "{")?;
     let close_str = resolve_delimiter(close.as_ref(), "}")?;
 
@@ -487,14 +506,17 @@ pub(crate) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(),
         | ExprAst::Concat(left, right)
         | ExprAst::Sub(left, right) => {
             reject_cross_fact_ops(left, context)?;
+
             reject_cross_fact_ops(right, context)
         }
         ExprAst::In { value, items, .. } => {
             reject_cross_fact_ops(value, context)?;
+
             reject_cross_fact_all(items, context)
         }
         ExprAst::Call { receiver, args, .. } => {
             reject_cross_fact_ops(receiver, context)?;
+
             reject_cross_fact_all(args, context)
         }
         ExprAst::CallDefine { args, .. } => reject_cross_fact_all(args, context),
@@ -512,6 +534,7 @@ fn reject_cross_fact_all(exprs: &[ExprAst], context: &str) -> Result<(), LowerEr
     for expr in exprs {
         reject_cross_fact_ops(expr, context)?;
     }
+
     Ok(())
 }
 

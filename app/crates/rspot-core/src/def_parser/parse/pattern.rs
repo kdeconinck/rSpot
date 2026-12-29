@@ -60,6 +60,7 @@ impl<'a> Parser<'a> {
 
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::Pipe) {
             self.expect_kind(DefTokenKind::Pipe, "'|'")?;
+
             branches.push(collapse_seq(self.parse_pattern_seq()?));
         }
 
@@ -72,7 +73,9 @@ impl<'a> Parser<'a> {
 
         while self.peek().is_some_and(|token| token.kind == DefTokenKind::Pipe) {
             self.expect_kind(DefTokenKind::Pipe, "'|'")?;
+
             let next = self.parse_pattern_seq()?;
+
             branches.push(collapse_seq(next));
         }
 
@@ -108,14 +111,17 @@ impl<'a> Parser<'a> {
         let wrapped = match self.peek().map(|token| token.kind) {
             Some(DefTokenKind::Question) => {
                 self.cursor += 1;
+
                 PatternItemAst::Optional(Box::new(item))
             }
             Some(DefTokenKind::Star) => {
                 self.cursor += 1;
+
                 PatternItemAst::ZeroOrMore(Box::new(item))
             }
             Some(DefTokenKind::Plus) => {
                 self.cursor += 1;
+
                 PatternItemAst::OneOrMore(Box::new(item))
             }
             _ => item,
@@ -131,7 +137,9 @@ impl<'a> Parser<'a> {
 
         if token.kind == DefTokenKind::OpenParen {
             self.cursor += 1;
+
             let inner = self.parse_pattern_alt()?;
+
             self.expect_kind(DefTokenKind::CloseParen, "')'")?;
 
             return Ok(Some(inner));
@@ -162,6 +170,7 @@ impl<'a> Parser<'a> {
         }
 
         let text = token.span.slice(self.source);
+
         if is_pattern_clause_terminator(text) {
             return Ok(None);
         }
@@ -172,6 +181,7 @@ impl<'a> Parser<'a> {
             .is_some_and(|next| next.kind == DefTokenKind::Colon)
         {
             self.cursor += 2;
+
             let Some(inner) = self.try_parse_pattern_rep()? else {
                 return Err(DefParseError::new(
                     format!("expected a pattern item after '{text}:'"),
@@ -187,6 +197,7 @@ impl<'a> Parser<'a> {
         }
 
         self.cursor += 1;
+
         Ok(Some(pattern_item_from_ident(text, token.span)))
     }
 

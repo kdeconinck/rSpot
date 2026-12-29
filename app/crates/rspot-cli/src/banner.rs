@@ -27,6 +27,7 @@ pub fn format_banner(version: &str, color: bool) -> String {
     let tagline = Style::new().bold().paint(TAGLINE, color);
 
     let mut meta = Table::new().column_gap(1);
+
     meta.row([label_style.paint("    Version:   ", color), version.to_string()]);
     meta.row([label_style.paint("    Author:    ", color), AUTHOR.to_string()]);
     meta.row([

@@ -115,6 +115,7 @@ pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
             imports: file.ast.imports.iter().map(|entry| entry.value.clone()).collect(),
         })
         .collect();
+
     let ast = merge_definitions(&files);
     let origin_files = files
         .into_iter()
@@ -124,6 +125,7 @@ pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
             ast: file.ast,
         })
         .collect();
+
     Ok(LoadedDefinition {
         text,
         ast,
@@ -135,10 +137,13 @@ pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
 
 fn cache_identity(files: &[DefinitionFile]) -> String {
     let mut identity = String::new();
+
     for file in files {
         let path = file.path.to_string_lossy();
+
         write!(identity, "{}:{path}{}:{}", path.len(), file.text.len(), file.text).unwrap();
     }
+
     identity
 }
 
@@ -157,9 +162,11 @@ fn merge_definitions(files: &[DefinitionFile]) -> DefinitionAst {
         tests: Vec::new(),
         multi_tests: Vec::new(),
     };
+
     for file in files {
         extend_definition(&mut ast, &file.ast);
     }
+
     ast
 }
 
@@ -171,6 +178,7 @@ fn extend_definition(ast: &mut DefinitionAst, local: &DefinitionAst) {
             ast.extra_sources.push(source.clone());
         }
     }
+
     ast.derive_rules.extend(local.derive_rules.iter().cloned());
     ast.defines.extend(local.defines.iter().cloned());
     ast.file_sets.extend(local.file_sets.iter().cloned());

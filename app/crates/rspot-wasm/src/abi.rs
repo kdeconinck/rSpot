@@ -23,6 +23,7 @@ thread_local! {
 pub extern "C" fn rspot_input(length: usize) -> *mut u8 {
     BUFFERS.with_borrow_mut(|buffers| {
         buffers.input = vec![0; length];
+
         buffers.input.as_mut_ptr()
     })
 }
@@ -34,6 +35,7 @@ pub extern "C" fn rspot_run() -> *const u8 {
     BUFFERS.with_borrow_mut(|buffers| {
         buffers.output = request(&buffers.input);
         buffers.input = Vec::new();
+
         buffers.output.as_ptr()
     })
 }
@@ -48,26 +50,32 @@ fn request(input: &[u8]) -> String {
     let Some(parts) = decode(input) else {
         return invalid_request();
     };
+
     if parts.len() < 2 || parts.len() % 2 != 0 {
         return invalid_request();
     }
+
     let files: Vec<_> = parts[2..]
         .as_chunks::<2>()
         .0
         .iter()
         .map(|pair| (pair[0], pair[1]))
         .collect();
+
     if let Some(project) = parts[0].strip_prefix("project/") {
         let Some((count, operation)) = project.split_once('/') else {
             return invalid_request();
         };
+
         let Some(count) = count.parse::<usize>().ok().filter(|&count| count <= files.len()) else {
             return invalid_request();
         };
+
         let project = DefinitionProject {
             entry: parts[1],
             files: &files[..count],
         };
+
         execute_project(operation, &project, &files[count..])
     } else {
         execute(parts[0], parts[1], &files)
@@ -76,13 +84,17 @@ fn request(input: &[u8]) -> String {
 
 fn decode(mut input: &[u8]) -> Option<Vec<&str>> {
     let mut parts = Vec::new();
+
     while !input.is_empty() {
         let length = u32::from_le_bytes(input.get(..4)?.try_into().ok()?) as usize;
+
         input = &input[4..];
         let text = std::str::from_utf8(input.get(..length)?).ok()?;
+
         parts.push(text);
         input = &input[length..];
     }
+
     Some(parts)
 }
 

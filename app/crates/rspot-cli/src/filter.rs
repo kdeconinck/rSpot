@@ -85,6 +85,7 @@ impl RuleFilter {
         }
 
         let tags_by_rule = collect_rule_tags(suite);
+
         diagnostics.retain(|diagnostic| self.allows(diagnostic, &tags_by_rule, &suite.interner));
     }
 }
@@ -93,21 +94,27 @@ fn parse_selectors(value: Option<&str>, flag: &str) -> Result<Vec<Selector>, Str
     let Some(raw) = value else {
         return Ok(Vec::new());
     };
+
     raw.split(',').map(|part| parse_single_selector(part, flag)).collect()
 }
 
 fn parse_single_selector(part: &str, flag: &str) -> Result<Selector, String> {
     let trimmed = part.trim();
+
     if trimmed.is_empty() {
         return Err(format!("Empty selector in '{flag}'."));
     }
+
     let Some(tag) = trimmed.strip_prefix("tag:") else {
         return Ok(Selector::RuleOrTag(trimmed.to_string()));
     };
+
     let tag = tag.trim();
+
     if tag.is_empty() {
         return Err(format!("Empty tag selector in '{flag}'."));
     }
+
     Ok(Selector::Tag(tag.to_string()))
 }
 
@@ -128,29 +135,36 @@ fn parse_min_severity(value: Option<&str>) -> Result<Option<Severity>, String> {
 
 pub(crate) fn collect_rule_tags(suite: &CompiledSuite) -> BTreeMap<Symbol, Vec<String>> {
     let mut map: BTreeMap<Symbol, Vec<String>> = BTreeMap::new();
+
     for plan in &suite.plans {
         plan.rules
             .iter()
             .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+
         plan.fact_rules
             .iter()
             .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+
         plan.unique_rules
             .iter()
             .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
     }
+
     suite
         .joins
         .iter()
         .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+
     suite
         .groups
         .iter()
         .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+
     suite
         .queries
         .iter()
         .for_each(|r| record_rule_tags(&mut map, r.id, &r.tags));
+
     suite
         .require_any
         .iter()
@@ -163,7 +177,9 @@ fn record_rule_tags(map: &mut BTreeMap<Symbol, Vec<String>>, id: Symbol, tags: &
     if tags.is_empty() {
         return;
     }
+
     let entry = map.entry(id).or_default();
+
     for tag in tags {
         if !entry.contains(tag) {
             entry.push(tag.clone());
@@ -189,6 +205,7 @@ mod tests {
             .all_sources()
             .map(|src| lower_source(src, &mut interner).unwrap())
             .collect();
+
         let derives = lower_derived_rules(&ast.derive_rules, &plans, &interner).unwrap();
         let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
         let joins = lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).unwrap();
@@ -274,6 +291,7 @@ source txt from "*.txt" {
 }
 "#,
         );
+
         let filter = RuleFilter::parse(Some("security"), None, None).unwrap();
         let mut diagnostics = vec![
             diag(&suite, "SEC_RULE", Severity::Error),
@@ -299,6 +317,7 @@ source txt from "*.txt" {
 }
 "#,
         );
+
         let filter = RuleFilter::parse(Some("tag:security"), Some("B"), None).unwrap();
         let mut diagnostics = vec![diag(&suite, "A", Severity::Error), diag(&suite, "B", Severity::Error)];
 
@@ -322,6 +341,7 @@ source txt from "*.txt" {
 }
 "#,
         );
+
         let filter = RuleFilter::parse(None, None, Some("warning")).unwrap();
         let mut diagnostics = vec![
             diag(&suite, "I", Severity::Info),
@@ -348,6 +368,7 @@ source txt from "*.txt" {
 }
 "#,
         );
+
         let filter = RuleFilter::parse(Some("tag:security"), None, None).unwrap();
         let mut diagnostics = vec![diag(&suite, "security", Severity::Error)];
 

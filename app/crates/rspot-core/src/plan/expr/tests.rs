@@ -20,6 +20,7 @@ source s from "*.s" {{
 }}
 "#
     );
+
     let parsed = parse_definition(&def).unwrap();
     let allowed: BTreeSet<String> = values.iter().map(|(k, _)| (*k).to_string()).collect();
     let tokens = HashMap::new();
@@ -29,6 +30,7 @@ source s from "*.s" {{
         pattern_indices: &patterns,
         pattern_decls: &[],
     };
+
     let lowered = lower_expr(&parsed.fact_decls[0].computed[0].expr, &allowed, &lower_ctx).unwrap();
     let value_map: BTreeMap<String, Value> = values.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect();
     let captures = BTreeMap::new();

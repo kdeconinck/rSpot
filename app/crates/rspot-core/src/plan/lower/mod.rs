@@ -16,6 +16,7 @@ use super::{
     DefineEnv, FixAction, FixSpec, ForbidRule, InnerMatch, LowerError, MessageTemplate, SourcePlan, TokenDef,
     TokenExpr, WhereExpr,
 };
+
 use crate::{ExprAst, FixActionAst, Interner, LiteralAst, PatternDeclAst, RuleAst, SourceAst};
 
 use expr::collect_pattern_indices;
@@ -23,6 +24,7 @@ pub(crate) use expr::{lower_expr, reject_cross_fact_ops, reject_span_ordering};
 use lex_spec::{
     lower_comments, lower_interpolations, lower_strings, lower_token_decls, validate_custom_token_overlaps,
 };
+
 use pattern::{lower_pattern_item, lower_rule_steps, lower_subpattern, validate_guaranteed_captures};
 pub(crate) use rules::{check_join_key, fact_field_set};
 use rules::{lower_fact_decl, lower_fact_rule, lower_unique_rule};
@@ -53,6 +55,7 @@ pub fn lower_source_with_defines(
             set_ref.span,
         ));
     }
+
     let name = interner.intern(&ast.name);
     let comments = lower_comments(&ast.comments)?;
     let comment_exceptions = lower_comments(&ast.comment_exceptions)?;
@@ -65,6 +68,7 @@ pub fn lower_source_with_defines(
         pattern_indices: &pattern_indices,
         pattern_decls: &ast.pattern_decls,
     };
+
     let mut tokens = Vec::new();
     let patterns = lower_pattern_decls(&ast.pattern_decls, &ctx, &mut tokens)?;
     let facts = lower_fact_decls(&ast.fact_decls, &ctx, defines, &mut tokens)?;
@@ -112,6 +116,7 @@ fn lower_fact_decls(
 ) -> Result<Vec<super::FactDef>, LowerError> {
     let mut facts = Vec::with_capacity(decls.len());
     let mut fact_names = BTreeSet::new();
+
     for decl in decls {
         if !fact_names.insert(decl.name.as_str()) {
             return Err(LowerError::new(
@@ -119,8 +124,10 @@ fn lower_fact_decls(
                 decl.name_span,
             ));
         }
+
         facts.push(lower_fact_decl(decl, ctx, defines, tokens)?);
     }
+
     Ok(facts)
 }
 
@@ -201,8 +208,10 @@ fn lower_inner_match(
     let Some(inner_items) = &rule.inner_match else {
         return Ok(None);
     };
+
     captures.extend(validate_guaranteed_captures(inner_items, rule.id_span)?);
     let sub = lower_subpattern(inner_items, ctx)?;
+
     Ok(Some(InnerMatch {
         steps: sub.steps,
         tokens: sub.tokens,
@@ -219,8 +228,11 @@ fn lower_forbid_filter(
     let Some(expr) = filter else {
         return Ok(None);
     };
+
     let expr = defines.expand_expr(expr)?;
+
     reject_cross_fact_ops(&expr, "a 'forbid' rule")?;
+
     Ok(Some(lower_expr(&expr, captures, ctx)?))
 }
 

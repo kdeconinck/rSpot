@@ -11,6 +11,7 @@ use crate::DefTokenKind;
 impl<'a> Parser<'a> {
     pub(super) fn parse_test(&mut self) -> Result<ParsedTest, DefParseError> {
         self.expect_keyword("test")?;
+
         let name = self.expect_string("a test name string")?;
 
         if self.peek().is_some_and(|token| token.kind == DefTokenKind::OpenBrace) {
@@ -18,6 +19,7 @@ impl<'a> Parser<'a> {
         }
 
         self.expect_keyword("on")?;
+
         let source_token = self.expect_kind(DefTokenKind::Ident, "a source name")?;
         let triple = self.expect_kind(DefTokenKind::TripleString, "a triple-quoted snippet")?;
         let input = dedent_triple_string(triple.span.slice(self.source));
@@ -40,9 +42,11 @@ impl<'a> Parser<'a> {
         }
 
         let span = self.expect_keyword("fix")?;
+
         if matches!(expect, TestExpectAst::None) {
             return Err(DefParseError::new("'fix' cannot be combined with 'expect none'", span));
         }
+
         let expected = self.expect_template_literal("an expected fixed snippet")?;
 
         Ok(Some(expected.value))
@@ -50,14 +54,19 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_multi_test(&mut self, name: String) -> Result<MultiTestAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
+
         let mut files = Vec::new();
 
         while self.peek_is_keyword("file") {
             self.expect_keyword("file")?;
+
             let path = self.expect_string("a test file path")?;
+
             self.expect_kind(DefTokenKind::Equals, "'='")?;
+
             let triple = self.expect_kind(DefTokenKind::TripleString, "a triple-quoted snippet")?;
             let input = dedent_triple_string(triple.span.slice(self.source));
+
             self.consume_optional_semicolon();
 
             files.push(TestFileAst {
@@ -75,6 +84,7 @@ impl<'a> Parser<'a> {
         }
 
         let expect = self.parse_expect()?;
+
         self.consume_optional_semicolon();
         self.expect_kind(DefTokenKind::CloseBrace, "'}'")?;
 
@@ -83,6 +93,7 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_expect(&mut self) -> Result<TestExpectAst, DefParseError> {
         self.expect_keyword("expect")?;
+
         let target = self.expect_kind(DefTokenKind::Ident, "'none' or a rule identifier")?;
         let target_text = target.span.slice(self.source);
 
@@ -98,6 +109,7 @@ impl<'a> Parser<'a> {
         }
 
         self.expect_keyword("at")?;
+
         let line_token = self.expect_kind(DefTokenKind::Number, "a 1-based line number")?;
         let line_text = line_token.span.slice(self.source);
         let line = line_text

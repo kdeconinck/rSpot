@@ -17,14 +17,18 @@ impl Workspace {
     fn new() -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("rspot_imports_{}_{id}", std::process::id()));
+
         fs::create_dir_all(&root).unwrap();
+
         Self(root)
     }
 
     fn write(&self, name: &str, text: &str) -> PathBuf {
         let path = self.0.join(name);
+
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
+
         path
     }
 }
@@ -43,10 +47,12 @@ fn load_definition_relative_imports_loads_dependencies_before_local_sources() {
         "rules.rspot",
         "import \"parts/first.rspot\" source Root from \"*.txt\" {}",
     );
+
     ws.write(
         "parts/first.rspot",
         "import \"../shared.rspot\" source First from \"*.txt\" {}",
     );
+
     ws.write("shared.rspot", "source Shared from \"*.txt\" {}");
 
     // Act.
@@ -70,6 +76,7 @@ fn load_definition_shared_import_loads_canonical_file_once() {
         "rules.rspot",
         "import \"a.rspot\" import \"b.rspot\" import \"./shared.rspot\"",
     );
+
     ws.write("a.rspot", "import \"shared.rspot\"");
     ws.write("b.rspot", "import \"./shared.rspot\"");
     ws.write("shared.rspot", "source Shared from \"*.txt\" {}");
@@ -160,6 +167,7 @@ fn load_definition_duplicate_source_reports_second_declaration() {
     // Arrange.
     let ws = Workspace::new();
     let root = ws.write("rules.rspot", "import \"other.rspot\"\nsource txt from \"*.txt\" {}");
+
     ws.write("other.rspot", "source txt from \"*.txt\" {}");
 
     // Act.
@@ -194,6 +202,7 @@ fn load_definition_imported_content_change_invalidates_cache_identity() {
     // Arrange.
     let ws = Workspace::new();
     let root = ws.write("rules.rspot", "import \"shared.rspot\"");
+
     ws.write("shared.rspot", "source txt from \"*.txt\" {}");
     let before = load_definition(&root).unwrap();
 
@@ -212,6 +221,7 @@ fn load_definition_symlink_import_loads_canonical_file_once() {
     let ws = Workspace::new();
     let root = ws.write("rules.rspot", "import \"shared.rspot\" import \"alias.rspot\"");
     let shared = ws.write("shared.rspot", "source Shared from \"*.txt\" {}");
+
     std::os::unix::fs::symlink(shared, ws.0.join("alias.rspot")).unwrap();
 
     // Act.
@@ -227,6 +237,7 @@ fn load_definition_symlink_cycle_reports_import_location() {
     // Arrange.
     let ws = Workspace::new();
     let root = ws.write("rules.rspot", "import \"alias.rspot\"");
+
     std::os::unix::fs::symlink(&root, ws.0.join("alias.rspot")).unwrap();
 
     // Act.
@@ -252,6 +263,7 @@ fn load_definition_defines_work_across_imports_in_any_order() {
             "}\n",
         ),
     );
+
     ws.write(
         "helpers.rspot",
         "define clean(text) = trim_lower(text)\ndefine trim_lower(text) = text.trim().lower()\n",
@@ -277,6 +289,7 @@ fn load_definition_cross_file_define_recursion_reports_originating_file() {
         "rules.rspot",
         "import \"helpers.rspot\"\ndefine a(x) = b(x)\nsource txt from \"*.txt\" {}\n",
     );
+
     ws.write("helpers.rspot", "define b(x) = a(x)\n");
 
     // Act.
@@ -300,6 +313,7 @@ fn load_definition_file_sets_work_across_imports_in_any_order() {
             "files ProductionCode = \"**/*.cs\" excluding \"**/*Tests/**\", \"**/obj/**\"\n",
         ),
     );
+
     ws.write(
         "sources.rspot",
         "source Api from ProductionCode excluding \"**/Generated/**\" {}\n",
@@ -326,6 +340,7 @@ fn load_definition_duplicate_file_set_reports_second_declaration() {
         "rules.rspot",
         "import \"sets.rspot\"\nfiles ProductionCode = \"**/*.fs\"\nsource Code from ProductionCode {}\n",
     );
+
     ws.write("sets.rspot", "files ProductionCode = \"**/*.cs\"\n");
 
     // Act.

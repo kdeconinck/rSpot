@@ -65,6 +65,7 @@ pub fn collect_suppressions(file: &SourceFile, ignore: IgnoreRules<'_>) -> Vec<S
     for comment in scan_comments(text, ignore) {
         let body = &text[comment.body_start..comment.body_end];
         let target_lines = resolve_target_lines(file, comment);
+
         collect_comment_suppressions(body, &target_lines, &mut suppressions);
     }
 
@@ -74,6 +75,7 @@ pub fn collect_suppressions(file: &SourceFile, ignore: IgnoreRules<'_>) -> Vec<S
 fn collect_comment_suppressions(body: &str, target_lines: &[u32], out: &mut Vec<Suppression>) {
     for line_text in body.split('\n') {
         let line_text = line_text.strip_suffix('\r').unwrap_or(line_text);
+
         push_directive_suppressions(line_text, target_lines, out);
     }
 }
@@ -108,10 +110,12 @@ pub(crate) fn filter_file_suppressions(
     }
 
     let before = diagnostics.len();
+
     diagnostics.retain(|diagnostic| {
         let Some(location) = diagnostic.location else {
             return true;
         };
+
         if location.source != file.id() {
             return true;
         }
@@ -184,19 +188,23 @@ fn index_suppressions_by_source(
     sources: &SourceTable,
 ) -> BTreeMap<SourceId, Vec<Suppression>> {
     let mut by_source = BTreeMap::new();
+
     for diagnostic in diagnostics {
         let Some(location) = diagnostic.location else {
             continue;
         };
+
         by_source
             .entry(location.source)
             .or_insert_with(|| collect_source_suppressions(sources.get(location.source), plans));
     }
+
     by_source
 }
 
 fn collect_source_suppressions(file: &SourceFile, plans: &[SourcePlan]) -> Vec<Suppression> {
     let mut collected = Vec::new();
+
     for plan in plans.iter().filter(|plan| plan.matches_path(file.path())) {
         let ignore = IgnoreRules {
             comments: &plan.comments,
@@ -204,8 +212,10 @@ fn collect_source_suppressions(file: &SourceFile, plans: &[SourcePlan]) -> Vec<S
             strings: &plan.strings,
             interpolations: &plan.interpolations,
         };
+
         collected.extend(collect_suppressions(file, ignore));
     }
+
     collected
 }
 
@@ -217,11 +227,14 @@ fn find_matching_suppression(
 ) -> Option<Suppression> {
     let location = diagnostic.location?;
     let suppressions = by_source.get(&location.source)?;
+
     if suppressions.is_empty() {
         return None;
     }
+
     let line = sources.get(location.source).position(location.span.start).line;
     let rule_id = interner.resolve(diagnostic.rule_id);
+
     suppressions
         .iter()
         .find(|sup| sup.line == line && sup.matches_rule(rule_id))

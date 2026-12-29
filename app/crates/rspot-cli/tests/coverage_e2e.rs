@@ -19,16 +19,20 @@ impl TempWorkspace {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("rspot_cov_{name}_{}_{id}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
+
         fs::create_dir_all(&root).expect("create temp workspace");
         Self { root }
     }
 
     fn write(&self, relative: &str, content: &str) -> PathBuf {
         let path = self.root.join(relative);
+
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).expect("create parent dirs");
         }
+
         fs::write(&path, content).expect("write fixture");
+
         path
     }
 
@@ -50,6 +54,7 @@ impl Drop for TempWorkspace {
 fn plan_renders_imports_all_rule_kinds_relations_and_exemptions() {
     // Arrange.
     let ws = TempWorkspace::new("plan_full");
+
     ws.write(
         "helpers.rspot",
         r#"
@@ -397,6 +402,7 @@ error Q_RULE for each r in D.Join where !r.c.matched message "q {r.name}"
 error NEED_ANY require any T.Cfg message "need any"
 "#,
     );
+
     ws.write("src/a.s", "item dup 1\nitem dup 2\nitem sys 3\nbad bad\n");
     ws.write("src/a.t", "cfg ok\n");
     let src_dir = ws.root.join("src");
@@ -433,6 +439,7 @@ error NEED_ANY require any T.Cfg message "need any"
 
     // Assert.
     let html_stdout = String::from_utf8_lossy(&html.stdout);
+
     assert!(
         html_stdout.contains("DUP")
             && html_stdout.contains("PAT")
@@ -441,6 +448,7 @@ error NEED_ANY require any T.Cfg message "need any"
             && html_stdout.contains("G_RULE")
             && html_stdout.contains("Q_RULE")
     );
+
     assert_eq!(bad_bl.status.code(), Some(1));
     assert!(write_bl.status.success() && good_baseline.exists());
 }
@@ -585,6 +593,7 @@ source S from "**/*.s" {
 error G group S.Item by (k) where sum(v) > 0 message "g"
 "#,
     );
+
     let bad_s = ws.write("src/a.s", "item k notanint\nnum xyz\n");
     let src_dir = ws.root.join("src");
 
@@ -737,6 +746,7 @@ fn analyze_cached_and_uncached_report_missing_dir_eval_error_and_bad_baseline_de
         "eval.rspot",
         r#"source S from "**/*.s" { warn BAD forbid "num" v:ident where v > 5 message "m" }"#,
     );
+
     let simple_def = ws.write(
         "simple.rspot",
         r#"source S from "**/*.s" { warn R forbid "x" message "m" }"#,
@@ -846,6 +856,7 @@ fn analyze_baseline_unicode_surrogates_and_invalid_scalars() {
         "rules.rspot",
         r#"source S from "**/*.s" { warn R forbid "x" message "m" }"#,
     );
+
     ws.write("src/a.s", "clean\n");
     let d = def.to_str().expect("utf8");
     let s = ws.root.join("src").to_str().expect("utf8").to_string();
@@ -853,10 +864,12 @@ fn analyze_baseline_unicode_surrogates_and_invalid_scalars() {
         "surr.json",
         r#"{"version":1,"entries":[{"ruleId":"\uD83D\uDE00","path":"a","fingerprint":"f","count":1}]}"#,
     );
+
     let bad_hex = ws.write(
         "bad_hex.json",
         r#"{"version":1,"entries":[{"ruleId":"\uZZZZ","path":"a","fingerprint":"f","count":1}]}"#,
     );
+
     let lone_high = ws.write(
         "lone.json",
         r#"{"version":1,"entries":[{"ruleId":"\uD83D","path":"a","fingerprint":"f","count":1}]}"#,
@@ -928,6 +941,7 @@ fn definition_loader_reports_group_query_require_any_and_cross_plan_errors() {
         .iter()
         .map(|(name, body)| {
             let p = ws.write(name, body);
+
             ws.run(&["plan", "--no-color", p.to_str().expect("utf8")]).status.code()
         })
         .collect();
@@ -951,6 +965,7 @@ source B from "**/*.s" {
 }
 "#,
     );
+
     let file = ws.write("a.s", "x y\n");
     let missing = ws.root.join("missing.s");
     let d = def.to_str().expect("utf8");
@@ -992,6 +1007,7 @@ source S from "**/*.s" {
 error Q for each i in S.Item where i.total > 0 message "q"
 "#,
     );
+
     ws.write("src/a.s", "item k notanint\nitem k alsobad\n");
     let dir = ws.root.join("src");
     let d = dir.to_str().expect("utf8");

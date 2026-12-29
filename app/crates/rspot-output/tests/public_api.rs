@@ -90,6 +90,7 @@ fn table_default_equals_new() {
 fn render_empty_row_without_headers_returns_empty_string() {
     // Arrange.
     let mut table = Table::new();
+
     table.row([] as [&str; 0]);
 
     // Act.
@@ -103,6 +104,7 @@ fn render_empty_row_without_headers_returns_empty_string() {
 fn render_empty_row_with_headers_pads_before_final_left_column() {
     // Arrange.
     let mut table = Table::new().headers(["AA", "B"]);
+
     table.row([] as [&str; 0]);
 
     // Act.
@@ -116,6 +118,7 @@ fn render_empty_row_with_headers_pads_before_final_left_column() {
 fn render_single_left_column_omits_gap_and_trailing_spaces() {
     // Arrange.
     let mut table = Table::new().headers(["Name"]).column_gap(5);
+
     table.row(["a"]).row(["longer"]);
 
     // Act.
@@ -129,6 +132,7 @@ fn render_single_left_column_omits_gap_and_trailing_spaces() {
 fn render_single_right_column_pads_every_cell_to_width() {
     // Arrange.
     let mut table = Table::new().columns([Column::right("N")]);
+
     table.row(["7"]).row(["120"]);
 
     // Act.
@@ -144,6 +148,7 @@ fn render_headers_replaced_by_columns_uses_latest_spec() {
     let mut table = Table::new()
         .headers(["OldA", "OldB"])
         .columns([Column::right("X"), Column::left("Y")]);
+
     table.row(["1", "ok"]);
 
     // Act.
@@ -171,6 +176,7 @@ fn render_right_aligned_styled_cell_pads_using_visible_width() {
     // Arrange.
     let ok = Style::new().bold().fg(Color::Green).paint("7", true);
     let mut table = Table::new().columns([Column::right("Count")]);
+
     table.row([ok.as_str()]).row(["123456"]);
 
     // Act.
@@ -185,6 +191,7 @@ fn render_styled_header_aligns_against_plain_rows() {
     // Arrange.
     let header = Style::new().underline().paint("Id", true);
     let mut table = Table::new().headers([header.as_str(), "Val"]);
+
     table.row(["1234", "x"]);
 
     // Act.
@@ -198,6 +205,7 @@ fn render_styled_header_aligns_against_plain_rows() {
 fn render_utf8_cells_align_by_unicode_scalar_count() {
     // Arrange.
     let mut table = Table::new().headers(["Key", "Val"]);
+
     table.row(["café", "1"]);
     table.row(["a", "2"]);
 
@@ -212,6 +220,7 @@ fn render_utf8_cells_align_by_unicode_scalar_count() {
 fn render_embedded_newline_in_cell_is_emitted_verbatim() {
     // Arrange.
     let mut table = Table::new().headers(["A", "B"]);
+
     table.row(["x\ny", "z"]);
 
     // Act.
@@ -226,6 +235,7 @@ fn render_embedded_newline_in_cell_is_emitted_verbatim() {
 fn render_called_twice_returns_identical_output() {
     // Arrange.
     let mut table = Table::new().headers(["A", "B"]);
+
     table.row(["1", "2"]);
 
     // Act.

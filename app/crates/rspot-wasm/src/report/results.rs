@@ -55,10 +55,12 @@ pub(crate) fn diagnostic(entry: &Diagnostic, sources: &SourceTable, interner: &I
             "null".into(),
         ),
     };
+
     let fix_json = entry.fix.as_ref().map_or_else(
         || "null".into(),
         |edit| object([("span", span(edit.span)), ("replacement", string(&edit.replacement))]),
     );
+
     object([
         ("ruleId", string(interner.resolve(entry.rule_id))),
         ("severity", string(severity_label(entry.severity))),

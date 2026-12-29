@@ -29,6 +29,7 @@ pub(super) fn lower_subpattern(items: &[PatternItemAst], ctx: &LowerCtx<'_>) -> 
         bodies: Vec::new(),
         indices: HashMap::new(),
     };
+
     let steps = lower_rule_steps(items, ctx, &mut tokens, Some(&mut local))?;
 
     Ok(LoweredSubPattern {
@@ -55,9 +56,11 @@ pub(super) fn lower_named_pattern(
 
     // Reserve the slot before recursing so direct and mutual recursion terminate.
     let local_idx = local.bodies.len();
+
     local.bodies.push(RuleStep::Seq(Vec::new()));
     local.indices.insert(global_idx, local_idx);
     let body = lower_pattern_item(&ctx.pattern_decls[global_idx].body, ctx, tokens, Some(local))?;
+
     local.bodies[local_idx] = body;
 
     Ok(RuleStep::Pattern(local_idx))
@@ -80,7 +83,9 @@ fn collect_item_captures(item: &PatternItemAst, fallback_span: Span) -> Result<B
     match item {
         PatternItemAst::Capture { name, name_span, inner } => {
             let mut caps = collect_item_captures(inner, *name_span)?;
+
             caps.insert(name.clone());
+
             Ok(caps)
         }
         PatternItemAst::Seq(items) => validate_guaranteed_captures(items, fallback_span),
@@ -100,9 +105,11 @@ fn collect_item_captures(item: &PatternItemAst, fallback_span: Span) -> Result<B
 
 fn reject_inner_captures(inner: &PatternItemAst, span: Span, reason: &str) -> Result<BTreeSet<String>, LowerError> {
     let inner_caps = collect_item_captures(inner, span)?;
+
     if let Some(first) = inner_caps.first() {
         return Err(LowerError::new(format!("capture '{first}' {reason}"), span));
     }
+
     Ok(BTreeSet::new())
 }
 
@@ -111,20 +118,25 @@ fn collect_alt_captures(branches: &[PatternItemAst], fallback_span: Span) -> Res
     let Some(first_branch) = iter.next() else {
         return Ok(BTreeSet::new());
     };
+
     let first_caps = collect_item_captures(first_branch, fallback_span)?;
     let mut common = first_caps.clone();
     let mut all = first_caps;
+
     for branch in iter {
         let branch_caps = collect_item_captures(branch, fallback_span)?;
+
         common.retain(|name| branch_caps.contains(name));
         all.extend(branch_caps);
     }
+
     if let Some(missing) = all.difference(&common).next() {
         return Err(LowerError::new(
             format!("capture '{missing}' is not bound on every alternation branch"),
             fallback_span,
         ));
     }
+
     Ok(common)
 }
 
@@ -140,6 +152,7 @@ pub(super) fn lower_rule_steps(
         if let PatternItemAst::Ellipsis { span } = item {
             validate_ellipsis_step(index, items.len(), &steps, *span)?;
             steps.push(RuleStep::Skip);
+
             continue;
         }
         steps.push(lower_pattern_item(item, ctx, tokens, local.as_deref_mut())?);
@@ -152,12 +165,15 @@ fn validate_ellipsis_step(index: usize, total: usize, steps: &[RuleStep], span: 
     if index == 0 {
         return Err(LowerError::new("'...' cannot start a pattern", span));
     }
+
     if index + 1 == total {
         return Err(LowerError::new("'...' must be followed by an anchor token", span));
     }
+
     if matches!(steps.last(), Some(RuleStep::Skip)) {
         return Err(LowerError::new("consecutive '...' skips are not allowed", span));
     }
+
     Ok(())
 }
 
@@ -215,6 +231,7 @@ fn lower_literal_step(value: &str, span: Span, tokens: &mut Vec<TokenDef>) -> Re
     if value.is_empty() {
         return Err(LowerError::new("forbidden literal must not be empty", span));
     }
+
     Ok(RuleStep::Token(intern_token(
         tokens,
         TokenPattern::Literal(value.to_string()),
@@ -228,9 +245,11 @@ fn lower_alt_steps(
     mut local: Option<&mut LocalPatterns>,
 ) -> Result<RuleStep, LowerError> {
     let mut lowered = Vec::with_capacity(branches.len());
+
     for branch in branches {
         lowered.push(lower_pattern_item(branch, ctx, tokens, local.as_deref_mut())?);
     }
+
     Ok(RuleStep::Alt(lowered))
 }
 
@@ -276,6 +295,7 @@ pub(super) fn intern_token(tokens: &mut Vec<TokenDef>, pattern: TokenPattern) ->
     }
 
     let id = TokenId(u32::try_from(tokens.len()).expect("token table exceeds u32::MAX"));
+
     tokens.push(TokenDef { id, pattern });
 
     id

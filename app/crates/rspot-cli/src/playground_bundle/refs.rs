@@ -53,21 +53,27 @@ pub(super) fn collect_file_defines(ast: &DefinitionAst, out: &mut BTreeSet<Strin
     for decl in &ast.defines {
         collect_ast_defines(&decl.body, out);
     }
+
     for src in ast.all_sources() {
         collect_source_defines(src, out);
     }
+
     for rule in &ast.derive_rules {
         collect_opt_ast_defines(rule.filter.as_ref(), out);
+
         for field in &rule.computed {
             collect_ast_defines(&field.expr, out);
         }
     }
+
     for rule in &ast.join_rules {
         collect_join_exemption_defines(&rule.exemptions, out);
     }
+
     for rule in &ast.group_rules {
         collect_ast_defines(&rule.filter, out);
     }
+
     for rule in &ast.query_rules {
         collect_opt_ast_defines(rule.filter.as_ref(), out);
     }
@@ -79,9 +85,11 @@ fn collect_source_defines(src: &rspot_core::SourceAst, out: &mut BTreeSet<String
             collect_ast_defines(&field.expr, out);
         }
     }
+
     for rule in &src.rules {
         collect_opt_ast_defines(rule.filter.as_ref(), out);
     }
+
     for rule in &src.fact_rules {
         collect_opt_ast_defines(rule.filter.as_ref(), out);
     }
@@ -154,26 +162,32 @@ pub(super) fn collect_file_source_refs(ast: &DefinitionAst, out: &mut BTreeSet<S
     for src in ast.all_sources() {
         collect_source_item_refs(src, out);
     }
+
     for rule in &ast.derive_rules {
         out.insert(rule.left.source_name.clone());
         out.insert(rule.right.source_name.clone());
         out.extend(rule.unions.iter().map(|union| union.source_name.clone()));
         collect_opt_ast_sources(rule.filter.as_ref(), out);
+
         for field in &rule.computed {
             collect_ast_sources(&field.expr, out);
         }
     }
+
     for rule in &ast.join_rules {
         collect_join_source_refs(rule, out);
     }
+
     for rule in &ast.group_rules {
         out.insert(rule.target.source_name.clone());
         collect_ast_sources(&rule.filter, out);
     }
+
     for rule in &ast.query_rules {
         out.insert(rule.target.source_name.clone());
         collect_opt_ast_sources(rule.filter.as_ref(), out);
     }
+
     for rule in &ast.require_any_rules {
         out.insert(rule.target.source_name.clone());
     }
@@ -185,9 +199,11 @@ fn collect_source_item_refs(src: &rspot_core::SourceAst, out: &mut BTreeSet<Stri
             collect_ast_sources(&field.expr, out);
         }
     }
+
     for rule in &src.rules {
         collect_opt_ast_sources(rule.filter.as_ref(), out);
     }
+
     for rule in &src.fact_rules {
         collect_opt_ast_sources(rule.filter.as_ref(), out);
     }
@@ -196,6 +212,7 @@ fn collect_source_item_refs(src: &rspot_core::SourceAst, out: &mut BTreeSet<Stri
 fn collect_join_source_refs(rule: &rspot_core::JoinRuleAst, out: &mut BTreeSet<String>) {
     out.insert(rule.left.source_name.clone());
     out.insert(rule.right.source_name.clone());
+
     for exemption in &rule.exemptions {
         match exemption {
             JoinExemptionAst::Related { fact, .. } => {

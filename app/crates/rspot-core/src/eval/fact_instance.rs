@@ -52,12 +52,15 @@ impl FactInstance {
     pub fn set_field(&mut self, name: String, value: Value) {
         if let Some((_, existing)) = self.fields.iter_mut().find(|(key, _)| *key == name) {
             *existing = value;
+
             return;
         }
+
         let pos = self
             .fields
             .binary_search_by(|(key, _)| key.as_str().cmp(name.as_str()))
             .unwrap_or_else(|idx| idx);
+
         self.fields.insert(pos, (name, value));
     }
 

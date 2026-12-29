@@ -12,6 +12,7 @@ pub fn format_diagnostic(diagnostic: &Diagnostic, sources: &SourceTable) -> Stri
     let Some(location) = diagnostic.location else {
         return format!("[{}]: Repository - {}", diagnostic.severity, diagnostic.message);
     };
+
     let file = sources.get(location.source);
     let pos = file.position(location.span.start);
 

@@ -52,6 +52,7 @@ pub fn run_multi_tests(
         queries: &[],
         require_any: &[],
     };
+
     run_multi_tests_with_rules(plans, rules, tests, interner)
 }
 
@@ -123,6 +124,7 @@ impl CrossSourceFlags {
         let has_deferred_rules = plans
             .iter()
             .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
+
         let has_any = has_cross_computed
             || has_deferred_rules
             || !rules.derives.is_empty()
@@ -182,10 +184,13 @@ impl MultiEvalState {
             } else {
                 FactCollection::Skip
             };
+
             let plan_facts = self.evaluate_plan_files(plan, file_set, collection);
+
             if !flags.has_cross_computed && !plan.unique_rules.is_empty() {
                 self.record(evaluate_unique(plan, &plan_facts), |state| &mut state.diagnostics);
             }
+
             self.facts_by_source.insert(source_name, plan_facts);
         }
     }
@@ -197,12 +202,16 @@ impl MultiEvalState {
         collection: FactCollection,
     ) -> Vec<FactInstance> {
         let mut plan_facts = Vec::new();
+
         for &source_id in file_set.file_ids {
             let file = file_set.sources.get(source_id);
+
             if !plan.matches_path(file.path()) {
                 continue;
             }
+
             self.record(evaluate_source(plan, file), |state| &mut state.diagnostics);
+
             if matches!(collection, FactCollection::Collect) {
                 match extract_facts(plan, file) {
                     Ok(found) => plan_facts.extend(found),
@@ -210,6 +219,7 @@ impl MultiEvalState {
                 }
             }
         }
+
         plan_facts
     }
 
@@ -238,6 +248,7 @@ impl MultiEvalState {
 
         if flags.has_deferred_rules {
             let result = evaluate_deferred_fact_rules(plans, interner, &self.facts_by_source);
+
             self.record(result, |state| &mut state.diagnostics);
         }
 
@@ -288,6 +299,7 @@ fn sort_diagnostics(diagnostics: &mut [crate::Diagnostic], sources: &SourceTable
     diagnostics.sort_by(|a, b| {
         let key_a = a.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
         let key_b = b.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+
         key_a
             .cmp(&key_b)
             .then_with(|| interner.resolve(a.rule_id).cmp(interner.resolve(b.rule_id)))
@@ -308,6 +320,7 @@ mod tests {
             .all_sources()
             .map(|source| lower_source(source, &mut interner).unwrap())
             .collect();
+
         let joins = lower_join_rules(&parsed.join_rules, &plans, &mut interner).unwrap();
         let groups = lower_group_rules(&parsed.group_rules, &plans, &mut interner).unwrap();
 
@@ -535,6 +548,7 @@ test "Flags route whose handler targets an unknown service" {
             .all_sources()
             .map(|source| lower_source(source, &mut interner).unwrap())
             .collect();
+
         let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
         let joins = crate::lower_join_rules_with_derived(&parsed.join_rules, &plans, &derives, &mut interner).unwrap();
         let groups =
@@ -589,6 +603,7 @@ test "Flags route missing doc via cross-fact computed field" {
             .all_sources()
             .map(|source| lower_source(source, &mut interner).unwrap())
             .collect();
+
         let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
         let cross_plan = crate::lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
         let rules = super::CrossSourceRules {

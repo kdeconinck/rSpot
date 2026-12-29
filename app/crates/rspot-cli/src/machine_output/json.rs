@@ -8,6 +8,7 @@ use std::fmt::Write;
 /// Quotes a string and escapes JSON control characters.
 pub(crate) fn string(value: &str) -> String {
     let mut output = String::from("\"");
+
     for ch in value.chars() {
         match ch {
             '"' => output.push_str("\\\""),
@@ -19,29 +20,36 @@ pub(crate) fn string(value: &str) -> String {
             _ => output.push(ch),
         }
     }
+
     output.push('"');
+
     output
 }
 
 /// Renders named fields whose values are already serialized.
 pub(crate) fn object(fields: &[(&str, String)]) -> String {
     let mut output = String::from("{\n");
+
     for (index, (key, value)) in fields.iter().enumerate() {
         if index > 0 {
             output.push_str(",\n");
         }
+
         output.push_str("  ");
         output.push_str(&string(key));
         output.push_str(": ");
         write_indented(&mut output, value);
     }
+
     output.push_str("\n}");
+
     output
 }
 
 /// Renders already serialized array elements.
 pub(crate) fn array(values: impl Iterator<Item = String>) -> String {
     let mut output = String::new();
+
     for (index, value) in values.enumerate() {
         if index == 0 {
             output.push_str("[\n  ");
@@ -50,10 +58,13 @@ pub(crate) fn array(values: impl Iterator<Item = String>) -> String {
         }
         write_indented(&mut output, &value);
     }
+
     if output.is_empty() {
         return "[]".into();
     }
+
     output.push_str("\n]");
+
     output
 }
 
@@ -62,6 +73,7 @@ fn write_indented(output: &mut String, value: &str) {
         if index > 0 {
             output.push_str("\n  ");
         }
+
         output.push_str(line);
     }
 }

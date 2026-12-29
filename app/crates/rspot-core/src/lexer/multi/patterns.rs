@@ -33,11 +33,14 @@ fn find_longest_small<'a>(
     tokens: &'a [TokenDef],
 ) -> Option<(&'a TokenDef, usize)> {
     let mut best = None;
+
     while mask != 0 {
         let idx = mask.trailing_zeros() as usize;
+
         mask &= mask - 1;
         update_best(&mut best, &tokens[idx], scan);
     }
+
     best
 }
 
@@ -50,10 +53,13 @@ fn find_longest_large<'a>(
     if !starts.contains(cur) {
         return None;
     }
+
     let mut best = None;
+
     for def in tokens {
         update_best(&mut best, def, scan);
     }
+
     best
 }
 
@@ -61,6 +67,7 @@ fn update_best<'a>(best: &mut Option<(&'a TokenDef, usize)>, def: &'a TokenDef, 
     let Some(len) = match_pattern_len_with_skips(scan, &def.pattern) else {
         return;
     };
+
     if is_better_match(*best, def, len) {
         *best = Some((def, len));
     }
@@ -89,6 +96,7 @@ pub(crate) fn match_pattern_len(
         ignore,
         skip_starts: build_skip_starts(ignore),
     };
+
     match_pattern_len_with_skips(scan, pattern)
 }
 
@@ -109,6 +117,7 @@ fn match_pattern_len_with_skips(scan: PatternScan<'_>, pattern: &TokenPattern) -
 
 fn match_paired_len(scan: PatternScan<'_>, open: u8, close: u8) -> Option<usize> {
     let bytes = scan.source.as_bytes();
+
     if bytes.get(scan.cursor) != Some(&open) {
         return None;
     }
@@ -124,6 +133,7 @@ fn match_paired_len(scan: PatternScan<'_>, open: u8, close: u8) -> Option<usize>
             && let Some(skip) = find_longest_skip(scan.source, pos, scan.ignore)
         {
             pos = apply_skip(scan.source, pos, skip, &mut interp_stack);
+
             continue;
         }
 
@@ -131,6 +141,7 @@ fn match_paired_len(scan: PatternScan<'_>, open: u8, close: u8) -> Option<usize>
             && let Some(next_pos) = try_step_interp(scan.source, pos, &mut interp_stack)
         {
             pos = next_pos;
+
             continue;
         }
 
@@ -139,6 +150,7 @@ fn match_paired_len(scan: PatternScan<'_>, open: u8, close: u8) -> Option<usize>
         } else if cur == close {
             depth -= 1;
         }
+
         if depth == 0 {
             return Some(pos + 1 - scan.cursor);
         }
@@ -157,6 +169,7 @@ fn match_ident_len(source: &str, cursor: usize) -> Option<usize> {
     }
 
     let first = *bytes.get(cursor)?;
+
     if !(first.is_ascii_alphabetic() || first == b'_') {
         return None;
     }
@@ -200,16 +213,21 @@ fn match_str_len(source: &str, cursor: usize) -> Option<usize> {
 
     while pos < bytes.len() {
         let cur = bytes[pos];
+
         if cur == b'\\' {
             pos = step_str_escape(rest, pos)?;
+
             continue;
         }
+
         if cur == b'"' {
             return Some(pos + 1);
         }
+
         if cur == b'\n' {
             return None;
         }
+
         pos += step_utf8(rest, pos, cur);
     }
 
@@ -219,12 +237,15 @@ fn match_str_len(source: &str, cursor: usize) -> Option<usize> {
 fn step_str_escape(rest: &str, pos: usize) -> Option<usize> {
     let bytes = rest.as_bytes();
     let next = pos + 1;
+
     if next >= bytes.len() {
         return Some(next);
     }
+
     if bytes[next] == b'\n' {
         return None;
     }
+
     Some(next + step_utf8(rest, next, bytes[next]))
 }
 
@@ -238,6 +259,7 @@ fn match_doc_comment_len(source: &str, cursor: usize, exceptions: &[CommentSpec]
                 .iter()
                 .position(|&byte| byte == b'\n' || byte == b'\r')
                 .unwrap_or(rest.len());
+
             Some(len)
         }
         CommentSpec::Block { start, end } => {
@@ -246,6 +268,7 @@ fn match_doc_comment_len(source: &str, cursor: usize, exceptions: &[CommentSpec]
             let len = close_offset
                 .map(|offset| after_start + offset + end.len())
                 .unwrap_or(rest.len());
+
             Some(len)
         }
     }

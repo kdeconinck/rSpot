@@ -11,6 +11,7 @@ use rspot_core::{
     FactDef, FactInstance, GroupTrace, Interner, JoinExemption, JoinKind, JoinRelation, JoinRule, JoinTrace,
     SourceFile, SourceTable, UniqueBucket, Value,
 };
+
 use rspot_output::TreeNode;
 
 use super::matches_fact_filter;
@@ -26,6 +27,7 @@ pub(super) fn render_directory_facts(
     io: &mut CommandIo<'_>,
 ) -> usize {
     let mut total_facts = 0usize;
+
     for (source_name, facts) in facts_by_source {
         let defs = suite
             .plans
@@ -33,15 +35,18 @@ pub(super) fn render_directory_facts(
             .find(|plan| suite.interner.resolve(plan.name) == source_name)
             .map(|plan| plan.facts.as_slice())
             .unwrap_or(&[]);
+
         let filtered: Vec<&FactInstance> = facts
             .iter()
             .filter(|fact| matches_fact_filter(source_name, &fact.fact_name, fact_filter))
             .collect();
+
         if filtered.is_empty() {
             continue;
         }
 
         let _ = writeln!(io.stdout, "Source {source_name}:");
+
         render_facts(sources, &filtered, defs, color, io);
         total_facts += filtered.len();
     }
@@ -74,11 +79,15 @@ fn build_fact_tree(file: &SourceFile, fact: &FactInstance, defs: &[FactDef], col
         fact.span.start,
         fact.span.end
     );
+
     let mut root = TreeNode::new(label);
+
     for (name, value) in &fact.fields {
         let child = format_fact_field(name, value, &computed, color);
+
         root = root.child(TreeNode::new(child));
     }
+
     root
 }
 
@@ -108,6 +117,7 @@ fn format_fact_field(name: &str, value: &Value, computed: &ComputedFieldSets<'_>
     } else {
         String::new()
     };
+
     format!("{}: {}{tag}", key_style.paint(name, color), format_value(value))
 }
 
@@ -134,6 +144,7 @@ pub(super) fn render_unique_buckets(
             .map(|(field, val)| format!("{field}={val}"))
             .collect::<Vec<_>>()
             .join(", ");
+
         let label = format!(
             "{rule_name} ({}) [{key_text}]",
             if bucket.duplicates.is_empty() {
@@ -142,17 +153,21 @@ pub(super) fn render_unique_buckets(
                 warn.paint(&format!("{} duplicate(s)", bucket.duplicates.len()), color)
             }
         );
+
         let mut node = TreeNode::new(label);
+
         node = node.child(TreeNode::new(format!(
             "kept: {}@{}:{}",
             bucket.kept.file_path, bucket.kept.line, bucket.kept.span.start
         )));
+
         for dup in &bucket.duplicates {
             node = node.child(TreeNode::new(format!(
                 "duplicate: {}@{}:{}",
                 dup.file_path, dup.line, dup.span.start
             )));
         }
+
         root = root.child(node);
     }
 
@@ -177,15 +192,19 @@ pub(super) fn render_group_traces(traces: &[GroupTrace], interner: &Interner, co
             .map(|(field, val)| format!("{field}={val}"))
             .collect::<Vec<_>>()
             .join(", ");
+
         let status = if group.violated {
             warn.paint("violated", color)
         } else {
             "ok".to_string()
         };
+
         let mut node = TreeNode::new(format!("{rule_name} [{key_text}] count={} ({status})", group.count));
+
         for (name, val) in &group.secondary_counts {
             node = node.child(TreeNode::new(format!("count({name}) = {val}")));
         }
+
         node = node.child(TreeNode::new(format!(
             "representative: {}@line {}",
             group.representative.file_path, group.representative.line
@@ -208,6 +227,7 @@ pub(super) fn render_join_traces(
     }
 
     let mut root = TreeNode::new(Style::new().bold().paint("Join traces", color));
+
     for (trace, rule) in traces.iter().zip(rules) {
         root = root.child(build_join_trace_node(trace, rule, interner, color));
     }
@@ -221,14 +241,17 @@ fn build_join_trace_node(trace: &JoinTrace, rule: &JoinRule, interner: &Interner
         JoinKind::Require => "require",
         JoinKind::Forbid => "forbid",
     };
+
     let rel = relation_label(trace.relation);
     let mut node = TreeNode::new(format!(
         "{kind} {rule_name}: {}.{} {rel} {}.{}",
         trace.left_source, trace.left_fact, trace.right_source, trace.right_fact
     ));
+
     for entry in &trace.entries {
         node = node.child(TreeNode::new(format_join_entry(entry, rule, color)));
     }
+
     node
 }
 
@@ -242,17 +265,22 @@ fn format_join_entry(entry: &rspot_core::JoinTraceEntry, rule: &JoinRule, color:
     } else {
         "ok".to_string()
     };
+
     let mut text = format!(
         "{}@line {} matched={} ({outcome})",
         entry.left.file_path, entry.left.line, entry.matched
     );
+
     if let Some(parent) = &entry.parent {
         text.push_str(&format!(" parent={}@line {}", parent.fact_name, parent.line));
     }
+
     if let Some(idx) = entry.exempted_by {
         let reason = format_exemption(&rule.exemptions[idx]);
+
         text.push_str(&format!(" [{reason}]"));
     }
+
     text
 }
 

@@ -106,6 +106,7 @@ fn analyze_json_config_suite_reports_missing_companion_directories() {
         && stdout
             .lines()
             .any(|line| line.contains("1:1") && line.contains(billing_msg));
+
     let has_notif = stdout.contains("services/notifications/appsettings.json (")
         && stdout
             .lines()
@@ -134,10 +135,12 @@ fn analyze_json_config_suite_reports_banned_nested_keys_only_under_security() {
         && stdout
             .lines()
             .any(|line| line.contains("7:3") && line.contains(banned_msg));
+
     let has_orders = stdout.contains("services/orders/appsettings.json (")
         && stdout
             .lines()
             .any(|line| line.contains("2:3") && line.contains(banned_msg));
+
     let has_catalog = stdout.contains("services/catalog/");
 
     assert!(has_billing && has_orders && !has_catalog);

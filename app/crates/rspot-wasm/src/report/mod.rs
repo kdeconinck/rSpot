@@ -54,10 +54,12 @@ pub(super) fn format_exemption(exemption: &JoinExemption) -> String {
     else {
         return "unless condition holds".to_string();
     };
+
     let key = if on.is_empty() {
         String::new()
     } else {
         format!(" on ({})", on.join(", "))
     };
+
     format!("unless {} {source}.{fact}{key}", relation_label(*relation))
 }

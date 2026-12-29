@@ -22,11 +22,14 @@ pub fn collect_files_matching(root: &Path, predicate: impl Fn(&str) -> bool + Sy
         |_, _| true,
         |dir, leaf| {
             let mut joined = String::new();
+
             for segment in dir {
                 joined.push_str(segment);
                 joined.push('/');
             }
+
             joined.push_str(leaf);
+
             predicate(&joined)
         },
     )
@@ -55,6 +58,7 @@ pub fn collect_files_matching_entries(
     if initial_dirs.len() <= 1 {
         walk_sequential(initial_dirs, &include_dir, &include_file, &mut results)?;
         results.sort();
+
         return Ok(results);
     }
 
@@ -63,9 +67,11 @@ pub fn collect_files_matching_entries(
         .unwrap_or(1)
         .clamp(1, MAX_WALK_WORKERS)
         .min(initial_dirs.len());
+
     let queue = WorkQueue::new(initial_dirs);
 
     let (worker_files, first_err) = run_parallel_walk(&queue, worker_count, &include_dir, &include_file);
+
     if let Some(err) = first_err {
         return Err(err);
     }
@@ -73,6 +79,7 @@ pub fn collect_files_matching_entries(
     for batch in worker_files {
         results.extend(batch);
     }
+
     results.sort();
 
     Ok(results)
@@ -86,8 +93,10 @@ fn walk_sequential(
 ) -> io::Result<()> {
     while let Some(task) = stack.pop() {
         let refs: Vec<&str> = task.segments.iter().map(String::as_str).collect();
+
         scan_dir(false, &task.path, &refs, include_dir, include_file, &mut stack, results)?;
     }
+
     Ok(())
 }
 
@@ -121,34 +130,46 @@ impl WorkQueue {
 
     fn pop(&self) -> Option<DirTask> {
         let mut state = self.state.lock().expect("walk queue lock poisoned");
+
         loop {
             if state.error.is_some() {
                 return None;
             }
+
             if let Some(task) = state.pending.pop_front() {
                 state.active += 1;
+
                 return Some(task);
             }
+
             if state.active == 0 {
                 return None;
             }
+
             state = self.ready.wait(state).expect("walk queue lock poisoned");
         }
     }
 
     fn finish_task(&self, discovered: Vec<DirTask>, error: Option<io::Error>) {
         let mut state = self.state.lock().expect("walk queue lock poisoned");
+
         state.active -= 1;
+
         if let Some(err) = error {
             if state.error.is_none() {
                 state.error = Some(err);
             }
+
             state.pending.clear();
+
             self.ready.notify_all();
+
             return;
         }
+
         if !discovered.is_empty() {
             state.pending.extend(discovered);
+
             self.ready.notify_all();
         } else if state.pending.is_empty() && state.active == 0 {
             self.ready.notify_all();
@@ -185,6 +206,7 @@ fn run_walk_worker(
 ) -> Vec<PathBuf> {
     let mut local_files = Vec::new();
     let mut local_dirs = Vec::new();
+
     while let Some(task) = queue.pop() {
         local_dirs.clear();
         let refs: Vec<&str> = task.segments.iter().map(String::as_str).collect();
@@ -198,13 +220,16 @@ fn run_walk_worker(
             &mut local_files,
         )
         .err();
+
         let next = if err.is_some() {
             Vec::new()
         } else {
             std::mem::take(&mut local_dirs)
         };
+
         queue.finish_task(next, err);
     }
+
     local_files
 }
 
@@ -219,6 +244,7 @@ fn scan_dir(
 ) -> io::Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
+
         process_dir_entry(
             is_root,
             entry,
@@ -243,19 +269,24 @@ fn process_dir_entry(
     out_files: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
     let file_name = entry.file_name();
+
     if is_root && file_name == ".spot-cache" {
         return Ok(());
     }
+
     let file_type = entry.file_type()?;
     // Skip symlinks so traversal cannot escape `root` or enter directory cycles.
     if file_type.is_symlink() {
         return Ok(());
     }
+
     let name_cow = file_name.to_string_lossy();
     let name = name_cow.as_ref();
+
     if file_type.is_dir() {
         if include_dir(parent_segments, name) {
             let mut next_segments = Vec::with_capacity(parent_segments.len() + 1);
+
             next_segments.extend(parent_segments.iter().map(|s| (*s).to_string()));
             next_segments.push(name.to_string());
             out_dirs.push(DirTask {
@@ -263,11 +294,14 @@ fn process_dir_entry(
                 segments: next_segments,
             });
         }
+
         return Ok(());
     }
+
     if file_type.is_file() && include_file(parent_segments, name) {
         out_files.push(entry.path());
     }
+
     Ok(())
 }
 
@@ -292,6 +326,7 @@ mod tests {
             fn new(name: &str) -> Self {
                 let id = COUNTER.fetch_add(1, Ordering::Relaxed);
                 let path = std::env::temp_dir().join(format!("rspot_files_{name}_{}_{id}", std::process::id()));
+
                 fs::create_dir_all(&path).unwrap();
 
                 Self { path }
@@ -309,6 +344,7 @@ mod tests {
             // Arrange.
             let root = TempDir::new("link_dir_root");
             let outside = TempDir::new("link_dir_outside");
+
             fs::write(root.path.join("inside.txt"), "ok").unwrap();
             fs::write(outside.path.join("outside.txt"), "escaped").unwrap();
             symlink(&outside.path, root.path.join("linked")).unwrap();
@@ -326,6 +362,7 @@ mod tests {
             let root = TempDir::new("link_file_root");
             let outside = TempDir::new("link_file_outside");
             let outside_file = outside.path.join("outside.txt");
+
             fs::write(root.path.join("inside.txt"), "ok").unwrap();
             fs::write(&outside_file, "escaped").unwrap();
             symlink(&outside_file, root.path.join("linked.txt")).unwrap();
@@ -341,6 +378,7 @@ mod tests {
         fn collect_files_matching_entries_skips_excluded_directory() {
             // Arrange.
             let root = TempDir::new("pruned_dir");
+
             fs::create_dir_all(root.path.join("src")).unwrap();
             fs::create_dir_all(root.path.join("ignored/nested")).unwrap();
             fs::write(root.path.join("src/keep.txt"), "ok").unwrap();
@@ -362,6 +400,7 @@ mod tests {
         fn collect_files_matching_entries_parallel_returns_sorted_paths() {
             // Arrange.
             let root = TempDir::new("parallel_walk");
+
             for dir in ["a", "b", "c", "d"] {
                 fs::create_dir_all(root.path.join(dir)).unwrap();
                 fs::write(root.path.join(dir).join("file.txt"), "ok").unwrap();

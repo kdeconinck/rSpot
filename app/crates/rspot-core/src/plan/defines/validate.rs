@@ -28,12 +28,14 @@ pub(super) fn compile_single_define(
             decl.name_span,
         ));
     }
+
     if RESERVED_NAMES.contains(&decl.name.as_str()) {
         return Err(LowerError::new(
             format!("definition name '{}' is reserved", decl.name),
             decl.name_span,
         ));
     }
+
     if index.contains_key(&decl.name) {
         return Err(LowerError::new(
             format!("duplicate definition '{}'", decl.name),
@@ -42,6 +44,7 @@ pub(super) fn compile_single_define(
     }
 
     let params = validate_define_params(&decl.name, &decl.params)?;
+
     Ok(CompiledDefine {
         name: decl.name.clone(),
         params,
@@ -63,12 +66,14 @@ fn validate_define_params(def_name: &str, raw_params: &[crate::LiteralAst]) -> R
                 param.span,
             ));
         }
+
         if !seen_params.insert(param.value.as_str()) {
             return Err(LowerError::new(
                 format!("duplicate parameter '{}' in definition '{def_name}'", param.value),
                 param.span,
             ));
         }
+
         params.push(param.value.clone());
     }
 
@@ -115,6 +120,7 @@ fn validate_param_ref(name: &str, span: Span, ctx: &BodyCheckCtx<'_>) -> Result<
     if ctx.params.contains(name) {
         return Ok(());
     }
+
     Err(LowerError::new(
         format!("unknown name '{name}' in definition '{}'", ctx.def_name),
         span,
@@ -123,14 +129,17 @@ fn validate_param_ref(name: &str, span: Span, ctx: &BodyCheckCtx<'_>) -> Result<
 
 fn validate_expr_pair(left: &ExprAst, right: &ExprAst, ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
     validate_body(left, ctx)?;
+
     validate_body(right, ctx)
 }
 
 fn validate_expr_and_list(head: &ExprAst, items: &[ExprAst], ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
     validate_body(head, ctx)?;
+
     for item in items {
         validate_body(item, ctx)?;
     }
+
     Ok(())
 }
 
@@ -138,7 +147,9 @@ fn validate_define_call(name: &str, span: Span, args: &[ExprAst], ctx: &BodyChec
     let Some(&callee_idx) = ctx.index.get(name) else {
         return Err(LowerError::new(format!("unknown definition '{name}'"), span));
     };
+
     let callee = &ctx.defs[callee_idx];
+
     if args.len() != callee.params.len() {
         return Err(LowerError::new(
             format!(
@@ -150,6 +161,7 @@ fn validate_define_call(name: &str, span: Span, args: &[ExprAst], ctx: &BodyChec
             span,
         ));
     }
+
     for arg in args {
         validate_body(arg, ctx)?;
     }
@@ -200,9 +212,11 @@ struct CycleDetector<'a> {
 impl CycleDetector<'_> {
     fn visit(&mut self, current: usize) -> Result<(), LocatedLowerError> {
         self.state[current] = CycleState::Visiting;
+
         self.stack.push(current);
 
         let mut calls = Vec::new();
+
         collect_calls(&self.defs[current].body, self.index, &mut calls);
 
         for (callee, span) in calls {
@@ -215,6 +229,7 @@ impl CycleDetector<'_> {
 
         self.stack.pop();
         self.state[current] = CycleState::Done;
+
         Ok(())
     }
 
@@ -226,6 +241,7 @@ impl CycleDetector<'_> {
             .map(|&id| self.defs[id].name.as_str())
             .collect::<Vec<_>>()
             .join(" -> ");
+
         LocatedLowerError::new(
             ErrorOrigin::Define(current),
             LowerError::new(format!("recursive definition cycle: {chain}"), span),
@@ -239,6 +255,7 @@ fn collect_calls(expr: &ExprAst, index: &BTreeMap<String, usize>, out: &mut Vec<
             if let Some(&idx) = index.get(name) {
                 out.push((idx, *span));
             }
+
             collect_calls_in_slice(args, index, out);
         }
         ExprAst::Not(inner) => collect_calls(inner, index, out),

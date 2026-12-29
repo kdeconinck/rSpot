@@ -69,7 +69,9 @@ impl Style {
         let mut output = String::with_capacity(text.len() + 16);
 
         output.push_str("\x1b[");
+
         self.write_sgr_codes(&mut output);
+
         output.push('m');
         output.push_str(text);
         output.push_str("\x1b[0m");

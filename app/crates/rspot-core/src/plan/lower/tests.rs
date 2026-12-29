@@ -885,6 +885,7 @@ source S from "**/*.s" {
 source S from "**/*.s" {
   fact A match "a" id:ident
 }
+
 info BAD for each f in S.A where f.span <= "1..2" message "{f.id}"
 "#;
     let mut interner = Interner::new();
@@ -913,6 +914,7 @@ source S from "**/*.s" {
   fact A match "a" id:ident
   fact B match "b" id:ident
 }
+
 error BAD
   forbid S.A within S.B
   unless parent.span > "0..1"

@@ -276,6 +276,7 @@ fn strip_ansi_painted_text_roundtrips_to_original() {
         .underline()
         .fg(Color::Magenta)
         .bg(Color::BrightBlack);
+
     let raw = "café ✓";
     let painted = style.paint(raw, true);
 
@@ -393,6 +394,7 @@ fn ansi_mode_auto_is_enabled_with_no_color_env_returns_false_without_tty() {
         .env("NO_COLOR", "1")
         .output()
         .expect("probe subprocess with NO_COLOR=1 should run");
+
     let output_empty = Command::new(&exe)
         .args(["--exact", test_name])
         .env("RSPOT_ANSI_PROBE", "1")

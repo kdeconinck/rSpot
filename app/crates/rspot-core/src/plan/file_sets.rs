@@ -61,6 +61,7 @@ impl FileSetEnv {
                     LowerError::new(format!("duplicate file set '{}'", decl.name), decl.name_span),
                 ));
             }
+
             index.insert(decl.name.clone(), idx);
             sets.push(CompiledFileSet {
                 name: decl.name.clone(),
@@ -78,6 +79,7 @@ impl FileSetEnv {
         let Some(set_ref) = &source.file_set else {
             return Ok(source.clone());
         };
+
         let Some(file_set) = self.get(&set_ref.value) else {
             return Err(LowerError::new(
                 format!("unknown file set '{}'", set_ref.value),
@@ -86,10 +88,13 @@ impl FileSetEnv {
         };
 
         let mut resolved = source.clone();
+
         resolved.includes = file_set.includes.clone();
         let mut excludes = file_set.excludes.clone();
+
         excludes.extend(source.excludes.iter().cloned());
         resolved.excludes = excludes;
+
         Ok(resolved)
     }
 }
@@ -97,6 +102,7 @@ impl FileSetEnv {
 /// Formats a compiled file set for display in `rspot plan`.
 pub fn format_file_set(file_set: &CompiledFileSet) -> String {
     let includes = file_set.includes.join(", ");
+
     if file_set.excludes.is_empty() {
         format!("{} = {includes}", file_set.name)
     } else {

@@ -29,6 +29,7 @@ fn def_lex_error_display_formats_both_variants() {
         ch: '@',
         span: Span::new(0, 1),
     };
+
     let unterminated = DefLexError::UnterminatedString { span: Span::new(2, 5) };
 
     // Act.

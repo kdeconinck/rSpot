@@ -15,11 +15,13 @@ pub fn resolve_path(target: &str, base: &str) -> String {
     }
 
     let (target_prefix, target_rest) = split_prefix(target);
+
     if target_prefix.is_absolute() {
         return normalize_with_prefix(target_prefix, &["", target_rest]);
     }
 
     let (base_prefix, base_rest) = split_prefix(base);
+
     normalize_with_prefix(base_prefix, &[base_rest, target_rest])
 }
 
@@ -53,6 +55,7 @@ fn is_url(text: &str) -> bool {
     let Some((scheme, _)) = text.split_once("://") else {
         return false;
     };
+
     let mut chars = scheme.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -63,6 +66,7 @@ fn is_url(text: &str) -> bool {
 
 fn split_prefix(input: &str) -> (PathPrefix, &str) {
     let bytes = input.as_bytes();
+
     if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\') {
         return (PathPrefix::Drive(bytes[0] as char), &input[3..]);
     }
@@ -88,8 +92,10 @@ fn normalize_with_prefix(prefix: PathPrefix, parts: &[&str]) -> String {
     }
 
     let mut out = String::new();
+
     prefix.format_into(&mut out);
     out.push_str(&segments.join("/"));
+
     out
 }
 
@@ -97,10 +103,13 @@ fn push_path_segment<'a>(segments: &mut Vec<&'a str>, segment: &'a str, prefix: 
     if segment.is_empty() || segment == "." {
         return;
     }
+
     if segment != ".." {
         segments.push(segment);
+
         return;
     }
+
     if segments.last().is_some_and(|&last| last != "..") {
         segments.pop();
     } else if !prefix.is_absolute() {

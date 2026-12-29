@@ -141,6 +141,7 @@ fn tokenize_parse_and_inspect_return_detailed_streams_traces_and_facts() {
         parsed.contains(r#""factMatches":[{"factName":"Item""#),
         "parsed: {parsed}"
     );
+
     assert!(inspected.contains(r#""name":"Item""#), "inspected: {inspected}");
 }
 
@@ -163,6 +164,7 @@ fn inspect_all_returns_facts_unique_groups_and_joins_with_exemptions() {
         resp.contains(r#""secondaryCounts":[{"target":"count(T.Cfg)""#),
         "resp: {resp}"
     );
+
     assert!(
         resp.contains(r#""exemptedBy":"unless condition holds""#),
         "resp: {resp}"
@@ -246,10 +248,12 @@ fn definitions_and_engine_lowering_errors_report_originating_paths() {
         entry: "main.rspot",
         files: &[("a:b.rspot", "")],
     };
+
     let empty_path_proj = DefinitionProject {
         entry: "main.rspot",
         files: &[("./", "")],
     };
+
     let cases = [
         ("files A = \"*.a\"\nfiles A = \"*.b\"", "duplicate file set 'A'"),
         (

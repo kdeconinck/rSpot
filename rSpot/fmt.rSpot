@@ -1,0 +1,536 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+source Rust from "**/*.rs" {
+  ignore comments "//", "/*".."*/" except "///"
+  ignore strings "\"", "'\"".."'"
+
+  pattern stmt_end = ";" | "}"
+  pattern loop_kw = "for" | "while" | "loop"
+  pattern control_kw = loop_kw | "return" | "break"
+  pattern handled_before_next = newline | "}" | "continue" | "self" | control_kw
+  pattern handled_after_block = handled_before_next | "if"
+
+  pattern call_chain = ("::" ident | "." ident | parens | brackets | "!" parens)*
+  pattern multiline_stmt_end = newline ("}" | ")" | "]") ";"
+  pattern multiline_chain_end = newline "." (ident | int) ("." (ident | int) | parens | brackets | "!" parens)* "?"? ";"
+
+  pattern self_rhs = ("+" | "-")? "=" (ident | int | str | parens | brackets | ".")+
+  pattern self_stmt = newline "self" ("." ident | parens | brackets)+ "?"? self_rhs?
+
+  warn BLANK_LINE_BEFORE_CONTINUE
+    forbid stmt_end nl:newline not followed by newline kw:"continue"
+    report kw
+    message "Add a blank line before 'continue'."
+    why "Separate 'continue' from the preceding statement for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_BEFORE_CONTROL_TRANSFER
+    forbid stmt_end nl:newline not followed by newline kw:control_kw
+    report kw
+    message "Add a blank line before '{kw}' statement."
+    why "Separate control-transfer statements from the preceding statement for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_AFTER_CONTROL_TRANSFER
+    forbid loop_kw ... body:braces nl:newline not followed by handled_before_next next:ident
+    report next
+    message "Add a blank line after control-transfer block."
+    why "Separate statements following a loop block for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_BEFORE_CONTROL_BLOCK
+    forbid stmt_end nl:newline not followed by newline kw:"if"
+    report kw
+    message "Add a blank line before 'if' block."
+    why "Separate 'if' blocks from the preceding statement for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_AFTER_CONTROL_BLOCK
+    forbid "if" ... braces nl:newline not followed by ("else" | handled_after_block) next:ident
+    report next
+    message "Add a blank line after 'if' block."
+    why "Separate statements following an 'if' block for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_BEFORE_SELF
+    forbid (not preceded by self_stmt ";" | "}") nl:newline not followed by newline kw:"self"
+    report kw
+    message "Add a blank line before 'self' statement."
+    why "Separate 'self' statements from preceding statements for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_AFTER_SELF
+    forbid self_stmt ";" nl:newline not followed by handled_before_next next:ident
+    report next
+    message "Add a blank line after 'self' statement."
+    why "Separate statements following a 'self' statement for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_AFTER_MULTILINE_STMT
+    forbid multiline_stmt_end nl:newline not followed by handled_after_block next:ident
+    report next
+    message "Add a blank line after multi-line statement."
+    why "Separate statements following a multi-line initializer or call for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_AFTER_MULTILINE_CHAIN
+    forbid multiline_chain_end nl:newline not followed by handled_after_block next:ident
+    report next
+    message "Add a blank line after multi-line chained statement."
+    why "Separate statements following a multi-line chained statement for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_AFTER_LET
+    forbid newline "let" ... ";"
+      not preceded by multiline_stmt_end
+      nl:newline
+      not followed by ("let" | handled_after_block)
+      next:ident
+      not followed by (call_chain newline "}")
+    report next
+    message "Add a blank line after 'let' statement."
+    why "Separate non-'let' statements from preceding 'let' declarations for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+
+  warn BLANK_LINE_BEFORE_TAIL_RETURN
+    forbid stmt_end nl:newline not followed by newline expr_start:ident call_chain newline "}"
+    where expr_start not in (
+      "if", "else", "for", "while", "loop", "match", "let", "const", "static",
+      "fn", "struct", "enum", "impl", "pub", "use", "mod", "type", "self",
+      "continue", "break"
+    )
+    report expr_start
+    message "Add a blank line before final return expression."
+    why "Separate the final return expression from the preceding statement for readability."
+    fix after nl "\n"
+    tags "style", "layout"
+}
+
+test "Flags continue right after semicolon and adds blank line." on Rust """
+  fn f() {
+      let x = 1;
+      continue;
+  }
+""" expect BLANK_LINE_BEFORE_CONTINUE at 3 fix """
+  fn f() {
+      let x = 1;
+
+      continue;
+  }
+"""
+
+test "Flags continue right after closing brace and adds blank line." on Rust """
+  fn f(ok: bool) {
+      if ok {
+          work();
+      }
+      continue;
+  }
+""" expect BLANK_LINE_BEFORE_CONTINUE at 5 fix """
+  fn f(ok: bool) {
+      if ok {
+          work();
+      }
+
+      continue;
+  }
+"""
+
+test "Allows continue with blank line or at start of block." on Rust """
+  fn f(ok: bool) {
+      if ok {
+          continue;
+      }
+
+      continue;
+  }
+""" expect none
+
+test "Flags for loop after String::from and adds blank line." on Rust """
+  fn quote(value: &str) -> String {
+      let mut output = String::from("\"");
+      for ch in value.chars() {
+          output.push(ch);
+      }
+
+      output
+  }
+""" expect BLANK_LINE_BEFORE_CONTROL_TRANSFER at 3 fix """
+  fn quote(value: &str) -> String {
+      let mut output = String::from("\"");
+
+      for ch in value.chars() {
+          output.push(ch);
+      }
+
+      output
+  }
+"""
+
+test "Flags return and break after statements." on Rust """
+  fn f(x: i32) -> i32 {
+      let y = x + 1;
+      return y;
+  }
+""" expect BLANK_LINE_BEFORE_CONTROL_TRANSFER at 3 fix """
+  fn f(x: i32) -> i32 {
+      let y = x + 1;
+
+      return y;
+  }
+"""
+
+test "Allows control transfer at start of block or after blank line." on Rust """
+  fn f(items: &[i32]) {
+      for item in items {
+          break;
+      }
+
+      while false {
+          return;
+      }
+  }
+""" expect none
+
+test "Flags statement immediately after for loop with nested match." on Rust """
+  fn quote(value: &str) -> String {
+      for ch in value.chars() {
+          match ch {
+              '"' => output.push_str("\\\""),
+              _ => output.push(ch),
+          }
+      }
+      output.push('"');
+
+      output
+  }
+""" expect BLANK_LINE_AFTER_CONTROL_TRANSFER at 8 fix """
+  fn quote(value: &str) -> String {
+      for ch in value.chars() {
+          match ch {
+              '"' => output.push_str("\\\""),
+              _ => output.push(ch),
+          }
+      }
+
+      output.push('"');
+
+      output
+  }
+"""
+
+test "Flags control-transfer if block without blank line before it." on Rust """
+  fn f(&self) {
+      let left = self.parse_fact_ref()?;
+      if self.peek_is_keyword("union") {
+          return self.parse_union_derive_rule();
+      }
+
+      let right = self.parse_next()?;
+  }
+""" expect BLANK_LINE_BEFORE_CONTROL_BLOCK at 3 fix """
+  fn f(&self) {
+      let left = self.parse_fact_ref()?;
+
+      if self.peek_is_keyword("union") {
+          return self.parse_union_derive_rule();
+      }
+
+      let right = self.parse_next()?;
+  }
+"""
+
+test "Flags statement immediately after control-transfer if block." on Rust """
+  fn f(&self) {
+      if self.peek_is_keyword("union") {
+          return self.parse_union_derive_rule();
+      }
+      let right = self.parse_next()?;
+  }
+""" expect BLANK_LINE_AFTER_CONTROL_BLOCK at 5 fix """
+  fn f(&self) {
+      if self.peek_is_keyword("union") {
+          return self.parse_union_derive_rule();
+      }
+
+      let right = self.parse_next()?;
+  }
+"""
+
+test "Flags plain if block without blank line before it." on Rust """
+  fn f(by: &[&str], allowed: &mut Vec<String>) {
+      allowed.insert("count()".to_string());
+      if !by.iter().any(|key| key == "count") {
+          allowed.insert("count".to_string());
+      }
+  }
+""" expect BLANK_LINE_BEFORE_CONTROL_BLOCK at 3 fix """
+  fn f(by: &[&str], allowed: &mut Vec<String>) {
+      allowed.insert("count()".to_string());
+
+      if !by.iter().any(|key| key == "count") {
+          allowed.insert("count".to_string());
+      }
+  }
+"""
+
+test "Allows else after control-transfer if block." on Rust """
+  fn f(ok: bool) {
+      if ok {
+          return;
+      }
+      else {
+          other();
+      }
+  }
+""" expect none
+
+test "Flags if block containing ? operator before it." on Rust """
+  fn f(&mut self, active: bool) -> Result<(), ()> {
+      let mut alias = None;
+      if active {
+          alias = Some(self.parse_alias()?);
+      }
+
+      let out = alias;
+
+      Ok(())
+  }
+""" expect BLANK_LINE_BEFORE_CONTROL_BLOCK at 3 fix """
+  fn f(&mut self, active: bool) -> Result<(), ()> {
+      let mut alias = None;
+
+      if active {
+          alias = Some(self.parse_alias()?);
+      }
+
+      let out = alias;
+
+      Ok(())
+  }
+"""
+
+test "Flags statement immediately after if block containing ? operator." on Rust """
+  fn f(&mut self, active: bool) -> Result<(), ()> {
+      if active {
+          alias = Some(self.parse_alias()?);
+      }
+      let out = alias;
+
+      Ok(())
+  }
+""" expect BLANK_LINE_AFTER_CONTROL_BLOCK at 5 fix """
+  fn f(&mut self, active: bool) -> Result<(), ()> {
+      if active {
+          alias = Some(self.parse_alias()?);
+      }
+
+      let out = alias;
+
+      Ok(())
+  }
+"""
+
+// --- Tests: `self` statements ---
+
+test "Flags self statement preceded by another statement." on Rust """
+  fn f(&self, output: &mut String) {
+      output.push_str("\x1b[");
+      self.write_sgr_codes(output);
+  }
+""" expect BLANK_LINE_BEFORE_SELF at 3 fix """
+  fn f(&self, output: &mut String) {
+      output.push_str("\x1b[");
+
+      self.write_sgr_codes(output);
+  }
+"""
+
+test "Flags statement following self statement." on Rust """
+  fn f(&self, output: &mut String) {
+      self.write_sgr_codes(output);
+      output.push('m');
+  }
+""" expect BLANK_LINE_AFTER_SELF at 3 fix """
+  fn f(&self, output: &mut String) {
+      self.write_sgr_codes(output);
+
+      output.push('m');
+  }
+"""
+
+test "Allows consecutive self method calls without blank line." on Rust """
+  fn f(&mut self) -> Result<(), ()> {
+      self.first()?;
+      self.second()?;
+      self.cursor += 1;
+      self.done();
+      work();
+
+      Ok(())
+  }
+""" expect BLANK_LINE_AFTER_SELF at 6 fix """
+  fn f(&mut self) -> Result<(), ()> {
+      self.first()?;
+      self.second()?;
+      self.cursor += 1;
+      self.done();
+
+      work();
+
+      Ok(())
+  }
+"""
+
+test "Allows consecutive self field assignments without blank line." on Rust """
+  fn record_star(&mut self) {
+      self.star_idx = Some(self.pat_idx);
+      self.star_match_idx = self.item_idx;
+      self.pat_idx += 1;
+  }
+""" expect none
+
+test "Allows self at end of block or already separated." on Rust """
+  fn f(&self, output: &mut String) {
+      output.push_str("\x1b[");
+
+      self.write_sgr_codes(output);
+
+      output.push('m');
+  }
+""" expect none
+
+// --- Tests: multi-line & `let` statements ---
+
+test "Flags statement after multi-line struct initializer." on Rust """
+  fn f() {
+      let hit = FactHit {
+          captures: BTreeMap::new(),
+          span: Span::new(0, 0),
+      };
+      facts.push(hit);
+  }
+""" expect BLANK_LINE_AFTER_MULTILINE_STMT at 6 fix """
+  fn f() {
+      let hit = FactHit {
+          captures: BTreeMap::new(),
+          span: Span::new(0, 0),
+      };
+
+      facts.push(hit);
+  }
+"""
+
+test "Flags statement after multi-line function call." on Rust """
+  fn f() {
+      let span = Span::new(
+          start,
+          end,
+      );
+      hit.set(span);
+  }
+""" expect BLANK_LINE_AFTER_MULTILINE_STMT at 6 fix """
+  fn f() {
+      let span = Span::new(
+          start,
+          end,
+      );
+
+      hit.set(span);
+  }
+"""
+
+test "Allows statements after single-line initializer or call." on Rust """
+  fn f() {
+      let hit = FactHit { span: Span::new(0, 0) };
+      let span = Span::new(0, 0);
+      facts.push(hit);
+  }
+""" expect BLANK_LINE_AFTER_LET at 4 fix """
+  fn f() {
+      let hit = FactHit { span: Span::new(0, 0) };
+      let span = Span::new(0, 0);
+
+      facts.push(hit);
+  }
+"""
+
+test "Flags non-let statement after final let statement." on Rust """
+  fn f(&mut self, match_len: usize) {
+      let match_end = self.cursor + match_len;
+      push_unknown_if_non_empty(&mut self.stream, self.unknown_start, self.cursor);
+  }
+""" expect BLANK_LINE_AFTER_LET at 3 fix """
+  fn f(&mut self, match_len: usize) {
+      let match_end = self.cursor + match_len;
+
+      push_unknown_if_non_empty(&mut self.stream, self.unknown_start, self.cursor);
+  }
+"""
+
+test "Allows consecutive let statements without blank line." on Rust """
+  fn f() {
+      let a = 1;
+      let b = 2;
+
+      use_both(a, b);
+  }
+""" expect none
+
+test "Flags let following multi-line chained let statement." on Rust """
+  fn f(plan: &Plan, include_facts: bool) {
+      let has_active_fact_rules = plan
+          .fact_rules
+          .iter()
+          .any(|rule| !rule.deferred);
+      let need_facts = has_active_fact_rules || include_facts;
+  }
+""" expect BLANK_LINE_AFTER_MULTILINE_CHAIN at 6 fix """
+  fn f(plan: &Plan, include_facts: bool) {
+      let has_active_fact_rules = plan
+          .fact_rules
+          .iter()
+          .any(|rule| !rule.deferred);
+
+      let need_facts = has_active_fact_rules || include_facts;
+  }
+"""
+
+// --- Tests: tail returns ---
+
+test "Flags final tail return expression without blank line." on Rust """
+  fn f(alias: Option<String>, span: usize) -> Result<(String, usize), ()> {
+      let (alias, alias_span) = alias.unwrap_or_else(|| ("right".to_string(), span));
+      Ok((alias, alias_span))
+  }
+""" expect BLANK_LINE_BEFORE_TAIL_RETURN at 3 fix """
+  fn f(alias: Option<String>, span: usize) -> Result<(String, usize), ()> {
+      let (alias, alias_span) = alias.unwrap_or_else(|| ("right".to_string(), span));
+
+      Ok((alias, alias_span))
+  }
+"""
+
+test "Allows single-statement and already-spaced tail returns." on Rust """
+  fn single() -> Result<(), ()> {
+      Ok(())
+  }
+
+  fn spaced(x: i32) -> Result<i32, ()> {
+      let y = x + 1;
+
+      Ok(y)
+  }
+""" expect none

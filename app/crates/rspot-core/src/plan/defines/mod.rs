@@ -56,18 +56,23 @@ pub fn collect_define_expansions(
         defines,
         out: Vec::new(),
     };
+
     for source in sources {
         recorder.record_source(source);
     }
+
     for rule in derives {
         recorder.record_derive(rule);
     }
+
     for rule in joins {
         recorder.record_join(rule);
     }
+
     for rule in groups {
         recorder.record("group", None, &rule.id, None, &rule.filter);
     }
+
     for rule in queries {
         if let Some(filter) = &rule.filter {
             recorder.record("query", None, &rule.id, None, filter);
@@ -87,9 +92,11 @@ impl ExpansionRecorder<'_> {
         if !expr_has_define_call(expr) {
             return;
         }
+
         let Ok(expanded) = self.defines.expand_expr(expr) else {
             return;
         };
+
         self.out.push(DefineExpansion {
             kind: kind.to_string(),
             owner: owner.to_string(),
@@ -106,11 +113,13 @@ impl ExpansionRecorder<'_> {
                 self.record("fact", Some(&source.name), &fact.name, Some(&field.name), &field.expr);
             }
         }
+
         for rule in &source.rules {
             if let Some(filter) = &rule.filter {
                 self.record("forbid", Some(&source.name), &rule.id, None, filter);
             }
         }
+
         for rule in &source.fact_rules {
             if let Some(filter) = &rule.filter {
                 self.record("fact_rule", Some(&source.name), &rule.id, None, filter);
@@ -120,9 +129,11 @@ impl ExpansionRecorder<'_> {
 
     fn record_derive(&mut self, rule: &DeriveRuleAst) {
         let owner = format!("{}.{}", rule.output.source_name, rule.output.fact_name);
+
         if let Some(filter) = &rule.filter {
             self.record("derive", None, &owner, None, filter);
         }
+
         for field in &rule.computed {
             self.record("derive", None, &owner, Some(&field.name), &field.expr);
         }
@@ -212,6 +223,7 @@ impl DefineEnv {
         for (idx, decl) in decls.iter().enumerate() {
             let compiled = compile_single_define(decl, &index)
                 .map_err(|err| LocatedLowerError::new(ErrorOrigin::Define(idx), err))?;
+
             index.insert(compiled.name.clone(), idx);
             defs.push(compiled);
         }
@@ -224,6 +236,7 @@ impl DefineEnv {
                 defs: &defs,
                 index: &index,
             };
+
             validate_body(&def.body, &ctx).map_err(|err| LocatedLowerError::new(ErrorOrigin::Define(idx), err))?;
         }
 
@@ -235,6 +248,7 @@ impl DefineEnv {
     /// Expands all calls to definitions inside `expr`, preserving caller argument spans.
     pub fn expand_expr(&self, expr: &ExprAst) -> Result<ExprAst, LowerError> {
         let bindings = BTreeMap::new();
+
         self.expand_with(expr, &bindings)
     }
 
@@ -377,7 +391,9 @@ impl DefineEnv {
         };
         // Shadow outer bindings if the quantifier loop variable has the same name.
         let mut inner_bindings = bindings.clone();
+
         inner_bindings.remove(var);
+
         Ok(ExprAst::Quantify {
             kind: *kind,
             var: var.clone(),
@@ -399,9 +415,11 @@ impl DefineEnv {
         let def = self.lookup_call(name, span, args.len())?;
         // Expand arguments in the caller's environment first so parameters cannot capture caller names.
         let mut inner_bindings = BTreeMap::new();
+
         for (param, arg) in def.params.iter().zip(args.iter()) {
             inner_bindings.insert(param.clone(), self.expand_with(arg, bindings)?);
         }
+
         self.expand_with(&def.body, &inner_bindings)
     }
 
@@ -409,7 +427,9 @@ impl DefineEnv {
         let Some(&idx) = self.index.get(name) else {
             return Err(LowerError::new(format!("unknown definition '{name}'"), span));
         };
+
         let def = &self.defs[idx];
+
         if arg_count != def.params.len() {
             return Err(LowerError::new(
                 format!(
@@ -420,6 +440,7 @@ impl DefineEnv {
                 span,
             ));
         }
+
         Ok(def)
     }
 }

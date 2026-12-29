@@ -606,6 +606,7 @@ fn define_env_compile_rejects_disallowed_body_operations_and_wrong_arity() {
         .iter()
         .map(|(src, expected)| {
             let parsed = parse_definition_file(src).expect("should parse");
+
             DefineEnv::compile(&parsed.defines).is_err_and(|err| err.error.message.contains(expected))
         })
         .collect();

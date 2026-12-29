@@ -10,6 +10,7 @@ use super::super::{
     ComputedField, DefineEnv, DerivedRule, FactDef, FactRule, InnerMatch, JoinExemption, JoinRule, LowerError,
     MessageTemplate, RuleStep, SourcePlan, TokenDef, UniqueRule, WhereExpr,
 };
+
 use super::expr::{expr_has_cross_fact, expr_reads_any, lower_expr, reject_cross_fact_ops, reject_span_ordering};
 use super::pattern::{lower_rule_steps, lower_subpattern, validate_guaranteed_captures};
 use super::{LowerCtx, compile_optional_why};
@@ -109,7 +110,9 @@ fn build_join_allowed_fields(
     parent_fields: Option<&BTreeSet<String>>,
 ) -> BTreeSet<String> {
     let mut allowed: BTreeSet<String> = CROSS_META_KEYS.into_iter().map(str::to_string).collect();
+
     allowed.extend(left_fields.iter().cloned());
+
     if let Some(right_fields) = parent_fields {
         allowed.extend(right_fields.iter().map(|field| format!("parent.{field}")));
     }
@@ -123,6 +126,7 @@ fn validate_join_keys(
     right_fields: &BTreeSet<String>,
 ) -> Result<Vec<String>, LowerError> {
     let mut on = Vec::with_capacity(rule.on.len());
+
     for key in &rule.on {
         check_join_key(key, &rule.left, left_fields)?;
         check_join_key(key, &rule.right, right_fields)?;
@@ -158,10 +162,12 @@ fn lower_join_exemptions(
     let left_fields = find_fact_fields(plans, derived, interner, &rule.left)?;
     let mut condition_fields = left_fields.clone();
     let mut span_meta = BTreeSet::from(["span".to_string()]);
+
     if let Some(fields) = parent_fields {
         condition_fields.extend(fields.iter().map(|field| format!("parent.{field}")));
         span_meta.insert("parent.span".to_string());
     }
+
     let env = ExemptionEnv {
         rule,
         plans,
@@ -199,17 +205,22 @@ fn lower_single_exemption(exemption: &JoinExemptionAst, env: &ExemptionEnv<'_>) 
                 pattern_indices: &patterns,
                 pattern_decls: &[],
             };
+
             let expr = env.defines.expand_expr(expr)?;
+
             reject_cross_fact_ops(&expr, "a join 'unless' condition")?;
             reject_span_ordering(&expr, env.span_meta)?;
+
             Ok(JoinExemption::Condition(lower_expr(&expr, env.condition_fields, &ctx)?))
         }
         JoinExemptionAst::Related { relation, fact, on } => {
             let fields = find_fact_fields(env.plans, env.derived, env.interner, fact)?;
+
             for key in on {
                 check_join_key(key, &env.rule.left, env.left_fields)?;
                 check_join_key(key, fact, &fields)?;
             }
+
             Ok(JoinExemption::Related {
                 relation: *relation,
                 source: fact.source_name.clone(),
@@ -235,6 +246,7 @@ pub(crate) fn fact_field_set(def: &FactDef) -> BTreeSet<String> {
     .into_iter()
     .map(str::to_string)
     .collect();
+
     fields.extend(def.fields.iter().cloned());
     fields.extend(def.computed.iter().map(|field| field.name.clone()));
     fields.extend(def.deferred_computed.iter().map(|field| field.name.clone()));
@@ -298,6 +310,7 @@ fn collect_fact_rule_fields(def: &FactDef) -> BTreeSet<String> {
     .into_iter()
     .map(str::to_string)
     .collect();
+
     fields.extend(def.fields.iter().cloned());
     fields.extend(def.computed.iter().map(|field| field.name.clone()));
     fields.extend(def.deferred_computed.iter().map(|field| field.name.clone()));
@@ -323,6 +336,7 @@ pub(super) fn lower_fact_rule(
         .into_iter()
         .map(|name| format!("{}.{name}", rule.var))
         .collect();
+
     let (filter, filter_has_cross) = lower_fact_rule_filter(rule, def, &mut allowed, ctx, defines)?;
     let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
     let why = compile_optional_why(rule.why.as_ref(), &allowed)?;
@@ -354,6 +368,7 @@ fn lower_fact_rule_filter(
 
     let expanded = defines.expand_expr(raw_filter)?;
     let has_cross = expr_has_cross_fact(&expanded);
+
     if has_cross {
         allowed.insert(format!("{}.end_line", rule.var));
         reject_scoped_pattern_ops(&expanded)?;
@@ -361,6 +376,7 @@ fn lower_fact_rule_filter(
 
     if !fact_defines_span(def) {
         let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
+
         reject_span_ordering(&expanded, &span_meta)?;
     }
 
@@ -405,7 +421,9 @@ pub(super) fn lower_fact_decl(
     for field in &decl.computed {
         let (lowered_field, is_deferred) =
             lower_computed_field(&decl.name, field, &known_fields, &deferred_names, ctx, defines)?;
+
         known_fields.insert(lowered_field.name.clone());
+
         if is_deferred {
             deferred_names.insert(lowered_field.name.clone());
             deferred_computed.push(lowered_field);
@@ -463,8 +481,10 @@ fn lower_fact_inner_match(
     let Some(items) = &decl.inner_match else {
         return Ok(None);
     };
+
     known_fields.extend(validate_guaranteed_captures(items, decl.name_span)?);
     let sub = lower_subpattern(items, ctx)?;
+
     Ok(Some(InnerMatch {
         steps: sub.steps,
         tokens: sub.tokens,
@@ -494,6 +514,7 @@ fn lower_computed_field(
     if is_deferred {
         reject_scoped_pattern_ops(&expanded)?;
         let span_meta = BTreeSet::from(["span".to_string()]);
+
         reject_span_ordering(&expanded, &span_meta)?;
         scope.extend(CROSS_META_KEYS.iter().map(|key| (*key).to_string()));
     } else {
@@ -501,6 +522,7 @@ fn lower_computed_field(
     }
 
     let expr = lower_expr(&expanded, &scope, ctx)?;
+
     Ok((
         ComputedField {
             name: field.name.clone(),

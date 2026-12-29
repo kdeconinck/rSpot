@@ -9,6 +9,7 @@ use rspot_core::{
     GroupRule, JoinExemption, JoinKind, JoinRelation, JoinRule, MessageTemplate, QueryRule, RequireAnyRule, Severity,
     SourcePlan, UniqueRule,
 };
+
 use rspot_output::TreeNode;
 
 use super::RenderCtx;
@@ -20,13 +21,16 @@ pub(super) fn attach_expansions<'a>(
     color: bool,
 ) -> TreeNode {
     let dim = Style::new().fg(Color::BrightBlack);
+
     for entry in expansions {
         let label = match &entry.field {
             Some(field) => format!("{prefix} {field}: {} => {}", entry.original, entry.expanded),
             None => format!("{prefix}: {} => {}", entry.original, entry.expanded),
         };
+
         node = node.child(TreeNode::new(dim.paint(&label, color)));
     }
+
     node
 }
 
@@ -36,8 +40,10 @@ pub(super) fn build_group_node(rule: &GroupRule, ctx: &RenderCtx<'_>) -> TreeNod
         String::new()
     } else {
         let list: Vec<&str> = rule.counts.iter().map(|entry| entry.key.as_str()).collect();
+
         format!(" [{}]", list.join(", "))
     };
+
     let label = format!(
         "{}  {}  group {}.{} by ({}){counts}{}",
         severity_badge(rule.severity, ctx.color),
@@ -47,6 +53,7 @@ pub(super) fn build_group_node(rule: &GroupRule, ctx: &RenderCtx<'_>) -> TreeNod
         rule.by.join(", "),
         format_tags(&rule.tags)
     );
+
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
     let expansions = ctx
         .suite
@@ -69,6 +76,7 @@ pub(super) fn build_query_node(rule: &QueryRule, ctx: &RenderCtx<'_>) -> TreeNod
         rule.fact,
         format_tags(&rule.tags)
     );
+
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
     let expansions = ctx
         .suite
@@ -96,12 +104,15 @@ pub(super) fn build_require_any_node(rule: &RequireAnyRule, ctx: &RenderCtx<'_>)
 pub(super) fn build_forbid_node(source_name: &str, rule: &ForbidRule, ctx: &RenderCtx<'_>) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
     let mut details = vec!["forbid pattern".to_string()];
+
     if rule.filter.is_some() {
         details.push("(where)".to_string());
     }
+
     if let Some(capture) = &rule.report {
         details.push(format!("report {capture}"));
     }
+
     let label = format!(
         "{}  {}  {}{}{}",
         severity_badge(rule.severity, ctx.color),
@@ -110,12 +121,14 @@ pub(super) fn build_forbid_node(source_name: &str, rule: &ForbidRule, ctx: &Rend
         format_tags(&rule.tags),
         format_excludes(&rule.excludes),
     );
+
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
     let node = attach_fix(node, rule.fix.as_ref(), ctx.color);
     let expansions =
         ctx.suite.expansions.iter().filter(|entry| {
             entry.kind == "forbid" && entry.source.as_deref() == Some(source_name) && entry.owner == name
         });
+
     attach_expansions(node, expansions, "expanded", ctx.color)
 }
 
@@ -137,10 +150,12 @@ pub(super) fn build_fact_rule_node(
         format_tags(&rule.tags),
         format_excludes(&rule.excludes)
     );
+
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
     let expansions = ctx.suite.expansions.iter().filter(|entry| {
         entry.kind == "fact_rule" && entry.source.as_deref() == Some(source_name) && entry.owner == name
     });
+
     attach_expansions(node, expansions, "expanded", ctx.color)
 }
 
@@ -155,6 +170,7 @@ pub(super) fn build_unique_node(source_name: &str, rule: &UniqueRule, ctx: &Rend
         format_tags(&rule.tags),
         format_excludes(&rule.excludes)
     );
+
     attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color)
 }
 
@@ -164,11 +180,13 @@ pub(super) fn build_join_node(rule: &JoinRule, ctx: &RenderCtx<'_>) -> TreeNode 
         JoinKind::Require => "require",
         JoinKind::Forbid => "forbid",
     };
+
     let on = if rule.on.is_empty() {
         String::new()
     } else {
         format!(" on ({})", rule.on.join(", "))
     };
+
     let label = format!(
         "{}  {}  {kind} {}.{} {} {}.{}{on}{}",
         severity_badge(rule.severity, ctx.color),
@@ -180,16 +198,20 @@ pub(super) fn build_join_node(rule: &JoinRule, ctx: &RenderCtx<'_>) -> TreeNode 
         rule.right_fact,
         format_tags(&rule.tags)
     );
+
     let mut node = TreeNode::new(label);
+
     for exemption in &rule.exemptions {
         node = node.child(TreeNode::new(format_exemption(exemption)));
     }
+
     let node = attach_why(node, rule.why.as_ref(), ctx.color);
     let expansions = ctx
         .suite
         .expansions
         .iter()
         .filter(|entry| entry.kind == "join" && entry.owner == name);
+
     attach_expansions(node, expansions, "expanded unless", ctx.color)
 }
 
@@ -197,7 +219,9 @@ fn attach_why(node: TreeNode, why: Option<&MessageTemplate>, color: bool) -> Tre
     let Some(template) = why else {
         return node;
     };
+
     let dim = Style::new().fg(Color::BrightBlack);
+
     node.child(TreeNode::new(
         dim.paint(&format!("why: {}", template.display_text()), color),
     ))
@@ -207,21 +231,27 @@ fn attach_fix(node: TreeNode, fix: Option<&FixSpec>, color: bool) -> TreeNode {
     let Some(fix) = fix else {
         return node;
     };
+
     let dim = Style::new().fg(Color::BrightBlack);
+
     node.child(TreeNode::new(dim.paint(&format!("fix: {}", fix.display_text()), color)))
 }
 
 pub(super) fn format_ignored(plan: &SourcePlan) -> Option<String> {
     let mut parts = Vec::new();
+
     if !plan.comments.is_empty() {
         parts.push(format!("comments ({})", format_comment_markers(&plan.comments)));
     }
+
     if !plan.strings.is_empty() {
         parts.push(format!("strings ({})", format_string_markers(&plan.strings)));
     }
+
     if !plan.interpolations.is_empty() {
         parts.push(plural(plan.interpolations.len(), "interpolation", "interpolations"));
     }
+
     if parts.is_empty() { None } else { Some(parts.join(", ")) }
 }
 
@@ -258,15 +288,21 @@ pub(super) fn format_fact(fact: &FactDef) -> String {
     } else {
         format!("{}({})", fact.name, fact.fields.join(", "))
     };
+
     let mut extras = Vec::new();
+
     if !fact.computed.is_empty() {
         let names: Vec<&str> = fact.computed.iter().map(|field| field.name.as_str()).collect();
+
         extras.push(format!("computed: {}", names.join(", ")));
     }
+
     if !fact.deferred_computed.is_empty() {
         let names: Vec<&str> = fact.deferred_computed.iter().map(|field| field.name.as_str()).collect();
+
         extras.push(format!("cross-fact: {}", names.join(", ")));
     }
+
     if extras.is_empty() {
         base
     } else {
@@ -284,6 +320,7 @@ pub(super) fn format_cross_step(step: &CrossEvalStep, plans: &[SourcePlan], deri
             field_index,
         } => {
             let field = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index].name;
+
             format!("computed {source}.{fact}.{field}")
         }
         CrossEvalStep::Derive(idx) => format_derive_step(&derives[*idx]),
@@ -297,6 +334,7 @@ fn format_derive_step(rule: &DerivedRule) -> String {
         DerivedJoinKind::Union => format_union_derive(rule),
         DerivedJoinKind::Inner | DerivedJoinKind::Left => format_join_derive(rule, &on),
     };
+
     if rule.filter.is_some() {
         format!("{base} (where)")
     } else {
@@ -308,10 +346,12 @@ fn format_on_clause(on: &[rspot_core::DerivedKeyPair]) -> String {
     if on.is_empty() {
         return String::new();
     }
+
     let pairs: Vec<String> = on
         .iter()
         .map(|pair| format!("{} == {}", pair.left, pair.right))
         .collect();
+
     format!(" on ({})", pairs.join(", "))
 }
 
@@ -319,6 +359,7 @@ fn format_transitive_derive(rule: &DerivedRule, on: &str) -> String {
     let depth = rule
         .max_depth
         .map_or_else(String::new, |limit| format!(" max depth {limit}"));
+
     format!(
         "derive {}.{} from {}.{} transitive{on} as {}{depth}",
         rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
@@ -331,6 +372,7 @@ fn format_union_derive(rule: &DerivedRule) -> String {
         .iter()
         .map(|(src, fact)| format!("union {src}.{fact}"))
         .collect();
+
     format!(
         "derive {}.{} from {}.{} {}",
         rule.output_source,
@@ -347,6 +389,7 @@ fn format_join_derive(rule: &DerivedRule, on: &str) -> String {
     } else {
         "join"
     };
+
     format!(
         "derive {}.{} from {}.{} {join} {}.{}{on} as {}",
         rule.output_source,
@@ -392,11 +435,13 @@ fn format_exemption(exemption: &JoinExemption) -> String {
     else {
         return "unless condition holds".to_string();
     };
+
     let key = if on.is_empty() {
         String::new()
     } else {
         format!(" on ({})", on.join(", "))
     };
+
     format!("unless {} {source}.{fact}{key}", relation_label(*relation))
 }
 
@@ -420,16 +465,21 @@ pub(super) fn format_rule_totals(total: usize, errors: usize, warnings: usize, i
     if total == 0 {
         return "0 rules".to_string();
     }
+
     let mut breakdown = Vec::new();
+
     if errors > 0 {
         breakdown.push(plural(errors, "error", "errors"));
     }
+
     if warnings > 0 {
         breakdown.push(plural(warnings, "warning", "warnings"));
     }
+
     if infos > 0 {
         breakdown.push(plural(infos, "info", "info"));
     }
+
     format!("{} ({})", plural(total, "rule", "rules"), breakdown.join(", "))
 }
 

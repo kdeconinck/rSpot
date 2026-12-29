@@ -14,7 +14,9 @@ fn temp_dir(name: &str) -> PathBuf {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("rspot_viz_{name}_{}_{id}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
+
     fs::create_dir_all(&dir).unwrap();
+
     dir
 }
 
@@ -30,6 +32,7 @@ fn plan_command_displays_presets_topological_order_and_dependencies() {
     // Arrange.
     let dir = temp_dir("plan");
     let def_path = dir.join("rules.rspot");
+
     fs::write(
         &def_path,
         r#"
@@ -156,6 +159,7 @@ fn inspect_directory_displays_transitive_derive_and_traces() {
     let dir = temp_dir("inspect_dir");
     let def_path = dir.join("rules.rspot");
     let src_dir = dir.join("src");
+
     fs::create_dir_all(&src_dir).unwrap();
     fs::write(
         &def_path,
@@ -233,6 +237,7 @@ fn plan_command_displays_definitions_and_call_expansions() {
     // Arrange.
     let dir = temp_dir("plan_defines");
     let def_path = dir.join("rules.rspot");
+
     fs::write(
         &def_path,
         r#"
@@ -333,6 +338,7 @@ fn analyze_command_applies_file_set_and_source_exclusions() {
     let dir = temp_dir("analyze_file_sets");
     let def_path = dir.join("rules.rspot");
     let sample_dir = dir.join("sample");
+
     fs::create_dir_all(sample_dir.join("src")).unwrap();
     fs::create_dir_all(sample_dir.join("src/Generated")).unwrap();
     fs::create_dir_all(sample_dir.join("AppTests")).unwrap();

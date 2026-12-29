@@ -89,11 +89,14 @@ fn build_exemption_entry<'a>(
         let JoinExemption::Condition(expr) = exemption else {
             unreachable!("JoinExemption has only Condition and Related");
         };
+
         return Entry::Condition(expr);
     };
+
     let right_all = facts_by_source.get(source).map_or(&[][..], Vec::as_slice);
     let right = RightFacts::collect(*relation, fact, on, rule.id, right_all, errors);
     let same_kind = rule.left_source == *source && rule.left_fact == *fact;
+
     Entry::Related {
         relation: *relation,
         on,
@@ -137,6 +140,7 @@ fn condition_holds(
             rule.id,
             message,
         ));
+
         false
     })
 }

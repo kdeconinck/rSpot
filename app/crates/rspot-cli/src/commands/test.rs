@@ -50,6 +50,7 @@ impl Command for TestCommand {
                 queries: &suite.queries,
                 require_any: &suite.require_any,
             };
+
             results.extend(run_multi_tests_with_rules(
                 &suite.plans,
                 rules,
@@ -107,14 +108,17 @@ fn build_result_table(results: &[TestResult], color: bool) -> Table {
         match &result.outcome {
             TestOutcome::Passed => {
                 let badge = format!("{}:", pass_style.paint("[PASS]", color));
+
                 table.row([badge, result.name.clone()]);
             }
             TestOutcome::Failed(reason) => {
                 let badge = format!("{}:", fail_style.paint("[FAIL]", color));
                 let detail = detail_style.paint(&format!("- {reason}"), color);
+
                 table.row([badge, result.name.clone(), detail]);
             }
         }
     }
+
     table
 }

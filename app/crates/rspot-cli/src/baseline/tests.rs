@@ -43,6 +43,7 @@ fn make_diag(
 fn from_diagnostics_aggregates_duplicate_findings_and_sorts_entries() {
     // Arrange.
     let mut sources = SourceTable::new();
+
     sources.add("b.cs", "TODO\nTODO\n");
     sources.add("a.cs", "FIXME\n");
     let mut interner = Interner::new();
@@ -67,6 +68,7 @@ fn from_diagnostics_aggregates_duplicate_findings_and_sorts_entries() {
 fn filter_diagnostics_survives_shifted_lines_and_crlf() {
     // Arrange.
     let mut orig_sources = SourceTable::new();
+
     orig_sources.add("a.cs", "TODO\n");
     let mut interner = Interner::new();
     let orig = vec![make_diag(
@@ -81,6 +83,7 @@ fn filter_diagnostics_survives_shifted_lines_and_crlf() {
     let baseline = Baseline::from_diagnostics(&orig, &orig_sources, &interner);
 
     let mut moved_sources = SourceTable::new();
+
     moved_sources.add("a.cs", "line1\r\nline2\r\n  TODO\r\n");
     let mut moved = vec![make_diag(
         &moved_sources,
@@ -104,12 +107,14 @@ fn filter_diagnostics_survives_shifted_lines_and_crlf() {
 fn filter_diagnostics_reports_extra_duplicate_beyond_baseline_count() {
     // Arrange.
     let mut sources = SourceTable::new();
+
     sources.add("a.cs", "TODO\nTODO\nTODO\n");
     let mut interner = Interner::new();
     let initial = vec![
         make_diag(&sources, &mut interner, "a.cs", "TODO", 0, "NO_TODO", "Remove TODO."),
         make_diag(&sources, &mut interner, "a.cs", "TODO", 1, "NO_TODO", "Remove TODO."),
     ];
+
     let baseline = Baseline::from_diagnostics(&initial, &sources, &interner);
     let mut current = vec![
         make_diag(&sources, &mut interner, "a.cs", "TODO", 0, "NO_TODO", "Remove TODO."),
@@ -124,6 +129,7 @@ fn filter_diagnostics_reports_extra_duplicate_beyond_baseline_count() {
     assert_eq!(removed, 2);
     assert_eq!(current.len(), 1);
     let loc = current[0].location.unwrap();
+
     assert_eq!(sources.get(loc.source).position(loc.span.start).line, 3);
 }
 

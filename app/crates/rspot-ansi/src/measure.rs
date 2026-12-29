@@ -29,6 +29,7 @@ fn next_visible_char(chars: &mut Peekable<Chars<'_>>) -> Option<char> {
     while let Some(ch) = chars.next() {
         if ch == '\x1b' && chars.peek() == Some(&'[') {
             skip_csi_sequence(chars);
+
             continue;
         }
 

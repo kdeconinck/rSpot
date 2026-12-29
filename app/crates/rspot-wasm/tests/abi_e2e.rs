@@ -13,11 +13,14 @@ unsafe extern "C" {
 
 fn encode_parts(parts: &[&str]) -> Vec<u8> {
     let mut buf = Vec::new();
+
     for part in parts {
         let bytes = part.as_bytes();
+
         buf.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         buf.extend_from_slice(bytes);
     }
+
     buf
 }
 
@@ -26,10 +29,12 @@ fn call_raw(payload: &[u8]) -> String {
     // and `rspot_run` returns a valid pointer to `rspot_output_len()` UTF-8 bytes.
     unsafe {
         let input_ptr = rspot_input(payload.len());
+
         std::ptr::copy_nonoverlapping(payload.as_ptr(), input_ptr, payload.len());
         let output_ptr = rspot_run();
         let output_len = rspot_output_len();
         let bytes = std::slice::from_raw_parts(output_ptr, output_len);
+
         std::str::from_utf8(bytes)
             .expect("ABI response must be valid UTF-8")
             .to_string()
@@ -78,6 +83,7 @@ fn abi_rejects_malformed_frames_and_invalid_project_headers() {
     let expected =
         r#"{"ok":false,"errors":[{"kind":"request","message":"Invalid length-prefixed UTF-8 request","span":null}]}"#;
     let mut bad_utf8 = Vec::new();
+
     bad_utf8.extend_from_slice(&1u32.to_le_bytes());
     bad_utf8.push(0xFF);
 

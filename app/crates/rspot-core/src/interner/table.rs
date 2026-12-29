@@ -110,6 +110,7 @@ mod tests {
     fn len_with_duplicate_counts_only_unique_strings() {
         // Arrange.
         let mut interner = Interner::new();
+
         interner.intern("a");
         interner.intern("b");
         interner.intern("a");
@@ -137,6 +138,7 @@ mod tests {
     fn is_empty_non_empty_interner_returns_false() {
         // Arrange.
         let mut interner = Interner::new();
+
         interner.intern("a");
 
         // Act.

@@ -13,6 +13,7 @@ use rspot_core::{
     IgnoreRules, Interner, SourcePlan, SourceTable, evaluate_source_with_facts, extract_facts, lex_literals_ignoring,
     lower_source, parse_definition_file,
 };
+
 use rspot_output::{Column, Table};
 
 const DEFAULT_FILES: usize = 3000;
@@ -46,6 +47,7 @@ fn main() -> Result<(), String> {
         .join("examples")
         .join("app-code-suite")
         .join("rules.rspot");
+
     let rules_text =
         fs::read_to_string(&rules_path).map_err(|err| format!("Cannot read '{}': {err}", rules_path.display()))?;
 
@@ -59,6 +61,7 @@ fn main() -> Result<(), String> {
         .collect();
 
     let mut cases = Vec::new();
+
     cases.push(measure(
         "full evaluate_source",
         "all rules + Route + for each",
@@ -66,12 +69,15 @@ fn main() -> Result<(), String> {
         || {
             let mut diag_count = 0usize;
             let mut fact_count = 0usize;
+
             for file in sources.iter() {
                 let out = evaluate_source_with_facts(&full_plan, file, true)
                     .map_err(|errs| format!("Eval failed: {} error(s).", errs.len()))?;
+
                 diag_count += out.diagnostics.len();
                 fact_count += out.facts.len();
             }
+
             Ok((diag_count, fact_count))
         },
     )?);
@@ -80,9 +86,11 @@ fn main() -> Result<(), String> {
     cases.push(measure("lex (with str)", "1 pass, all tokens", config.runs, || {
         let ignore = ignore_rules(&full_plan);
         let mut tok_count = 0usize;
+
         for file in sources.iter() {
             tok_count += lex_literals_ignoring(file.text(), &full_plan.tokens, ignore).len();
         }
+
         Ok((tok_count, 0))
     })?);
 
@@ -93,9 +101,11 @@ fn main() -> Result<(), String> {
         || {
             let ignore = ignore_rules(&full_plan);
             let mut tok_count = 0usize;
+
             for file in sources.iter() {
                 tok_count += lex_literals_ignoring(file.text(), &no_str_tokens, ignore).len();
             }
+
             Ok((tok_count, 0))
         },
     )?);
@@ -107,10 +117,12 @@ fn main() -> Result<(), String> {
         || {
             let ignore = ignore_rules(&full_plan);
             let mut tok_count = 0usize;
+
             for file in sources.iter() {
                 tok_count += lex_literals_ignoring(file.text(), &full_plan.tokens, ignore).len();
                 tok_count += lex_literals_ignoring(file.text(), &no_str_tokens, ignore).len();
             }
+
             Ok((tok_count, 0))
         },
     )?);
@@ -164,17 +176,21 @@ fn main() -> Result<(), String> {
         let label = if case.include_facts { "facts" } else { "diags" };
         let measured = measure(case.name, case.note, config.runs, || {
             let mut count = 0usize;
+
             for file in sources.iter() {
                 if case.include_facts && label == "facts" {
                     let out = evaluate_source_with_facts(&case.plan, file, true)
                         .map_err(|errs| format!("Eval failed: {} error(s).", errs.len()))?;
+
                     count += out.facts.len() + out.diagnostics.len();
                 } else {
                     let out = evaluate_source_with_facts(&case.plan, file, false)
                         .map_err(|errs| format!("Eval failed: {} error(s).", errs.len()))?;
+
                     count += out.diagnostics.len();
                 }
             }
+
             Ok((count, 0))
         })?;
         cases.push(measured);
@@ -186,11 +202,13 @@ fn main() -> Result<(), String> {
         config.runs,
         || {
             let mut count = 0usize;
+
             for file in sources.iter() {
                 count += extract_facts(&full_plan, file)
                     .map_err(|errs| format!("Extract failed: {} error(s).", errs.len()))?
                     .len();
             }
+
             Ok((count, 0))
         },
     )?);
@@ -201,6 +219,7 @@ fn main() -> Result<(), String> {
         total_bytes as f64 / 1024.0,
         config.runs
     );
+
     println!();
     println!("{}", render_table(&cases, baseline));
 
@@ -222,7 +241,9 @@ fn compile_plan(rules_text: &str) -> Result<SourcePlan, String> {
         .all_sources()
         .next()
         .ok_or_else(|| "Definition has no source block.".to_string())?;
+
     let mut interner = Interner::new();
+
     lower_source(source, &mut interner).map_err(|err| err.message)
 }
 
@@ -233,18 +254,23 @@ fn measure(
     mut work: impl FnMut() -> Result<(usize, usize), String>,
 ) -> Result<BenchCase, String> {
     let mut sink = 0usize;
+
     for _ in 0..WARMUP_RUNS {
         let (a, b) = work()?;
+
         sink = sink.wrapping_add(a ^ b);
     }
 
     let mut samples = Vec::with_capacity(runs);
+
     for _ in 0..runs {
         let start = Instant::now();
         let (a, b) = work()?;
+
         samples.push(start.elapsed());
         sink = sink.wrapping_add(a ^ b);
     }
+
     std::hint::black_box(sink);
 
     Ok(BenchCase {
@@ -257,6 +283,7 @@ fn measure(
 fn median(samples: &mut [Duration]) -> Duration {
     samples.sort();
     let mid = samples.len() / 2;
+
     if samples.len() % 2 == 1 {
         samples[mid]
     } else {
@@ -278,6 +305,7 @@ fn render_table(cases: &[BenchCase], baseline: Duration) -> String {
         } else {
             (case.median.as_secs_f64() / baseline.as_secs_f64()) * 100.0
         };
+
         table.row([
             case.name.to_string(),
             format!("{:.2}", case.median.as_secs_f64() * 1000.0),
@@ -298,6 +326,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> 
         match arg.as_str() {
             "--files" => {
                 let raw = iter.next().ok_or("Missing value for '--files'.")?;
+
                 files = raw
                     .parse::<usize>()
                     .ok()
@@ -306,6 +335,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> 
             }
             "--runs" => {
                 let raw = iter.next().ok_or("Missing value for '--runs'.")?;
+
                 runs = raw
                     .parse::<usize>()
                     .ok()
@@ -330,8 +360,10 @@ fn build_csharp_sources(target_files: usize) -> (SourceTable, u64) {
         let mod_idx = idx / files_per_mod;
         let file_idx = idx % files_per_mod;
         let content = build_csharp_file(mod_idx, file_idx);
+
         total_bytes += content.len() as u64;
         let path = format!("src/Mod{mod_idx:02}/Endpoints{file_idx:02}.cs");
+
         table.add(path, content);
     }
 
@@ -381,24 +413,30 @@ fn build_csharp_file(mod_idx: usize, file_idx: usize) -> String {
             2 => "MapPut",
             _ => "MapDelete",
         };
+
         let path = if mod_idx % 10 == 0 && file_idx == 4 && r == 0 {
             format!("/mod-{mod_idx:02}/f0/r0")
         } else {
             format!("/mod-{mod_idx:02}/f{file_idx}/r{r}")
         };
+
         let handler = format!("HandleMod{mod_idx:02}F{file_idx}R{r}");
 
         let _ = write!(out, "        app.{verb}(\"{path}\", {handler})");
+
         if !(mod_idx % 12 == 0 && file_idx == 5 && r == 1) {
             let _ = write!(out, "\n            .WithTags(\"Mod{mod_idx:02}\")");
         }
+
         if !(mod_idx % 12 == 0 && file_idx == 5 && r == 2) {
             let _ = write!(out, "\n            .RequireAuthorization()");
         }
+
         let _ = writeln!(out, ";\n");
     }
 
     let _ = writeln!(out, "    }}\n}}");
+
     out
 }
 

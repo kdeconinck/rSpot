@@ -43,18 +43,21 @@ pub(super) fn encode(baseline: &Baseline) -> String {
 /// Decodes and validates a baseline JSON document.
 pub(super) fn decode(text: &str) -> Result<Baseline, String> {
     let mut parser = Parser::new(text);
+
     parser.expect_char('{')?;
 
     let mut version: Option<u64> = None;
     let mut entries: Option<Vec<BaselineEntry>> = None;
 
     parser.skip_ws();
+
     if parser.consume_char('}') {
         return Err("Baseline is missing required 'version' field.".to_string());
     }
 
     loop {
         let key = parser.parse_string()?;
+
         parser.expect_char(':')?;
 
         match key.as_str() {
@@ -64,14 +67,18 @@ pub(super) fn decode(text: &str) -> Result<Baseline, String> {
         }
 
         parser.skip_ws();
+
         if parser.consume_char(',') {
             continue;
         }
+
         parser.expect_char('}')?;
+
         break;
     }
 
     parser.skip_ws();
+
     if !parser.is_eof() {
         return Err("Unexpected trailing content after baseline object.".to_string());
     }
@@ -93,6 +100,7 @@ pub(super) fn decode(text: &str) -> Result<Baseline, String> {
 
 fn quote(value: &str) -> String {
     let mut output = String::from("\"");
+
     for ch in value.chars() {
         match ch {
             '"' => output.push_str("\\\""),
@@ -104,7 +112,9 @@ fn quote(value: &str) -> String {
             _ => output.push(ch),
         }
     }
+
     output.push('"');
+
     output
 }
 
@@ -141,16 +151,20 @@ impl<'a> Parser<'a> {
             && ch == expected
         {
             self.pos += ch.len_utf8();
+
             return true;
         }
+
         false
     }
 
     fn expect_char(&mut self, expected: char) -> Result<(), String> {
         self.skip_ws();
+
         if self.consume_char(expected) {
             return Ok(());
         }
+
         Err(format!("Expected '{expected}' at byte {}.", self.pos))
     }
 
@@ -159,17 +173,22 @@ impl<'a> Parser<'a> {
         self.skip_ws();
 
         let mut entries = Vec::new();
+
         if self.consume_char(']') {
             return Ok(entries);
         }
 
         loop {
             entries.push(self.parse_entry()?);
+
             self.skip_ws();
+
             if self.consume_char(',') {
                 continue;
             }
+
             self.expect_char(']')?;
+
             break;
         }
 
@@ -178,17 +197,22 @@ impl<'a> Parser<'a> {
 
     fn parse_entry(&mut self) -> Result<BaselineEntry, String> {
         self.expect_char('{')?;
+
         let mut fields = RawEntryFields::default();
 
         loop {
             let key = self.parse_string()?;
+
             self.expect_char(':')?;
             self.parse_entry_field(&key, &mut fields)?;
             self.skip_ws();
+
             if self.consume_char(',') {
                 continue;
             }
+
             self.expect_char('}')?;
+
             break;
         }
 
@@ -203,11 +227,13 @@ impl<'a> Parser<'a> {
             "count" => fields.count = Some(self.parse_u64()?),
             other => return Err(format!("Unknown baseline entry field '{other}'.")),
         }
+
         Ok(())
     }
 
     fn parse_u64(&mut self) -> Result<u64, String> {
         self.skip_ws();
+
         let start = self.pos;
 
         while let Some(ch) = self.rest().chars().next() {
@@ -229,12 +255,14 @@ impl<'a> Parser<'a> {
 
     fn parse_string(&mut self) -> Result<String, String> {
         self.expect_char('"')?;
+
         let mut out = String::new();
 
         loop {
             let Some(ch) = self.rest().chars().next() else {
                 return Err("Unterminated string in baseline.".to_string());
             };
+
             self.pos += ch.len_utf8();
 
             match ch {
@@ -255,7 +283,9 @@ impl<'a> Parser<'a> {
         let Some(escaped) = self.rest().chars().next() else {
             return Err("Unterminated escape sequence in baseline.".to_string());
         };
+
         self.pos += escaped.len_utf8();
+
         match escaped {
             '"' => Ok('"'),
             '\\' => Ok('\\'),
@@ -274,16 +304,22 @@ impl<'a> Parser<'a> {
         if self.rest().len() < 4 {
             return Err("Incomplete unicode escape in baseline.".to_string());
         }
+
         let hex = &self.input[self.pos..self.pos + 4];
+
         self.pos += 4;
+
         let code =
             u32::from_str_radix(hex, 16).map_err(|_| format!("Invalid unicode escape '\\u{hex}' in baseline."))?;
+
         if let Some(ch) = char::from_u32(code) {
             return Ok(ch);
         }
+
         if let Some(ch) = self.try_parse_low_surrogate(code) {
             return Ok(ch);
         }
+
         Err(format!("Invalid unicode scalar '\\u{hex}' in baseline."))
     }
 
@@ -291,15 +327,21 @@ impl<'a> Parser<'a> {
         if !(0xD800..=0xDBFF).contains(&high) {
             return None;
         }
+
         let after = self.rest().strip_prefix("\\u")?;
+
         if after.len() < 4 {
             return None;
         }
+
         let low = u32::from_str_radix(&after[..4], 16).ok()?;
+
         if !(0xDC00..=0xDFFF).contains(&low) {
             return None;
         }
+
         self.pos += 6;
+
         char::from_u32(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00))
     }
 }
@@ -317,19 +359,24 @@ impl RawEntryFields {
         let rule_id = self
             .rule_id
             .ok_or_else(|| "Baseline entry is missing 'ruleId'.".to_string())?;
+
         let path = self
             .path
             .ok_or_else(|| "Baseline entry is missing 'path'.".to_string())?;
+
         let fingerprint = self
             .fingerprint
             .ok_or_else(|| "Baseline entry is missing 'fingerprint'.".to_string())?;
+
         let raw_count = self
             .count
             .ok_or_else(|| "Baseline entry is missing 'count'.".to_string())?;
+
         let count = usize::try_from(raw_count)
             .ok()
             .filter(|value| *value > 0)
             .ok_or_else(|| format!("Invalid baseline entry count {raw_count}. Expected >= 1."))?;
+
         Ok(BaselineEntry {
             rule_id,
             path,

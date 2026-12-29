@@ -327,6 +327,7 @@ impl WhereExpr {
             Self::String(_) | Self::Int(_) | Self::Bool(_) => true,
             Self::Capture(name) => {
                 out.insert(name.clone());
+
                 true
             }
             Self::Not(inner) => inner.collect_referenced_captures(out),
@@ -343,14 +344,17 @@ impl WhereExpr {
             }
             Self::Contains { target, .. } | Self::Count { target, .. } | Self::ItemCount { target, .. } => {
                 out.insert(target.clone());
+
                 true
             }
             Self::Quantify { target, predicate, .. } => {
                 out.insert(target.clone());
+
                 predicate.collect_referenced_captures(out)
             }
             Self::Item { target, index, .. } => {
                 out.insert(target.clone());
+
                 index.collect_referenced_captures(out)
             }
             Self::Resolve { text, .. } => text.collect_referenced_captures(out),
@@ -377,6 +381,7 @@ impl WhereExpr {
             | Self::LookupFact { .. } => true,
             Self::Capture(name) => {
                 out.insert(name.clone());
+
                 true
             }
             Self::Not(inner) => inner.collect_deferred_value_refs(out),
@@ -518,6 +523,7 @@ fn eval_and(left: &WhereExpr, right: &WhereExpr, ctx: EvalCtx<'_>) -> Result<Val
     if !left.eval_with(ctx)?.into_bool()? {
         return Ok(Value::Bool(false));
     }
+
     right.eval_with(ctx)?.into_bool().map(Value::Bool)
 }
 
@@ -525,6 +531,7 @@ fn eval_or(left: &WhereExpr, right: &WhereExpr, ctx: EvalCtx<'_>) -> Result<Valu
     if left.eval_with(ctx)?.into_bool()? {
         return Ok(Value::Bool(true));
     }
+
     right.eval_with(ctx)?.into_bool().map(Value::Bool)
 }
 
@@ -538,16 +545,19 @@ fn eval_call(
         Value::Str(text) | Value::IntText(text) => text,
         other => return Err(format!("string method receiver must be a string, got '{other:?}'")),
     };
+
     let values = args
         .iter()
         .map(|expr| expr.eval_with(ctx))
         .collect::<Result<Vec<_>, _>>()?;
+
     apply_string_method(method, &target, &values)
 }
 
 fn eval_item_count(target: &str, separator: &str, ctx: EvalCtx<'_>) -> Result<Value, String> {
     let text = contains_target_text(&ctx, target)?;
     let count = split_top_level(&text, separator, ctx.ignore).len() as i64;
+
     Ok(Value::Int(count))
 }
 
@@ -556,5 +566,6 @@ fn eval_resolve_expr(text: &WhereExpr, query: &ResolveQuery, ctx: EvalCtx<'_>) -
         Value::Str(s) | Value::IntText(s) => s,
         other => return Err(format!("resolve requires a string expression, got '{other:?}'")),
     };
+
     crate::eval::eval_resolve(&input, query, &ctx)
 }

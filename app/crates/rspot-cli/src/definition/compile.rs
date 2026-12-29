@@ -51,22 +51,26 @@ fn compile_global_envs(files: &[DefinitionFile]) -> Result<GlobalEnvs, String> {
     let mut define_files = Vec::new();
     let mut all_file_set_asts = Vec::new();
     let mut file_set_files = Vec::new();
+
     for (file_idx, file) in files.iter().enumerate() {
         for decl in &file.ast.defines {
             all_define_asts.push(decl.clone());
             define_files.push(file_idx);
         }
+
         for decl in &file.ast.file_sets {
             all_file_set_asts.push(decl.clone());
             file_set_files.push(file_idx);
         }
     }
+
     let origins = ErrorFiles {
         sources: &[],
         derives: &[],
         defines: &define_files,
         file_sets: &file_set_files,
     };
+
     let defines = DefineEnv::compile(&all_define_asts).map_err(|err| format_located_error(files, &origins, &err))?;
     let file_sets =
         FileSetEnv::compile(&all_file_set_asts).map_err(|err| format_located_error(files, &origins, &err))?;
@@ -87,6 +91,7 @@ fn lower_all_sources(
     let mut plans = Vec::new();
     let mut source_files = Vec::new();
     let mut names = BTreeSet::new();
+
     for (file_idx, file) in files.iter().enumerate() {
         lower_file_sources(
             file,
@@ -98,6 +103,7 @@ fn lower_all_sources(
             &mut source_files,
         )?;
     }
+
     Ok((plans, source_files))
 }
 
@@ -113,17 +119,22 @@ fn lower_file_sources<'a>(
     for source in file.ast.all_sources() {
         if !names.insert(source.name.as_str()) {
             let message = format!("duplicate source '{}'", source.name);
+
             return Err(format_span_error(&file.path, &file.text, &message, source.name_span));
         }
+
         let resolved = envs
             .file_sets
             .resolve_source(source)
             .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+
         let plan = lower_source_with_defines(&resolved, &envs.defines, interner)
             .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+
         plans.push(plan);
         source_files.push(file_idx);
     }
+
     Ok(())
 }
 
@@ -143,21 +154,25 @@ fn lower_derives_and_cross(
 > {
     let mut all_derive_asts = Vec::new();
     let mut derive_ast_files = Vec::new();
+
     for (file_idx, file) in files.iter().enumerate() {
         for rule in &file.ast.derive_rules {
             all_derive_asts.push(rule.clone());
             derive_ast_files.push(file_idx);
         }
     }
+
     let derive_origins = ErrorFiles {
         sources: source_files,
         derives: &derive_ast_files,
         defines: &envs.define_files,
         file_sets: &envs.file_set_files,
     };
+
     let (derives, derive_order) =
         lower_derived_rules_located_with_defines(&all_derive_asts, plans, &envs.defines, interner)
             .map_err(|err| format_located_error(files, &derive_origins, &err))?;
+
     let derive_files: Vec<usize> = derive_order.into_iter().map(|idx| derive_ast_files[idx]).collect();
     let cross_origins = ErrorFiles {
         sources: source_files,
@@ -165,8 +180,10 @@ fn lower_derives_and_cross(
         defines: &envs.define_files,
         file_sets: &envs.file_set_files,
     };
+
     let cross_plan = lower_cross_fact_plan_located(plans, &derives, interner)
         .map_err(|err| format_located_error(files, &cross_origins, &err))?;
+
     Ok((derives, cross_plan, all_derive_asts))
 }
 
@@ -188,20 +205,26 @@ fn lower_cross_rules(
     let mut groups = Vec::new();
     let mut queries = Vec::new();
     let mut require_any = Vec::new();
+
     for file in files {
         let on_err = |err: rspot_core::LowerError| format_span_error(&file.path, &file.text, &err.message, err.span);
+
         joins.extend(
             lower_join_rules_with_defines(&file.ast.join_rules, plans, derives, defines, interner).map_err(on_err)?,
         );
+
         groups.extend(
             lower_group_rules_with_defines(&file.ast.group_rules, plans, derives, defines, interner).map_err(on_err)?,
         );
+
         queries.extend(
             lower_query_rules_with_defines(&file.ast.query_rules, plans, derives, defines, interner).map_err(on_err)?,
         );
+
         require_any
             .extend(lower_require_any_rules(&file.ast.require_any_rules, plans, derives, interner).map_err(on_err)?);
     }
+
     Ok(LoweredCrossRules {
         joins,
         groups,
@@ -219,12 +242,14 @@ fn collect_suite_expansions(
     let mut all_joins = Vec::new();
     let mut all_groups = Vec::new();
     let mut all_queries = Vec::new();
+
     for file in files {
         all_sources.extend(file.ast.all_sources());
         all_joins.extend(file.ast.join_rules.iter().cloned());
         all_groups.extend(file.ast.group_rules.iter().cloned());
         all_queries.extend(file.ast.query_rules.iter().cloned());
     }
+
     collect_define_expansions(
         &all_sources,
         all_derive_asts,
@@ -249,7 +274,9 @@ fn format_located_error(files: &[DefinitionFile], origins: &ErrorFiles<'_>, err:
         ErrorOrigin::Define(idx) => origins.defines[idx],
         ErrorOrigin::FileSet(idx) => origins.file_sets[idx],
     };
+
     let file = &files[file_idx];
+
     format_span_error(&file.path, &file.text, &err.error.message, err.error.span)
 }
 

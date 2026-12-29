@@ -24,6 +24,7 @@ fn fixture(text: &str, span: Span) -> (Vec<Diagnostic>, SourceTable, Interner) {
 
 fn sarif(text: &str, span: Span) -> String {
     let (diagnostics, sources, interner) = fixture(text, span);
+
     format_sarif(
         &diagnostics,
         &sources,

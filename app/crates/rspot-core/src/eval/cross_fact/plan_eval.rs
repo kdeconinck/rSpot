@@ -87,6 +87,7 @@ impl CrossPlanRunner<'_> {
                 field_index,
             } => {
                 let computed = &self.plans[*source_index].facts[*fact_index].deferred_computed[*field_index];
+
                 self.evaluate_deferred_field(source, fact, computed);
                 self.cache.invalidate_source(source);
             }
@@ -95,16 +96,20 @@ impl CrossPlanRunner<'_> {
                 let can_move = self
                     .live_after_cross
                     .is_some_and(|external| self.can_move_union_inputs(rule, remaining_steps, external));
+
                 let input_mode = if can_move {
                     UnionInputMode::Move
                 } else {
                     UnionInputMode::Borrow
                 };
+
                 let produced = self.produce_derive_facts(rule, input_mode);
+
                 self.facts_by_source
                     .entry(rule.output_source.clone())
                     .or_default()
                     .extend(produced);
+
                 self.cache.invalidate_source(&rule.output_source);
             }
         }
@@ -114,10 +119,13 @@ impl CrossPlanRunner<'_> {
         if matches!(input_mode, UnionInputMode::Borrow) {
             return evaluate_single_derive(rule, self.facts_by_source, &mut self.errors);
         }
+
         self.cache.invalidate_source(&rule.left_source);
+
         for (src, _) in &rule.unions {
             self.cache.invalidate_source(src);
         }
+
         evaluate_union_derive_moving(rule, self.facts_by_source)
     }
 
@@ -130,15 +138,18 @@ impl CrossPlanRunner<'_> {
         if rule.kind != DerivedJoinKind::Union || rule.filter.is_some() || !rule.computed.is_empty() {
             return false;
         }
+
         let Some(inputs) = collect_unique_union_inputs(rule) else {
             return false;
         };
+
         if inputs
             .iter()
             .any(|&(src, fact)| external_live.contains(&(src.to_string(), fact.to_string())))
         {
             return false;
         }
+
         let later_refs = collect_later_step_refs(remaining_steps, self.plans, self.derives);
         !inputs
             .iter()
@@ -158,7 +169,9 @@ impl CrossPlanRunner<'_> {
             facts_by_source: self.facts_by_source,
             cache: &self.cache,
         };
+
         let updates = compute_deferred_updates(&ctx, &mut self.errors);
+
         if let Some(source_facts) = self.facts_by_source.get_mut(source_name) {
             for (idx, value) in updates {
                 source_facts[idx].set_field(computed.name.clone(), value);
@@ -169,14 +182,17 @@ impl CrossPlanRunner<'_> {
 
 fn collect_unique_union_inputs(rule: &DerivedRule) -> Option<HashSet<(&str, &str)>> {
     let mut inputs = HashSet::new();
+
     if !inputs.insert((rule.left_source.as_str(), rule.left_fact.as_str())) {
         return None;
     }
+
     for (src, fact) in &rule.unions {
         if !inputs.insert((src.as_str(), fact.as_str())) {
             return None;
         }
     }
+
     Some(inputs)
 }
 
@@ -186,9 +202,11 @@ fn collect_later_step_refs(
     derives: &[DerivedRule],
 ) -> HashSet<(String, String)> {
     let mut later_refs = HashSet::new();
+
     for step in remaining_steps {
         record_step_refs(step, plans, derives, &mut later_refs);
     }
+
     later_refs
 }
 
@@ -208,20 +226,26 @@ fn record_step_refs(
         } => {
             later_refs.insert((source.clone(), fact.clone()));
             let computed = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index];
+
             collect_expr_fact_refs(&computed.expr, later_refs);
         }
         CrossEvalStep::Derive(index) => {
             let next = &derives[*index];
+
             later_refs.insert((next.left_source.clone(), next.left_fact.clone()));
+
             if !next.right_source.is_empty() {
                 later_refs.insert((next.right_source.clone(), next.right_fact.clone()));
             }
+
             for (src, fact) in &next.unions {
                 later_refs.insert((src.clone(), fact.clone()));
             }
+
             if let Some(filter) = &next.filter {
                 collect_expr_fact_refs(filter, later_refs);
             }
+
             for computed in &next.computed {
                 collect_expr_fact_refs(&computed.expr, later_refs);
             }
@@ -247,13 +271,16 @@ fn compute_deferred_updates(field_ctx: &DeferredFieldCtx<'_>, errors: &mut Vec<E
         .expr
         .collect_deferred_value_refs(&mut ref_set)
         .then(|| ref_set.into_iter().collect());
+
     let mut values = BTreeMap::new();
 
     for (idx, fact) in field_ctx.source_facts.iter().enumerate() {
         if fact.fact_name != field_ctx.fact_name {
             continue;
         }
+
         let eval_values = populate_deferred_values(fact, needed_refs.as_deref(), &mut values);
+
         if let Some(value) = eval_deferred_fact(field_ctx, fact, eval_values, &empty_caps, errors) {
             updates.push((idx, value));
         }
@@ -282,6 +309,7 @@ fn eval_deferred_fact(
             cache: field_ctx.cache,
         }),
     };
+
     match field_ctx.computed.expr.eval_with(ctx) {
         Ok(value) => Some(value),
         Err(message) => {
@@ -291,6 +319,7 @@ fn eval_deferred_fact(
                 format!("{}.{}", field_ctx.fact_name, field_ctx.computed.name),
                 message,
             ));
+
             None
         }
     }
@@ -306,10 +335,12 @@ fn populate_deferred_values<'a>(
         Some([]) => None,
         Some(refs) => {
             insert_named_values(fact, refs, values);
+
             Some(values)
         }
         None => {
             insert_all_fact_values(fact, values);
+
             Some(values)
         }
     }
@@ -327,6 +358,7 @@ fn insert_all_fact_values(fact: &FactInstance, values: &mut BTreeMap<String, Val
     for (name, val) in &fact.fields {
         values.insert(name.clone(), val.clone());
     }
+
     for meta in META_FIELDS {
         if let Some(val) = fact.get(meta) {
             values.insert(meta.to_string(), val);
@@ -362,6 +394,7 @@ pub fn evaluate_deferred_fact_rules(
                 rule,
                 env: &env,
             };
+
             runner.evaluate(all_facts, &mut diagnostics, &mut errors);
         }
     }
@@ -391,6 +424,7 @@ impl DeferredRuleRunner<'_> {
             .iter()
             .filter(|fact| fact.fact_name == self.rule.fact_name && !self.rule.is_excluded(&fact.file_path))
             .collect();
+
         matching.sort_by(|a, b| {
             a.file_path
                 .cmp(&b.file_path)
@@ -404,9 +438,11 @@ impl DeferredRuleRunner<'_> {
                 .filter
                 .as_ref()
                 .is_none_or(|filter| self.filter_matches(fact, filter, &values, errors));
+
             if !passed {
                 continue;
             }
+
             diagnostics.push(Diagnostic {
                 rule_id: self.rule.id,
                 severity: self.rule.severity,
@@ -449,6 +485,7 @@ impl DeferredRuleRunner<'_> {
                 self.rule.id,
                 message,
             ));
+
             false
         })
     }
@@ -456,11 +493,13 @@ impl DeferredRuleRunner<'_> {
 
 fn collect_deferred_rule_values(var: &str, fact: &FactInstance) -> BTreeMap<String, Value> {
     let mut values = BTreeMap::new();
+
     for meta in META_FIELDS {
         if let Some(val) = fact.get(meta) {
             values.insert(format!("{var}.{meta}"), val);
         }
     }
+
     for (name, val) in &fact.fields {
         values.insert(format!("{var}.{name}"), val.clone());
     }

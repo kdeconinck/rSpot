@@ -18,12 +18,14 @@ use crate::{DefinitionProject, definitions, report};
 
 pub(super) fn compile_single(text: &str) -> Result<Engine, Vec<String>> {
     let ast = parse_definition_file(text).map_err(|err| definition_error(&err.message, err.span))?;
+
     if let Some(import) = ast.imports.first() {
         return Err(definition_error(
             "Browser definitions must be self-contained",
             import.span,
         ));
     }
+
     compile_files(vec![definitions::DefinitionFile { path: None, ast }])
 }
 
@@ -43,6 +45,7 @@ fn compile_files(files: Vec<definitions::DefinitionFile>) -> Result<Engine, Vec<
         derives: &derives,
         defines: &envs.defines,
     };
+
     let cross = lower_cross_rules(files, &cross_env, &mut interner)?;
 
     Ok(Engine {
@@ -85,22 +88,26 @@ fn compile_global_envs(files: &[definitions::DefinitionFile]) -> Result<GlobalEn
     let mut define_files = Vec::new();
     let mut all_file_sets = Vec::new();
     let mut file_set_files = Vec::new();
+
     for (file_idx, file) in files.iter().enumerate() {
         for decl in &file.ast.defines {
             all_defines.push(decl.clone());
             define_files.push(file_idx);
         }
+
         for decl in &file.ast.file_sets {
             all_file_sets.push(decl.clone());
             file_set_files.push(file_idx);
         }
     }
+
     let origins = ErrorFiles {
         sources: &[],
         derives: &[],
         defines: &define_files,
         file_sets: &file_set_files,
     };
+
     let defines = DefineEnv::compile(&all_defines).map_err(|err| located_error(files, &origins, &err))?;
     let file_sets = FileSetEnv::compile(&all_file_sets).map_err(|err| located_error(files, &origins, &err))?;
 
@@ -124,6 +131,7 @@ struct SourceLowering<'a> {
 impl SourceLowering<'_> {
     fn lower_file(&mut self, file: &definitions::DefinitionFile, file_idx: usize) -> Result<(), Vec<String>> {
         let path = file.path.as_deref();
+
         for source in file.ast.all_sources() {
             if !self.names.insert(source.name.clone()) {
                 return Err(definitions::error(
@@ -132,12 +140,15 @@ impl SourceLowering<'_> {
                     Some(source.name_span),
                 ));
             }
+
             let resolved = self
                 .file_sets
                 .resolve_source(source)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?;
+
             let plan = lower_source_with_defines(&resolved, self.defines, self.interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?;
+
             self.plans.push(plan);
             self.source_files.push(file_idx);
         }
@@ -165,6 +176,7 @@ fn lower_sources(
         plans: Vec::new(),
         source_files: Vec::new(),
     };
+
     for (file_idx, file) in files.iter().enumerate() {
         lowering.lower_file(file, file_idx)?;
     }
@@ -183,21 +195,25 @@ fn lower_derives_and_cross_plan(
 ) -> Result<(Vec<DerivedRule>, CrossEvalPlan, Vec<rspot_core::DeriveRuleAst>), Vec<String>> {
     let mut all_derives = Vec::new();
     let mut derive_ast_files = Vec::new();
+
     for (file_idx, file) in files.iter().enumerate() {
         for rule in &file.ast.derive_rules {
             all_derives.push(rule.clone());
             derive_ast_files.push(file_idx);
         }
     }
+
     let derive_origins = ErrorFiles {
         sources: &sources.source_files,
         derives: &derive_ast_files,
         defines: &envs.define_files,
         file_sets: &envs.file_set_files,
     };
+
     let (derives, derive_order) =
         lower_derived_rules_located_with_defines(&all_derives, &sources.plans, &envs.defines, interner)
             .map_err(|err| located_error(files, &derive_origins, &err))?;
+
     let derive_files: Vec<usize> = derive_order.into_iter().map(|idx| derive_ast_files[idx]).collect();
     let cross_origins = ErrorFiles {
         sources: &sources.source_files,
@@ -205,6 +221,7 @@ fn lower_derives_and_cross_plan(
         defines: &envs.define_files,
         file_sets: &envs.file_set_files,
     };
+
     let cross_plan = lower_cross_fact_plan_located(&sources.plans, &derives, interner)
         .map_err(|err| located_error(files, &cross_origins, &err))?;
 
@@ -220,6 +237,7 @@ fn collect_expansions(
     let mut all_joins = Vec::new();
     let mut all_groups = Vec::new();
     let mut all_queries = Vec::new();
+
     for file in files {
         all_source_asts.extend(file.ast.all_sources());
         all_joins.extend(file.ast.join_rules.iter().cloned());
@@ -263,24 +281,30 @@ fn lower_cross_rules(
     let mut require_any = Vec::new();
     let mut tests = Vec::new();
     let mut multi_tests = Vec::new();
+
     for file in files {
         let path = file.path.as_deref();
+
         joins.extend(
             lower_join_rules_with_defines(&file.ast.join_rules, env.plans, env.derives, env.defines, interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?,
         );
+
         groups.extend(
             lower_group_rules_with_defines(&file.ast.group_rules, env.plans, env.derives, env.defines, interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?,
         );
+
         queries.extend(
             lower_query_rules_with_defines(&file.ast.query_rules, env.plans, env.derives, env.defines, interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?,
         );
+
         require_any.extend(
             lower_require_any_rules(&file.ast.require_any_rules, env.plans, env.derives, interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?,
         );
+
         tests.extend(file.ast.tests);
         multi_tests.extend(file.ast.multi_tests);
     }
@@ -317,6 +341,7 @@ fn located_error(
         ErrorOrigin::Define(idx) => origins.defines[idx],
         ErrorOrigin::FileSet(idx) => origins.file_sets[idx],
     };
+
     definitions::error(
         files[file_idx].path.as_deref(),
         &err.error.message,

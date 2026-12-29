@@ -53,6 +53,7 @@ fn evaluate_join_rule(
     let Some(left_all) = facts_by_source.get(&rule.left_source) else {
         return;
     };
+
     let empty = Vec::new();
     let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
     let left_facts = sorted_left_facts(left_all, &rule.left_fact);
@@ -78,6 +79,7 @@ struct JoinRuleCtx<'a> {
 
 fn sorted_left_facts<'a>(left_all: &'a [FactInstance], fact_name: &str) -> Vec<&'a FactInstance> {
     let mut left_facts: Vec<&FactInstance> = left_all.iter().filter(|fact| fact.fact_name == fact_name).collect();
+
     left_facts.sort_by(|a, b| {
         a.file_path
             .cmp(&b.file_path)
@@ -98,6 +100,7 @@ fn evaluate_matching_join(
         .iter()
         .map(|fact| extract_key(fact, &rule.on, rule.id, errors))
         .collect();
+
     let needed: HashSet<&[String]> = left_keys.iter().filter_map(|key| key.as_deref()).collect();
     let matched_keys = collect_matching_right_keys(&rule.right_fact, &rule.on, rule.id, ctx.right_all, &needed, errors);
 
@@ -105,7 +108,9 @@ fn evaluate_matching_join(
         let Some(key) = maybe_key else {
             continue;
         };
+
         let matched = matched_keys.contains(&key);
+
         if is_join_violated(rule.kind, matched) && !ctx.exemptions.exempts(rule, fact, None, errors) {
             diagnostics.push(build_join_diagnostic(rule, fact, None));
         }
@@ -134,6 +139,7 @@ fn evaluate_positional_join(
         else {
             continue;
         };
+
         if !is_join_violated(rule.kind, matched) {
             continue;
         }
@@ -232,8 +238,10 @@ fn match_fact_by_file<'a>(
     same_kind: bool,
 ) -> (bool, Option<&'a FactInstance>) {
     let candidates = by_file.get(&*fact.file_path).map_or(&[][..], Vec::as_slice);
+
     if relation == JoinRelation::Within {
         let parent = find_innermost_container(candidates, fact, same_kind);
+
         return (parent.is_some(), parent);
     }
     (matches_positional(relation, candidates, fact, same_kind), None)
@@ -266,6 +274,7 @@ fn matches_positional(
         if same_kind && other.span == fact.span {
             return false;
         }
+
         positional_pair_matches(relation, fact, other)
     })
 }
@@ -291,13 +300,17 @@ fn collect_matching_right_keys(
     errors: &mut Vec<EvalError>,
 ) -> HashSet<Vec<String>> {
     let facts = right_all.iter().filter(|fact| fact.fact_name == right_fact);
+
     if on.len() == 2 && !META_FIELDS.contains(&on[0].as_str()) && !META_FIELDS.contains(&on[1].as_str()) {
         return collect_pair_right_keys(facts, on, rule_id, needed, errors);
     }
+
     if on.len() == 1 && !META_FIELDS.contains(&on[0].as_str()) {
         return collect_single_right_keys(facts, on, rule_id, needed, errors);
     }
+
     let mut matched = HashSet::new();
+
     for fact in facts {
         if let Some(key) = extract_key(fact, on, rule_id, errors)
             && needed.contains(key.as_slice())
@@ -305,6 +318,7 @@ fn collect_matching_right_keys(
             matched.insert(key);
         }
     }
+
     matched
 }
 
@@ -318,6 +332,7 @@ fn collect_pair_right_keys<'a>(
     let mut matched = HashSet::new();
     let (f0, f1) = (on[0].as_str(), on[1].as_str());
     let needed_pairs: HashSet<(&str, &str)> = needed.iter().map(|key| (key[0].as_str(), key[1].as_str())).collect();
+
     for fact in facts {
         if let (Some(Value::Str(a) | Value::IntText(a)), Some(Value::Str(b) | Value::IntText(b))) =
             (fact.field(f0), fact.field(f1))
@@ -325,14 +340,17 @@ fn collect_pair_right_keys<'a>(
             if needed_pairs.contains(&(a.as_str(), b.as_str())) {
                 matched.insert(vec![a.clone(), b.clone()]);
             }
+
             continue;
         }
+
         if let Some(key) = extract_key(fact, on, rule_id, errors)
             && needed.contains(key.as_slice())
         {
             matched.insert(key);
         }
     }
+
     matched
 }
 
@@ -346,19 +364,23 @@ fn collect_single_right_keys<'a>(
     let mut matched = HashSet::new();
     let f0 = on[0].as_str();
     let needed_single: HashSet<&str> = needed.iter().map(|key| key[0].as_str()).collect();
+
     for fact in facts {
         if let Some(Value::Str(a) | Value::IntText(a)) = fact.field(f0) {
             if needed_single.contains(a.as_str()) {
                 matched.insert(vec![a.clone()]);
             }
+
             continue;
         }
+
         if let Some(key) = extract_key(fact, on, rule_id, errors)
             && needed.contains(key.as_slice())
         {
             matched.insert(key);
         }
     }
+
     matched
 }
 
@@ -378,6 +400,7 @@ fn extract_key(
                 rule_id,
                 format!("missing join key field '{field}' on fact '{}'", fact.fact_name),
             ));
+
             continue;
         };
 

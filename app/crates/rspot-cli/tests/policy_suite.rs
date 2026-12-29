@@ -105,6 +105,7 @@ fn analyze_policy_suite_reports_package_scoped_duplicate_rule() {
         && stdout
             .lines()
             .any(|line| line.contains("7:1") && line.contains(dup_msg));
+
     let has_auth = stdout.contains("policies/auth/");
 
     assert!(has_dup && !has_auth);
@@ -131,10 +132,12 @@ fn analyze_policy_suite_reports_unused_imports_ignoring_strings_and_comments() {
         && stdout
             .lines()
             .any(|line| line.contains("5:1") && line.contains(metrics_msg));
+
     let has_audit = stdout.contains("policies/billing/refunds_policy.policy (")
         && stdout
             .lines()
             .any(|line| line.contains("5:1") && line.contains(audit_msg));
+
     let has_audit_dir = stdout.contains("policies/audit/");
 
     assert!(has_metrics && has_audit && !has_audit_dir);
@@ -161,6 +164,7 @@ fn analyze_policy_suite_reports_invalid_policy_filenames() {
         && stdout
             .lines()
             .any(|line| line.contains("2:1") && line.contains(credits_msg));
+
     let has_exports = stdout.contains("policies/reporting/exports.policy (")
         && stdout
             .lines()

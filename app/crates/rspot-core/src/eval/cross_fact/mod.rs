@@ -47,9 +47,11 @@ pub(crate) fn parse_strict_int(value: &Value, field: &str) -> Result<i64, String
 
 fn parse_strict_int_text(text: &str, field: &str) -> Result<i64, String> {
     let digits = text.strip_prefix('-').unwrap_or(text);
+
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(format!("field '{field}' must be an integer for sum, got '{text}'"));
     }
+
     text.parse::<i64>()
         .map_err(|_| format!("integer overflow parsing field '{field}' ('{text}')"))
 }
@@ -75,11 +77,14 @@ fn sum_matching_bucket(
     same_kind: bool,
 ) -> Result<i64, String> {
     let mut acc: i64 = 0;
+
     for &idx in bucket {
         let cand = &target_all[idx];
+
         if !candidate_matches(relation, current, cand, same_kind) {
             continue;
         }
+
         let val = cand.get(field).ok_or_else(|| {
             format!(
                 "missing field '{field}' on '{}.{}' ({}@line {})",
@@ -88,6 +93,7 @@ fn sum_matching_bucket(
         })?;
         let num =
             parse_strict_int(&val, field).map_err(|msg| format!("{msg} ({}@line {})", cand.file_path, cand.line))?;
+
         acc = acc.checked_add(num).ok_or_else(|| {
             format!(
                 "integer overflow summing '{field}' on '{}.{}' ({}@line {})",
@@ -95,6 +101,7 @@ fn sum_matching_bucket(
             )
         })?;
     }
+
     Ok(acc)
 }
 
@@ -115,6 +122,7 @@ pub(crate) fn eval_cross_fact_lookup(query: &CrossFactQuery, field: &str, ctx: &
     let Some(cross) = ctx.cross_facts else {
         return Err("cross-fact expression cannot be evaluated without cross-source context".to_string());
     };
+
     let Some(target_all) = cross.facts_by_source.get(&query.source) else {
         return Ok(default_field_value(field));
     };
@@ -146,6 +154,7 @@ pub(crate) fn eval_resolve(input: &str, query: &ResolveQuery, ctx: &EvalCtx<'_>)
     let Some(cross) = ctx.cross_facts else {
         return Err("resolve expression cannot be evaluated without cross-source context".to_string());
     };
+
     let current = cross.current_fact;
     let same_kind = cross.current_source == query.source && current.fact_name == query.fact;
 
@@ -153,11 +162,13 @@ pub(crate) fn eval_resolve(input: &str, query: &ResolveQuery, ctx: &EvalCtx<'_>)
         if matches!(index, ResolveIndex::HasMissingField) {
             let table = build_resolve_table(query, ctx)?;
             let mut active = Vec::new();
+
             return resolve_text(input, query, &|key| table.get(key).map(String::as_str), 0, &mut active);
         }
 
         let target_all = cross.facts_by_source.get(&query.source).map_or(&[][..], Vec::as_slice);
         let mut active = Vec::new();
+
         resolve_text(
             input,
             query,
@@ -196,6 +207,7 @@ fn build_resolve_table(query: &ResolveQuery, ctx: &EvalCtx<'_>) -> Result<BTreeM
     });
 
     let mut table = BTreeMap::new();
+
     for cand in candidates {
         let Some(key_val) = cand.get(&query.key) else {
             return Err(format!(
@@ -203,6 +215,7 @@ fn build_resolve_table(query: &ResolveQuery, ctx: &EvalCtx<'_>) -> Result<BTreeM
                 query.key, query.source, query.fact
             ));
         };
+
         let Some(value_val) = cand.get(&query.value) else {
             return Err(format!(
                 "missing field '{}' on '{}.{}'",
@@ -234,23 +247,31 @@ fn resolve_text<'a>(
 
     while cursor < input.len() {
         let rest = &input[cursor..];
+
         if rest.starts_with(&open_escaped) {
             output.push_str(open);
             cursor += open_escaped.len();
+
             continue;
         }
+
         if rest.starts_with(&close_escaped) {
             output.push_str(close);
             cursor += close_escaped.len();
+
             continue;
         }
+
         if let Some(after_open) = rest.strip_prefix(open) {
             cursor += append_resolve_hole(after_open, query, lookup, depth, active, &mut output)?;
+
             continue;
         }
+
         let Some(ch) = rest.chars().next() else {
             break;
         };
+
         output.push(ch);
         cursor += ch.len_utf8();
     }
@@ -270,10 +291,14 @@ fn append_resolve_hole<'a>(
     let close = query.close.as_str();
     let Some(end_rel) = after_open.find(close) else {
         output.push_str(open);
+
         output.push_str(after_open);
+
         return Ok(open.len() + after_open.len());
     };
+
     let raw_hole = &after_open[..end_rel];
+
     match expand_resolve_hole(raw_hole, query, lookup, depth, active)? {
         Some(expanded) => output.push_str(&expanded),
         None => {
@@ -282,6 +307,7 @@ fn append_resolve_hole<'a>(
             output.push_str(close);
         }
     }
+
     Ok(open.len() + end_rel + close.len())
 }
 
@@ -293,6 +319,7 @@ fn expand_resolve_hole<'a>(
     active: &mut Vec<String>,
 ) -> Result<Option<String>, String> {
     let key = raw_hole.trim();
+
     if key.is_empty() {
         return Ok(None);
     }
@@ -313,6 +340,7 @@ fn expand_resolve_hole<'a>(
 
     active.push(key.to_string());
     let expanded = resolve_text(replacement, query, lookup, depth + 1, active)?;
+
     active.pop();
 
     Ok(Some(expanded))
@@ -344,9 +372,11 @@ fn query_matches<R>(
 
     if query.relation == JoinRelation::Matching {
         let mut left_key = Vec::with_capacity(query.on.len());
+
         for pair in &query.on {
             let val = lookup_left_key(&pair.left, ctx, current)
                 .ok_or_else(|| format!("missing join key field '{}'", pair.left))?;
+
             left_key.push(value_to_key(val));
         }
 

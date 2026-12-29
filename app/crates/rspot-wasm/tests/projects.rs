@@ -12,6 +12,7 @@ fn analyze(definitions: &[(&str, &str)]) -> String {
         entry: "rules.rspot",
         files: definitions,
     };
+
     execute_project("analyze", &project, &[("a.txt", "a")])
 }
 

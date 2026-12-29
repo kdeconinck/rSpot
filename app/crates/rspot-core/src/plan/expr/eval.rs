@@ -34,6 +34,7 @@ pub(super) fn eval_in(
     for item in items {
         if eval_compare(CmpOp::Eq, needle.clone(), item.eval_with(ctx)?)? {
             found = true;
+
             break;
         }
     }
@@ -86,6 +87,7 @@ pub(super) fn eval_count(search: PatternSearch<'_>, ctx: EvalCtx<'_>) -> Result<
         ignore: ctx.ignore,
         source: inner,
     };
+
     let mut count = 0i64;
     let mut idx = 0;
 
@@ -95,6 +97,7 @@ pub(super) fn eval_count(search: PatternSearch<'_>, ctx: EvalCtx<'_>) -> Result<
         {
             count += 1;
             idx = state.tok_idx;
+
             continue;
         }
 
@@ -119,6 +122,7 @@ pub(super) fn eval_quantify(spec: QuantifySpec<'_>, ctx: EvalCtx<'_>) -> Result<
             patterns: ctx.patterns,
             cross_facts: ctx.cross_facts,
         };
+
         let matched = spec.predicate.eval_with(item_ctx)?.into_bool()?;
 
         match spec.kind {
@@ -139,6 +143,7 @@ pub(super) fn eval_item(target: &str, separator: &str, index: &WhereExpr, ctx: E
         Value::IntText(raw) => parse_int_value(&raw)?,
         other => return Err(format!("item requires an integer index, got '{other:?}'")),
     };
+
     let items = split_top_level(&text, separator, ctx.ignore);
     let resolved = if idx < 0 { idx + items.len() as i64 } else { idx };
     let item = usize::try_from(resolved).ok().and_then(|pos| items.get(pos)).copied();
@@ -180,12 +185,14 @@ pub fn apply_string_method(method: StringMethod, text: &str, args: &[Value]) -> 
         StringMethod::Compact => Ok(Value::Str(text.chars().filter(|ch| !ch.is_whitespace()).collect())),
         StringMethod::First => {
             let sep = separator(args, "first")?;
+
             Ok(Value::Str(
                 text.split_once(sep).map_or(text, |(head, _)| head).to_string(),
             ))
         }
         StringMethod::Last => {
             let sep = separator(args, "last")?;
+
             Ok(Value::Str(
                 text.rsplit_once(sep).map_or(text, |(_, tail)| tail).to_string(),
             ))
@@ -314,6 +321,7 @@ fn compare_int_texts(op: CmpOp, a: &str, b: &str) -> Result<bool, String> {
     if matches!(op, CmpOp::Eq | CmpOp::NotEq) {
         return Ok(apply_ord(op, a.cmp(b)));
     }
+
     Ok(apply_ord(op, parse_int_value(a)?.cmp(&parse_int_value(b)?)))
 }
 

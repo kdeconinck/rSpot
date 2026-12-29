@@ -92,6 +92,7 @@ mod tests {
     fn len_with_two_tokens_returns_two() {
         // Arrange.
         let mut stream = TokenStream::new();
+
         stream.push_token(Token::new(TokenId(0), Span::new(0, 1)));
         stream.push_token(Token::new(TokenId(0), Span::new(2, 3)));
 
@@ -118,6 +119,7 @@ mod tests {
     fn is_empty_with_only_unknown_span_returns_true() {
         // Arrange.
         let mut stream = TokenStream::new();
+
         stream.push_unknown(Span::new(0, 2));
 
         // Act.
@@ -133,6 +135,7 @@ mod tests {
         let mut stream = TokenStream::new();
         let first = Token::new(TokenId(0), Span::new(0, 2));
         let second = Token::new(TokenId(1), Span::new(3, 5));
+
         stream.push_token(first);
         stream.push_token(second);
 

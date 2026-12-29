@@ -9,6 +9,7 @@ use std::process::{Command, Output};
 fn run(command: &str) -> Output {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../examples/presets-demo");
     let mut process = Command::new(env!("CARGO_BIN_EXE_rspot"));
+
     process.args([command, "--no-color"]).arg(dir.join("rules.rspot"));
     match command {
         "test" => {}
@@ -19,6 +20,7 @@ fn run(command: &str) -> Output {
             process.arg(dir.join("sample.json"));
         }
     }
+
     process.output().unwrap()
 }
 

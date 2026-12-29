@@ -15,6 +15,7 @@ use rspot_core::{
     lower_derived_rules_located_with_defines, lower_group_rules_with_defines, lower_query_rules_with_defines,
     lower_require_any_rules, lower_source_with_defines, parse_definition_file,
 };
+
 use rspot_output::{Column, Table};
 
 const DEFAULT_FILES: usize = 3000;
@@ -58,6 +59,7 @@ fn main() -> Result<(), String> {
         total_bytes as f64 / 1024.0,
         config.runs
     );
+
     println!();
     println!("{}", render_table(&rows, total_cross));
 
@@ -87,10 +89,14 @@ fn measure_breakdown(
                 steps: vec![step.clone()],
                 dependencies: vec![Vec::new()],
             };
+
             let start = Instant::now();
+
             evaluate_cross_plan(&one_step, &suite.plans, &suite.derives, &mut facts)
                 .map_err(|errs| format!("Cross step failed: {} error(s).", errs.len()))?;
+
             let elapsed = start.elapsed();
+
             if record {
                 step_samples[idx].push(elapsed);
             }
@@ -99,11 +105,13 @@ fn measure_breakdown(
         let start = Instant::now();
         let group_diags = evaluate_groups(&suite.groups, &facts)
             .map_err(|errs| format!("Group eval failed: {} error(s).", errs.len()))?;
+
         let group_elapsed = start.elapsed();
 
         let start = Instant::now();
         let query_diags = evaluate_queries(&suite.queries, &facts)
             .map_err(|errs| format!("Query eval failed: {} error(s).", errs.len()))?;
+
         let query_elapsed = start.elapsed();
 
         let start = Instant::now();
@@ -111,6 +119,7 @@ fn measure_breakdown(
         let req_elapsed = start.elapsed();
 
         let total_elapsed = total_start.elapsed();
+
         sink = sink.wrapping_add(group_diags.len() + query_diags.len() + req_diags.len());
 
         if record {
@@ -120,17 +129,21 @@ fn measure_breakdown(
             total_samples.push(total_elapsed);
         }
     }
+
     std::hint::black_box(sink);
 
     let mut rows = Vec::with_capacity(step_count + 4);
+
     for (idx, step) in suite.cross_plan.steps.iter().enumerate() {
         let (label, kind) = describe_step(step, suite);
+
         rows.push(Row {
             label,
             kind,
             median: median(&mut step_samples[idx]),
         });
     }
+
     rows.push(Row {
         label: "evaluate_groups".to_string(),
         kind: "group",
@@ -147,6 +160,7 @@ fn measure_breakdown(
         median: median(&mut req_samples),
     });
     let total_cross = median(&mut total_samples);
+
     rows.push(Row {
         label: "TOTAL cross phase".to_string(),
         kind: "sum",
@@ -183,15 +197,20 @@ fn extract_all_facts(
 
     for plan in &suite.plans {
         let mut plan_facts = Vec::new();
+
         for file in sources.iter() {
             if !plan.matches_path(file.path()) {
                 continue;
             }
+
             let out = evaluate_source_with_facts(plan, file, true)
                 .map_err(|errs| format!("Eval failed: {} error(s).", errs.len()))?;
+
             plan_facts.extend(out.facts);
         }
+
         let name = suite.interner.resolve(plan.name).to_string();
+
         facts_by_source.insert(name, plan_facts);
     }
 
@@ -207,16 +226,20 @@ fn compile_cross_suite() -> Result<CompiledCross, String> {
 
     for source_ast in ast.all_sources() {
         let resolved = file_sets.resolve_source(source_ast).map_err(|err| err.message)?;
+
         plans.push(lower_source_with_defines(&resolved, &defines, &mut interner).map_err(|err| err.message)?);
     }
 
     let (derives, _) = lower_derived_rules_located_with_defines(&ast.derive_rules, &plans, &defines, &interner)
         .map_err(|err| err.error.message)?;
+
     let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner).map_err(|err| err.error.message)?;
     let groups = lower_group_rules_with_defines(&ast.group_rules, &plans, &derives, &defines, &mut interner)
         .map_err(|err| err.message)?;
+
     let queries = lower_query_rules_with_defines(&ast.query_rules, &plans, &derives, &defines, &mut interner)
         .map_err(|err| err.message)?;
+
     let require_any =
         lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
 
@@ -245,6 +268,7 @@ fn render_table(rows: &[Row], total: Duration) -> String {
         } else {
             (row.median.as_secs_f64() / total.as_secs_f64()) * 100.0
         };
+
         table.row([
             row.label.clone(),
             row.kind.to_string(),
@@ -259,6 +283,7 @@ fn render_table(rows: &[Row], total: Duration) -> String {
 fn median(samples: &mut [Duration]) -> Duration {
     samples.sort();
     let mid = samples.len() / 2;
+
     if samples.len() % 2 == 1 {
         samples[mid]
     } else {
@@ -275,6 +300,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> 
         match arg.as_str() {
             "--files" => {
                 let raw = iter.next().ok_or("Missing value for '--files'.")?;
+
                 files = raw
                     .parse::<usize>()
                     .ok()
@@ -283,6 +309,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> 
             }
             "--runs" => {
                 let raw = iter.next().ok_or("Missing value for '--runs'.")?;
+
                 runs = raw
                     .parse::<usize>()
                     .ok()
@@ -304,6 +331,7 @@ fn build_cross_sources(target_files: usize) -> (SourceTable, u64) {
     let mut matched = 0usize;
 
     let license = "Benchmark license.\n";
+
     total_bytes += license.len() as u64;
     table.add("LICENSE", license);
     matched += 1;
@@ -317,12 +345,14 @@ fn build_cross_sources(target_files: usize) -> (SourceTable, u64) {
         let dir = format!("clusters/c{cluster:03}");
 
         let svc = build_cross_service_file(cluster, slot);
+
         total_bytes += svc.len() as u64;
         table.add(format!("{dir}/svc_{slot:02}.svc"), svc);
         matched += 1;
 
         if matched < target_files {
             let tok = format!("// Tokens for c{cluster:03}.\ntoken base_{cluster}_{slot} \"/v1/c{cluster}\"\n");
+
             total_bytes += tok.len() as u64;
             table.add(format!("{dir}/tok_{slot:02}.tok"), tok);
             matched += 1;
@@ -334,6 +364,7 @@ fn build_cross_sources(target_files: usize) -> (SourceTable, u64) {
             } else {
                 format!("// Docs.\ndoc entry_{cluster}_{slot}\n")
             };
+
             total_bytes += doc.len() as u64;
             table.add(format!("{dir}/doc_{slot:02}.doc"), doc);
             matched += 1;
@@ -346,6 +377,7 @@ fn build_cross_sources(target_files: usize) -> (SourceTable, u64) {
             } else {
                 format!("// Cluster edge.\nedge n_{cluster}_{slot} -> n_{cluster}_{next_slot}\n")
             };
+
             total_bytes += dep.len() as u64;
             table.add(format!("{dir}/dep_{slot:02}.dep"), dep);
             matched += 1;
@@ -366,15 +398,18 @@ fn build_cross_service_file(cluster: usize, slot: usize) -> String {
         slot % 3,
         (slot + 1) % 8
     );
+
     let weight = if slot == 0 { 10 } else { 4 };
     let _ = writeln!(
         out,
         "endpoint entry_{cluster}_{slot} h_{cluster}_{slot} {weight} \"{{base_{cluster}_{slot}}}/items/{slot}\""
     );
+
     let _ = writeln!(
         out,
         "webhook hook_{cluster}_{slot} h_{cluster}_{slot} 2 \"{{base_{cluster}_{slot}}}/hooks/{slot}\""
     );
+
     out
 }
 

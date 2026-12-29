@@ -864,6 +864,7 @@ fn lex_literals_ignoring_str_token_still_matches_when_strings_ignored() {
             pattern: crate::TokenPattern::Str,
         },
     ];
+
     let strings = [crate::StringSpec {
         start: "\"".to_string(),
         end: "\"".to_string(),
@@ -891,6 +892,7 @@ fn lex_literals_ignoring_doc_comment_emits_declared_line_and_block_exceptions() 
             pattern: crate::TokenPattern::DocComment,
         },
     ];
+
     let comments = [
         crate::CommentSpec::Line {
             prefix: "//".to_string(),
@@ -900,6 +902,7 @@ fn lex_literals_ignoring_doc_comment_emits_declared_line_and_block_exceptions() 
             end: "*/".to_string(),
         },
     ];
+
     let exceptions = [
         crate::CommentSpec::Line {
             prefix: "///".to_string(),
@@ -909,6 +912,7 @@ fn lex_literals_ignoring_doc_comment_emits_declared_line_and_block_exceptions() 
             end: "*/".to_string(),
         },
     ];
+
     let ignore = crate::IgnoreRules {
         comments: &comments,
         comment_exceptions: &exceptions,
@@ -938,6 +942,7 @@ fn lex_literals_ignoring_doc_comment_supports_custom_dsl_marker() {
             pattern: crate::TokenPattern::DocComment,
         },
     ];
+
     let comments = [crate::CommentSpec::Line {
         prefix: "--".to_string(),
     }];

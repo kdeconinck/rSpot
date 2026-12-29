@@ -53,6 +53,7 @@ fn evaluate_single_query(
     };
 
     let mut facts: Vec<&FactInstance> = all_facts.iter().filter(|fact| fact.fact_name == rule.fact).collect();
+
     facts.sort_by(|a, b| {
         a.file_path
             .cmp(&b.file_path)
@@ -62,6 +63,7 @@ fn evaluate_single_query(
         .filter
         .as_ref()
         .and_then(|filter| query_filter_keys(&rule.var, filter));
+
     let mut filter_values = BTreeMap::new();
     let mut full_values = BTreeMap::new();
 
@@ -77,9 +79,11 @@ fn evaluate_single_query(
         ) {
             continue;
         }
+
         if rule.filter.is_none() || filter_keys.is_some() {
             populate_query_values(&rule.var, fact, &mut full_values);
         }
+
         diagnostics.push(build_query_diagnostic(rule, fact, &full_values));
     }
 }
@@ -96,7 +100,9 @@ fn matches_query_fact(
     let Some(filter) = &rule.filter else {
         return true;
     };
+
     let values = select_query_filter_values(&rule.var, fact, filter_keys, filter_values, full_values);
+
     query_filter_matches(
         QueryFilterCheck {
             rule,
@@ -132,10 +138,12 @@ fn select_query_filter_values<'a>(
 ) -> &'a BTreeMap<String, Value> {
     let Some(keys) = filter_keys else {
         populate_query_values(var, fact, full_values);
+
         return full_values;
     };
 
     filter_values.clear();
+
     for (prefixed, field) in keys {
         if let Some(val) = fact.get(field) {
             filter_values.insert(prefixed.clone(), val);
@@ -174,20 +182,24 @@ fn query_filter_matches(check: QueryFilterCheck<'_>, env: &QueryEvalEnv<'_>, err
             check.rule.id,
             message,
         ));
+
         false
     })
 }
 
 fn query_filter_keys(var: &str, filter: &WhereExpr) -> Option<Vec<(String, String)>> {
     let mut refs = BTreeSet::new();
+
     if !filter.collect_referenced_captures(&mut refs) {
         return None;
     }
 
     let prefix = format!("{var}.");
     let mut keys = Vec::with_capacity(refs.len());
+
     for name in refs {
         let field = name.strip_prefix(&prefix)?;
+
         keys.push((name.clone(), field.to_string()));
     }
 

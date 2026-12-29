@@ -25,6 +25,7 @@ fn run_join_def(
         if let Some((_, files)) = files_by_source.iter().find(|(name, _)| *name == source_ast.name) {
             for &(path, text) in *files {
                 let id = sources.add(path, text);
+
                 extracted.extend(extract_facts(&plan, sources.get(id)).unwrap());
             }
         }
@@ -413,6 +414,7 @@ warn IN_BLOCK
         .all_sources()
         .map(|src| lower_source(src, &mut interner).unwrap())
         .collect();
+
     let joins = lower_join_rules(&parsed.join_rules, &plans, &mut interner).unwrap();
     let mut sources = SourceTable::new();
     let id = sources.add("a.code", "outer { inner { boom } }");
@@ -428,6 +430,7 @@ warn IN_BLOCK
         span: crate::Span::new(start, end),
         fields: vec![("name".to_string(), crate::Value::Str(name.to_string()))],
     };
+
     let target = crate::FactInstance {
         fact_name: "Target".to_string(),
         source_id: id,
@@ -440,6 +443,7 @@ warn IN_BLOCK
         span: crate::Span::new(16, 20),
         fields: Vec::new(),
     };
+
     let facts_by_source = BTreeMap::from([(
         "Code".to_string(),
         vec![block("outer", 0, 24), block("inner", 8, 22), target],

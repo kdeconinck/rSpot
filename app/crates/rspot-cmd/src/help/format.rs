@@ -26,6 +26,7 @@ pub fn format_help(command: &CommandSpec, command_path: &[&str], color: bool) ->
     }
 
     sections.push(format_flags(&command.flags, style));
+
     sections.join("\n\n")
 }
 
@@ -72,6 +73,7 @@ pub fn format_usage(command: &CommandSpec, command_path: &[&str], color: bool) -
 
         for arg in &command.args {
             output.push(' ');
+
             if arg.required {
                 output.push('<');
                 output.push_str(arg.name);

@@ -41,6 +41,7 @@ pub(super) fn apply_suite_fixes(
         Ok(items) => items,
         Err(message) => {
             io.write_error(&message);
+
             return None;
         }
     };
@@ -58,12 +59,14 @@ pub(super) fn apply_suite_fixes(
             .iter()
             .filter(|plan| plan.matches_path(&item.relative))
             .collect();
+
         if !plans
             .iter()
             .any(|plan| plan.rules.iter().any(|rule| rule.fix.is_some()))
         {
             continue;
         }
+
         if !process_file(&ctx, item, &plans, &mut summary, io) {
             return None;
         }
@@ -89,6 +92,7 @@ fn process_file(
         Ok(text) => text,
         Err(err) => {
             io.write_error(&format!("Cannot read '{}': {err}.", item.path.display()));
+
             return false;
         }
     };
@@ -97,6 +101,7 @@ fn process_file(
         Ok(outcome) => outcome,
         Err((table, errors)) => {
             write_eval_errors(&errors, &table, &ctx.suite.interner, io);
+
             return false;
         }
     };
@@ -132,6 +137,7 @@ fn run_file_fix_loop(
 
     for _ in 1..=MAX_FIX_PASSES {
         let candidates = collect_file_candidates(ctx, relative_path, plans, &current)?;
+
         if candidates.is_empty() {
             return Ok(FileFixOutcome::Converged {
                 content: current,
@@ -141,11 +147,14 @@ fn run_file_fix_loop(
         }
 
         let edits: Vec<TextEdit> = candidates.iter().map(|(_, edit)| edit.clone()).collect();
+
         for (rule_id, _) in &candidates {
             rules.insert(*rule_id);
         }
+
         let pass = apply_edits(&current, &edits);
         let next_hash = hash_text(&pass.content);
+
         if !seen.insert(next_hash) {
             return Ok(FileFixOutcome::Cycle {
                 rules: rules.into_iter().collect(),
@@ -158,6 +167,7 @@ fn run_file_fix_loop(
     }
 
     let remaining = collect_file_candidates(ctx, relative_path, plans, &current)?.len();
+
     if remaining == 0 {
         Ok(FileFixOutcome::Converged {
             content: current,
@@ -198,9 +208,11 @@ fn collect_file_candidates(
         .into_iter()
         .filter_map(|diag| {
             let edit = diag.fix?;
+
             if edit.replacement == edit.span.slice(text) {
                 return None;
             }
+
             Some((diag.rule_id, edit))
         })
         .collect();
@@ -211,6 +223,7 @@ fn collect_file_candidates(
 fn filter_candidates(ctx: &FixFileCtx<'_>, diagnostics: &mut Vec<Diagnostic>, table: &SourceTable) {
     ctx.rule_filter.filter_diagnostics(diagnostics, ctx.suite);
     let _ = filter_suppressed_diagnostics(diagnostics, &ctx.suite.plans, table, &ctx.suite.interner);
+
     if let Some(baseline) = ctx.baseline {
         let _ = baseline.filter_diagnostics(diagnostics, table, &ctx.suite.interner);
     }
@@ -231,24 +244,31 @@ fn record_file_outcome(
             conflicts,
         } => {
             summary.conflicts += conflicts;
+
             if content == original {
                 return true;
             }
+
             if let Err(err) = fs::write(&item.path, &content) {
                 io.write_error(&format!("Cannot write '{}': {err}.", item.path.display()));
+
                 return false;
             }
+
             summary.fixed_edits += applied;
             summary.fixed_files += 1;
+
             true
         }
         FileFixOutcome::Cycle { rules } => {
             let names: Vec<&str> = rules.into_iter().map(|id| suite.interner.resolve(id)).collect();
+
             io.write_error(&format!(
                 "Skipped fixes in '{}': cycle detected involving {}.",
                 item.relative,
                 names.join(", ")
             ));
+
             true
         }
         FileFixOutcome::MaxPasses { remaining } => {
@@ -256,6 +276,7 @@ fn record_file_outcome(
                 "Skipped fixes in '{}': reached max fix passes with {remaining} pending edit(s).",
                 item.relative
             ));
+
             true
         }
     }
@@ -263,6 +284,8 @@ fn record_file_outcome(
 
 fn hash_text(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
+
     text.hash(&mut hasher);
+
     hasher.finish()
 }

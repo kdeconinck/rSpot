@@ -18,6 +18,7 @@ impl TempWorkspace {
     fn new(name: &str) -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("rspot_inspect_{name}_{}_{id}", std::process::id()));
+
         fs::create_dir_all(&root).unwrap();
 
         Self { root }
@@ -25,6 +26,7 @@ impl TempWorkspace {
 
     fn write(&self, relative: &str, content: &str) -> PathBuf {
         let path = self.root.join(relative);
+
         fs::write(&path, content).unwrap();
 
         path
@@ -50,6 +52,7 @@ impl Drop for TempWorkspace {
 fn inspect_facts_prints_tree_with_fields_and_computed_values() {
     // Arrange.
     let ws = TempWorkspace::new("facts");
+
     ws.write(
         "rules.rspot",
         r#"

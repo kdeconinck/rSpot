@@ -26,6 +26,7 @@ fn run_pipeline(definition: &str, files_by_source: &[(&str, &[(&str, &str)])]) -
         if let Some((_, files)) = files_by_source.iter().find(|(name, _)| *name == source_ast.name) {
             for &(path, text) in *files {
                 let id = sources.add(path, text);
+
                 extracted.extend(extract_facts(&plan, sources.get(id)).unwrap());
             }
         }
@@ -42,9 +43,11 @@ fn run_pipeline(definition: &str, files_by_source: &[(&str, &[(&str, &str)])]) -
     evaluate_derives(&derives, &mut facts_by_source).unwrap();
 
     let mut diagnostics = Vec::new();
+
     diagnostics.extend(evaluate_joins(&joins, &facts_by_source).unwrap());
     diagnostics.extend(evaluate_groups(&groups, &facts_by_source).unwrap());
     diagnostics.extend(evaluate_queries(&queries, &facts_by_source).unwrap());
+
     diagnostics
 }
 
@@ -149,6 +152,7 @@ error BAD_ROUTE_SERVICE
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(
         messages,
         vec!["billing:BillingSvc:true:legacy", "health:MissingSvc:false:"]
@@ -224,6 +228,7 @@ error UNAUDITED_ROUTE
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["BillingSvc"]);
 }
 
@@ -334,6 +339,7 @@ info ACTIVE
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["x"]);
 }
 
@@ -386,6 +392,7 @@ error CYCLE
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["A:3", "B:3", "C:3"]);
 }
 
@@ -445,6 +452,7 @@ info REACH
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["S->D:3"]);
 }
 
@@ -518,6 +526,7 @@ error CYCLE
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["a.dep:p.a:2", "b.dep:p.b:2"]);
 }
 
@@ -645,6 +654,7 @@ info REACH
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["A->B:1"]);
 }
 
@@ -700,6 +710,7 @@ error CYCLE
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["A:3"]);
 }
 
@@ -799,6 +810,7 @@ info FOUND
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(
         messages,
         vec![
@@ -833,23 +845,29 @@ info ITEM
         ("Left", [("a.left", "item one")].as_slice()),
         ("Right", [("b.right", "\n\nentry two")].as_slice()),
     ];
+
     let parsed = parse_definition_file(def).unwrap();
     let mut interner = Interner::new();
     let mut plans = Vec::new();
     let mut sources = SourceTable::new();
     let mut facts_by_source = BTreeMap::new();
+
     for source_ast in parsed.all_sources() {
         let plan = lower_source(source_ast, &mut interner).unwrap();
         let mut extracted = Vec::new();
+
         if let Some((_, list)) = files.iter().find(|(name, _)| *name == source_ast.name) {
             for &(path, text) in *list {
                 let id = sources.add(path, text);
+
                 extracted.extend(extract_facts(&plan, sources.get(id)).unwrap());
             }
         }
+
         facts_by_source.insert(source_ast.name.clone(), extracted);
         plans.push(plan);
     }
+
     let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
     let queries = lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap();
 
@@ -859,6 +877,7 @@ info ITEM
 
     // Assert.
     let second = diagnostics[1].location.unwrap();
+
     assert_eq!(sources.get(second.source).path(), "b.right");
     assert_eq!(sources.get(second.source).position(second.span.start).line, 3);
 }
@@ -927,6 +946,7 @@ info ACTIVE
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["alpha:a", "gamma:b"]);
 }
 
@@ -964,6 +984,7 @@ error DUP_TARGET
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["target=Z count=2"]);
 }
 
@@ -1100,6 +1121,7 @@ info SEEN
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["alpha", "beta"]);
 }
 
@@ -1154,6 +1176,7 @@ info UNMATCHED
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["0..0"]);
 }
 
@@ -1217,6 +1240,7 @@ info MAX
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["60"]);
 }
 
@@ -1255,6 +1279,7 @@ info OUT
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["007:007"]);
 }
 
@@ -1325,5 +1350,6 @@ info ALT_INT
 
     // Assert.
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+
     assert_eq!(messages, vec!["\"9\"\"10\"", "a9>a10", "9+10"]);
 }

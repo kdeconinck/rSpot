@@ -138,6 +138,7 @@ impl MessageTemplate {
 
 fn push_escaped(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, ch: char, literal: &mut String) {
     let _ = chars.next();
+
     literal.push(ch);
 }
 
@@ -157,6 +158,7 @@ fn compile_placeholder(
     }
 
     let (name, calls) = parse_placeholder_expr(&expr_text, span)?;
+
     if !allowed.contains(&name) {
         return Err(LowerError::new(
             format!("unknown placeholder '{{{name}}}' in message template"),
@@ -172,12 +174,16 @@ fn render_part_lenient(part: &TemplatePart, values: &BTreeMap<String, Value>, ou
         if let TemplatePart::Literal(text) = part {
             output.push_str(text);
         }
+
         return;
     };
+
     let Some(initial) = values.get(name) else {
         return;
     };
+
     let current = apply_calls_lenient(initial.clone(), calls);
+
     push_value(current, output);
 }
 
@@ -186,11 +192,14 @@ fn apply_calls_lenient(mut current: Value, calls: &[TemplateCall]) -> Value {
         let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
             break;
         };
+
         let Ok(next) = apply_string_method(call.method, text, &call.args) else {
             break;
         };
+
         current = next;
     }
+
     current
 }
 
@@ -203,13 +212,18 @@ fn render_part_strict(
         if let TemplatePart::Literal(text) = part {
             output.push_str(text);
         }
+
         return Ok(());
     };
+
     let Some(initial) = values.get(name) else {
         return Err(format!("unbound placeholder '{{{name}}}' in format template"));
     };
+
     let current = apply_calls_strict(initial.clone(), calls)?;
+
     push_value(current, output);
+
     Ok(())
 }
 
@@ -218,8 +232,10 @@ fn apply_calls_strict(mut current: Value, calls: &[TemplateCall]) -> Result<Valu
         let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
             return Err(format!("string method receiver must be a string, got '{current:?}'"));
         };
+
         current = apply_string_method(call.method, text, &call.args)?;
     }
+
     Ok(current)
 }
 
@@ -237,9 +253,11 @@ fn push_part_display(part: &TemplatePart, output: &mut String) {
         TemplatePart::Placeholder { name, calls } => {
             output.push('{');
             output.push_str(name);
+
             for call in calls {
                 push_call_display(call, output);
             }
+
             output.push('}');
         }
     }
@@ -249,12 +267,15 @@ fn push_call_display(call: &TemplateCall, output: &mut String) {
     output.push('.');
     output.push_str(call.method.name());
     output.push('(');
+
     for (idx, arg) in call.args.iter().enumerate() {
         if idx > 0 {
             output.push_str(", ");
         }
+
         push_arg_display(arg, output);
     }
+
     output.push(')');
 }
 
@@ -279,15 +300,20 @@ pub(crate) fn extract_placeholder_names(raw: &str) -> BTreeSet<String> {
     while let Some(ch) = chars.next() {
         if ch == '{' && chars.peek() == Some(&'{') {
             let _ = chars.next();
+
             continue;
         }
+
         if ch == '}' && chars.peek() == Some(&'}') {
             let _ = chars.next();
+
             continue;
         }
+
         if ch != '{' {
             continue;
         }
+
         if let Some(name) = read_placeholder_name(&mut chars) {
             names.insert(name);
         }
@@ -300,6 +326,7 @@ fn read_placeholder_name(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -
     let dummy = Span::new(0, 0);
     let expr_text = read_placeholder(chars, dummy).ok()?;
     let (name, _) = parse_placeholder_expr(&expr_text, dummy).ok()?;
+
     Some(name)
 }
 
@@ -315,11 +342,14 @@ fn read_placeholder(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, span: 
     for ch in chars.by_ref() {
         if ch != '}' {
             name.push(ch);
+
             continue;
         }
+
         if name.is_empty() {
             return Err(LowerError::new("empty placeholder '{}' in message template", span));
         }
+
         return Ok(name);
     }
 
@@ -339,11 +369,14 @@ fn split_outside_quotes(raw: &str) -> Vec<&str> {
     for (idx, ch) in raw.char_indices() {
         if ch == '"' {
             quoted = !quoted;
+
             continue;
         }
+
         if quoted {
             continue;
         }
+
         if ch == '(' {
             paren_depth += 1;
         } else if ch == ')' {
@@ -355,6 +388,7 @@ fn split_outside_quotes(raw: &str) -> Vec<&str> {
     }
 
     parts.push(&raw[start..]);
+
     parts
 }
 
@@ -366,8 +400,10 @@ fn split_outside_quotes_on(raw: &str, separator: char) -> Vec<&str> {
     for (idx, ch) in raw.char_indices() {
         if ch == '"' {
             quoted = !quoted;
+
             continue;
         }
+
         if ch == separator && !quoted {
             parts.push(&raw[start..idx]);
             start = idx + 1;
@@ -375,6 +411,7 @@ fn split_outside_quotes_on(raw: &str, separator: char) -> Vec<&str> {
     }
 
     parts.push(&raw[start..]);
+
     parts
 }
 
@@ -412,8 +449,10 @@ fn parse_placeholder_expr(raw: &str, span: Span) -> Result<(String, Vec<Template
         if !in_calls && !trimmed.contains('(') {
             name.push('.');
             name.push_str(trimmed);
+
             continue;
         }
+
         in_calls = true;
         calls.push(parse_template_call(trimmed, span)?);
     }
@@ -428,19 +467,23 @@ fn parse_template_call(trimmed: &str, span: Span) -> Result<TemplateCall, LowerE
             span,
         ));
     };
+
     let Some(arg_text) = rest.strip_suffix(')') else {
         return Err(LowerError::new(
             format!("unterminated method call '.{trimmed}' in message template"),
             span,
         ));
     };
+
     let Some((method, arity)) = StringMethod::from_name(method_name.trim()) else {
         return Err(LowerError::new(
             format!("unknown string helper '.{}()' in message template", method_name.trim()),
             span,
         ));
     };
+
     let args = parse_call_args(arg_text, span)?;
+
     if args.len() != arity {
         return Err(LowerError::new(
             format!(

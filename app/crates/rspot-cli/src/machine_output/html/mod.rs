@@ -36,9 +36,11 @@ pub fn format_html(
 fn replace_payloads(template: &str, data: &str, bundles: &str) -> String {
     let mut output = String::with_capacity(template.len() + data.len() + bundles.len());
     let mut rest = template;
+
     while let Some(pos) = rest.find("{{") {
         output.push_str(&rest[..pos]);
         let after = &rest[pos..];
+
         if let Some(tail) = after.strip_prefix("{{data}}") {
             output.push_str(data);
             rest = tail;
@@ -50,15 +52,19 @@ fn replace_payloads(template: &str, data: &str, bundles: &str) -> String {
             rest = &after[2..];
         }
     }
+
     output.push_str(rest);
+
     output
 }
 
 fn favicon_data_uri() -> String {
     let mut uri = String::from("data:image/svg+xml,");
+
     for byte in ICON.bytes() {
         write!(uri, "%{byte:02X}").unwrap();
     }
+
     uri
 }
 

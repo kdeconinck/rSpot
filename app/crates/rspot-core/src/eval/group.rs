@@ -49,6 +49,7 @@ fn evaluate_group_rule(
         .iter()
         .filter(|fact| fact.fact_name == rule.target_fact)
         .collect();
+
     target_facts.sort_by(|a, b| {
         a.file_path
             .cmp(&b.file_path)
@@ -63,13 +64,16 @@ fn evaluate_group_rule(
         let Some(group_sums) = compute_group_sums(rule, &group.members, errors) else {
             continue;
         };
+
         let metrics = GroupMetrics {
             left_count: group.members.len() as i64,
             key: &key,
             secondary_counts: &secondary_counts,
             group_sums: &group_sums,
         };
+
         let values = build_group_values(rule, group.representative, &metrics);
+
         if group_filter_matches(rule, group.representative, &values, &empty_caps, errors) {
             diagnostics.push(build_group_diagnostic(rule, group.representative, &values));
         }
@@ -99,6 +103,7 @@ fn group_filter_matches(
             rule.id,
             message,
         ));
+
         false
     })
 }
@@ -169,11 +174,13 @@ fn count_secondary_facts(
     let Some(source_facts) = facts_by_source.get(&count_ref.source) else {
         return counts;
     };
+
     for fact in source_facts.iter().filter(|fact| fact.fact_name == count_ref.fact) {
         if let Some(key) = extract_key(fact, &rule.by, rule.id, errors) {
             *counts.entry(key).or_insert(0) += 1;
         }
     }
+
     counts
 }
 
@@ -193,6 +200,7 @@ fn extract_key(
                 rule_id,
                 format!("missing group key field '{field}' on fact '{}'", fact.fact_name),
             ));
+
             continue;
         };
 
@@ -212,10 +220,13 @@ pub(super) fn compute_group_sums(
     errors: &mut Vec<EvalError>,
 ) -> Option<Vec<(String, i64)>> {
     let mut results = Vec::with_capacity(rule.sums.len());
+
     for sum_ref in &rule.sums {
         let total = sum_group_field(rule.id, &sum_ref.field, members, errors)?;
+
         results.push((sum_ref.key.clone(), total));
     }
+
     Some(results)
 }
 
@@ -226,6 +237,7 @@ fn sum_group_field(
     errors: &mut Vec<EvalError>,
 ) -> Option<i64> {
     let mut total: i64 = 0;
+
     for member in members {
         let num = read_group_member_int(rule_id, field, member, errors)?;
         let Some(next) = total.checked_add(num) else {
@@ -235,10 +247,13 @@ fn sum_group_field(
                 rule_id,
                 format!("integer overflow summing '{field}'"),
             ));
+
             return None;
         };
+
         total = next;
     }
+
     Some(total)
 }
 
@@ -255,8 +270,10 @@ fn read_group_member_int(
             rule_id,
             format!("missing field '{field}' on fact '{}'", member.fact_name),
         ));
+
         return None;
     };
+
     match parse_strict_int(&val, field) {
         Ok(num) => Some(num),
         Err(message) => {
@@ -266,6 +283,7 @@ fn read_group_member_int(
                 rule_id,
                 message,
             ));
+
             None
         }
     }
@@ -298,12 +316,14 @@ pub(super) fn build_group_values(
     }
 
     values.insert("count()".to_string(), Value::Int(metrics.left_count));
+
     if !rule.by.iter().any(|field| field == "count") {
         values.insert("count".to_string(), Value::Int(metrics.left_count));
     }
 
     for (count_key, map) in metrics.secondary_counts {
         let total = map.get(metrics.key).copied().unwrap_or(0);
+
         values.insert(count_key.clone(), Value::Int(total));
     }
 
@@ -338,6 +358,7 @@ mod tests {
             if let Some((_, files)) = files_by_source.iter().find(|(name, _)| *name == source_ast.name) {
                 for &(path, text) in *files {
                     let id = sources.add(path, text);
+
                     extracted.extend(extract_facts(&plan, sources.get(id)).unwrap());
                 }
             }
@@ -631,10 +652,13 @@ error BAD_POOL_WEIGHT
         let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
         let mut sources = SourceTable::new();
         let mut facts = Vec::new();
+
         for &(path, text) in files[0].1 {
             let id = sources.add(path, text);
+
             facts.extend(extract_facts(&plan, sources.get(id)).unwrap());
         }
+
         let groups = lower_group_rules(&parsed.group_rules, &[plan], &mut interner).unwrap();
         let facts_by_source = BTreeMap::from([("Routing".to_string(), facts)]);
 

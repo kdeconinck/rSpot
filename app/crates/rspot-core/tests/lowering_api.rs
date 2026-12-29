@@ -21,6 +21,7 @@ fn message_template_compile_render_and_display_cover_escapes_and_chained_methods
         Span::new(0, 10),
     )
     .expect("template should compile");
+
     let values = BTreeMap::from([
         ("name".to_string(), Value::Str("Foo.Bar".to_string())),
         ("count".to_string(), Value::Int(3)),
@@ -54,6 +55,7 @@ fn message_template_compile_rejects_unmatched_closing_brace_and_unknown_placehol
     let unmatched = MessageTemplate::compile("bad }", &allowed, Span::new(0, 5))
         .expect_err("unmatched brace should fail")
         .message;
+
     let unknown = MessageTemplate::compile("bad {nope}", &allowed, Span::new(0, 10))
         .expect_err("unknown placeholder should fail")
         .message;
@@ -82,6 +84,7 @@ fn message_template_try_render_values_errors_on_unbound_and_non_string_receiver(
     let non_str = method
         .try_render_values(&with_bool)
         .expect_err("bool receiver should fail");
+
     let lenient = method.render_values(&with_bool);
 
     // Assert.
@@ -136,12 +139,14 @@ source S from "*.s" {{
 error G group S.Item by (name) where {expr} message "m"
 "#
             );
+
             let parsed = parse_definition_file(&def).expect("should parse");
             let mut interner = Interner::new();
             let plans: Vec<_> = parsed
                 .all_sources()
                 .map(|src| lower_source_with_defines(src, &DefineEnv::empty(), &mut interner).expect("source"))
                 .collect();
+
             lower_group_rules_with_defines(&parsed.group_rules, &plans, &[], &DefineEnv::empty(), &mut interner)
                 .is_err_and(|err| err.message.contains(expected))
         })
@@ -226,6 +231,7 @@ error Q
     let (derives, _origin) =
         lower_derived_rules_located_with_defines(&parsed.derive_rules, &plans, &defines, &mut interner)
             .expect("derives");
+
     let cross = lower_cross_fact_plan_located(&plans, &derives, &interner).expect("cross");
     let joins =
         lower_join_rules_with_defines(&parsed.join_rules, &plans, &derives, &defines, &mut interner).expect("joins");

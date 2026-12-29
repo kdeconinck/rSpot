@@ -7,6 +7,7 @@ use super::{
     CommentSpecAst, FactDeclAst, FactRuleAst, InterpSpecAst, LiteralAst, PatternDeclAst, RuleAst, StringSpecAst,
     TokenDeclAst, UniqueRuleAst,
 };
+
 use crate::Span;
 
 /// Parsed representation of a `source <name> from <target> [excluding "<glob>", ...] { ... }` block.

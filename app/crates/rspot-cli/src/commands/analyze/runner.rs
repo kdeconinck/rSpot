@@ -92,35 +92,46 @@ impl CrossFlags {
 
 fn collect_live_after_cross(suite: &CompiledSuite) -> HashSet<(String, String)> {
     let mut live = HashSet::new();
+
     collect_plan_live_facts(suite, &mut live);
     collect_join_live_facts(suite, &mut live);
+
     for rule in &suite.groups {
         live.insert((rule.target_source.clone(), rule.target_fact.clone()));
+
         for count in &rule.counts {
             live.insert((count.source.clone(), count.fact.clone()));
         }
+
         collect_expr_fact_refs(&rule.filter, &mut live);
     }
+
     for rule in &suite.queries {
         live.insert((rule.source.clone(), rule.fact.clone()));
+
         if let Some(filter) = &rule.filter {
             collect_expr_fact_refs(filter, &mut live);
         }
     }
+
     for rule in &suite.require_any {
         live.insert((rule.source.clone(), rule.fact.clone()));
     }
+
     live
 }
 
 fn collect_plan_live_facts(suite: &CompiledSuite, live: &mut HashSet<(String, String)>) {
     for plan in &suite.plans {
         let source = suite.interner.resolve(plan.name);
+
         for rule in &plan.unique_rules {
             live.insert((source.to_string(), rule.fact_name.clone()));
         }
+
         for rule in plan.fact_rules.iter().filter(|rule| rule.deferred) {
             live.insert((source.to_string(), rule.fact_name.clone()));
+
             if let Some(filter) = &rule.filter {
                 collect_expr_fact_refs(filter, live);
             }
@@ -169,6 +180,7 @@ fn evaluate_deferred_unique(
         let Some(plan_facts) = facts_by_source.get(source_name) else {
             continue;
         };
+
         extend_eval_result(evaluate_unique(plan, plan_facts), diagnostics, errors);
     }
 }
@@ -182,6 +194,7 @@ fn evaluate_cross_rules(
 ) {
     if flags.has_cross_plan {
         let live_after_cross = collect_live_after_cross(suite);
+
         if let Err(found) = evaluate_cross_plan_with_liveness(
             &suite.cross_plan,
             &suite.plans,
@@ -192,9 +205,11 @@ fn evaluate_cross_rules(
             errors.extend(found);
         }
     }
+
     if flags.has_cross_computed {
         evaluate_deferred_unique(suite, facts_by_source, diagnostics, errors);
     }
+
     if flags.has_deferred_rules {
         extend_eval_result(
             evaluate_deferred_fact_rules(&suite.plans, &suite.interner, facts_by_source),
@@ -202,15 +217,19 @@ fn evaluate_cross_rules(
             errors,
         );
     }
+
     if flags.has_joins {
         extend_eval_result(evaluate_joins(&suite.joins, facts_by_source), diagnostics, errors);
     }
+
     if flags.has_groups {
         extend_eval_result(evaluate_groups(&suite.groups, facts_by_source), diagnostics, errors);
     }
+
     if flags.has_queries {
         extend_eval_result(evaluate_queries(&suite.queries, facts_by_source), diagnostics, errors);
     }
+
     if flags.has_require_any {
         diagnostics.extend(evaluate_require_any(&suite.require_any, facts_by_source));
     }
@@ -228,13 +247,16 @@ pub(super) fn run_suite_cached(
     let has_cross_source = flags.has_cross_source();
     let texts: Vec<Mutex<Option<String>>> = (0..discovered.len()).map(|_| Mutex::new(None)).collect();
     let moved_evals = evaluate_all_plans_cached(suite, discovered, cache, &texts, has_cross_source, &mut errors)?;
+
     flush_cached_evals(cache, discovered, &moved_evals);
 
     let mut facts_by_source = finalize_cached_facts(suite, &flags, moved_evals, &mut diagnostics, &mut errors);
+
     evaluate_cross_rules(suite, &flags, &mut facts_by_source, &mut diagnostics, &mut errors);
 
     if !errors.is_empty() {
         let files = build_source_table(discovered, texts);
+
         return Err(RunFailure::Eval { files, errors });
     }
 
@@ -242,7 +264,9 @@ pub(super) fn run_suite_cached(
     load_diagnostic_texts(discovered, &texts, &diagnostics).map_err(RunFailure::Io)?;
     let files = build_source_table(discovered, texts);
     let suppressed = filter_suppressed_diagnostics_detailed(&mut diagnostics, &suite.plans, &files, &suite.interner);
+
     sort_diagnostics(&mut diagnostics, &files, &suite.interner);
+
     Ok((files, diagnostics, suppressed))
 }
 
@@ -257,6 +281,7 @@ fn evaluate_all_plans_cached(
     errors: &mut Vec<EvalError>,
 ) -> Result<Vec<MovedEval>, RunFailure> {
     let mut moved_evals = Vec::new();
+
     for (plan_index, plan) in suite.plans.iter().enumerate() {
         let need_facts = has_cross_source || !plan.unique_rules.is_empty();
         let matching: Vec<usize> = discovered
@@ -264,11 +289,13 @@ fn evaluate_all_plans_cached(
             .enumerate()
             .filter_map(|(idx, file)| plan.matches_path(&file.relative).then_some(idx))
             .collect();
+
         let options = CacheOptions {
             plan_index,
             need_facts,
             symbol_count: suite.interner.len(),
         };
+
         let evaluation = CachedFileEvaluation {
             plan,
             cache,
@@ -276,7 +303,9 @@ fn evaluate_all_plans_cached(
             texts,
             options,
         };
+
         let outcomes = evaluate_cached_plan_files(evaluation, &matching, default_worker_count(matching.len()));
+
         for (idx, outcome) in matching.into_iter().zip(outcomes) {
             match outcome {
                 Ok(eval) => moved_evals.push((idx, options, eval)),
@@ -285,18 +314,22 @@ fn evaluate_all_plans_cached(
             }
         }
     }
+
     Ok(moved_evals)
 }
 
 fn flush_cached_evals(cache: &AnalysisCache, discovered: &[DiscoveredFile], moved_evals: &[MovedEval]) {
     let live_paths: HashSet<&str> = discovered.iter().map(|item| item.relative.as_str()).collect();
+
     if !cache.needs_flush(Some(&live_paths)) {
         return;
     }
+
     let moved_refs: Vec<(&str, CacheOptions, &SourceEval)> = moved_evals
         .iter()
         .map(|(idx, opts, eval)| (discovered[*idx].relative.as_str(), *opts, eval))
         .collect();
+
     cache.flush_with_evals(Some(&live_paths), &moved_refs);
 }
 
@@ -309,21 +342,28 @@ fn finalize_cached_facts(
 ) -> BTreeMap<String, Vec<FactInstance>> {
     let has_cross_source = flags.has_cross_source();
     let mut by_plan: Vec<Vec<FactInstance>> = (0..suite.plans.len()).map(|_| Vec::new()).collect();
+
     for (_, opts, eval) in moved_evals {
         diagnostics.extend(eval.diagnostics);
         by_plan[opts.plan_index].extend(eval.facts);
     }
+
     let mut facts_by_source = BTreeMap::new();
+
     for (plan_index, plan_facts) in by_plan.into_iter().enumerate() {
         let plan = &suite.plans[plan_index];
+
         if !flags.has_cross_computed && !plan.unique_rules.is_empty() {
             extend_eval_result(evaluate_unique(plan, &plan_facts), diagnostics, errors);
         }
+
         if has_cross_source {
             let source_name = suite.interner.resolve(plan.name).to_string();
+
             facts_by_source.insert(source_name, plan_facts);
         }
     }
+
     facts_by_source
 }
 
@@ -336,8 +376,10 @@ fn load_diagnostic_texts(
         let Some(location) = diagnostic.location else {
             continue;
         };
+
         let idx = location.source.0 as usize;
         let mut slot = texts[idx].lock().expect("text slot lock poisoned");
+
         if slot.is_none() {
             let path = &discovered[idx].path;
             let content =
@@ -351,8 +393,10 @@ fn load_diagnostic_texts(
 
 fn build_source_table(discovered: &[DiscoveredFile], texts: Vec<Mutex<Option<String>>>) -> SourceTable {
     let mut table = SourceTable::new();
+
     for (item, slot) in discovered.iter().zip(texts) {
         let text = slot.into_inner().expect("text slot lock poisoned").unwrap_or_default();
+
         table.add(item.relative.clone(), text);
     }
 
@@ -383,8 +427,10 @@ pub(super) fn run_suite_detailed(
 
     for (plan_index, plan) in suite.plans.iter().enumerate() {
         let plan_facts = evaluate_plan_detailed(&mut plan_ctx, plan_index, plan);
+
         if has_cross_source {
             let source_name = suite.interner.resolve(plan.name).to_string();
+
             facts_by_source.insert(source_name, plan_facts);
         }
     }
@@ -392,14 +438,18 @@ pub(super) fn run_suite_detailed(
     if let Some(cache) = cache {
         cache.flush(None);
     }
+
     evaluate_cross_rules(suite, &flags, &mut facts_by_source, &mut diagnostics, &mut errors);
+
     if !errors.is_empty() {
         return Err(errors);
     }
 
     rule_filter.filter_diagnostics(&mut diagnostics, suite);
     let suppressed = filter_suppressed_diagnostics_detailed(&mut diagnostics, &suite.plans, sources, &suite.interner);
+
     sort_diagnostics(&mut diagnostics, sources, &suite.interner);
+
     Ok((diagnostics, suppressed))
 }
 
@@ -420,10 +470,12 @@ fn evaluate_plan_detailed(ctx: &mut PlanEvalCtx<'_>, plan_index: usize, plan: &S
         .iter()
         .filter(|file| plan.matches_path(file.path()))
         .collect();
+
     let workers = ctx
         .worker_override
         .map(|count| count.clamp(1, matching.len().max(1)))
         .unwrap_or_else(|| default_worker_count(matching.len()));
+
     let evaluation = FileEvaluation {
         plan,
         cache: ctx.cache,
@@ -433,7 +485,9 @@ fn evaluate_plan_detailed(ctx: &mut PlanEvalCtx<'_>, plan_index: usize, plan: &S
             symbol_count: ctx.suite.interner.len(),
         },
     };
+
     let mut plan_facts = Vec::new();
+
     for outcome in evaluate_plan_files(evaluation, &matching, workers) {
         match outcome {
             Ok(eval) => {
@@ -443,9 +497,11 @@ fn evaluate_plan_detailed(ctx: &mut PlanEvalCtx<'_>, plan_index: usize, plan: &S
             Err(found) => ctx.errors.extend(found),
         }
     }
+
     if !ctx.flags.has_cross_computed && !plan.unique_rules.is_empty() {
         extend_eval_result(evaluate_unique(plan, &plan_facts), ctx.diagnostics, ctx.errors);
     }
+
     plan_facts
 }
 
@@ -482,6 +538,7 @@ impl CachedFileEvaluation<'_> {
                 let loaded = read_file_with_meta(&item.path)
                     .map_err(|err| CachedOutcomeErr::Io(format!("Cannot read '{}': {err}.", item.path.display())))?;
                 *self.texts[idx].lock().expect("text slot lock poisoned") = Some(loaded.0.clone());
+
                 loaded
             }
         };
@@ -506,6 +563,7 @@ fn remap_source_id(mut eval: SourceEval, target: SourceId) -> SourceEval {
             location.source = target;
         }
     }
+
     for fact in &mut eval.facts {
         fact.source_id = target;
     }
@@ -527,13 +585,17 @@ fn evaluate_cached_plan_files(
         let handles: Vec<_> = (0..workers)
             .map(|_| scope.spawn(|| run_cached_worker(&evaluation, indices, &next_index)))
             .collect();
+
         let mut merged = Vec::with_capacity(indices.len());
+
         for handle in handles {
             merged.extend(handle.join().expect("analysis worker panicked"));
         }
+
         merged
     });
     indexed.sort_by_key(|(pos, _)| *pos);
+
     indexed.into_iter().map(|(_, outcome)| outcome).collect()
 }
 
@@ -543,11 +605,14 @@ fn run_cached_worker(
     next_index: &AtomicUsize,
 ) -> Vec<(usize, Result<SourceEval, CachedOutcomeErr>)> {
     let mut local = Vec::new();
+
     loop {
         let pos = next_index.fetch_add(1, Ordering::Relaxed);
+
         if pos >= indices.len() {
             return local;
         }
+
         local.push((pos, evaluation.evaluate(indices[pos])));
     }
 }
@@ -564,7 +629,9 @@ impl FileEvaluation<'_> {
             len: file.text().len() as u64,
             mtime: None,
         };
+
         let eval = || evaluate_source_with_facts(self.plan, file, self.options.need_facts);
+
         self.cache
             .map_or_else(eval, |cache| cache.evaluate_with_text(file, meta, self.options, eval))
     }
@@ -586,13 +653,17 @@ fn evaluate_plan_files(
         let handles: Vec<_> = (0..workers)
             .map(|_| scope.spawn(|| run_plan_worker(&evaluation, files, &next_index)))
             .collect();
+
         let mut merged = Vec::with_capacity(files.len());
+
         for handle in handles {
             merged.extend(handle.join().expect("analysis worker panicked"));
         }
+
         merged
     });
     indexed.sort_by_key(|(idx, _)| *idx);
+
     indexed.into_iter().map(|(_, outcome)| outcome).collect()
 }
 
@@ -602,11 +673,14 @@ fn run_plan_worker(
     next_index: &AtomicUsize,
 ) -> Vec<(usize, Result<SourceEval, Vec<EvalError>>)> {
     let mut local = Vec::new();
+
     loop {
         let idx = next_index.fetch_add(1, Ordering::Relaxed);
+
         if idx >= files.len() {
             return local;
         }
+
         local.push((idx, evaluation.evaluate(files[idx])));
     }
 }
@@ -616,9 +690,11 @@ fn sort_diagnostics(diagnostics: &mut [Diagnostic], sources: &SourceTable, inter
         let key_a = a
             .location
             .map(|loc| (sources.get(loc.source).path(), loc.span.start, loc.span.end));
+
         let key_b = b
             .location
             .map(|loc| (sources.get(loc.source).path(), loc.span.start, loc.span.end));
+
         key_a
             .cmp(&key_b)
             .then_with(|| interner.resolve(a.rule_id).cmp(interner.resolve(b.rule_id)))

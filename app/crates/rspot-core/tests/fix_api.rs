@@ -25,6 +25,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut table = SourceTable::new();
     let id = table.add("a.s", "app.Get()");
 
@@ -52,6 +53,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut table = SourceTable::new();
     let id = table.add("a.s", "app.Get()");
 
@@ -79,6 +81,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut table = SourceTable::new();
     let id = table.add("a.s", "GET \"/health\"");
 
@@ -103,6 +106,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut table = SourceTable::new();
     let id = table.add("a.s", "x y");
 
@@ -117,6 +121,7 @@ source s from "*.s" {
             replacement: "(".to_string(),
         })
     );
+
     assert_eq!(
         diags[1].fix,
         Some(TextEdit {
@@ -136,6 +141,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let mut table = SourceTable::new();
     let id = table.add("a.s", "done;");
 
@@ -344,6 +350,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let options = FixOptions {
         max_passes: 3,
         respect_suppressions: true,
@@ -395,6 +402,7 @@ source s from "*.s" {
 }
 "#,
     );
+
     let source = "  rule A {}\n  rule B {}\n";
 
     // Act.
@@ -457,6 +465,36 @@ source Rust from "**/*.rs" {
             "}\n",
         )
     );
+
     assert_eq!(outcome.applied_count, 1);
     assert_eq!(outcome.status, FixStatus::Converged);
+}
+
+#[test]
+fn evaluate_source_skip_captures_delim_anchor_for_contains_filter() {
+    // Arrange.
+    let (plan, _) = compile(
+        r#"
+source rs from "**/*.rs" {
+  ignore comments "//"
+  ignore strings "\""
+  warn CONTROL_BLOCK
+    forbid "if" ... body:braces
+    where body contains ("return" | "continue" | "break")
+    message "Control-transfer block."
+}
+"#,
+    );
+    let mut table = SourceTable::new();
+    let id = table.add(
+        "a.rs",
+        "fn f(a: bool, b: bool) {\n  if a { work(); }\n  if b { return; }\n}\n",
+    );
+
+    // Act.
+    let diags = evaluate_source(&plan, table.get(id)).unwrap();
+
+    // Assert.
+    assert_eq!(diags.len(), 1);
+    assert_eq!(table.get(id).position(diags[0].location.unwrap().span.start).line, 3);
 }

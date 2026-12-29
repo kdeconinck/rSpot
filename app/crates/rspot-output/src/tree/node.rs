@@ -54,6 +54,7 @@ fn render_children(children: &[TreeNode], prefix: &mut String, output: &mut Stri
         output.push_str(&child.label);
 
         let saved_len = prefix.len();
+
         prefix.push_str(child_prefix);
         render_children(&child.children, prefix, output);
         prefix.truncate(saved_len);

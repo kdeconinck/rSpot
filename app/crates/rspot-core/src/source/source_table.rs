@@ -87,6 +87,7 @@ mod tests {
     fn len_after_two_additions_returns_two() {
         // Arrange.
         let mut table = SourceTable::new();
+
         table.add("a.txt", "a");
         table.add("b.txt", "b");
 
@@ -125,6 +126,7 @@ mod tests {
     fn iter_multiple_files_preserves_insertion_order() {
         // Arrange.
         let mut table = SourceTable::new();
+
         table.add("first.txt", "1");
         table.add("second.txt", "2");
 

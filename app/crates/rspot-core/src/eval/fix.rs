@@ -28,6 +28,7 @@ pub struct EditPassResult {
 /// Edits overlapping an already-accepted edit are skipped and counted in `conflicts`.
 pub fn apply_edits(source: &str, edits: &[TextEdit]) -> EditPassResult {
     let mut ordered: Vec<&TextEdit> = edits.iter().collect();
+
     ordered.sort_by_key(|edit| (edit.span.start, edit.span.end));
 
     let (accepted, conflicts) = select_non_overlapping(&ordered);
@@ -49,8 +50,10 @@ fn select_non_overlapping<'a>(ordered: &[&'a TextEdit]) -> (Vec<&'a TextEdit>, u
             && edits_overlap(prev, edit)
         {
             conflicts += 1;
+
             continue;
         }
+
         accepted.push(edit);
     }
 
@@ -73,12 +76,14 @@ fn splice_edits(source: &str, accepted: &[&TextEdit]) -> String {
     for edit in accepted {
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
+
         output.push_str(&source[cursor..start]);
         output.push_str(&edit.replacement);
         cursor = end;
     }
 
     output.push_str(&source[cursor..]);
+
     output
 }
 
@@ -173,6 +178,7 @@ where
 
     for pass in 1..=max_passes {
         let candidates = collect_fix_candidates(plan, path, &state.current, interner, options, &mut allow)?;
+
         if candidates.is_empty() {
             return Ok(state.finish(pass, 0, FixStatus::Converged));
         }
@@ -190,6 +196,7 @@ where
                 },
             });
         };
+
         state.conflicts = step.conflicts;
     }
 
@@ -199,7 +206,9 @@ where
     } else {
         FixStatus::MaxPassesReached { remaining }
     };
+
     let final_conflicts = state.conflicts;
+
     Ok(state.finish(max_passes, final_conflicts, status))
 }
 
@@ -219,6 +228,7 @@ struct AppliedStep {
 impl FixLoopState {
     fn new(content: &str) -> Self {
         let mut seen = HashSet::new();
+
         seen.insert(hash_text(content));
         Self {
             original: content.to_string(),
@@ -234,14 +244,18 @@ impl FixLoopState {
         let edits: Vec<TextEdit> = candidates.iter().map(|(_, edit)| edit.clone()).collect();
         let result = apply_edits(&self.current, &edits);
         let next_hash = hash_text(&result.content);
+
         for (rule_id, _) in candidates {
             self.rules.insert(*rule_id);
         }
+
         if !self.seen.insert(next_hash) {
             return None;
         }
+
         self.current = result.content;
         self.applied_count += result.applied;
+
         Some(AppliedStep {
             conflicts: result.conflicts,
         })
@@ -253,6 +267,7 @@ impl FixLoopState {
 
     fn finish(self, passes: usize, conflicts: usize, status: FixStatus) -> FixOutcome {
         let changed = self.current != self.original;
+
         FixOutcome {
             content: self.current,
             changed,
@@ -290,9 +305,11 @@ where
         .filter(|diag| allow(diag))
         .filter_map(|diag| {
             let edit = diag.fix?;
+
             if edit.replacement == edit.span.slice(text) {
                 return None;
             }
+
             Some((diag.rule_id, edit))
         })
         .collect();
@@ -302,6 +319,8 @@ where
 
 fn hash_text(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
+
     text.hash(&mut hasher);
+
     hasher.finish()
 }

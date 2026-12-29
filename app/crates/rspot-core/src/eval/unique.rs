@@ -39,6 +39,7 @@ fn evaluate_unique_rule(
         .iter()
         .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
         .collect();
+
     candidates.sort_by(|a, b| {
         a.file_path
             .cmp(&b.file_path)
@@ -49,6 +50,7 @@ fn evaluate_unique_rule(
         let Some(key) = extract_unique_key(rule, fact, errors) else {
             continue;
         };
+
         if !seen.insert(key) {
             diagnostics.push(build_duplicate_diagnostic(rule, fact));
         }
@@ -71,9 +73,12 @@ fn extract_unique_key(
                 rule.id,
                 format!("missing key field '{field}' on fact '{}'", fact.fact_name),
             ));
+
             missing = true;
+
             continue;
         };
+
         key.push(value_key(&value));
     }
 
@@ -82,6 +87,7 @@ fn extract_unique_key(
 
 fn build_duplicate_diagnostic(rule: &crate::UniqueRule, fact: &FactInstance) -> Diagnostic {
     let mut values = BTreeMap::new();
+
     for field in &rule.keys {
         if let Some(value) = fact.get(field) {
             values.insert(field.clone(), value);
@@ -123,6 +129,7 @@ mod tests {
 
         for &(path, text) in files {
             let id = sources.add(path, text);
+
             facts.extend(extract_facts(&plan, sources.get(id)).unwrap());
         }
 

@@ -35,6 +35,7 @@ fn annotation(
         || diagnostic.message.clone(),
         |why| format!("{}\n{why}", diagnostic.message),
     );
+
     let text = escape_annotation_text(&message);
 
     match diagnostic.location {
@@ -43,6 +44,7 @@ fn annotation(
             let start = file.position(loc.span.start);
             let end = file.position(loc.span.end);
             let path = escape_property(&prefixed_path(path_prefix, file.path()));
+
             format!(
                 "::{level} file={path},line={},endLine={},title={title}::{text}",
                 start.line, end.line
@@ -65,8 +67,10 @@ fn prefixed_path(prefix: Option<&str>, path: &str) -> String {
     let Some(raw_prefix) = prefix else {
         return normalized_path;
     };
+
     let normalized_prefix = raw_prefix.replace('\\', "/");
     let trimmed = normalized_prefix.trim_matches('/');
+
     if trimmed.is_empty() {
         normalized_path
     } else {

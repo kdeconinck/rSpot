@@ -10,6 +10,7 @@ use super::lower_derive::find_fact_fields;
 use super::{
     DefineEnv, DerivedRule, GroupCountRef, GroupRule, GroupSumRef, LowerError, MessageTemplate, SourcePlan, WhereExpr,
 };
+
 use crate::{ExprAst, FactRefAst, GroupRuleAst, Interner, LiteralAst};
 
 const META_FIELDS: [&str; 9] = [
@@ -79,8 +80,10 @@ fn lower_single_group_rule(
     let target_fields = find_fact_fields(env.plans, env.derived, interner, &rule.target)?;
     let (by, mut allowed) = build_group_keys(rule, &target_fields)?;
     let expanded_filter = env.defines.expand_expr(&rule.filter)?;
+
     if by.iter().any(|key| key == "span") {
         let span_meta = BTreeSet::from(["span".to_string()]);
+
         reject_span_ordering(&expanded_filter, &span_meta)?;
     }
 
@@ -93,14 +96,17 @@ fn lower_single_group_rule(
         target_fields: &target_fields,
         allowed: &allowed,
     };
+
     let mut lowerer = GroupExprLowerer {
         ctx: &ctx,
         counts: Vec::new(),
         sums: Vec::new(),
     };
+
     let filter = lowerer.lower(&expanded_filter)?;
     let counts = lowerer.counts;
     let sums = lowerer.sums;
+
     extend_group_template_fields(&mut allowed, &by, &counts, &sums);
     let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
     let why = rule
@@ -147,12 +153,15 @@ fn extend_group_template_fields(
     sums: &[GroupSumRef],
 ) {
     allowed.insert("count()".to_string());
+
     if !by.iter().any(|key| key == "count") {
         allowed.insert("count".to_string());
     }
+
     for count_ref in counts {
         allowed.insert(count_ref.key.clone());
     }
+
     for sum_ref in sums {
         allowed.insert(sum_ref.key.clone());
     }
@@ -231,10 +240,13 @@ impl GroupExprLowerer<'_> {
 
     fn lower_count(&mut self, fact: &FactRefAst) -> Result<WhereExpr, LowerError> {
         let fields = find_fact_fields(self.ctx.plans, self.ctx.derived, self.ctx.interner, fact)?;
+
         for key in self.ctx.by {
             check_join_key(key, fact, &fields)?;
         }
+
         let key = format!("count({}.{})", fact.source_name, fact.fact_name);
+
         if !self.counts.iter().any(|entry| entry.key == key) {
             self.counts.push(GroupCountRef {
                 source: fact.source_name.clone(),
@@ -242,6 +254,7 @@ impl GroupExprLowerer<'_> {
                 key: key.clone(),
             });
         }
+
         Ok(WhereExpr::Capture(key))
     }
 
@@ -255,13 +268,16 @@ impl GroupExprLowerer<'_> {
                 field.span,
             ));
         }
+
         let key = format!("sum({})", field.value);
+
         if !self.sums.iter().any(|entry| entry.key == key) {
             self.sums.push(GroupSumRef {
                 field: field.value.clone(),
                 key: key.clone(),
             });
         }
+
         Ok(WhereExpr::Capture(key))
     }
 
@@ -279,6 +295,7 @@ impl GroupExprLowerer<'_> {
             .iter()
             .map(|item| self.lower(item))
             .collect::<Result<Vec<_>, _>>()?;
+
         Ok(WhereExpr::In {
             value: Box::new(self.lower(value)?),
             items: lowered_items,
@@ -293,6 +310,7 @@ impl GroupExprLowerer<'_> {
         args: &[ExprAst],
     ) -> Result<WhereExpr, LowerError> {
         let lowered_args = args.iter().map(|arg| self.lower(arg)).collect::<Result<Vec<_>, _>>()?;
+
         Ok(WhereExpr::Call {
             receiver: Box::new(self.lower(receiver)?),
             method,
@@ -308,5 +326,6 @@ fn lower_group_fallback(ast: &ExprAst, allowed: &BTreeSet<String>) -> Result<Whe
         pattern_indices: &patterns,
         pattern_decls: &[],
     };
+
     lower_expr(ast, allowed, &expr_ctx)
 }

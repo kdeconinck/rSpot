@@ -45,6 +45,7 @@ impl TokenExpr {
     /// Matches this expression at the start of `text`, returning the longest matched byte length.
     pub fn match_prefix(&self, text: &str) -> Option<usize> {
         let mut best = None;
+
         collect_matches(text, self, &mut |len| {
             if best.is_none_or(|current| len > current) {
                 best = Some(len);
@@ -72,6 +73,7 @@ fn collect_matches(text: &str, expr: &TokenExpr, emit: &mut dyn FnMut(usize)) {
         TokenExpr::Range { start, end } => emit_char_match(text, |ch| ch >= *start && ch <= *end, emit),
         TokenExpr::Literal(lit) if text.starts_with(lit) => emit(lit.len()),
         TokenExpr::Literal(_) => {}
+
         TokenExpr::Negated(inner) => emit_char_match(text, |ch| !inner.matches_char(ch), emit),
         TokenExpr::Alt(items) => items.iter().for_each(|item| collect_matches(text, item, emit)),
         TokenExpr::Seq(items) => match_seq(text, 0, items, emit),
@@ -91,6 +93,7 @@ fn emit_char_match(text: &str, predicate: impl FnOnce(char) -> bool, emit: &mut 
     let Some(ch) = text.chars().next() else {
         return;
     };
+
     if predicate(ch) {
         emit(ch.len_utf8());
     }
@@ -99,10 +102,12 @@ fn emit_char_match(text: &str, predicate: impl FnOnce(char) -> bool, emit: &mut 
 fn match_seq(text: &str, offset: usize, items: &[TokenExpr], emit: &mut dyn FnMut(usize)) {
     let Some((first, rest)) = items.split_first() else {
         emit(offset);
+
         return;
     };
 
     let mut ends = Vec::new();
+
     collect_matches(&text[offset..], first, &mut |len| {
         let end = offset + len;
 
@@ -144,10 +149,13 @@ impl RepeatExpander<'_> {
             if len == 0 {
                 return;
             }
+
             let end = offset + len;
+
             if !self.seen.contains(&end) {
                 self.seen.push(end);
                 self.frontier.push(end);
+
                 emit(end);
             }
         });

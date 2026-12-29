@@ -56,9 +56,11 @@ pub(super) fn discover_sources(suite: &CompiledSuite, root: &Path) -> Result<Vec
     .map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
 
     let mut discovered = Vec::with_capacity(paths.len());
+
     for path in paths {
         let metadata = fs::metadata(&path).map_err(|err| format!("Cannot stat '{}': {err}.", path.display()))?;
         let relative = relative_display(root, &path);
+
         discovered.push(DiscoveredFile {
             path,
             relative,
@@ -83,6 +85,7 @@ pub(crate) fn load_sources(suite: &CompiledSuite, root: &Path) -> Result<SourceT
     for path in paths {
         let relative = relative_display(root, &path);
         let content = fs::read_to_string(&path).map_err(|err| format!("Cannot read '{}': {err}.", path.display()))?;
+
         table.add(relative, content);
     }
 
@@ -93,6 +96,7 @@ pub(super) fn read_file_with_meta(path: &Path) -> std::io::Result<(String, FileM
     let mut file = fs::File::open(path)?;
     let meta = FileMeta::from_metadata(&file.metadata()?);
     let mut text = String::new();
+
     file.read_to_string(&mut text)?;
 
     Ok((text, meta))

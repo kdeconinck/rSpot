@@ -19,6 +19,7 @@ use rspot_core::{
     lower_group_rules_with_defines, lower_join_rules_with_defines, lower_query_rules_with_defines,
     lower_require_any_rules, lower_source_with_defines, parse_definition_file,
 };
+
 use rspot_output::{Column, Table};
 
 const DEFAULT_FILES_PER_SUITE: usize = 300;
@@ -97,6 +98,7 @@ impl TempDir {
     fn new(name: &str) -> std::io::Result<Self> {
         let path = env::temp_dir().join(format!("rspot_bench_{name}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
+
         fs::create_dir_all(&path)?;
 
         Ok(Self { path })
@@ -154,15 +156,19 @@ fn main() -> Result<(), String> {
     for suite in &suites {
         let suite_root = root.path.join(suite.name);
         let repo_dir = suite_root.join("repo");
+
         fs::create_dir_all(&repo_dir).map_err(|err| format!("Cannot create '{}': {err}", repo_dir.display()))?;
         let rules_path = match &suite.rules {
             SuiteRules::File(path) => path.clone(),
             SuiteRules::Generated(content) => {
                 let path = suite_root.join("rules.rspot");
+
                 fs::write(&path, content()).map_err(|err| format!("Cannot write '{}': {err}", path.display()))?;
+
                 path
             }
         };
+
         let generated =
             (suite.generator)(&repo_dir, config.files_per_suite).map_err(|err| format!("Generate failed: {err}"))?;
 
@@ -181,6 +187,7 @@ fn main() -> Result<(), String> {
         config.files_per_suite,
         config.bin_path.display()
     );
+
     println!();
     println!("End-to-end CLI (`rspot analyze --no-color --no-cache`):");
     println!("{}", render_cli_table(&results));
@@ -204,6 +211,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> 
         match arg.as_str() {
             "--files" => {
                 let raw = iter.next().ok_or("Missing value for '--files'.")?;
+
                 files_per_suite = raw
                     .parse::<usize>()
                     .ok()
@@ -212,6 +220,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> 
             }
             "--runs" => {
                 let raw = iter.next().ok_or("Missing value for '--runs'.")?;
+
                 runs = raw
                     .parse::<usize>()
                     .ok()
@@ -220,6 +229,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Config, String> 
             }
             "--bin" => {
                 let raw = iter.next().ok_or("Missing value for '--bin'.")?;
+
                 bin_path = PathBuf::from(raw);
             }
             other => {
@@ -269,26 +279,32 @@ fn benchmark_suite(
 
     // Populate `.spot-cache/` before timing warm-cache and 1-file-modified runs.
     run_cli_once(&config.bin_path, rules_path, repo_dir, true)?;
+
     for _ in 0..WARMUP_RUNS {
         run_cli_once(&config.bin_path, rules_path, repo_dir, true)?;
     }
 
     let mut warm_times = Vec::with_capacity(config.runs);
+
     for _ in 0..config.runs {
         warm_times.push(run_cli_once(&config.bin_path, rules_path, repo_dir, true)?);
     }
 
     let mut incr_times = Vec::with_capacity(config.runs);
+
     for run in 0..config.runs {
         let next = if run % 2 == 0 {
             &generated.touch_alt_b
         } else {
             &generated.touch_alt_a
         };
+
         fs::write(&generated.touch_file, next)
             .map_err(|err| format!("Cannot update '{}': {err}", generated.touch_file.display()))?;
+
         incr_times.push(run_cli_once(&config.bin_path, rules_path, repo_dir, true)?);
     }
+
     fs::write(&generated.touch_file, &generated.touch_alt_a)
         .map_err(|err| format!("Cannot restore '{}': {err}", generated.touch_file.display()))?;
 
@@ -327,16 +343,20 @@ fn benchmark_suite(
 
 fn run_cli_once(bin_path: &Path, rules_path: &Path, repo_dir: &Path, use_cache: bool) -> Result<Duration, String> {
     let mut cmd = Command::new(bin_path);
+
     cmd.args(["analyze", "--no-color"]);
+
     if !use_cache {
         cmd.arg("--no-cache");
     }
+
     let start = Instant::now();
     let output = cmd
         .arg(rules_path)
         .arg(repo_dir)
         .output()
         .map_err(|err| format!("Failed to run '{}': {err}", bin_path.display()))?;
+
     let elapsed = start.elapsed();
 
     let code = output.status.code();
@@ -344,6 +364,7 @@ fn run_cli_once(bin_path: &Path, rules_path: &Path, repo_dir: &Path, use_cache: 
 
     if !matches!(code, Some(0) | Some(1)) || !stdout.contains("Analyzed ") || !output.stderr.is_empty() {
         let stderr = String::from_utf8_lossy(&output.stderr);
+
         return Err(format!(
             "Unexpected CLI result (exit {code:?}) for '{}'. stderr: {stderr}",
             rules_path.display()
@@ -370,6 +391,7 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
         .plans
         .iter()
         .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
+
     let has_cross_plan = !suite.cross_plan.is_empty();
     let has_joins = !suite.joins.is_empty();
     let has_groups = !suite.groups.is_empty();
@@ -398,67 +420,88 @@ fn run_inproc_once(rules_path: &Path, repo_dir: &Path) -> Result<StageSample, St
 
             let out = evaluate_source_with_facts(plan, file, need_facts)
                 .map_err(|errs| format!("Eval failed with {} error(s).", errs.len()))?;
+
             diagnostics.extend(out.diagnostics);
             plan_facts.extend(out.facts);
         }
+
         eval += eval_start.elapsed();
 
         let cross_start = Instant::now();
+
         if !has_cross_computed && !plan.unique_rules.is_empty() {
             let found = evaluate_unique(plan, &plan_facts)
                 .map_err(|errs| format!("Unique eval failed with {} error(s).", errs.len()))?;
+
             diagnostics.extend(found);
         }
 
         if has_cross_source {
             let name = suite.interner.resolve(plan.name).to_string();
+
             facts_by_source.insert(name, plan_facts);
         }
+
         cross += cross_start.elapsed();
     }
 
     if has_cross_source {
         let cross_start = Instant::now();
+
         if has_cross_plan {
             evaluate_cross_plan(&suite.cross_plan, &suite.plans, &suite.derives, &mut facts_by_source)
                 .map_err(|errs| format!("Cross eval failed with {} error(s).", errs.len()))?;
         }
+
         if has_cross_computed {
             for plan in &suite.plans {
                 if !plan.unique_rules.is_empty() {
                     let name = suite.interner.resolve(plan.name);
+
                     if let Some(plan_facts) = facts_by_source.get(name) {
                         let found = evaluate_unique(plan, plan_facts)
                             .map_err(|errs| format!("Unique eval failed with {} error(s).", errs.len()))?;
+
                         diagnostics.extend(found);
                     }
                 }
             }
         }
+
         if has_deferred_rules {
             let found = evaluate_deferred_fact_rules(&suite.plans, &suite.interner, &facts_by_source)
                 .map_err(|errs| format!("Fact rule eval failed with {} error(s).", errs.len()))?;
+
             diagnostics.extend(found);
         }
+
         if has_joins {
             let found = evaluate_joins(&suite.joins, &facts_by_source)
                 .map_err(|errs| format!("Join eval failed with {} error(s).", errs.len()))?;
+
             diagnostics.extend(found);
         }
+
         if has_groups {
             let found = evaluate_groups(&suite.groups, &facts_by_source)
                 .map_err(|errs| format!("Group eval failed with {} error(s).", errs.len()))?;
+
             diagnostics.extend(found);
         }
+
         if has_queries {
             let found = evaluate_queries(&suite.queries, &facts_by_source)
                 .map_err(|errs| format!("Query eval failed with {} error(s).", errs.len()))?;
+
             diagnostics.extend(found);
         }
+
         if has_require_any {
             let found = evaluate_require_any(&suite.require_any, &facts_by_source);
+
             diagnostics.extend(found);
         }
+
         cross += cross_start.elapsed();
     }
 
@@ -485,18 +528,23 @@ fn compile_definition(path: &Path) -> Result<CompiledSuite, String> {
 
     for source_ast in ast.all_sources() {
         let resolved = file_sets.resolve_source(source_ast).map_err(|err| err.message)?;
+
         plans.push(lower_source_with_defines(&resolved, &defines, &mut interner).map_err(|err| err.message)?);
     }
 
     let (derives, _) = lower_derived_rules_located_with_defines(&ast.derive_rules, &plans, &defines, &interner)
         .map_err(|err| err.error.message)?;
+
     let cross_plan = lower_cross_fact_plan_located(&plans, &derives, &interner).map_err(|err| err.error.message)?;
     let joins = lower_join_rules_with_defines(&ast.join_rules, &plans, &derives, &defines, &mut interner)
         .map_err(|err| err.message)?;
+
     let groups = lower_group_rules_with_defines(&ast.group_rules, &plans, &derives, &defines, &mut interner)
         .map_err(|err| err.message)?;
+
     let queries = lower_query_rules_with_defines(&ast.query_rules, &plans, &derives, &defines, &mut interner)
         .map_err(|err| err.message)?;
+
     let require_any =
         lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
 
@@ -514,6 +562,7 @@ fn compile_definition(path: &Path) -> Result<CompiledSuite, String> {
 
 fn load_sources(suite: &CompiledSuite, root: &Path) -> Result<SourceTable, String> {
     let mut paths = Vec::new();
+
     walk_dir(root, root, suite, &mut paths).map_err(|err| format!("Cannot walk '{}': {err}", root.display()))?;
     paths.sort();
 
@@ -525,7 +574,9 @@ fn load_sources(suite: &CompiledSuite, root: &Path) -> Result<SourceTable, Strin
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+
         let content = fs::read_to_string(&path).map_err(|err| format!("Cannot read '{}': {err}", path.display()))?;
+
         table.add(relative, content);
     }
 
@@ -545,6 +596,7 @@ fn walk_dir(root: &Path, current: &Path, suite: &CompiledSuite, out: &mut Vec<Pa
 
         if file_type.is_dir() {
             walk_dir(root, &path, suite, out)?;
+
             continue;
         }
 
@@ -554,6 +606,7 @@ fn walk_dir(root: &Path, current: &Path, suite: &CompiledSuite, out: &mut Vec<Pa
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
+
             if suite.plans.iter().any(|plan| plan.matches_path(&relative)) {
                 out.push(path);
             }
@@ -567,6 +620,7 @@ fn sort_diagnostics(diagnostics: &mut [Diagnostic], sources: &SourceTable, inter
     diagnostics.sort_by(|a, b| {
         let key_a = a.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
         let key_b = b.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+
         key_a
             .cmp(&key_b)
             .then_with(|| interner.resolve(a.rule_id).cmp(interner.resolve(b.rule_id)))
@@ -716,16 +770,20 @@ fn generate_json_repo(root: &Path, target_files: usize) -> std::io::Result<Gener
         let allow_plain = service_idx % 15 == 0;
         let base_json = build_appsettings_json(service_idx, allow_plain);
         let base_path = dir.join("appsettings.json");
+
         write_counted(&base_path, &base_json, &mut total_bytes)?;
+
         if matched == 0 {
             touch_file = base_path;
             touch_alt_b = format!("{base_json}\n");
             touch_alt_a = base_json;
         }
+
         matched += 1;
 
         if matched < target_files && service_idx % 10 != 0 {
             let dev_json = build_dev_appsettings_json(service_idx);
+
             write_counted(&dir.join("appsettings.Development.json"), &dev_json, &mut total_bytes)?;
             matched += 1;
         }
@@ -791,14 +849,18 @@ fn generate_policy_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
         } else {
             format!("rules_{file_idx}_policy.policy")
         };
+
         let content = build_policy_file(pkg_idx, file_idx);
         let path = root.join("policies").join(format!("pkg_{pkg_idx:03}")).join(filename);
+
         write_counted(&path, &content, &mut total_bytes)?;
+
         if matched == 0 {
             touch_file = path;
             touch_alt_b = format!("{content}// bench dirty\n");
             touch_alt_a = content;
         }
+
         matched += 1;
     }
 
@@ -818,11 +880,13 @@ fn build_policy_file(pkg_idx: usize, file_idx: usize) -> String {
         out,
         "// Policy definitions for package pkg_{pkg_idx:03}, file {file_idx}."
     );
+
     let _ = writeln!(out, "package pkg_{pkg_idx:03}\n");
     let _ = writeln!(out, "import \"core/roles\" as roles");
     let _ = writeln!(out, "import \"core/claims\" as claims");
 
     let unused_import = pkg_idx % 10 == 0 && file_idx == 0;
+
     if unused_import {
         let _ = writeln!(out, "import \"core/audit\" as audit");
         let _ = writeln!(out, "// audit.Record is commented out.");
@@ -837,6 +901,7 @@ fn build_policy_file(pkg_idx: usize, file_idx: usize) -> String {
         } else {
             format!("allow_f{file_idx}_r{rule_idx}")
         };
+
         let _ = writeln!(out, "rule {rule_name} {{");
         let _ = writeln!(out, "  description \"Checks principal access for slot {rule_idx}.\"");
         let _ = writeln!(out, "  permit roles.Reader");
@@ -864,12 +929,15 @@ fn generate_csharp_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
             .join("src")
             .join(format!("Mod{mod_idx:02}"))
             .join(format!("Endpoints{file_idx:02}.cs"));
+
         write_counted(&path, &content, &mut total_bytes)?;
+
         if matched == 0 {
             touch_file = path;
             touch_alt_b = format!("{content}// bench dirty\n");
             touch_alt_a = content;
         }
+
         matched += 1;
     }
 
@@ -881,6 +949,7 @@ fn generate_csharp_repo(root: &Path, target_files: usize) -> std::io::Result<Gen
         let path = root.join("src").join(dir).join(format!("Skipped{idx:02}.cs"));
         let content =
             format!("// Excluded fixture file {idx}.\nConsole.WriteLine(\"ignored\");\nvar now = DateTime.Now;\n");
+
         write_counted(&path, &content, &mut excluded_bytes)?;
     }
 
@@ -931,6 +1000,7 @@ fn build_csharp_file(mod_idx: usize, file_idx: usize) -> String {
     }
 
     let routes = 4;
+
     for r in 0..routes {
         let verb = match r % 4 {
             0 => "MapGet",
@@ -938,24 +1008,30 @@ fn build_csharp_file(mod_idx: usize, file_idx: usize) -> String {
             2 => "MapPut",
             _ => "MapDelete",
         };
+
         let path = if mod_idx % 10 == 0 && file_idx == 4 && r == 0 {
             format!("/mod-{mod_idx:02}/f0/r0")
         } else {
             format!("/mod-{mod_idx:02}/f{file_idx}/r{r}")
         };
+
         let handler = format!("HandleMod{mod_idx:02}F{file_idx}R{r}");
 
         let _ = write!(out, "        app.{verb}(\"{path}\", {handler})");
+
         if !(mod_idx % 12 == 0 && file_idx == 5 && r == 1) {
             let _ = write!(out, "\n            .WithTags(\"Mod{mod_idx:02}\")");
         }
+
         if !(mod_idx % 12 == 0 && file_idx == 5 && r == 2) {
             let _ = write!(out, "\n            .RequireAuthorization()");
         }
+
         let _ = writeln!(out, ";\n");
     }
 
     let _ = writeln!(out, "    }}\n}}");
+
     out
 }
 
@@ -1078,6 +1154,7 @@ fn generate_cross_fact_repo(root: &Path, target_files: usize) -> std::io::Result
 
         if matched < target_files {
             let tok_content = format!("// Tokens for c{cluster:03}.\ntoken base_{cluster}_{slot} \"/v1/c{cluster}\"\n");
+
             write_counted(&dir.join(format!("tok_{slot:02}.tok")), &tok_content, &mut total_bytes)?;
             matched += 1;
         }
@@ -1088,6 +1165,7 @@ fn generate_cross_fact_repo(root: &Path, target_files: usize) -> std::io::Result
             } else {
                 format!("// Docs.\ndoc entry_{cluster}_{slot}\n")
             };
+
             write_counted(&dir.join(format!("doc_{slot:02}.doc")), &doc_content, &mut total_bytes)?;
             matched += 1;
         }
@@ -1099,6 +1177,7 @@ fn generate_cross_fact_repo(root: &Path, target_files: usize) -> std::io::Result
             } else {
                 format!("// Cluster edge.\nedge n_{cluster}_{slot} -> n_{cluster}_{next_slot}\n")
             };
+
             write_counted(&dir.join(format!("dep_{slot:02}.dep")), &dep_content, &mut total_bytes)?;
             matched += 1;
         }
@@ -1125,15 +1204,18 @@ fn build_cross_service_file(cluster: usize, slot: usize) -> String {
         slot % 3,
         (slot + 1) % 8
     );
+
     let weight = if slot == 0 { 10 } else { 4 };
     let _ = writeln!(
         out,
         "endpoint entry_{cluster}_{slot} h_{cluster}_{slot} {weight} \"{{base_{cluster}_{slot}}}/items/{slot}\""
     );
+
     let _ = writeln!(
         out,
         "webhook hook_{cluster}_{slot} h_{cluster}_{slot} 2 \"{{base_{cluster}_{slot}}}/hooks/{slot}\""
     );
+
     out
 }
 

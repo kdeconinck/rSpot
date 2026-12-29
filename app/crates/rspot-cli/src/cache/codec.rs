@@ -29,6 +29,7 @@ pub(super) fn encode_index_refs<'a>(
 ) -> Vec<u8> {
     let entry_count = entries.len() + extra.len();
     let mut bytes = Vec::with_capacity(48 + entry_count * 128);
+
     bytes.extend_from_slice(MAGIC);
     write_u64(&mut bytes, def_digest.lo);
     write_u64(&mut bytes, def_digest.hi);
@@ -38,34 +39,42 @@ pub(super) fn encode_index_refs<'a>(
     for (path, header, eval) in entries {
         write_entry_eval(&mut bytes, path, *header, eval);
     }
+
     for (path, entry) in extra {
         write_entry(&mut bytes, path, entry);
     }
 
     let checksum = hash128(&bytes).lo;
+
     bytes.extend_from_slice(&checksum.to_le_bytes());
+
     bytes
 }
 
 /// Validates and decodes an index image when its checksum, magic, and definition namespace match.
 pub(super) fn decode_index(bytes: &[u8], def_digest: Digest128, def_len: u64) -> Option<EntryMap> {
     let (payload, checksum) = bytes.split_at_checked(bytes.len().checked_sub(8)?)?;
+
     if hash128(payload).lo.to_le_bytes() != checksum {
         return None;
     }
 
     let mut reader = Reader(payload);
+
     if reader.take(MAGIC.len())? != MAGIC {
         return None;
     }
+
     if reader.u64()? != def_digest.lo || reader.u64()? != def_digest.hi || reader.u64()? != def_len {
         return None;
     }
 
     let count = reader.u32()? as usize;
     let mut map: EntryMap = HashMap::with_capacity(count);
+
     for _ in 0..count {
         let (path, entry) = read_entry(&mut reader)?;
+
         map.entry(path).or_default().push(entry);
     }
 
@@ -86,11 +95,13 @@ fn write_entry(out: &mut Vec<u8>, path: &str, entry: &StoredEntry) {
     write_header(out, path, entry.header);
 
     write_u32(out, entry.payload.diagnostics.len() as u32);
+
     for diagnostic in &entry.payload.diagnostics {
         write_diagnostic(out, diagnostic);
     }
 
     write_u32(out, entry.payload.facts.len() as u32);
+
     for fact in &entry.payload.facts {
         write_fact(out, fact);
     }
@@ -99,11 +110,15 @@ fn write_entry(out: &mut Vec<u8>, path: &str, entry: &StoredEntry) {
 fn write_entry_eval(out: &mut Vec<u8>, path: &str, header: EntryHeader, eval: &SourceEval) {
     write_header(out, path, header);
     let diag_count = eval.diagnostics.iter().filter(|d| d.location.is_some()).count();
+
     write_u32(out, diag_count as u32);
+
     for diagnostic in &eval.diagnostics {
         write_eval_diagnostic(out, diagnostic);
     }
+
     write_u32(out, eval.facts.len() as u32);
+
     for fact in &eval.facts {
         write_eval_fact(out, fact);
     }
@@ -113,11 +128,13 @@ fn write_eval_diagnostic(out: &mut Vec<u8>, diagnostic: &rspot_core::Diagnostic)
     let Some(location) = diagnostic.location else {
         return;
     };
+
     let severity = match diagnostic.severity {
         Severity::Info => SEV_INFO,
         Severity::Warn => SEV_WARN,
         Severity::Error => SEV_ERROR,
     };
+
     write_u32(out, diagnostic.rule_id.0);
     out.push(severity);
     write_u32(out, location.span.start);
@@ -140,6 +157,7 @@ fn write_eval_fact(out: &mut Vec<u8>, fact: &rspot_core::FactInstance) {
     write_u32(out, fact.line);
     write_u32(out, fact.end_line);
     write_u32(out, fact.fields.len() as u32);
+
     for (name, value) in &fact.fields {
         write_field(out, name, value);
     }
@@ -154,16 +172,19 @@ fn read_entry(reader: &mut Reader<'_>) -> Option<(String, StoredEntry)> {
         lo: reader.u64()?,
         hi: reader.u64()?,
     };
+
     let stat = read_stat(reader)?;
 
     let diag_count = reader.u32()? as usize;
     let mut diagnostics = Vec::with_capacity(diag_count);
+
     for _ in 0..diag_count {
         diagnostics.push(read_diagnostic(reader, file_len)?);
     }
 
     let fact_count = reader.u32()? as usize;
     let mut facts = Vec::with_capacity(fact_count);
+
     for _ in 0..fact_count {
         facts.push(read_fact(reader, file_len)?);
     }
@@ -223,6 +244,7 @@ fn write_diagnostic(out: &mut Vec<u8>, diagnostic: &StoredDiagnostic) {
         Severity::Warn => SEV_WARN,
         Severity::Error => SEV_ERROR,
     };
+
     write_u32(out, diagnostic.rule_id);
     out.push(severity);
     write_u32(out, diagnostic.span.start);
@@ -258,6 +280,7 @@ fn read_diagnostic(reader: &mut Reader<'_>, file_len: u64) -> Option<StoredDiagn
         SEV_ERROR => Severity::Error,
         _ => return None,
     };
+
     let span = reader.span(file_len)?;
     let message = reader.text()?.to_string();
     let why = match reader.byte()? {
@@ -265,6 +288,7 @@ fn read_diagnostic(reader: &mut Reader<'_>, file_len: u64) -> Option<StoredDiagn
         1 => Some(reader.text()?.to_string()),
         _ => return None,
     };
+
     let fix = match reader.byte()? {
         0 => None,
         1 => Some(TextEdit {
@@ -291,6 +315,7 @@ fn write_fact(out: &mut Vec<u8>, fact: &StoredFact) {
     write_u32(out, fact.line);
     write_u32(out, fact.end_line);
     write_u32(out, fact.fields.len() as u32);
+
     for (name, value) in &fact.fields {
         write_field(out, name, value);
     }
@@ -325,6 +350,7 @@ fn read_fact(reader: &mut Reader<'_>, file_len: u64) -> Option<StoredFact> {
     let end_line = reader.u32()?;
     let count = reader.u32()? as usize;
     let mut fields = Vec::with_capacity(count);
+
     for _ in 0..count {
         let name = reader.text()?.to_string();
         let value = match reader.byte()? {
@@ -334,6 +360,7 @@ fn read_fact(reader: &mut Reader<'_>, file_len: u64) -> Option<StoredFact> {
             VAL_BOOL => Value::Bool(reader.bool()?),
             _ => return None,
         };
+
         fields.push((name, value));
     }
 
@@ -364,7 +391,9 @@ struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
     fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (head, rest) = self.0.split_at_checked(len)?;
+
         self.0 = rest;
+
         Some(head)
     }
 
@@ -382,27 +411,32 @@ impl<'a> Reader<'a> {
 
     fn u32(&mut self) -> Option<u32> {
         let bytes = self.take(4)?;
+
         Some(u32::from_le_bytes(bytes.try_into().ok()?))
     }
 
     fn u64(&mut self) -> Option<u64> {
         let bytes = self.take(8)?;
+
         Some(u64::from_le_bytes(bytes.try_into().ok()?))
     }
 
     fn i64(&mut self) -> Option<i64> {
         let bytes = self.take(8)?;
+
         Some(i64::from_le_bytes(bytes.try_into().ok()?))
     }
 
     fn text(&mut self) -> Option<&'a str> {
         let length = self.u32()? as usize;
+
         std::str::from_utf8(self.take(length)?).ok()
     }
 
     fn span(&mut self, file_len: u64) -> Option<Span> {
         let start = self.u32()?;
         let end = self.u32()?;
+
         if start > end || u64::from(end) > file_len {
             return None;
         }

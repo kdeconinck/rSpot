@@ -28,7 +28,9 @@ pub(super) fn load_files(path: &Path) -> Result<Vec<DefinitionFile>, String> {
         active: Vec::new(),
         loaded: BTreeSet::new(),
     };
+
     resolver.visit(path, None)?;
+
     Ok(resolver.files)
 }
 
@@ -53,34 +55,45 @@ struct Resolver {
 impl Resolver {
     fn visit(&mut self, path: &Path, site: Option<ImportSite<'_>>) -> Result<(), String> {
         let canonical = fs::canonicalize(path).map_err(|error| access_error(path, error, site))?;
+
         if let Some(start) = self.active.iter().position(|active| active == &canonical) {
             let chain = self.active[start..].iter().chain(std::iter::once(&canonical));
             let chain = chain
                 .map(|path| path.display().to_string())
                 .collect::<Vec<_>>()
                 .join(" -> ");
+
             let message = format!("import cycle: {chain}");
+
             if let Some(site) = site {
                 return Err(site.error(&message));
             }
+
             return Err(message);
         }
+
         if self.loaded.contains(&canonical) {
             return Ok(());
         }
+
         let file = read_file(path, site)?;
+
         self.active.push(canonical.clone());
+
         for import in &file.ast.imports {
             let imported = path.parent().unwrap_or_else(|| Path::new(".")).join(&import.value);
             let site = ImportSite {
                 file: &file,
                 span: import.span,
             };
+
             self.visit(&imported, Some(site))?;
         }
+
         self.active.pop();
         self.loaded.insert(canonical);
         self.files.push(file);
+
         Ok(())
     }
 }
@@ -88,6 +101,7 @@ impl Resolver {
 fn read_file(path: &Path, site: Option<ImportSite<'_>>) -> Result<DefinitionFile, String> {
     let text = fs::read_to_string(path).map_err(|error| access_error(path, error, site))?;
     let ast = parse_definition_file(&text).map_err(|err| format_span_error(path, &text, &err.message, err.span))?;
+
     Ok(DefinitionFile {
         path: path.into(),
         text,
@@ -97,5 +111,6 @@ fn read_file(path: &Path, site: Option<ImportSite<'_>>) -> Result<DefinitionFile
 
 fn access_error(path: &Path, error: std::io::Error, site: Option<ImportSite<'_>>) -> String {
     let message = format!("Cannot read '{}': {error}", path.display());
+
     site.map_or_else(|| format!("{message}."), |site| site.error(&message))
 }

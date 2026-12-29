@@ -36,11 +36,13 @@ pub fn split_top_level<'a>(text: &'a str, sep: &str, ignore: IgnoreRules<'_>) ->
     while cursor < inner.len() {
         if let Some(skip) = find_longest_skip(inner, cursor, ignore) {
             cursor = apply_skip(inner, cursor, skip, &mut interp_stack);
+
             continue;
         }
 
         if let Some(next_cursor) = try_step_interp(inner, cursor, &mut interp_stack) {
             cursor = next_cursor;
+
             continue;
         }
 
@@ -48,10 +50,12 @@ pub fn split_top_level<'a>(text: &'a str, sep: &str, ignore: IgnoreRules<'_>) ->
             push_trimmed_segment(&mut items, &inner[seg_start..cursor], ignore);
             cursor += sep.len();
             seg_start = cursor;
+
             continue;
         }
 
         let ch = inner[cursor..].chars().next().expect("cursor < inner.len()");
+
         update_depth(&mut depth, ch);
         cursor += ch.len_utf8();
     }
@@ -78,10 +82,12 @@ fn push_trimmed_segment<'a>(items: &mut Vec<&'a str>, segment: &'a str, ignore: 
 
     while cursor < segment.len() {
         let (next_cursor, significant) = advance_trim_cursor(segment, cursor, ignore, &mut interp_stack);
+
         if significant {
             first_start.get_or_insert(cursor);
             last_end = next_cursor;
         }
+
         cursor = next_cursor;
     }
 
@@ -98,11 +104,14 @@ fn advance_trim_cursor<'a>(
 ) -> (usize, bool) {
     if let Some(skip) = find_longest_skip(segment, cursor, ignore) {
         let is_comment = matches!(skip, SkipMatch::Comment(_));
+
         return (apply_skip(segment, cursor, skip, interp_stack), !is_comment);
     }
+
     if let Some(next_cursor) = try_step_interp(segment, cursor, interp_stack) {
         return (next_cursor, true);
     }
+
     let ch = segment[cursor..].chars().next().expect("cursor < segment.len()");
     (cursor + ch.len_utf8(), !ch.is_whitespace())
 }
@@ -189,6 +198,7 @@ mod tests {
                 end: "*/".to_string(),
             },
         ];
+
         let strings = [StringSpec {
             start: "\"".to_string(),
             end: "\"".to_string(),
@@ -215,6 +225,7 @@ mod tests {
                 end: "*/".to_string(),
             },
         ];
+
         let strings = [StringSpec {
             start: "\"".to_string(),
             end: "\"".to_string(),

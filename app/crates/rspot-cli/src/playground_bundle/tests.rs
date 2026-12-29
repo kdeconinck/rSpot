@@ -18,16 +18,21 @@ impl TempDir {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("rspot_pg_bundle_{label}_{}_{id}", std::process::id()));
+
         std::fs::create_dir_all(&root).unwrap();
+
         Self(root)
     }
 
     fn write(&self, rel: &str, text: &str) -> std::path::PathBuf {
         let full = self.0.join(rel);
+
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
+
         std::fs::write(&full, text).unwrap();
+
         full
     }
 }
@@ -56,6 +61,7 @@ fn diag(loaded: &LoadedDefinition, rule: &str, source: rspot_core::SourceId) -> 
         .chain(loaded.suite.require_any.iter().map(|r| r.id))
         .find(|&id| loaded.suite.interner.resolve(id) == rule)
         .unwrap();
+
     Diagnostic {
         rule_id,
         severity: Severity::Error,
@@ -77,9 +83,11 @@ fn build_single_file_rule_includes_only_flagged_source_file() {
         "rules.rspot",
         r#"source js from "*.js" { error NO_EVAL forbid "eval" message "m" }"#,
     );
+
     let loaded = load_definition(&def).unwrap();
     let mut sources = SourceTable::new();
     let flagged = sources.add("bad.js", "eval()");
+
     sources.add("clean.js", "const x = 1;");
     let diagnostics = [diag(&loaded, "NO_EVAL", flagged)];
 
@@ -89,6 +97,7 @@ fn build_single_file_rule_includes_only_flagged_source_file() {
 
     // Assert.
     let files: Vec<&str> = bundle.files.iter().map(|f| f.path.as_str()).collect();
+
     assert_eq!(files, vec!["bad.js"]);
     assert!(!bundle.cross_file);
 }
@@ -97,6 +106,7 @@ fn build_single_file_rule_includes_only_flagged_source_file() {
 fn build_imported_suite_keeps_relevant_folders_and_omits_unrelated_files() {
     // Arrange.
     let dir = TempDir::new("imports");
+
     dir.write("common/helpers.rspot", "define is_bad(x) = x == \"eval\"");
     dir.write(
         "policies/security.rspot",
@@ -105,14 +115,17 @@ fn build_imported_suite_keeps_relevant_folders_and_omits_unrelated_files() {
             "source js from \"*.js\" { error NO_EVAL forbid x:\"eval\" where is_bad(x) message \"m\" }",
         ),
     );
+
     dir.write(
         "policies/style.rspot",
         "source txt from \"*.txt\" { warn NO_TODO forbid \"TODO\" message \"m\" }",
     );
+
     let root = dir.write(
         "rules.rspot",
         "import \"policies/security.rspot\"\nimport \"policies/style.rspot\"\n",
     );
+
     let loaded = load_definition(&root).unwrap();
     let mut sources = SourceTable::new();
     let bad = sources.add("app.js", "eval()");
@@ -129,6 +142,7 @@ fn build_imported_suite_keeps_relevant_folders_and_omits_unrelated_files() {
         paths,
         vec!["rules.rspot", "common/helpers.rspot", "policies/security.rspot"]
     );
+
     assert_eq!(bundles.blobs[defs[0].id], "import \"policies/security.rspot\"\n");
     assert_eq!(files, vec!["app.js"]);
 }
@@ -137,19 +151,23 @@ fn build_imported_suite_keeps_relevant_folders_and_omits_unrelated_files() {
 fn build_sibling_dependency_adds_needed_file_to_entry_shim() {
     // Arrange.
     let dir = TempDir::new("sibling_dep");
+
     dir.write("common/helpers.rspot", "define is_bad(x) = x == \"eval\"");
     dir.write(
         "policies/security.rspot",
         "source js from \"*.js\" { error NO_EVAL forbid x:\"eval\" where is_bad(x) message \"m\" }",
     );
+
     dir.write(
         "policies/style.rspot",
         "source txt from \"*.txt\" { warn NO_TODO forbid \"TODO\" message \"m\" }",
     );
+
     let root = dir.write(
         "rules.rspot",
         "import \"common/helpers.rspot\"\nimport \"policies/security.rspot\"\nimport \"policies/style.rspot\"\n",
     );
+
     let loaded = load_definition(&root).unwrap();
     let mut sources = SourceTable::new();
     let bad = sources.add("app.js", "eval()");
@@ -165,6 +183,7 @@ fn build_sibling_dependency_adds_needed_file_to_entry_shim() {
         paths,
         vec!["rules.rspot", "common/helpers.rspot", "policies/security.rspot"]
     );
+
     assert_eq!(
         bundles.blobs[defs[0].id],
         "import \"policies/security.rspot\"\nimport \"common/helpers.rspot\"\n"
@@ -186,9 +205,11 @@ source doc from "*.doc" {
 error MISSING_DOC require api.Route matching doc.Doc on (name) message "Missing doc."
 "#,
     );
+
     let loaded = load_definition(&def).unwrap();
     let mut sources = SourceTable::new();
     let api = sources.add("users.api", "route users");
+
     sources.add("other.doc", "doc orders");
     sources.add("unrelated.txt", "hello");
     let diagnostics = [diag(&loaded, "MISSING_DOC", api)];
@@ -217,11 +238,13 @@ source doc from "*.doc" { fact Doc match "doc" name:ident }
 error MISSING_DOC require api.Route matching doc.Doc on (name) message "m"
 "#,
     );
+
     dir.write("users.api", "route users");
     dir.write("orders.doc", "doc orders");
     let loaded = load_definition(&def).unwrap();
     let mut sources = SourceTable::new();
     let api = sources.add("users.api", "route users");
+
     sources.add("orders.doc", "");
     let diagnostics = [diag(&loaded, "MISSING_DOC", api)];
 
@@ -248,11 +271,14 @@ fn build_over_entry_limit_prioritizes_flagged_file_and_records_omitted() {
   error DUP unique Item by (name) message "dup"
 }"#,
     );
+
     let loaded = load_definition(&def).unwrap();
     let mut sources = SourceTable::new();
+
     for idx in 0..105 {
         sources.add(format!("f{idx:03}.txt"), "dup");
     }
+
     let flagged = rspot_core::SourceId(104);
     let diagnostics = [diag(&loaded, "DUP", flagged)];
 

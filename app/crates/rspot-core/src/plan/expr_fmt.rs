@@ -141,6 +141,7 @@ fn format_binary(left: &ExprAst, right: &ExprAst, fmt: BinaryFmt) -> String {
         fmt.op,
         format_expr_prec(right, fmt.prec + 1)
     );
+
     wrap_prec(fmt.parent_prec, fmt.prec, text)
 }
 
@@ -151,6 +152,7 @@ fn format_cmp(op: CmpOp, left: &ExprAst, right: &ExprAst, parent_prec: u8) -> St
         cmp_symbol(op),
         format_expr_prec(right, 4)
     );
+
     wrap_prec(parent_prec, 3, text)
 }
 
@@ -158,6 +160,7 @@ fn format_in(value: &ExprAst, items: &[ExprAst], negated: bool, parent_prec: u8)
     let kw = if negated { "not in" } else { "in" };
     let list: Vec<String> = items.iter().map(|item| format_expr_prec(item, 4)).collect();
     let text = format!("{} {kw} ({})", format_expr_prec(value, 4), list.join(", "));
+
     wrap_prec(parent_prec, 3, text)
 }
 
@@ -176,6 +179,7 @@ fn format_method_call(receiver: &ExprAst, method: crate::StringMethod, args: &[E
 
 fn format_contains(target: &str, pattern: &[PatternItemAst], negated: bool) -> String {
     let kw = if negated { "does not contain" } else { "contains" };
+
     format!("{target} {kw} ({})", format_pattern_list(pattern))
 }
 
@@ -197,6 +201,7 @@ fn format_quantify(fmt: QuantifyFmt<'_>) -> String {
         QuantifierKind::Any => "any",
         QuantifierKind::None => "none",
     };
+
     format!(
         "{kw} {} in {} by {} ({})",
         fmt.var,
@@ -224,6 +229,7 @@ fn format_resolve(fmt: ResolveFmt<'_>) -> String {
         fmt.key,
         fmt.value,
     );
+
     match (fmt.open, fmt.close) {
         (Some(open), Some(close)) => format!("{base}, {}, {})", quote_string(&open.value), quote_string(&close.value)),
         _ => format!("{base})"),
@@ -258,11 +264,15 @@ fn format_query(query: &crate::CrossFactQueryAst) -> String {
         crate::JoinRelation::SameLine => "same line as",
         crate::JoinRelation::Adjacent => "adjacent to",
     };
+
     let target = format!("{}.{}", query.target.source_name, query.target.fact_name);
+
     if query.on.is_empty() {
         return format!("{rel} {target}");
     }
+
     let pairs: Vec<String> = query.on.iter().map(format_key_pair).collect();
+
     format!("{rel} {target} on ({})", pairs.join(", "))
 }
 
@@ -283,6 +293,7 @@ fn format_pattern_item(item: &PatternItemAst) -> String {
         PatternItemAst::Seq(items) => items.iter().map(format_pattern_item).collect::<Vec<_>>().join(" "),
         PatternItemAst::Alt(branches) => {
             let parts: Vec<String> = branches.iter().map(format_pattern_item).collect();
+
             format!("({})", parts.join(" | "))
         }
         PatternItemAst::Optional(inner) => format!("{}?", format_pattern_item(inner)),
@@ -291,10 +302,12 @@ fn format_pattern_item(item: &PatternItemAst) -> String {
         PatternItemAst::Capture { name, inner, .. } => format!("{name}:{}", format_pattern_item(inner)),
         PatternItemAst::Lookahead { negated, inner, .. } => {
             let prefix = if *negated { "not followed by" } else { "followed by" };
+
             format!("{prefix} {}", format_pattern_item(inner))
         }
         PatternItemAst::Lookbehind { negated, inner, .. } => {
             let prefix = if *negated { "not preceded by" } else { "preceded by" };
+
             format!("{prefix} {}", format_pattern_item(inner))
         }
     }
@@ -302,7 +315,9 @@ fn format_pattern_item(item: &PatternItemAst) -> String {
 
 fn quote_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
+
     out.push('"');
+
     for ch in text.chars() {
         match ch {
             '"' => out.push_str("\\\""),
@@ -313,7 +328,9 @@ fn quote_string(text: &str) -> String {
             other => out.push(other),
         }
     }
+
     out.push('"');
+
     out
 }
 

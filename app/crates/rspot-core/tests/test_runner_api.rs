@@ -98,6 +98,7 @@ fn test_failure_display_formats_all_variants() {
 
     // Assert.
     let expected: Vec<String> = cases.iter().map(|(_, msg)| (*msg).to_string()).collect();
+
     assert_eq!(actual, expected);
 }
 
@@ -242,6 +243,7 @@ test "Missing allow" {
   file "a.svc" = """
     item orders
   """;
+
   file "a.cfg" = """
     allow users
   """;
