@@ -29,6 +29,7 @@ pub fn evaluate_require_any(
             location: None,
             message: rule.message.render_values(&empty),
             why: rule.why.as_ref().map(|tpl| tpl.render_values(&empty)),
+            fix: None,
         });
     }
 

@@ -17,6 +17,7 @@ fn fixture(text: &str, span: Span) -> (Vec<Diagnostic>, SourceTable, Interner) {
         location: Some(rspot_core::DiagnosticLocation { source, span }),
         message: "Resolve this.".into(),
         why: None,
+        fix: None,
     }];
     (diagnostics, sources, interner)
 }

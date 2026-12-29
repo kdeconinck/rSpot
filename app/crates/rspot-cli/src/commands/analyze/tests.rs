@@ -221,6 +221,7 @@ fn format_grouped_by_file_groups_and_dims_descriptions() {
             }),
             message: "Missing check.".to_string(),
             why: None,
+            fix: None,
         },
         Diagnostic {
             rule_id: interner.intern("HINT"),
@@ -231,6 +232,7 @@ fn format_grouped_by_file_groups_and_dims_descriptions() {
             }),
             message: "Check style.".to_string(),
             why: None,
+            fix: None,
         },
     ];
 
@@ -277,6 +279,7 @@ fn format_grouped_by_diagnostic_orders_errors_before_warnings() {
             }),
             message: "Warn msg.".to_string(),
             why: None,
+            fix: None,
         },
         Diagnostic {
             rule_id: interner.intern("REQ"),
@@ -287,6 +290,7 @@ fn format_grouped_by_diagnostic_orders_errors_before_warnings() {
             }),
             message: "Error msg.".to_string(),
             why: None,
+            fix: None,
         },
     ];
 

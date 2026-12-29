@@ -65,6 +65,7 @@ fn diag(loaded: &LoadedDefinition, rule: &str, source: rspot_core::SourceId) -> 
         }),
         message: "msg".into(),
         why: None,
+        fix: None,
     }
 }
 

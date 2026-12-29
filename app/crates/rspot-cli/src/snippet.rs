@@ -124,6 +124,7 @@ mod tests {
             location: Some(rspot_core::DiagnosticLocation { source, span }),
             message: "Remove TODO.".into(),
             why: None,
+            fix: None,
         };
 
         (sources, diagnostic)

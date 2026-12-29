@@ -416,6 +416,7 @@ impl DeferredRuleRunner<'_> {
                 }),
                 message: self.rule.message.render_values(&values),
                 why: self.rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+                fix: None,
             });
         }
     }

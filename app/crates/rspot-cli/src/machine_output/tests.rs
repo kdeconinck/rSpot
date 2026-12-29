@@ -32,6 +32,7 @@ fn reports() -> (Vec<Diagnostic>, SourceTable, Interner) {
             location: Some(rspot_core::DiagnosticLocation { source, span }),
             message: message.into(),
             why: why.map(String::from),
+            fix: None,
         })
         .collect();
     (diagnostics, sources, interner)
@@ -377,6 +378,7 @@ fn format_github_special_characters_escapes_property_delimiters() {
         }),
         message: "msg".into(),
         why: None,
+        fix: None,
     }];
 
     // Act.
@@ -404,6 +406,7 @@ fn format_github_path_prefix_normalizes_separators() {
         }),
         message: "msg".into(),
         why: None,
+        fix: None,
     }];
 
     // Act.

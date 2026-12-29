@@ -69,6 +69,7 @@ fn result(file: &SourceFile) -> SourceEval {
             }),
             message: "Unicode: é\nmessage".into(),
             why: Some("".into()),
+            fix: None,
         }],
         facts: vec![FactInstance {
             fact_name: "Item".into(),

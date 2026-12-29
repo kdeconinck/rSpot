@@ -182,6 +182,7 @@ fn decode_diagnostics(stored_diags: Vec<StoredDiagnostic>, target: &DecodeTarget
             }),
             message: stored.message,
             why: stored.why,
+            fix: None,
         });
     }
     Some(diagnostics)

@@ -297,6 +297,7 @@ source Code from "**/*.cs" {
             }),
             message: "m".to_string(),
             why: None,
+            fix: None,
         },
         Diagnostic {
             rule_id: interner.intern("NO_FIXME"),
@@ -307,6 +308,7 @@ source Code from "**/*.cs" {
             }),
             message: "m".to_string(),
             why: None,
+            fix: None,
         },
         Diagnostic {
             rule_id: interner.intern("NO_TODO"),
@@ -317,6 +319,7 @@ source Code from "**/*.cs" {
             }),
             message: "m".to_string(),
             why: None,
+            fix: None,
         },
     ];
 

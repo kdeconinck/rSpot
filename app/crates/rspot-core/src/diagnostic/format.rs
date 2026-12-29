@@ -44,6 +44,7 @@ mod tests {
             }),
             message: message.to_string(),
             why: None,
+            fix: None,
         };
 
         (diagnostic, sources)

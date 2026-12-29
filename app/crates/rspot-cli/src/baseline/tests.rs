@@ -35,6 +35,7 @@ fn make_diag(
         }),
         message: message.to_string(),
         why: None,
+        fix: None,
     }
 }
 

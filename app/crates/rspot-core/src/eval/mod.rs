@@ -9,6 +9,7 @@ mod derive;
 mod error;
 mod fact_instance;
 mod facts;
+mod fix;
 mod forbid;
 mod group;
 mod inspect_trace;
@@ -31,6 +32,9 @@ pub use derive::{evaluate_derives, evaluate_queries};
 pub use error::EvalError;
 pub use fact_instance::FactInstance;
 pub use facts::extract_facts;
+pub use fix::{
+    EditPassResult, FixOptions, FixOutcome, FixStatus, apply_edits, apply_fixes_to_source, apply_fixes_to_source_with,
+};
 pub(crate) use forbid::{MatchCtx, StartFilter, StreamCache, match_from};
 pub use forbid::{SourceEval, evaluate_forbid, evaluate_source, evaluate_source_with_facts, parse_source};
 pub use group::evaluate_groups;

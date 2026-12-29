@@ -119,6 +119,7 @@ fn build_query_diagnostic(rule: &QueryRule, fact: &FactInstance, values: &BTreeM
         }),
         message: rule.message.render_values(values),
         why: rule.why.as_ref().map(|tpl| tpl.render_values(values)),
+        fix: None,
     }
 }
 

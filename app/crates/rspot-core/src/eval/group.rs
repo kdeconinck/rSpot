@@ -117,6 +117,7 @@ fn build_group_diagnostic(
         }),
         message: rule.message.render_values(values),
         why: rule.why.as_ref().map(|tpl| tpl.render_values(values)),
+        fix: None,
     }
 }
 

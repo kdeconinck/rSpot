@@ -28,10 +28,11 @@ pub use def_parser::{
     StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
     parse_definition, parse_definition_file,
 };
-pub use diagnostic::{Diagnostic, DiagnosticLocation, Severity, format_diagnostic};
+pub use diagnostic::{Diagnostic, DiagnosticLocation, Severity, TextEdit, format_diagnostic};
 pub use eval::{
-    EvalError, FactInstance, GroupTrace, JoinTrace, JoinTraceEntry, MatchedStep, ParseReport, ParseTrace, RuleMatch,
-    SourceEval, SuppressedDiagnostic, Suppression, SuppressionTarget, TracedFactMatch, TracedRuleMatch, UniqueBucket,
+    EditPassResult, EvalError, FactInstance, FixOptions, FixOutcome, FixStatus, GroupTrace, JoinTrace, JoinTraceEntry,
+    MatchedStep, ParseReport, ParseTrace, RuleMatch, SourceEval, SuppressedDiagnostic, Suppression, SuppressionTarget,
+    TracedFactMatch, TracedRuleMatch, UniqueBucket, apply_edits, apply_fixes_to_source, apply_fixes_to_source_with,
     collect_suppressions, evaluate_cross_plan, evaluate_cross_plan_with_liveness, evaluate_deferred_fact_rules,
     evaluate_derives, evaluate_forbid, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_require_any,
     evaluate_source, evaluate_source_with_facts, evaluate_unique, extract_facts, filter_suppressed_diagnostics,

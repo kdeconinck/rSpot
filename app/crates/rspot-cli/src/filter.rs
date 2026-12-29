@@ -225,6 +225,7 @@ mod tests {
             }),
             message: "m".to_string(),
             why: None,
+            fix: None,
         }
     }
 

@@ -167,6 +167,7 @@ fn build_join_diagnostic(rule: &JoinRule, fact: &FactInstance, parent: Option<&F
         }),
         message: rule.message.render_values(&values),
         why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+        fix: None,
     }
 }
 

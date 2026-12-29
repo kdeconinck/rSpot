@@ -6,6 +6,16 @@
 use super::Severity;
 use crate::{SourceId, Span, Symbol};
 
+/// Single replacement edit attached to a [`Diagnostic`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEdit {
+    /// Byte-offset span in the diagnostic's source file to replace.
+    pub span: Span,
+
+    /// Replacement text inserted at `span` (empty string deletes `span`).
+    pub replacement: String,
+}
+
 /// Source location attached to a [`Diagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiagnosticLocation {
@@ -33,4 +43,7 @@ pub struct Diagnostic {
 
     /// Optional explanation describing why the rule fired or how to fix it.
     pub why: Option<String>,
+
+    /// Optional single-edit autofix for this diagnostic.
+    pub fix: Option<TextEdit>,
 }

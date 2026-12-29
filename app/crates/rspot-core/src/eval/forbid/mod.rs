@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::EvalError;
 use crate::{
-    Diagnostic, EvalCtx, FactInstance, ForbidRule, IgnoreRules, ParseReport, RuleStep, SourceFile, SourcePlan, Span,
-    TokenStream, Value,
+    Diagnostic, EvalCtx, FactInstance, FixAction, FixSpec, ForbidRule, IgnoreRules, ParseReport, RuleStep, SourceFile,
+    SourcePlan, Span, TextEdit, TokenStream, Value,
 };
 
 use collect::{ForbidScan, collect_matches};
@@ -70,8 +70,39 @@ fn evaluate_forbid_with_context(scan: ForbidScan<'_>, errors: &mut Vec<EvalError
             }),
             message: rule.message.render(&matched.captures, file.text()),
             why: rule.why.as_ref().map(|tpl| tpl.render(&matched.captures, file.text())),
+            fix: rule
+                .fix
+                .as_ref()
+                .map(|spec| resolve_fix_edit(spec, matched.span, &matched.captures, file.text())),
         })
         .collect()
+}
+
+fn resolve_fix_edit(spec: &FixSpec, match_span: Span, captures: &BTreeMap<String, Span>, source: &str) -> TextEdit {
+    let target_span = spec
+        .target
+        .as_ref()
+        .and_then(|name| captures.get(name).copied())
+        .unwrap_or(match_span);
+
+    match &spec.action {
+        FixAction::Replace(template) => TextEdit {
+            span: target_span,
+            replacement: template.render(captures, source),
+        },
+        FixAction::Before(template) => TextEdit {
+            span: Span::new(target_span.start, target_span.start),
+            replacement: template.render(captures, source),
+        },
+        FixAction::After(template) => TextEdit {
+            span: Span::new(target_span.end, target_span.end),
+            replacement: template.render(captures, source),
+        },
+        FixAction::Delete => TextEdit {
+            span: target_span,
+            replacement: String::new(),
+        },
+    }
 }
 
 /// Evaluates all lowered rules on `file`, reusing cached token streams for a single pass per token set.
@@ -331,6 +362,7 @@ fn build_fact_diagnostic(
         location: Some(crate::DiagnosticLocation { source, span }),
         message: rule.message.render_values(values),
         why: rule.why.as_ref().map(|tpl| tpl.render_values(values)),
+        fix: None,
     }
 }
 
