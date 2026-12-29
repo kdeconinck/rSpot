@@ -5,6 +5,9 @@ rules. Use this page for exact syntax after following the [debugger lab](debugge
 
 ## Imports
 
+**When to use it:** Split a growing policy suite into reusable rule files (shared standards, language checks, and tests)
+without duplicating definitions. [Try in playground →][pg-modular]
+
 ```rspot
 import "rules/config.rspot"
 import "rules/application.rspot";
@@ -21,6 +24,9 @@ import "rules/application.rspot";
 - Changing any imported file invalidates cached analysis results.
 
 ## Sources and file selection
+
+**When to use it:** Scan different file types in separate passes and keep build artifacts, generated code, or test
+folders out of noisy rules. [Try in playground →][pg-exclude-generated]
 
 A `.rspot` file can contain one or more `source` blocks. Each `source` scans matching files in a single pass:
 
@@ -40,6 +46,9 @@ source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/*
 - Symlinked files and directories are skipped during directory walks.
 
 ## Comments and strings
+
+**When to use it:** Stop prose inside comments or string literals from causing false positives while still checking
+code inside interpolated holes (`$"...{expr}"` or `` `...${expr}` ``). [Try in playground →][pg-ignore-strings]
 
 Inside a `source` block:
 
@@ -72,6 +81,9 @@ Inside a `source` block, you can mix inline literals with built-in classes, cust
 
 ### Built-In Token Classes
 
+**When to use it:** Match structured code shapes (identifiers, numbers, strings, line breaks, and balanced `()`, `{}`,
+`[]`) without writing character-level regexes. [Try in playground →][pg-timeout-limits]
+
 | Token | Matches |
 | --- | --- |
 | `ident` | Identifiers (letters, digits, `_`) |
@@ -83,6 +95,9 @@ Inside a `source` block, you can mix inline literals with built-in classes, cust
 | `brackets` | Balanced `[...]` group (ignoring comments/strings inside) |
 
 ### Custom `token` Declarations
+
+**When to use it:** Match lexical formats that built-in tokens do not cover, such as hardcoded hexadecimal secrets,
+version strings, or single-line text. [Try in playground →][pg-hex-secrets]
 
 ```rspot
 token hex = '0' 'x' ('0'..'9' | 'a'..'f' | 'A'..'F')+
@@ -123,6 +138,10 @@ Supported rule forms:
 
 ### 1. `forbid` (pattern match inside one file)
 
+**When to use it:** Flag a self-contained banned pattern inside one file without storing cross-file records. Add a
+nested `match` to inspect inside balanced delimiters, or `report <capture>` to underline only the offending token.
+[First rule →][pg-todo] · [Nested `match` →][pg-empty-justifications] · [`report` →][pg-highlight-offender]
+
 ```rspot
 warn NO_CONSOLE_LOG
   forbid "console" "." "log" "(" ... ")"
@@ -158,6 +177,9 @@ or templates.
 
 ### 2. `fact` & `for each` (structured extraction + rules)
 
+**When to use it:** Extract named records once when you need computed flags, duplicate detection, counts, or joins
+with other files instead of a one-off `forbid` match. [Try in playground →][pg-routes]
+
 ```rspot
 fact Route match verb:ident path:str chain:("." ident "(" str ")")* {
   has_tag = chain contains ".WithTags("
@@ -188,6 +210,9 @@ deferred cross-fact computed fields expose all 9 fields. `unique` rules do not e
 `for each` rules expose `end_line` only when their `where` filter uses cross-fact expressions, and local computed
 fields only expose `file.path`, `file.dir`, `file.name`, and `file.ext`.
 
+**When to use `start` / `end`:** Compare fact order on the same line numerically — text `span` sorts `"7..14"` after
+`"15..24"`, whereas integer `start` compares `7 < 15`. [Try in playground →][pg-same-line-order]
+
 Computed fields can read `file.path`, `file.dir`, `file.name`, and `file.ext`, for example to derive a join key:
 
 ```rspot
@@ -199,6 +224,11 @@ fact Settings match "settings" braces {
 Computed fields on `fact` and `derive` rules (and `where` clauses on `derive` and top-level `for each` rules) can
 also query other facts across files and sources using join relations (`matching ... on (...)`, `within`, `before`,
 `after`, `same line as`, `adjacent to`):
+
+**When to use cross-fact expressions:** Enrich each fact with metadata from another file (like owner, doc count, peer
+weight total, or expanded config values) without materializing a separate `derive` set.
+[`exists` / `count` / `lookup` →][pg-enrich-endpoints] · [`sum` →][pg-pool-weights] ·
+[`resolve` →][pg-expand-placeholders]
 
 ```rspot
 fact Route match verb:ident path:ident handler:ident {
@@ -236,12 +266,18 @@ fact Route match verb:ident path:ident handler:ident {
 A `fact` can also end with a nested `match` on its last balanced group. One fact is extracted per inner match, with
 the outer and inner captures as fields:
 
+**When to use nested `match`:** Emit one record per entry inside a balanced config object or attribute list (such as
+JSON feature flags) without matching outside that block. [Try in playground →][pg-empty-justifications]
+
 ```rspot
 fact Override match "\"feature_flags\"" ":" braces match (key:str ":")
 ```
 
 Use `per file` instead of `match <pattern>` to emit exactly one fact for every matching file — including empty files
 and files containing only ignored comments — anchored at line `1` with an empty span (`0..0`):
+
+**When to use `per file`:** Verify that companion files exist (such as a `README.md` per service or a repo-level
+`LICENSE`) even when the file has no tokens to match. [Try in playground →][pg-per-file-facts]
 
 ```rspot
 source Readme from "**/README.md" {
@@ -257,6 +293,9 @@ as a fact or capture name.
 
 ### 3. `unique` (duplicate detection across files in a source)
 
+**When to use it:** Catch duplicate declarations across files in the same directory or repo, such as repeated rule
+names, route registrations, or config keys. [Try in playground →][pg-duplicate-rules]
+
 ```rspot
 error DUPLICATE_RULE
   unique Rule by (file.dir, name)
@@ -267,6 +306,10 @@ Keys can be captured fields, computed fields, or dotted metadata fields like `fi
 on `unique` rules can only reference fields listed in `by (...)`.
 
 ### 4. Top-level Joins (`require` / `forbid matching`)
+
+**When to use it:** Use `require matching` when every fact needs a counterpart (companion config files, used imports).
+Use `forbid matching` to block references listed in a central deprecation or denylist file.
+[Companion config →][pg-config] · [Unused imports →][pg-unused-imports] · [Denylist →][pg-deprecated-helpers]
 
 Placed **outside** `source` blocks so they run after all referenced sources finish parsing:
 
@@ -287,6 +330,9 @@ expressions, which accept `left_key == right_key`). Templates on `matching` join
 the `on (...)` key fields.
 
 Use a positional relation instead of `matching ... on (...)` to relate facts within the same file:
+
+**When to use positional relations:** Enforce containment (`within`), declaration order (`before`/`after`), or line
+proximity (`same line as`/`adjacent to`) between two constructs in the same file.
 
 | Relation | Matches when (same `file.path`) | Playground |
 | --- | --- | --- |
@@ -312,6 +358,9 @@ its fields (bare names, plus `file.*`, `line`, `end_line`, `span`, and `parent.*
 `unless same line as`, `unless adjacent to`) skip it when a matching right fact exists. A left fact matching any
 `unless` clause is skipped, for `require` and `forbid` alike:
 
+**When to use `unless`:** Carve out narrow, explicit waivers on join rules (such as `OPTIONS` routes, waiver files, or
+generated blocks) without weakening the rule for everything else. [Try in playground →][pg-rule-exemptions]
+
 ```rspot
 error UNDOCUMENTED
   require Api.Endpoint matching Docs.Doc on (verb, path)
@@ -322,6 +371,10 @@ error UNDOCUMENTED
 ```
 
 ### 5. Top-level Grouping & Counting (`group ... by (...)`)
+
+**When to use it:** Enforce quotas, minimum coverage, or numeric totals per folder, service, or composite key — such
+as 1–2 allow rules per package or traffic weights summing to 100.
+[`count()` →][pg-package-quotas] · [`sum()` →][pg-pool-weights]
 
 Placed **outside** `source` blocks to aggregate facts across files and sources after fact extraction finishes:
 
@@ -352,6 +405,9 @@ warn TOO_MANY_ALLOWS
 
 ### 6. Repository-level Presence (`require any`)
 
+**When to use it:** Ensure at least one required artifact exists somewhere in the repository (such as a `LICENSE`,
+`SECURITY.md`, or CI workflow), reporting once under `Repository` when missing. [Try in playground →][pg-require-any]
+
 Placed **outside** `source` blocks to report once when a fact has zero instances across the repository:
 
 ```rspot
@@ -373,6 +429,10 @@ error MISSING_LICENSE
 - Inline tests assert it with `expect RULE` (without `at <line>`).
 
 ### 7. Derived Joins & Fact Chaining (`derive`, `left join`, top-level `for each`)
+
+**When to use it:** Use `join` to chain 3+ sources into a reusable fact set (e.g., route → handler → service). Use
+`left join` when unmatched left rows must stay visible so you can flag missing targets with `!<alias>.matched`.
+[`join` →][pg-route-to-service] · [`left join` →][pg-missing-handlers]
 
 Placed **outside** `source` blocks to materialize new facts from inner (`join`) or left outer (`left join`) joins,
 chain three or more facts together, and query any extracted or derived fact with top-level `for each`:
@@ -411,6 +471,9 @@ error BAD_ROUTE_SERVICE
 Use `transitive` to compute cycle-safe reachability (1+ hops) over a fact set for cycle detection and indirect layer
 violations:
 
+**When to use `transitive`:** Find circular dependencies, forbidden indirect imports across layers (e.g., domain →
+application → infra), or multi-hop ownership chains. [Try in playground →][pg-circular-deps]
+
 ```rspot
 derive Dep.Cycles from Dep.Edge
   transitive on (to == from) as end
@@ -437,6 +500,10 @@ error CIRCULAR_DEP
   before computing reachability).
 
 Use `union` to combine facts with the same field names from multiple sources (or derived facts) into one set:
+
+**When to use `union`:** Merge identically shaped records from different languages or layers (such as C#, Rego, and
+Terraform permissions) so a single `group`, `unique`, or `for each` rule covers them all.
+[Try in playground →][pg-union-permissions]
 
 ```rspot
 derive All.Permission from CSharp.Permission
@@ -503,43 +570,55 @@ Precedence (highest to lowest):
 
 #### Operator Use-Cases and Playground Examples
 
-| Operator | Use-case | Playground |
+Choose the right operator for the task:
+
+- **Equality vs sets:** Use `==` / `!=` for one value; use `in` / `not in` for allowlists and denylists.
+- **Presence vs count vs substring:** Use `contains` for a token pattern inside a capture, `count(target, <pattern>)`
+  when you need a threshold, and `.includes("...")` for plain text inside a string.
+- **Templates vs expansion:** Use `format()` for known local fields; use `resolve()` to expand nested `${var}`
+  placeholders from another source.
+- **Group vs peer totals:** Use `sum(field)` inside `group ... by` for a bucket total; use `sum(<relation>, field)` on
+  a fact to total matching peers (excluding itself).
+- **Inline lookup vs `derive`:** Use `lookup()` to attach one field without creating a new fact set; use
+  `derive ... join` / `left join` to chain multiple hops or keep unmatched rows for downstream rules.
+
+| Operator | When to use it | Playground |
 | --- | --- | --- |
-| `==` | Flag `env = "dev"` left in a production config. | [Try it →][pg-comparisons] |
-| `!=` | Reject any `mode` value other than `"strict"`. | [Try it →][pg-comparisons] |
-| `<` | Flag `retries < 1` numerically (including `000`). | [Try it →][pg-comparisons] |
-| `<=` | Catch `backoff_ms <= 50` at the lower bound. | [Try it →][pg-comparisons] |
-| `>` | Flag `timeout_ms > 5000` over the safe limit. | [Try it →][pg-comparisons] |
-| `>=` | Reject `workers >= 64` at the pool ceiling. | [Try it →][pg-comparisons] |
-| `+` (integers) | Compute inclusive line counts with `(end_line - line) + 1`. | [Try it →][pg-block-length] |
-| `-` (integers) | Measure function span with `r.end_line - r.line > 5`. | [Try it →][pg-block-length] |
-| `+` (strings) | Join verb and path into a label (`verb + " " + path.unquote()`). | [Try it →][pg-route-labels] |
-| `format(...)` | Interpolate `{expr}` while leaving plain `{id}` strings literal. | [Try it →][pg-route-labels] |
-| `!` | Negate a predicate to flag routes missing `.RequireAuth()`. | [Try it →][pg-booleans] |
-| `&&` | Require both a sensitive path and missing auth before flagging. | [Try it →][pg-booleans] |
-| `\|\|` | Match either `/admin` or `/internal` (or `POST` or `DELETE`). | [Try it →][pg-booleans] |
-| `in (...)` | Denylist `trace` and `debug` log levels in production. | [Try it →][pg-allowed-regions] |
-| `not in (...)` | Allowlist approved cloud deployment regions. | [Try it →][pg-allowed-regions] |
-| `contains` | Check that an async signature includes `CancellationToken`. | [Try it →][pg-async-without-await] |
-| `does not contain` | Flag routes whose call chain omits `.WithTags(`. | [Try it →][pg-routes] |
-| `count(target, <pattern>)` | Count `await` or `if` tokens inside a method body. | [Try it →][pg-async-without-await] |
-| `all <var> in <t> by "<sep>"` | Check every top-level parameter has a type name. | [Try it →][pg-method-parameters] |
-| `any <var> in <t> by "<sep>"` | Flag methods with an untyped `object` parameter. | [Try it →][pg-method-parameters] |
-| `none <var> in <t> by "<sep>"` | Ensure zero parameters contain `rawsql`. | [Try it →][pg-method-parameters] |
-| `item(<t>, "<sep>", index)` | Read the first (`0`) or last (`-1`) parameter. | [Try it →][pg-method-parameters] |
-| `item_count(<t>, "<sep>")` | Cap parameters at 4 while ignoring nested `<>`/`()`. | [Try it →][pg-method-parameters] |
-| `exists <relation> ...` | Check whether a route has a matching `Docs.Doc`. | [Try it →][pg-enrich-endpoints] |
-| `count(<relation> ...)` | Attach the number of doc entries matching each route. | [Try it →][pg-enrich-endpoints] |
-| `sum(<relation> ..., field)` | Total peer backend traffic weights (excluding self). | [Try it →][pg-pool-weights] |
-| `lookup(<relation> ..., field)` | Pull a handler's team from `Owners.Owner`. | [Try it →][pg-enrich-endpoints] |
-| `resolve(...)` | Recursively expand `${env}` and `${host}` URL placeholders. | [Try it →][pg-expand-placeholders] |
-| `count()` | Cap the number of `Allow` rules per package directory. | [Try it →][pg-package-quotas] |
-| `count(Source.Fact)` | Flag package directories that have zero `Allow` rules. | [Try it →][pg-package-quotas] |
-| `sum(field)` | Verify backend weights in each routing pool total `100`. | [Try it →][pg-pool-weights] |
+| `==` | Require or ban one exact value (e.g., flag `env = "dev"` in prod). | [Try it →][pg-comparisons] |
+| `!=` | Enforce a single required value (e.g., require `mode = "strict"`). | [Try it →][pg-comparisons] |
+| `<` | Enforce a numeric floor (e.g., flag `retries < 1`, even `000`). | [Try it →][pg-comparisons] |
+| `<=` | Catch values at or below a minimum (e.g., `backoff_ms <= 50`). | [Try it →][pg-comparisons] |
+| `>` | Enforce a numeric ceiling (e.g., flag `timeout_ms > 5000`). | [Try it →][pg-comparisons] |
+| `>=` | Catch values at or above a limit (e.g., `workers >= 64`). | [Try it →][pg-comparisons] |
+| `+` (integers) | Add integer counts or offsets (e.g., `(end_line - line) + 1`). | [Try it →][pg-block-length] |
+| `-` (integers) | Measure span sizes or deltas (e.g., `r.end_line - r.line > 5`). | [Try it →][pg-block-length] |
+| `+` (strings) | Concatenate labels from captures (`verb + " " + path.unquote()`). | [Try it →][pg-route-labels] |
+| `format(...)` | Build templated values while keeping plain `{id}` strings literal. | [Try it →][pg-route-labels] |
+| `!` | Invert a check (e.g., flag routes missing `.RequireAuth()`). | [Try it →][pg-booleans] |
+| `&&` | Require all conditions (e.g., sensitive path AND missing auth). | [Try it →][pg-booleans] |
+| `\|\|` | Match any condition (e.g., `/admin` OR `/internal` prefixes). | [Try it →][pg-booleans] |
+| `in (...)` | Block values on a denylist (e.g., `trace`/`debug` log levels). | [Try it →][pg-allowed-regions] |
+| `not in (...)` | Restrict values to an allowlist (e.g., approved cloud regions). | [Try it →][pg-allowed-regions] |
+| `contains` | Verify a capture contains a token pattern (`CancellationToken`). | [Try it →][pg-async-without-await] |
+| `does not contain` | Flag captures missing a required token (`.WithTags(`). | [Try it →][pg-routes] |
+| `count(target, <pattern>)` | Cap or require pattern hits (`await`, `if`). | [Try it →][pg-async-without-await] |
+| `all <var> in <t> by "<sep>"` | Ensure every top-level item passes. | [Try it →][pg-method-parameters] |
+| `any <var> in <t> by "<sep>"` | Flag lists with a banned item (`object`). | [Try it →][pg-method-parameters] |
+| `none <var> in <t> by "<sep>"` | Ban matching items in a list (`rawsql`). | [Try it →][pg-method-parameters] |
+| `item(<t>, "<sep>", index)` | Read first (`0`) or last (`-1`) item. | [Try it →][pg-method-parameters] |
+| `item_count(<t>, "<sep>")` | Limit list size ignoring nested `<>`/`()`. | [Try it →][pg-method-parameters] |
+| `exists <relation> ...` | Cross-file boolean (route has `Docs.Doc`). | [Try it →][pg-enrich-endpoints] |
+| `count(<relation> ...)` | Count related records (docs per route). | [Try it →][pg-enrich-endpoints] |
+| `sum(<relation> ..., field)` | Sum peer integers excluding self. | [Try it →][pg-pool-weights] |
+| `lookup(<relation> ..., field)` | Fetch one related field (owning team). | [Try it →][pg-enrich-endpoints] |
+| `resolve(...)` | Expand nested `${env}` / `${host}` config placeholders. | [Try it →][pg-expand-placeholders] |
+| `count()` | Limit bucket size in `group ... by` (max allows per dir). | [Try it →][pg-package-quotas] |
+| `count(Source.Fact)` | Count another fact type per group (zero allows in package). | [Try it →][pg-package-quotas] |
+| `sum(field)` | Enforce an exact group total (backend weights sum to `100`). | [Try it →][pg-pool-weights] |
 
 ### String Helper Methods
 
-| Method | Behavior | Use-case | Playground |
+| Method | Behavior | When to use it | Playground |
 | --- | --- | --- | --- |
 | `.unquote()` | Strips matching `"`, `'`, or `` ` `` | Strip JSON quotes | [Try][pg-endpoint-naming] |
 | `.trim()` | Trims surrounding whitespace | Clean keys and params | [Try][pg-endpoint-naming] |
@@ -570,6 +649,9 @@ only literal arguments.
 
 ### `message` & `why` Templates
 
+**When to use it:** Insert captured values, cleaned fields, or escaped literal `{braces}` (`{{`/`}}`) so diagnostics
+explain what failed and how to fix it. [Try in playground →][pg-route-labels]
+
 - Use `{name}`, `{r.field}`, or `{path.unquote()}` to insert a binding (optionally dotted) with chained string
   helper calls taking literal string or integer arguments. Method arguments are taken literally without escape
   decoding.
@@ -578,6 +660,9 @@ only literal arguments.
 - Unknown placeholders fail at compile time with an exact source location.
 
 ## Inline tests
+
+**When to use it:** Keep positive, negative, and edge-case fixtures right next to your rules so every policy edit is
+regression-tested with `rspot test`. [Try in playground →][pg-todo]
 
 Single-file test:
 
@@ -617,6 +702,9 @@ the dedented snippet. For repository-level rules (`require any`), omit `at <line
 
 ## Inline suppressions (`spot:ignore`)
 
+**When to use it:** Approve a reviewed, one-off exception right beside the offending line with a reason or ticket ID
+instead of weakening the rule globally. [Try in playground →][pg-inline-suppressions]
+
 Suppress individual diagnostics inside comments declared by `ignore comments` for a `source`:
 
 ```csharp
@@ -639,6 +727,9 @@ FIXME(); // spot:ignore NO_FIXME
   raw pattern matches.
 
 ## Rule tags
+
+**When to use it:** Group rules by concern (such as `"security"`, `"ci"`, or `"style"`) so CI jobs can run subsets
+with `--select`, `--ignore`, and `--severity`. [Try in playground →][pg-rule-tags]
 
 Attach optional comma-separated string tags after `message` (and optional `why`) on any rule type (`forbid`,
 `for each`, `unique`, joins, `group`, or top-level `for each`):
@@ -688,6 +779,9 @@ Empty tag names fail at parse time, and duplicate tags on the same rule are dedu
 
 ## Lexical presets
 
+**When to use it:** Reuse ready-made comment and string rules for C#, JSON, or Python instead of repeating `ignore`
+directives in every `source` block. [Try in playground →][pg-presets]
+
 Use one or more distinct presets inside a source to reuse bundled declarations:
 
 ```rspot
@@ -715,20 +809,40 @@ when your input needs a different boundary.
 [pg-audit]: playground/?example=audit_annotations
 [pg-block-length]: playground/?example=block_length
 [pg-booleans]: playground/?example=booleans
+[pg-circular-deps]: playground/?example=circular_deps
 [pg-comparisons]: playground/?example=comparisons
+[pg-config]: playground/?example=config
+[pg-deprecated-helpers]: playground/?example=deprecated_helpers
+[pg-duplicate-rules]: playground/?example=duplicate_rules
+[pg-empty-justifications]: playground/?example=empty_justifications
 [pg-endpoint-naming]: playground/?example=endpoint_naming
 [pg-enrich-endpoints]: playground/?example=enrich_endpoints
+[pg-exclude-generated]: playground/?example=exclude_generated
 [pg-expand-placeholders]: playground/?example=expand_placeholders
 [pg-hex-secrets]: playground/?example=hex_secrets
 [pg-highlight-offender]: playground/?example=highlight_offender
+[pg-ignore-strings]: playground/?example=ignore_strings
+[pg-inline-suppressions]: playground/?example=inline_suppressions
 [pg-method-parameters]: playground/?example=method_parameters
+[pg-missing-handlers]: playground/?example=missing_handlers
+[pg-modular]: playground/?example=modular
 [pg-nested-calls]: playground/?example=nested_calls
 [pg-order]: playground/?example=declaration_order
 [pg-package-quotas]: playground/?example=package_quotas
+[pg-per-file-facts]: playground/?example=per_file_facts
 [pg-pool-weights]: playground/?example=pool_weights
+[pg-presets]: playground/?example=presets
+[pg-require-any]: playground/?example=require_any
 [pg-resolve-path]: playground/?example=resolve_path
 [pg-route-labels]: playground/?example=route_labels
+[pg-route-to-service]: playground/?example=route_to_service
 [pg-routes]: playground/?example=routes
+[pg-rule-exemptions]: playground/?example=rule_exemptions
+[pg-rule-tags]: playground/?example=rule_tags
+[pg-same-line-order]: playground/?example=same_line_order
 [pg-shell-true]: playground/?example=shell_true
 [pg-timeout-limits]: playground/?example=timeout_limits
+[pg-todo]: playground/?example=todo
 [pg-unclosed-files]: playground/?example=unclosed_files
+[pg-union-permissions]: playground/?example=union_permissions
+[pg-unused-imports]: playground/?example=unused_imports
