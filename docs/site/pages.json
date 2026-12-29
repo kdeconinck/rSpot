@@ -9,7 +9,7 @@
 		"slug": "installation",
 		"title": "Installation",
 		"group": "Start here",
-		"description": "Try the CLI with Docker or build from source, then run your first scan."
+		"description": "Download a prebuilt binary, try the CLI with Docker, or build from source."
 	},
 	{
 		"slug": "first-policy",

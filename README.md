@@ -11,15 +11,17 @@ an entire repository.
 
 ## Get started
 
-Try the current testing release with Docker (Linux amd64):
+Download a prebuilt binary for Linux, macOS, or Windows from
+[GitHub Releases](https://github.com/kdeconinck/rSpot/releases), or try the current testing release with Docker
+(Linux amd64):
 
 ```sh
 docker run --rm ghcr.io/kdeconinck/rspot:v0.5.0-beta1 --help
 ```
 
-Follow the [Docker setup guide](https://kdeconinck.github.io/rSpot/installation/#start-with-docker) to run checks
-on your files, or jump into the [CLI reference](https://kdeconinck.github.io/rSpot/cli/) to explore the commands.
-This is a testing prerelease; use the explicit version tag.
+Follow the [installation guide](https://kdeconinck.github.io/rSpot/installation/) to verify a binary or run Docker
+checks on your files, or jump into the [CLI reference](https://kdeconinck.github.io/rSpot/cli/) to explore the
+commands. This is a testing prerelease; use the explicit version tag.
 
 Build from source with a current stable Rust toolchain:
 

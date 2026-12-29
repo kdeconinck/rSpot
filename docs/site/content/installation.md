@@ -1,6 +1,30 @@
 # Install and verify rSpot
 
-Try the CLI with Docker, or build it from source and verify it against a known policy.
+Download a prebuilt binary, run the CLI with Docker, or build it from source and verify it against a known policy.
+
+## Download a prebuilt binary
+
+Tagged releases attach standalone binaries and a `SHA256SUMS` file on the
+[GitHub Releases](https://github.com/kdeconinck/rSpot/releases) page:
+
+| Platform | Archive | Notes |
+| --- | --- | --- |
+| Linux x86_64 | `rspot-<tag>-x86_64-unknown-linux-musl.tar.gz` | Static musl binary |
+| Linux arm64 | `rspot-<tag>-aarch64-unknown-linux-musl.tar.gz` | Static musl binary |
+| macOS Intel | `rspot-<tag>-x86_64-apple-darwin.tar.gz` | Unsigned |
+| macOS Apple Silicon | `rspot-<tag>-aarch64-apple-darwin.tar.gz` | Unsigned |
+| Windows x64 | `rspot-<tag>-x86_64-pc-windows-msvc.zip` | Static CRT, unsigned |
+
+Verify the download against `SHA256SUMS`, extract the archive, and place `rspot` (or `rspot.exe`) on your `PATH`:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf rspot-v0.5.0-beta1-x86_64-unknown-linux-musl.tar.gz
+./rspot-v0.5.0-beta1-x86_64-unknown-linux-musl/rspot --help
+```
+
+Each archive includes `LICENSE` alongside the executable. Because prerelease binaries are currently unsigned,
+macOS Gatekeeper and Windows SmartScreen may show a warning on first run.
 
 ## Start with Docker
 

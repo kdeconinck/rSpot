@@ -101,5 +101,3 @@ Pass `-n` or `--no-color` whenever you want to guarantee plain text.
 - Browse **[What's Supported](../supported-features.md)** for the full reference table and list of features not yet
   built.
 - Run all bundled demos listed in **[examples/README.md](../../examples/README.md)**.
-- Track remaining planned work (standalone binary releases, `min`/`max`/`sum`, suppressions, baselines, and CLI
-  filters) in **[ROADMAP.md](../../ROADMAP.md)**.
