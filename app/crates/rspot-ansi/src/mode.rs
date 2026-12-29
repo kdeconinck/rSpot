@@ -8,7 +8,7 @@ use std::io::IsTerminal;
 /// Controls whether ANSI escape codes are emitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum AnsiMode {
-    /// Emit ANSI codes only when stdout is a TTY and `NO_COLOR` is unset.
+    /// Emit ANSI codes only when stdout is a TTY and `NO_COLOR` is unset or empty.
     #[default]
     Auto,
 
@@ -22,10 +22,16 @@ pub enum AnsiMode {
 impl AnsiMode {
     /// Evaluates whether ANSI codes are enabled for the current process stdout.
     pub fn is_enabled(self) -> bool {
-        let is_tty = std::io::stdout().is_terminal();
-        let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
+        match self {
+            Self::Always => true,
+            Self::Never => false,
+            Self::Auto => {
+                let is_tty = std::io::stdout().is_terminal();
+                let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
 
-        self.resolve(is_tty, no_color)
+                self.resolve(is_tty, no_color)
+            }
+        }
     }
 
     /// Evaluates whether ANSI codes should be emitted given explicit terminal flags.
@@ -41,6 +47,30 @@ impl AnsiMode {
 #[cfg(test)]
 mod tests {
     use super::AnsiMode;
+
+    #[test]
+    fn is_enabled_always_returns_true() {
+        // Arrange.
+        let mode = AnsiMode::Always;
+
+        // Act.
+        let enabled = mode.is_enabled();
+
+        // Assert.
+        assert!(enabled);
+    }
+
+    #[test]
+    fn is_enabled_never_returns_false() {
+        // Arrange.
+        let mode = AnsiMode::Never;
+
+        // Act.
+        let enabled = mode.is_enabled();
+
+        // Assert.
+        assert!(!enabled);
+    }
 
     #[test]
     fn resolve_always_returns_true_without_tty() {

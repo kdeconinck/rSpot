@@ -2,44 +2,39 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-//! ANSI escape-sequence stripping and visible character width calculation.
+//! ANSI CSI escape-sequence stripping and Unicode scalar value counting.
 use std::iter::Peekable;
 use std::str::Chars;
 
 /// Removes ANSI CSI escape sequences (such as color codes) from `input`.
 pub fn strip_ansi(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        if ch == '\x1b' && chars.peek() == Some(&'[') {
-            skip_csi_sequence(&mut chars);
-
-            continue;
-        }
-
-        output.push(ch);
-    }
-
-    output
+    visible_chars(input).collect()
 }
 
-/// Returns the number of visible characters in `input`, ignoring ANSI escape sequences.
+/// Counts Unicode scalar values in `input`, ignoring ANSI CSI escape sequences.
+///
+/// This is not a terminal column width: wide characters count as one, combining marks count separately,
+/// and control characters outside CSI sequences are counted.
 pub fn visible_width(input: &str) -> usize {
-    let mut width = 0;
+    visible_chars(input).count()
+}
+
+fn visible_chars(input: &str) -> impl Iterator<Item = char> + '_ {
     let mut chars = input.chars().peekable();
 
-    while let Some(ch) = chars.next() {
-        if ch == '\x1b' && chars.peek() == Some(&'[') {
-            skip_csi_sequence(&mut chars);
+    std::iter::from_fn(move || {
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' && chars.peek() == Some(&'[') {
+                skip_csi_sequence(&mut chars);
 
-            continue;
+                continue;
+            }
+
+            return Some(ch);
         }
 
-        width += 1;
-    }
-
-    width
+        None
+    })
 }
 
 // Consumes '[' and all CSI parameter/intermediate bytes through the final byte (0x40..=0x7e).
@@ -118,6 +113,42 @@ mod tests {
     }
 
     #[test]
+    fn strip_ansi_lone_escape_preserves_escape() {
+        // Arrange.
+        let input = "\x1b";
+
+        // Act.
+        let stripped = strip_ansi(input);
+
+        // Assert.
+        assert_eq!(stripped, input);
+    }
+
+    #[test]
+    fn strip_ansi_non_csi_escape_preserves_sequence() {
+        // Arrange.
+        let input = "\x1b]";
+
+        // Act.
+        let stripped = strip_ansi(input);
+
+        // Assert.
+        assert_eq!(stripped, input);
+    }
+
+    #[test]
+    fn strip_ansi_empty_string_returns_empty() {
+        // Arrange.
+        let input = "";
+
+        // Act.
+        let stripped = strip_ansi(input);
+
+        // Assert.
+        assert_eq!(stripped, "");
+    }
+
+    #[test]
     fn visible_width_plain_text_returns_char_count() {
         // Arrange.
         let input = "hello";
@@ -163,6 +194,42 @@ mod tests {
 
         // Assert.
         assert_eq!(width, 4);
+    }
+
+    #[test]
+    fn visible_width_unclosed_sequence_ignores_remaining_sequence() {
+        // Arrange.
+        let input = "a\x1b[31";
+
+        // Act.
+        let width = visible_width(input);
+
+        // Assert.
+        assert_eq!(width, 1);
+    }
+
+    #[test]
+    fn visible_width_lone_escape_counts_escape() {
+        // Arrange.
+        let input = "\x1b";
+
+        // Act.
+        let width = visible_width(input);
+
+        // Assert.
+        assert_eq!(width, 1);
+    }
+
+    #[test]
+    fn visible_width_non_csi_escape_counts_sequence() {
+        // Arrange.
+        let input = "\x1b]";
+
+        // Act.
+        let width = visible_width(input);
+
+        // Assert.
+        assert_eq!(width, 2);
     }
 
     #[test]

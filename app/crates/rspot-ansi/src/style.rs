@@ -3,6 +3,8 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Composable ANSI text styling and raw-text fallback formatting.
+use std::fmt::Write;
+
 use super::Color;
 
 /// Composable ANSI style combining colors and text attributes.
@@ -62,39 +64,41 @@ impl Style {
             return text.to_string();
         }
 
-        let codes = self.sgr_codes();
+        let mut output = String::with_capacity(text.len());
 
-        format!("\x1b[{codes}m{text}\x1b[0m")
+        output.push_str("\x1b[");
+        self.write_sgr_codes(&mut output);
+        output.push('m');
+        output.push_str(text);
+        output.push_str("\x1b[0m");
+
+        output
     }
 
     fn is_plain(self) -> bool {
         self.fg.is_none() && self.bg.is_none() && !self.bold && !self.dim && !self.underline
     }
 
-    fn sgr_codes(self) -> String {
-        let mut codes = Vec::new();
+    fn sgr_codes(self) -> impl Iterator<Item = u8> {
+        [
+            self.bold.then_some(1),
+            self.dim.then_some(2),
+            self.underline.then_some(4),
+            self.fg.map(Color::fg_code),
+            self.bg.map(Color::bg_code),
+        ]
+        .into_iter()
+        .flatten()
+    }
 
-        if self.bold {
-            codes.push("1".to_string());
+    fn write_sgr_codes(self, output: &mut String) {
+        for (index, code) in self.sgr_codes().enumerate() {
+            if index > 0 {
+                output.push(';');
+            }
+
+            write!(output, "{code}").expect("writing to a String cannot fail");
         }
-
-        if self.dim {
-            codes.push("2".to_string());
-        }
-
-        if self.underline {
-            codes.push("4".to_string());
-        }
-
-        if let Some(color) = self.fg {
-            codes.push(color.fg_code().to_string());
-        }
-
-        if let Some(color) = self.bg {
-            codes.push(color.bg_code().to_string());
-        }
-
-        codes.join(";")
     }
 }
 
@@ -161,5 +165,17 @@ mod tests {
 
         // Assert.
         assert_eq!(output, "\x1b[1;2;4;31;43mwarn\x1b[0m");
+    }
+
+    #[test]
+    fn paint_sparse_attributes_joins_only_enabled_codes() {
+        // Arrange.
+        let style = Style::new().dim().bg(Color::BrightWhite);
+
+        // Act.
+        let output = style.paint("hi", true);
+
+        // Assert.
+        assert_eq!(output, "\x1b[2;107mhi\x1b[0m");
     }
 }
