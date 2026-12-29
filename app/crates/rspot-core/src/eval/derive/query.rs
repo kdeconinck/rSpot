@@ -166,18 +166,15 @@ fn query_filter_matches(check: QueryFilterCheck<'_>, env: &QueryEvalEnv<'_>, err
         }),
     };
 
-    match check.filter.try_matches_with(ctx) {
-        Ok(passed) => passed,
-        Err(message) => {
-            errors.push(EvalError::for_rule(
-                check.fact.file_path.to_string(),
-                check.fact.span,
-                check.rule.id,
-                message,
-            ));
-            false
-        }
-    }
+    check.filter.try_matches_with(ctx).unwrap_or_else(|message| {
+        errors.push(EvalError::for_rule(
+            check.fact.file_path.to_string(),
+            check.fact.span,
+            check.rule.id,
+            message,
+        ));
+        false
+    })
 }
 
 fn query_filter_keys(var: &str, filter: &WhereExpr) -> Option<Vec<(String, String)>> {

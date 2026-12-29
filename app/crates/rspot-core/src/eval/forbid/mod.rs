@@ -309,18 +309,15 @@ fn fact_filter_matches(check: FactFilterCheck<'_>, ctx: &FactRuleEvalCtx<'_>, er
         cross_facts: None,
     };
 
-    match check.filter.try_matches_with(eval_ctx) {
-        Ok(passed) => passed,
-        Err(message) => {
-            errors.push(EvalError::for_rule(
-                ctx.file.path().to_string(),
-                check.fact.span,
-                check.rule.id,
-                message,
-            ));
-            false
-        }
-    }
+    check.filter.try_matches_with(eval_ctx).unwrap_or_else(|message| {
+        errors.push(EvalError::for_rule(
+            ctx.file.path().to_string(),
+            check.fact.span,
+            check.rule.id,
+            message,
+        ));
+        false
+    })
 }
 
 fn build_fact_diagnostic(

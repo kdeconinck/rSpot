@@ -22,10 +22,11 @@ pub fn lower_require_any_rules(
     for rule in require_any_asts {
         let _ = find_fact_fields(plans, derived, interner, &rule.target)?;
         let message = MessageTemplate::compile(&rule.message.value, &empty_allowed, rule.message.span)?;
-        let why = match &rule.why {
-            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &empty_allowed, why_lit.span)?),
-            None => None,
-        };
+        let why = rule
+            .why
+            .as_ref()
+            .map(|why_lit| MessageTemplate::compile(&why_lit.value, &empty_allowed, why_lit.span))
+            .transpose()?;
 
         lowered.push(RequireAnyRule {
             id: interner.intern(&rule.id),

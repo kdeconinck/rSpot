@@ -283,10 +283,10 @@ fn describe_transitive_derive(rule: &DerivedRule) -> (String, String) {
     let limit = rule
         .max_depth
         .map_or_else(String::new, |depth| format!(" max depth {depth}"));
-    let reason = match rule.max_depth {
-        Some(depth) => format!("Follows linked facts up to {depth} hop(s) so rules can query reachability."),
-        None => "Follows linked facts transitively (cycle-safe) so rules can query reachability.".to_string(),
-    };
+    let reason = rule.max_depth.map_or_else(
+        || "Follows linked facts transitively (cycle-safe) so rules can query reachability.".to_string(),
+        |depth| format!("Follows linked facts up to {depth} hop(s) so rules can query reachability."),
+    );
     let label = format!(
         "{}.{} from {}.{} transitive as {}{limit}",
         rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias

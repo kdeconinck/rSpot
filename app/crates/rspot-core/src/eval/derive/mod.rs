@@ -586,18 +586,15 @@ fn eval_fast_derive_filter(
             cache,
         }),
     };
-    match filter.try_matches_with(ctx) {
-        Ok(passed) => passed,
-        Err(message) => {
-            errors.push(EvalError::for_subject(
-                left.file_path.to_string(),
-                left.span,
-                format!("{}.{}", rule.output_source, rule.output_fact),
-                message,
-            ));
-            false
-        }
-    }
+    filter.try_matches_with(ctx).unwrap_or_else(|message| {
+        errors.push(EvalError::for_subject(
+            left.file_path.to_string(),
+            left.span,
+            format!("{}.{}", rule.output_source, rule.output_fact),
+            message,
+        ));
+        false
+    })
 }
 
 fn default_unmatched_value(name: &str) -> Value {
@@ -731,13 +728,12 @@ impl<'a> DerivedEvalEnv<'a> {
         eval_values: &BTreeMap<String, Value>,
         errors: &mut Vec<EvalError>,
     ) -> bool {
-        match filter.try_matches_with(self.ctx(eval_values)) {
-            Ok(passed) => passed,
-            Err(message) => {
+        filter
+            .try_matches_with(self.ctx(eval_values))
+            .unwrap_or_else(|message| {
                 self.push_error(message, errors);
                 false
-            }
-        }
+            })
     }
 
     fn eval_computed(

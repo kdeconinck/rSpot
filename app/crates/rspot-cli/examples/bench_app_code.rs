@@ -219,7 +219,6 @@ fn compile_plan(rules_text: &str) -> Result<SourcePlan, String> {
     let ast = parse_definition_file(rules_text).map_err(|err| err.message)?;
     let source = ast
         .all_sources()
-        .into_iter()
         .next()
         .ok_or_else(|| "Definition has no source block.".to_string())?;
     let mut interner = Interner::new();

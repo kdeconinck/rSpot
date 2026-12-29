@@ -62,10 +62,7 @@ pub(crate) fn eval_cross_fact_sum(query: &CrossFactQuery, field: &str, ctx: &Eva
         sum_matching_bucket(query, field, target_all, bucket, relation, current, same_kind)
     })?;
 
-    match total {
-        Some(res) => res.map(Value::Int),
-        None => Ok(Value::Int(0)),
-    }
+    Ok(Value::Int(total.transpose()?.unwrap_or(0)))
 }
 
 fn sum_matching_bucket(

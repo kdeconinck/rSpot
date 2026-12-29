@@ -561,12 +561,9 @@ impl FileEvaluation<'_> {
             len: file.text().len() as u64,
             mtime: None,
         };
-        match self.cache {
-            Some(cache) => cache.evaluate_with_text(file, meta, self.options, || {
-                evaluate_source_with_facts(self.plan, file, self.options.need_facts)
-            }),
-            None => evaluate_source_with_facts(self.plan, file, self.options.need_facts),
-        }
+        let eval = || evaluate_source_with_facts(self.plan, file, self.options.need_facts);
+        self.cache
+            .map_or_else(eval, |cache| cache.evaluate_with_text(file, meta, self.options, eval))
     }
 }
 

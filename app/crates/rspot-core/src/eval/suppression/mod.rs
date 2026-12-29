@@ -163,12 +163,13 @@ pub fn filter_suppressed_diagnostics_detailed(
     let mut kept = Vec::with_capacity(diagnostics.len());
 
     for diagnostic in diagnostics.drain(..) {
-        match find_matching_suppression(&diagnostic, &by_source, sources, interner) {
-            Some(suppression) => suppressed.push(SuppressedDiagnostic {
+        if let Some(suppression) = find_matching_suppression(&diagnostic, &by_source, sources, interner) {
+            suppressed.push(SuppressedDiagnostic {
                 diagnostic,
                 suppression,
-            }),
-            None => kept.push(diagnostic),
+            });
+        } else {
+            kept.push(diagnostic);
         }
     }
 

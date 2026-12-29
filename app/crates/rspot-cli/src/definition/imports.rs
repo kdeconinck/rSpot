@@ -60,7 +60,10 @@ impl Resolver {
                 .collect::<Vec<_>>()
                 .join(" -> ");
             let message = format!("import cycle: {chain}");
-            return Err(site.map_or(message.clone(), |site| site.error(&message)));
+            if let Some(site) = site {
+                return Err(site.error(&message));
+            }
+            return Err(message);
         }
         if self.loaded.contains(&canonical) {
             return Ok(());

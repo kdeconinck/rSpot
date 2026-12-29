@@ -441,18 +441,15 @@ impl DeferredRuleRunner<'_> {
             }),
         };
 
-        match filter.try_matches_with(ctx) {
-            Ok(passed) => passed,
-            Err(message) => {
-                errors.push(EvalError::for_rule(
-                    fact.file_path.to_string(),
-                    fact.span,
-                    self.rule.id,
-                    message,
-                ));
-                false
-            }
-        }
+        filter.try_matches_with(ctx).unwrap_or_else(|message| {
+            errors.push(EvalError::for_rule(
+                fact.file_path.to_string(),
+                fact.span,
+                self.rule.id,
+                message,
+            ));
+            false
+        })
     }
 }
 

@@ -31,10 +31,10 @@ fn annotation(
 ) -> String {
     let level = command_level(diagnostic.severity);
     let title = escape_property(interner.resolve(diagnostic.rule_id));
-    let message = match &diagnostic.why {
-        Some(why) => format!("{}\n{why}", diagnostic.message),
-        None => diagnostic.message.clone(),
-    };
+    let message = diagnostic.why.as_ref().map_or_else(
+        || diagnostic.message.clone(),
+        |why| format!("{}\n{why}", diagnostic.message),
+    );
     let text = escape_annotation_text(&message);
 
     match diagnostic.location {

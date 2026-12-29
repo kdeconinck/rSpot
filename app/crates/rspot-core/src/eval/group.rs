@@ -92,18 +92,15 @@ fn group_filter_matches(
         cross_facts: None,
     };
 
-    match rule.filter.try_matches_with(ctx) {
-        Ok(passed) => passed,
-        Err(message) => {
-            errors.push(EvalError::for_rule(
-                representative.file_path.to_string(),
-                representative.span,
-                rule.id,
-                message,
-            ));
-            false
-        }
-    }
+    rule.filter.try_matches_with(ctx).unwrap_or_else(|message| {
+        errors.push(EvalError::for_rule(
+            representative.file_path.to_string(),
+            representative.span,
+            rule.id,
+            message,
+        ));
+        false
+    })
 }
 
 fn build_group_diagnostic(
@@ -230,18 +227,16 @@ fn sum_group_field(
     let mut total: i64 = 0;
     for member in members {
         let num = read_group_member_int(rule_id, field, member, errors)?;
-        total = match total.checked_add(num) {
-            Some(next) => next,
-            None => {
-                errors.push(EvalError::for_rule(
-                    member.file_path.to_string(),
-                    member.span,
-                    rule_id,
-                    format!("integer overflow summing '{field}'"),
-                ));
-                return None;
-            }
+        let Some(next) = total.checked_add(num) else {
+            errors.push(EvalError::for_rule(
+                member.file_path.to_string(),
+                member.span,
+                rule_id,
+                format!("integer overflow summing '{field}'"),
+            ));
+            return None;
         };
+        total = next;
     }
     Some(total)
 }

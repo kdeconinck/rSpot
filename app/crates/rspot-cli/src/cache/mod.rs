@@ -434,10 +434,7 @@ fn is_stat_trustworthy(mtime: FileStamp, checked_at: FileStamp) -> bool {
 }
 
 fn needs_stat_refresh(stored: Option<StatStamp>, current: StatStamp) -> bool {
-    match stored {
-        None => true,
-        Some(stored) => stored.mtime != current.mtime || !is_stat_trustworthy(stored.mtime, stored.checked_at),
-    }
+    stored.is_none_or(|stored| stored.mtime != current.mtime || !is_stat_trustworthy(stored.mtime, stored.checked_at))
 }
 
 fn write_index_atomic(root: &Path, bytes: &[u8]) {
