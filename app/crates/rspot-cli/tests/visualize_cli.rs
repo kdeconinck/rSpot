@@ -296,6 +296,38 @@ source Api from ProductionCode excluding "**/Generated/**" {
 }
 
 #[test]
+fn plan_command_displays_fix_clauses_for_forbid_rules() {
+    // Arrange.
+    let dir = temp_dir("plan_fix");
+    let def_path = dir.join("rules.rspot");
+    fs::write(
+        &def_path,
+        r#"
+source Api from "**/*.api" {
+  info BLANK_LINE_BEFORE_RULE
+    forbid nl:newline kw:"rule"
+    report kw
+    message "Add a blank line before 'rule'."
+    why "Separate top-level rules."
+    fix after nl "\n"
+    tags "style"
+}
+"#,
+    )
+    .unwrap();
+
+    // Act.
+    let out = rspot(&["plan", "--no-color", def_path.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("why: Separate top-level rules."));
+    assert!(stdout.contains(r#"fix: after nl "\n""#));
+}
+
+#[test]
 fn analyze_command_applies_file_set_and_source_exclusions() {
     // Arrange.
     let dir = temp_dir("analyze_file_sets");

@@ -51,7 +51,7 @@ pub use parse::{parse_definition, parse_definition_file};
 pub use pattern_decl_ast::PatternDeclAst;
 pub use pattern_item_ast::{BuiltinToken, PatternItemAst};
 pub use require_any_rule_ast::RequireAnyRuleAst;
-pub use rule_ast::{LiteralAst, RuleAst};
+pub use rule_ast::{FixActionAst, FixAst, LiteralAst, RuleAst};
 pub use source_ast::SourceAst;
 pub use string_spec_ast::StringSpecAst;
 pub use test_ast::{TestAst, TestExpectAst};

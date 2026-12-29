@@ -5,7 +5,7 @@
 //! Tree-node builders and text formatters for `rspot plan`.
 use rspot_ansi::{Color, Style};
 use rspot_core::{
-    CommentSpec, CrossEvalStep, DefineExpansion, DerivedJoinKind, DerivedRule, FactDef, FactRule, ForbidRule,
+    CommentSpec, CrossEvalStep, DefineExpansion, DerivedJoinKind, DerivedRule, FactDef, FactRule, FixSpec, ForbidRule,
     GroupRule, JoinExemption, JoinKind, JoinRelation, JoinRule, MessageTemplate, QueryRule, RequireAnyRule, Severity,
     SourcePlan, UniqueRule,
 };
@@ -111,6 +111,7 @@ pub(super) fn build_forbid_node(source_name: &str, rule: &ForbidRule, ctx: &Rend
         format_excludes(&rule.excludes),
     );
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
+    let node = attach_fix(node, rule.fix.as_ref(), ctx.color);
     let expansions =
         ctx.suite.expansions.iter().filter(|entry| {
             entry.kind == "forbid" && entry.source.as_deref() == Some(source_name) && entry.owner == name
@@ -199,6 +200,16 @@ fn attach_why(node: TreeNode, why: Option<&MessageTemplate>, color: bool) -> Tre
     let dim = Style::new().fg(Color::BrightBlack);
     node.child(TreeNode::new(
         dim.paint(&format!("why: {}", template.display_text()), color),
+    ))
+}
+
+fn attach_fix(node: TreeNode, fix: Option<&FixSpec>, color: bool) -> TreeNode {
+    let Some(fix) = fix else {
+        return node;
+    };
+    let dim = Style::new().fg(Color::BrightBlack);
+    node.child(TreeNode::new(
+        dim.paint(&format!("fix: {}", fix.display_text()), color),
     ))
 }
 

@@ -5,8 +5,8 @@
 //! Parser methods for `derive`, `join`, `group`, `query`, `require any`, and rule clauses.
 use super::super::{
     CrossFactQueryAst, DefParseError, DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactRefAst,
-    FactRuleAst, GroupRuleAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, QueryRuleAst,
-    RequireAnyRuleAst, RuleAst, UniqueRuleAst,
+    FactRuleAst, FixActionAst, FixAst, GroupRuleAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst,
+    QueryRuleAst, RequireAnyRuleAst, RuleAst, UniqueRuleAst,
 };
 use super::{ParsedRule, Parser};
 use crate::{DefToken, DefTokenKind, Severity, Span};
@@ -527,6 +527,7 @@ impl<'a> Parser<'a> {
         let excludes = self.parse_optional_excludes()?;
         let report = self.parse_optional_report()?;
         let (message, why) = self.parse_message_and_why()?;
+        let fix = self.parse_optional_fix()?;
         let tags = self.parse_optional_tags()?;
 
         Ok(ParsedRule::Pattern(RuleAst {
@@ -540,6 +541,7 @@ impl<'a> Parser<'a> {
             report,
             message,
             why,
+            fix,
             tags,
         }))
     }
@@ -580,6 +582,112 @@ impl<'a> Parser<'a> {
         Ok((message, why))
     }
 
+    pub(super) fn parse_optional_fix(&mut self) -> Result<Option<FixAst>, DefParseError> {
+        if !self.peek_is_keyword("fix") {
+            return Ok(None);
+        }
+
+        let span = self.expect_keyword("fix")?;
+        let action = self.parse_fix_action()?;
+
+        Ok(Some(FixAst { action, span }))
+    }
+
+    fn parse_fix_action(&mut self) -> Result<FixActionAst, DefParseError> {
+        if self.starts_template_literal() {
+            let template = self.expect_template_literal("a fix template string")?;
+            return Ok(FixActionAst::Replace { target: None, template });
+        }
+
+        // Check `<capture> with <template>` first so captures named `delete`/`before`/`after` keep working.
+        if self.peek_at_is_keyword(1, "with") {
+            let target = self.expect_fix_target()?;
+            self.expect_keyword("with")?;
+            let template = self.expect_template_literal("a fix template string")?;
+            return Ok(FixActionAst::Replace {
+                target: Some(target),
+                template,
+            });
+        }
+
+        if self.peek_is_keyword("delete") {
+            self.cursor += 1;
+            let target = self.parse_optional_delete_target();
+            return Ok(FixActionAst::Delete { target });
+        }
+
+        if self.peek_is_keyword("before") {
+            self.cursor += 1;
+            let (target, template) = self.parse_insert_fix_args()?;
+            return Ok(FixActionAst::Before { target, template });
+        }
+
+        if self.peek_is_keyword("after") {
+            self.cursor += 1;
+            let (target, template) = self.parse_insert_fix_args()?;
+            return Ok(FixActionAst::After { target, template });
+        }
+
+        let target = self.expect_fix_target()?;
+        self.expect_keyword("with")?;
+        let template = self.expect_template_literal("a fix template string")?;
+        Ok(FixActionAst::Replace {
+            target: Some(target),
+            template,
+        })
+    }
+
+    fn parse_insert_fix_args(&mut self) -> Result<(Option<LiteralAst>, LiteralAst), DefParseError> {
+        let target = if self.starts_template_literal() {
+            None
+        } else {
+            Some(self.expect_fix_target()?)
+        };
+        let template = self.expect_template_literal("a fix template string")?;
+        Ok((target, template))
+    }
+
+    fn parse_optional_delete_target(&mut self) -> Option<LiteralAst> {
+        let token = self.peek().copied()?;
+        if token.kind != DefTokenKind::Ident {
+            return None;
+        }
+        let text = token.span.slice(self.source);
+        if is_fix_delete_terminator(text) {
+            return None;
+        }
+        self.cursor += 1;
+        Some(LiteralAst {
+            value: text.to_string(),
+            span: token.span,
+        })
+    }
+
+    fn expect_fix_target(&mut self) -> Result<LiteralAst, DefParseError> {
+        let token = self.expect_kind(DefTokenKind::Ident, "a capture name or fix template")?;
+        Ok(LiteralAst {
+            value: token.span.slice(self.source).to_string(),
+            span: token.span,
+        })
+    }
+
+    fn starts_template_literal(&self) -> bool {
+        self.peek()
+            .is_some_and(|token| matches!(token.kind, DefTokenKind::String | DefTokenKind::TripleString))
+    }
+
+    fn expect_template_literal(&mut self, label: &str) -> Result<LiteralAst, DefParseError> {
+        if self.peek().is_some_and(|token| token.kind == DefTokenKind::TripleString) {
+            let token = self.expect_kind(DefTokenKind::TripleString, label)?;
+            return Ok(LiteralAst {
+                value: super::super::dedent::dedent_triple_string(token.span.slice(self.source)),
+                span: token.span,
+            });
+        }
+
+        self.expect_literal(label)
+    }
+
     pub(super) fn parse_optional_tags(&mut self) -> Result<Vec<String>, DefParseError> {
         if !self.peek_is_keyword("tags") {
             return Ok(Vec::new());
@@ -614,4 +722,11 @@ impl<'a> Parser<'a> {
         self.expect_keyword("excluding")?;
         self.parse_string_list("an exclude glob string")
     }
+}
+
+fn is_fix_delete_terminator(word: &str) -> bool {
+    matches!(
+        word,
+        "tags" | "preset" | "ignore" | "token" | "pattern" | "fact" | "error" | "warn" | "info"
+    )
 }

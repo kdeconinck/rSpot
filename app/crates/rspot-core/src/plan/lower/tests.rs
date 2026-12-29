@@ -1098,3 +1098,117 @@ source S from "**/*.s" {
         Some(&crate::Value::Str("billing_api".to_string()))
     );
 }
+
+#[test]
+fn lower_source_fix_replace_compiles_template_and_display_text() {
+    // Arrange.
+    let def = r#"
+source s from "*.s" {
+  warn R forbid verb:ident message "m" fix verb with "{verb.lower()}"
+}
+"#;
+    let ast = parse_definition(def).unwrap();
+    let mut interner = Interner::new();
+
+    // Act.
+    let plan = lower_source(&ast, &mut interner).unwrap();
+    let fix = plan.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert_eq!(fix.display_text(), r#"verb with "{verb.lower()}""#);
+}
+
+#[test]
+fn lower_source_fix_after_newline_escapes_display_text() {
+    // Arrange.
+    let def = r#"
+source s from "*.s" {
+  info R forbid nl:newline message "m" fix after nl "\n"
+}
+"#;
+    let ast = parse_definition(def).unwrap();
+    let mut interner = Interner::new();
+
+    // Act.
+    let plan = lower_source(&ast, &mut interner).unwrap();
+    let fix = plan.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert_eq!(fix.display_text(), r#"after nl "\n""#);
+}
+
+#[test]
+fn lower_source_fix_unknown_target_capture_reports_error() {
+    // Arrange.
+    let def = r#"
+source s from "*.s" {
+  warn R forbid "a" message "m" fix missing with "b"
+}
+"#;
+    let ast = parse_definition(def).unwrap();
+    let mut interner = Interner::new();
+
+    // Act.
+    let err = lower_source(&ast, &mut interner).unwrap_err();
+
+    // Assert.
+    assert_eq!(err.message, "unknown capture 'missing' in 'fix'");
+    assert_eq!(err.span.slice(def), "missing");
+}
+
+#[test]
+fn lower_source_fix_unknown_template_placeholder_reports_error() {
+    // Arrange.
+    let def = r#"
+source s from "*.s" {
+  warn R forbid "a" message "m" fix "{missing}"
+}
+"#;
+    let ast = parse_definition(def).unwrap();
+    let mut interner = Interner::new();
+
+    // Act.
+    let err = lower_source(&ast, &mut interner).unwrap_err();
+
+    // Assert.
+    assert_eq!(err.message, "unknown placeholder '{missing}' in message template");
+}
+
+#[test]
+fn lower_source_fix_non_guaranteed_capture_reports_error() {
+    // Arrange.
+    let def = r#"
+source s from "*.s" {
+  warn R forbid (a:"a" | "b") message "m" fix a with "c"
+}
+"#;
+    let ast = parse_definition(def).unwrap();
+    let mut interner = Interner::new();
+
+    // Act.
+    let err = lower_source(&ast, &mut interner).unwrap_err();
+
+    // Assert.
+    assert!(err.message.contains("every branch") || err.message.contains("capture 'a'"));
+}
+
+#[test]
+fn lower_source_fix_delete_without_target_lowers_cleanly() {
+    // Arrange.
+    let def = r#"
+source s from "*.s" {
+  warn R forbid ";" message "m" fix delete
+}
+"#;
+    let ast = parse_definition(def).unwrap();
+    let mut interner = Interner::new();
+
+    // Act.
+    let plan = lower_source(&ast, &mut interner).unwrap();
+    let fix = plan.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert_eq!(fix.target, None);
+    assert_eq!(fix.action, crate::FixAction::Delete);
+    assert_eq!(fix.display_text(), "delete");
+}

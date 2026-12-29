@@ -13,9 +13,10 @@ mod tests;
 use std::collections::{BTreeSet, HashMap};
 
 use super::{
-    DefineEnv, ForbidRule, InnerMatch, LowerError, MessageTemplate, SourcePlan, TokenDef, TokenExpr, WhereExpr,
+    DefineEnv, FixAction, FixSpec, ForbidRule, InnerMatch, LowerError, MessageTemplate, SourcePlan, TokenDef,
+    TokenExpr, WhereExpr,
 };
-use crate::{ExprAst, Interner, LiteralAst, PatternDeclAst, RuleAst, SourceAst};
+use crate::{ExprAst, FixActionAst, Interner, LiteralAst, PatternDeclAst, RuleAst, SourceAst};
 
 use expr::collect_pattern_indices;
 pub(crate) use expr::{lower_expr, reject_cross_fact_ops, reject_span_ordering};
@@ -172,6 +173,7 @@ fn lower_forbid_rule(
     let report = lower_report(rule, &captures)?;
     let message = MessageTemplate::compile(&rule.message.value, &captures, rule.message.span)?;
     let why = compile_optional_why(rule.why.as_ref(), &captures)?;
+    let fix = lower_fix(rule, &captures)?;
 
     Ok(ForbidRule {
         id: interner.intern(&rule.id),
@@ -184,6 +186,7 @@ fn lower_forbid_rule(
         report,
         message,
         why,
+        fix,
         tags: rule.tags.clone(),
     })
 }
@@ -248,4 +251,45 @@ pub(super) fn lower_report(rule: &crate::RuleAst, captures: &BTreeSet<String>) -
     }
 
     Ok(Some(report.value.clone()))
+}
+
+/// Validates and lowers `fix ...`: target captures and template placeholders must be guaranteed bound.
+fn lower_fix(rule: &RuleAst, captures: &BTreeSet<String>) -> Result<Option<FixSpec>, LowerError> {
+    let Some(fix) = &rule.fix else {
+        return Ok(None);
+    };
+
+    let (target, action) = match &fix.action {
+        FixActionAst::Replace { target, template } => {
+            let compiled = MessageTemplate::compile(&template.value, captures, template.span)?;
+            (target, FixAction::Replace(compiled))
+        }
+        FixActionAst::Before { target, template } => {
+            let compiled = MessageTemplate::compile(&template.value, captures, template.span)?;
+            (target, FixAction::Before(compiled))
+        }
+        FixActionAst::After { target, template } => {
+            let compiled = MessageTemplate::compile(&template.value, captures, template.span)?;
+            (target, FixAction::After(compiled))
+        }
+        FixActionAst::Delete { target } => (target, FixAction::Delete),
+    };
+
+    let target = target
+        .as_ref()
+        .map(|lit| validate_fix_target(lit, captures))
+        .transpose()?;
+
+    Ok(Some(FixSpec { target, action }))
+}
+
+fn validate_fix_target(target: &LiteralAst, captures: &BTreeSet<String>) -> Result<String, LowerError> {
+    if !captures.contains(&target.value) {
+        return Err(LowerError::new(
+            format!("unknown capture '{}' in 'fix'", target.value),
+            target.span,
+        ));
+    }
+
+    Ok(target.value.clone())
 }

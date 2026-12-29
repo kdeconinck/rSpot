@@ -24,6 +24,7 @@ fn make_rule(token_ids: Vec<TokenId>) -> ForbidRule {
         report: None,
         message: crate::MessageTemplate::literal("Remove TODO."),
         why: None,
+        fix: None,
         tags: Vec::new(),
     }
 }

@@ -22,7 +22,8 @@ pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefineDeclAst,
     DefinitionAst, DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst,
-    FileSetDeclAst, GroupRuleAst, InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst,
+    FileSetDeclAst, FixActionAst, FixAst, GroupRuleAst, InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation,
+    JoinRuleAst, LiteralAst,
     MultiTestAst, PatternDeclAst, PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst,
     StringMethod, StringSpecAst, TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
     parse_definition, parse_definition_file,
@@ -47,7 +48,8 @@ pub use path::resolve_path;
 pub use plan::{
     CommentSpec, CompiledDefine, CompiledDefinition, CompiledFileSet, ComputedField, CrossEvalPlan, CrossEvalStep,
     CrossFactCtx, CrossFactQuery, DefineEnv, DefineExpansion, DerivedKeyPair, DerivedRule, ErrorOrigin, EvalCtx,
-    FactDef, FactRule, FileSetEnv, ForbidRule, GroupCountRef, GroupRule, GroupSumRef, InnerMatch, InterpSpec,
+    FactDef, FactRule, FileSetEnv, FixAction, FixSpec, ForbidRule, GroupCountRef, GroupRule, GroupSumRef, InnerMatch,
+    InterpSpec,
     JoinExemption, JoinRule, LocatedLowerError, LowerError, MessageTemplate, QueryRule, RequireAnyRule, ResolveQuery,
     RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr, TokenPattern,
     UniqueRule, Value, WhereExpr, collect_define_expansions, collect_expr_fact_refs, format_define, format_expr_ast,

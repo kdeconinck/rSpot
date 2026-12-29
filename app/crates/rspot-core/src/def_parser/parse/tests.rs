@@ -1070,3 +1070,205 @@ source s from "*.s" {
     assert_eq!(src.fact_decls[0].computed[0].name, "files");
     assert_eq!(src.fact_rules[0].fact_name, "files");
 }
+
+#[test]
+fn parse_definition_fix_replace_diagnostic_span_sets_action() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid "a" message "m" fix "b"
+}
+"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let fix = ast.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert!(matches!(
+        &fix.action,
+        crate::FixActionAst::Replace { target: None, template } if template.value == "b"
+    ));
+}
+
+#[test]
+fn parse_definition_fix_replace_capture_sets_target_and_template() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid verb:ident message "m" fix verb with "{verb.lower()}"
+}
+"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let fix = ast.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert!(matches!(
+        &fix.action,
+        crate::FixActionAst::Replace {
+            target: Some(target),
+            template,
+        } if target.value == "verb" && template.value == "{verb.lower()}"
+    ));
+}
+
+#[test]
+fn parse_definition_fix_before_sets_insert_action() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid next:ident message "m" fix before next " "
+}
+"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let fix = ast.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert!(matches!(
+        &fix.action,
+        crate::FixActionAst::Before {
+            target: Some(target),
+            template,
+        } if target.value == "next" && template.value == " "
+    ));
+}
+
+#[test]
+fn parse_definition_fix_after_without_target_sets_insert_action() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid "a" message "m" fix after "\n"
+}
+"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let fix = ast.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert!(matches!(
+        &fix.action,
+        crate::FixActionAst::After { target: None, template } if template.value == "\n"
+    ));
+}
+
+#[test]
+fn parse_definition_fix_delete_without_target_stops_before_tags() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid ";" message "m" fix delete tags "style"
+}
+"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let rule = &ast.rules[0];
+
+    // Assert.
+    assert!(matches!(
+        &rule.fix.as_ref().unwrap().action,
+        crate::FixActionAst::Delete { target: None }
+    ));
+    assert_eq!(rule.tags, vec!["style"]);
+}
+
+#[test]
+fn parse_definition_fix_delete_capture_sets_target() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid semi:";" message "m" fix delete semi tags "style"
+}
+"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let rule = &ast.rules[0];
+
+    // Assert.
+    assert!(matches!(
+        &rule.fix.as_ref().unwrap().action,
+        crate::FixActionAst::Delete { target: Some(target) } if target.value == "semi"
+    ));
+    assert_eq!(rule.tags, vec!["style"]);
+}
+
+#[test]
+fn parse_definition_fix_contextual_capture_with_replace_keeps_capture_name() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid delete:ident message "m" fix delete with "remove"
+}
+"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let fix = ast.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert!(matches!(
+        &fix.action,
+        crate::FixActionAst::Replace {
+            target: Some(target),
+            template,
+        } if target.value == "delete" && template.value == "remove"
+    ));
+}
+
+#[test]
+fn parse_definition_fix_triple_string_dedents_template() {
+    // Arrange.
+    let source = "source s from \"*.s\" {\n  warn R forbid \"a\" message \"m\" fix \"\"\"\n    b\n    c\n  \"\"\"\n}";
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let fix = ast.rules[0].fix.as_ref().unwrap();
+
+    // Assert.
+    assert!(matches!(
+        &fix.action,
+        crate::FixActionAst::Replace { target: None, template } if template.value == "b\nc"
+    ));
+}
+
+#[test]
+fn parse_definition_fix_after_why_and_before_tags_parses_all_clauses() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid "a" message "m" why "w" fix "b" tags "style", "lint"
+}
+"#;
+
+    // Act.
+    let ast = parse_definition(source).unwrap();
+    let rule = &ast.rules[0];
+
+    // Assert.
+    assert_eq!(rule.why.as_ref().map(|lit| lit.value.as_str()), Some("w"));
+    assert!(rule.fix.is_some());
+    assert_eq!(rule.tags, vec!["style", "lint"]);
+}
+
+#[test]
+fn parse_definition_fix_after_tags_reports_error() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid "a" message "m" tags "style" fix "b"
+}
+"#;
+
+    // Act.
+    let err = parse_definition(source).unwrap_err();
+
+    // Assert.
+    assert_eq!(err.message, "expected 'error', 'warn', or 'info', found 'fix'");
+}

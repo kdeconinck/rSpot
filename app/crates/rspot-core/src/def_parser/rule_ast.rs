@@ -16,7 +16,54 @@ pub struct LiteralAst {
     pub span: Span,
 }
 
-/// Parsed representation of a rule with `forbid`, `message`, and optional `where` / `excluding` / `why` clauses.
+/// Parsed operation encoded by a rule's optional `fix` clause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FixActionAst {
+    /// Replaces `target` (or the diagnostic span when `None`) with `template`.
+    Replace {
+        /// Optional capture name targeted by the replacement.
+        target: Option<LiteralAst>,
+
+        /// Replacement template string and span.
+        template: LiteralAst,
+    },
+
+    /// Inserts `template` immediately before `target` (or the diagnostic span when `None`).
+    Before {
+        /// Optional capture name targeted by the insertion.
+        target: Option<LiteralAst>,
+
+        /// Inserted template string and span.
+        template: LiteralAst,
+    },
+
+    /// Inserts `template` immediately after `target` (or the diagnostic span when `None`).
+    After {
+        /// Optional capture name targeted by the insertion.
+        target: Option<LiteralAst>,
+
+        /// Inserted template string and span.
+        template: LiteralAst,
+    },
+
+    /// Deletes `target` (or the diagnostic span when `None`).
+    Delete {
+        /// Optional capture name to delete.
+        target: Option<LiteralAst>,
+    },
+}
+
+/// Parsed representation of a rule's optional `fix` clause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixAst {
+    /// Edit operation and optional target capture / template.
+    pub action: FixActionAst,
+
+    /// Span covering the `fix` keyword.
+    pub span: Span,
+}
+
+/// Parsed representation of a rule with `forbid`, `message`, and optional `where` / `excluding` / `why` / `fix`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleAst {
     /// Severity level declared for the rule.
@@ -48,6 +95,9 @@ pub struct RuleAst {
 
     /// Optional unescaped explanation (`why`) template and span.
     pub why: Option<LiteralAst>,
+
+    /// Optional single-edit autofix specification (`fix ...`).
+    pub fix: Option<FixAst>,
 
     /// Optional rule tags declared via `tags "a", "b"`.
     pub tags: Vec<String>,
