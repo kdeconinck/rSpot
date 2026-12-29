@@ -194,39 +194,41 @@ fn build_instance(
     }
 
     // Computed expressions also see the implicit `file.*` metadata, which is never stored as a field.
-    let mut scope = fields.clone();
+    if !def.computed.is_empty() {
+        let mut scope = fields.clone();
 
-    for (key, value) in [
-        ("file.path", file.path()),
-        ("file.dir", file.dir()),
-        ("file.name", file.name()),
-        ("file.ext", file.ext()),
-    ] {
-        scope.insert(key.to_string(), Value::Str(value.to_string()));
-    }
+        for (key, value) in [
+            ("file.path", file.path()),
+            ("file.dir", file.dir()),
+            ("file.name", file.name()),
+            ("file.ext", file.ext()),
+        ] {
+            scope.insert(key.to_string(), Value::Str(value.to_string()));
+        }
 
-    for computed in &def.computed {
-        let ctx = EvalCtx {
-            captures: &hit.captures,
-            values: Some(&scope),
-            source: file.text(),
-            ignore,
-            patterns: &plan.patterns,
-            cross_facts: None,
-        };
+        for computed in &def.computed {
+            let ctx = EvalCtx {
+                captures: &hit.captures,
+                values: Some(&scope),
+                source: file.text(),
+                ignore,
+                patterns: &plan.patterns,
+                cross_facts: None,
+            };
 
-        match computed.expr.eval_with(ctx) {
-            Ok(value) => {
-                scope.insert(computed.name.clone(), value.clone());
-                fields.insert(computed.name.clone(), value);
-            }
-            Err(message) => {
-                errors.push(EvalError::for_subject(
-                    file.path().to_string(),
-                    hit.span,
-                    format!("{}.{}", def.name, computed.name),
-                    message,
-                ));
+            match computed.expr.eval_with(ctx) {
+                Ok(value) => {
+                    scope.insert(computed.name.clone(), value.clone());
+                    fields.insert(computed.name.clone(), value);
+                }
+                Err(message) => {
+                    errors.push(EvalError::for_subject(
+                        file.path().to_string(),
+                        hit.span,
+                        format!("{}.{}", def.name, computed.name),
+                        message,
+                    ));
+                }
             }
         }
     }

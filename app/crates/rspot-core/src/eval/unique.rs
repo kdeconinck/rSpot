@@ -32,7 +32,6 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<
 
         for fact in candidates {
             let mut key = Vec::with_capacity(rule.keys.len());
-            let mut values = BTreeMap::new();
             let mut missing_key = false;
 
             for field in &rule.keys {
@@ -48,7 +47,6 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<
                 };
 
                 key.push(value_key(&value));
-                values.insert(field.clone(), value);
             }
 
             if missing_key {
@@ -56,6 +54,12 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<
             }
 
             if !seen.insert(key) {
+                let mut values = BTreeMap::new();
+                for field in &rule.keys {
+                    if let Some(value) = fact.get(field) {
+                        values.insert(field.clone(), value);
+                    }
+                }
                 diagnostics.push(Diagnostic {
                     rule_id: rule.id,
                     severity: rule.severity,
