@@ -5,7 +5,7 @@
 //! CLI rule, tag, and minimum-severity filtering for `rspot analyze`.
 use std::collections::BTreeMap;
 
-use rspot_core::{Diagnostic, Severity, Symbol};
+use rspot_core::{Diagnostic, Interner, Severity, Symbol};
 
 use crate::definition::CompiledSuite;
 
@@ -55,6 +55,29 @@ impl RuleFilter {
         !self.select.is_empty() || !self.ignore.is_empty() || self.min_severity.is_some()
     }
 
+    /// Returns `true` when `diagnostic` is permitted by this filter against `tags_by_rule`.
+    pub fn allows(
+        &self,
+        diagnostic: &Diagnostic,
+        tags_by_rule: &BTreeMap<Symbol, Vec<String>>,
+        interner: &Interner,
+    ) -> bool {
+        if let Some(min) = self.min_severity
+            && diagnostic.severity < min
+        {
+            return false;
+        }
+
+        let rule_id = interner.resolve(diagnostic.rule_id);
+        let tags = tags_by_rule.get(&diagnostic.rule_id).map(Vec::as_slice).unwrap_or(&[]);
+
+        if !self.select.is_empty() && !self.select.iter().any(|sel| sel.matches(rule_id, tags)) {
+            return false;
+        }
+
+        !self.ignore.iter().any(|sel| sel.matches(rule_id, tags))
+    }
+
     /// Retains only diagnostics permitted by this filter against `suite`'s rule metadata.
     pub fn filter_diagnostics(&self, diagnostics: &mut Vec<Diagnostic>, suite: &CompiledSuite) {
         if !self.is_active() || diagnostics.is_empty() {
@@ -62,23 +85,7 @@ impl RuleFilter {
         }
 
         let tags_by_rule = collect_rule_tags(suite);
-
-        diagnostics.retain(|diagnostic| {
-            if let Some(min) = self.min_severity
-                && diagnostic.severity < min
-            {
-                return false;
-            }
-
-            let rule_id = suite.interner.resolve(diagnostic.rule_id);
-            let tags = tags_by_rule.get(&diagnostic.rule_id).map(Vec::as_slice).unwrap_or(&[]);
-
-            if !self.select.is_empty() && !self.select.iter().any(|sel| sel.matches(rule_id, tags)) {
-                return false;
-            }
-
-            !self.ignore.iter().any(|sel| sel.matches(rule_id, tags))
-        });
+        diagnostics.retain(|diagnostic| self.allows(diagnostic, &tags_by_rule, &suite.interner));
     }
 }
 

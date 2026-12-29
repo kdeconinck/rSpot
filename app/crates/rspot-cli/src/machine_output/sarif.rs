@@ -94,7 +94,25 @@ fn result(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner, o
     if let Some(why) = &diagnostic.why {
         fields.push(("properties", object(&[("why", string(why))])));
     }
+    if options.include_fixes
+        && let (Some(loc), Some(edit)) = (diagnostic.location, diagnostic.fix.as_ref())
+    {
+        let file = sources.get(loc.source);
+        fields.push(("fixes", array(std::iter::once(sarif_fix(file, edit)))));
+    }
     object(&fields)
+}
+
+fn sarif_fix(file: &rspot_core::SourceFile, edit: &rspot_core::TextEdit) -> String {
+    let replacement = object(&[
+        ("deletedRegion", source_region(file, edit.span, false)),
+        ("insertedContent", object(&[("text", string(&edit.replacement))])),
+    ]);
+    let artifact_change = object(&[
+        ("artifactLocation", object(&[("uri", string(&path_uri(file.path())))])),
+        ("replacements", array(std::iter::once(replacement))),
+    ]);
+    object(&[("artifactChanges", array(std::iter::once(artifact_change)))])
 }
 
 fn path_uri(path: &str) -> String {

@@ -109,7 +109,9 @@ function findingCard(item) {
   const summary = element("summary");
   const heading = element("span", "finding-heading");
   heading.append(element("span", `badge ${item.level}`, item.level === "note" ? "note" : item.level),
-    element("code", "rule", item.rule), element("span", "finding-message", item.message));
+    element("code", "rule", item.rule));
+  if (item.fixAvailable) heading.append(element("span", "fix-pill", "fix available"));
+  heading.append(element("span", "finding-message", item.message));
   const meta = element("span", "finding-meta");
   const fallback = item.tool === "rSpot" ? "Repository" : "No physical location";
   meta.append(element("span", "tool-name", item.tool),

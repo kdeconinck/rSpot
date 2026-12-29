@@ -27,6 +27,8 @@ pub use sarif::format_sarif;
 pub struct ReportOptions<'a> {
     /// Includes matched source text and nearby lines in SARIF and HTML reports.
     pub show_snippets: bool,
+    /// Includes fix availability metadata in JSON, SARIF, and HTML reports.
+    pub include_fixes: bool,
     /// Optional rule-tag lookup keyed by interned rule identifier for SARIF and HTML reports.
     pub rule_tags: Option<&'a BTreeMap<Symbol, Vec<String>>>,
     /// Optional serialized per-rule playground bundles embedded into the HTML report.
@@ -65,7 +67,18 @@ impl OutputFormat {
 }
 
 /// Renders a versioned JSON report with deterministic diagnostics and summary counts.
+#[cfg(test)]
 pub fn format_json(diagnostics: &[Diagnostic], sources: &SourceTable, interner: &Interner) -> String {
+    format_json_with_fixes(diagnostics, sources, interner, true)
+}
+
+/// Renders a versioned JSON report, optionally including autofix edit payloads.
+pub fn format_json_with_fixes(
+    diagnostics: &[Diagnostic],
+    sources: &SourceTable,
+    interner: &Interner,
+    include_fixes: bool,
+) -> String {
     let mut errors = 0usize;
     let mut warnings = 0usize;
     let mut info = 0usize;
@@ -86,19 +99,23 @@ pub fn format_json(diagnostics: &[Diagnostic], sources: &SourceTable, interner: 
         ("version", "1".into()),
         (
             "diagnostics",
-            array(diagnostics.iter().map(|d| diagnostic_json(d, sources, interner))),
+            array(
+                diagnostics
+                    .iter()
+                    .map(|d| diagnostic_json(d, sources, interner, include_fixes)),
+            ),
         ),
         ("summary", summary),
     ])
 }
 
-fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner) -> String {
+fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner, include_fixes: bool) -> String {
     let (path, span, start_line, start_col, end_line, end_col) = location_json_fields(diagnostic, sources);
     let severity = match diagnostic.severity {
         Severity::Info => "info",
         severity => level(severity),
     };
-    object(&[
+    let mut fields = vec![
         ("ruleId", string(interner.resolve(diagnostic.rule_id))),
         ("severity", string(severity)),
         ("path", path),
@@ -112,7 +129,21 @@ fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &In
             "why",
             diagnostic.why.as_deref().map(string).unwrap_or_else(|| "null".into()),
         ),
-    ])
+    ];
+    if include_fixes && let Some(edit) = &diagnostic.fix {
+        let fix_json = object(&[
+            (
+                "span",
+                object(&[
+                    ("start", edit.span.start.to_string()),
+                    ("end", edit.span.end.to_string()),
+                ]),
+            ),
+            ("replacement", string(&edit.replacement)),
+        ]);
+        fields.push(("fix", fix_json));
+    }
+    object(&fields)
 }
 
 fn location_json_fields(

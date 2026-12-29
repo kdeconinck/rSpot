@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rspot_core::{Diagnostic, DiagnosticLocation, FactInstance, Severity, SourceEval, SourceId, Span, Symbol, Value};
+use rspot_core::{
+    Diagnostic, DiagnosticLocation, FactInstance, Severity, SourceEval, SourceId, Span, Symbol, TextEdit, Value,
+};
 
 use super::FileStamp;
 use super::hash::Digest128;
@@ -50,6 +52,7 @@ pub(super) struct StoredDiagnostic {
     pub(super) span: Span,
     pub(super) message: String,
     pub(super) why: Option<String>,
+    pub(super) fix: Option<TextEdit>,
 }
 
 /// Serialized representation of an extracted fact instance without duplicated path metadata.
@@ -114,6 +117,7 @@ impl StoredPayload {
                     span: location.span,
                     message: diagnostic.message.clone(),
                     why: diagnostic.why.clone(),
+                    fix: diagnostic.fix.clone(),
                 })
             })
             .collect();
@@ -170,7 +174,13 @@ struct DecodeTarget<'a> {
 fn decode_diagnostics(stored_diags: Vec<StoredDiagnostic>, target: &DecodeTarget<'_>) -> Option<Vec<Diagnostic>> {
     let mut diagnostics = Vec::with_capacity(stored_diags.len());
     for stored in stored_diags {
-        if stored.rule_id as usize >= target.symbols || !span_valid(stored.span, target.file_len, target.file_text) {
+        if stored.rule_id as usize >= target.symbols
+            || !span_valid(stored.span, target.file_len, target.file_text)
+            || stored
+                .fix
+                .as_ref()
+                .is_some_and(|edit| !span_valid(edit.span, target.file_len, target.file_text))
+        {
             return None;
         }
         diagnostics.push(Diagnostic {
@@ -182,7 +192,7 @@ fn decode_diagnostics(stored_diags: Vec<StoredDiagnostic>, target: &DecodeTarget
             }),
             message: stored.message,
             why: stored.why,
-            fix: None,
+            fix: stored.fix,
         });
     }
     Some(diagnostics)

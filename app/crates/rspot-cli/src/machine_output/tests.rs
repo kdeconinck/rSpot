@@ -418,3 +418,75 @@ fn format_github_path_prefix_normalizes_separators() {
         "::warning file=src/app/sub/a.cs,line=1,endLine=1,title=WARN::msg"
     );
 }
+
+#[test]
+fn format_json_with_fixes_respects_include_fixes_flag() {
+    // Arrange.
+    let mut sources = SourceTable::new();
+    let source = sources.add("a.s", "Get");
+    let mut interner = Interner::new();
+    let diagnostics = [Diagnostic {
+        rule_id: interner.intern("USE_MAP_GET"),
+        severity: Severity::Warn,
+        location: Some(rspot_core::DiagnosticLocation {
+            source,
+            span: Span::new(0, 3),
+        }),
+        message: "Use MapGet.".into(),
+        why: None,
+        fix: Some(rspot_core::TextEdit {
+            span: Span::new(0, 3),
+            replacement: "MapGet".into(),
+        }),
+    }];
+
+    // Act.
+    let with_fixes = super::format_json_with_fixes(&diagnostics, &sources, &interner, true);
+    let without_fixes = super::format_json_with_fixes(&diagnostics, &sources, &interner, false);
+
+    // Assert.
+    assert!(with_fixes.contains(r#""fix":"#) && with_fixes.contains(r#""replacement": "MapGet""#));
+    assert!(!without_fixes.contains(r#""fix":"#));
+}
+
+#[test]
+fn format_sarif_and_html_include_fixes_only_when_enabled() {
+    // Arrange.
+    let mut sources = SourceTable::new();
+    let source = sources.add("a.s", "Get");
+    let mut interner = Interner::new();
+    let diagnostics = [Diagnostic {
+        rule_id: interner.intern("USE_MAP_GET"),
+        severity: Severity::Warn,
+        location: Some(rspot_core::DiagnosticLocation {
+            source,
+            span: Span::new(0, 3),
+        }),
+        message: "Use MapGet.".into(),
+        why: None,
+        fix: Some(rspot_core::TextEdit {
+            span: Span::new(0, 3),
+            replacement: "MapGet".into(),
+        }),
+    }];
+    let on = ReportOptions {
+        include_fixes: true,
+        ..Default::default()
+    };
+    let off = ReportOptions {
+        include_fixes: false,
+        ..Default::default()
+    };
+
+    // Act.
+    let sarif_on = format_sarif(&diagnostics, &sources, &interner, on);
+    let sarif_off = format_sarif(&diagnostics, &sources, &interner, off);
+    let html_on = format_html(&diagnostics, &sources, &interner, on);
+    let html_off = format_html(&diagnostics, &sources, &interner, off);
+
+    // Assert.
+    assert!(sarif_on.contains(r#""fixes":"#) && sarif_on.contains(r#""text": "MapGet""#));
+    assert!(!sarif_off.contains(r#""fixes":"#));
+    assert!(html_on.contains(r#""fixes":"#) && html_on.contains("fix available"));
+    assert!(!html_off.contains(r#""fixes":"#));
+}

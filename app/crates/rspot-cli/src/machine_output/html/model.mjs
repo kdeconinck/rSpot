@@ -83,6 +83,7 @@ function finding(result, run, name) {
   if (level === "none") level = "note";
   return { tool: driver.name, rule: ruleId || text(rule.id, "Unspecified rule"), level,
     message: messageText(result, rule, driver), why: text(result.properties?.why),
+    fixAvailable: Array.isArray(result.fixes) && result.fixes.length > 0,
     tags: findingTags(rule, result), locations: resultLocations(result, run), reports: [name] };
 }
 
@@ -114,6 +115,7 @@ function identity(item) {
 function mergeFinding(previous, incoming) {
   previous.reports = [...new Set([...previous.reports, ...incoming.reports])];
   previous.tags = [...new Set([...previous.tags, ...incoming.tags])];
+  previous.fixAvailable = previous.fixAvailable || incoming.fixAvailable;
   previous.locations = previous.locations.map((location, index) => {
     const snippet = incoming.locations[index].snippet;
     return snippet && (!location.snippet || snippet.text.length > location.snippet.text.length)

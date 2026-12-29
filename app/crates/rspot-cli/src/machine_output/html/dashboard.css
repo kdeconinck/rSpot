@@ -117,6 +117,8 @@ main { padding: 36px 40px 20px; min-width: 0; }
   min-width: 76px; text-align: center; }
 .badge.note { color: var(--blue); }
 .rule { color: var(--accent); font: var(--font-small) var(--code-font); overflow-wrap: anywhere; max-width: 220px; }
+.fix-pill { color: var(--positive); border: 1px solid currentColor; padding: 1px 7px; border-radius: 999px;
+  font: var(--font-small) var(--code-font); white-space: nowrap; flex-shrink: 0; }
 .finding-message { font-size: var(--font-ui); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   min-width: 0; }
 .finding-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 8px 0 0 88px;

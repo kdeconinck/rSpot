@@ -4,6 +4,7 @@
 // =====================================================================================================================
 //! Handler for the `rspot analyze <def> <dir>` subcommand.
 mod discovery;
+mod fix;
 mod render;
 mod runner;
 #[cfg(test)]
@@ -21,11 +22,14 @@ use crate::baseline::Baseline;
 use crate::cache::AnalysisCache;
 use crate::definition::{CompiledSuite, LoadedDefinition, load_definition};
 use crate::filter::{RuleFilter, collect_rule_tags};
-use crate::machine_output::{OutputFormat, ReportOptions, format_github, format_html, format_json, format_sarif};
+use crate::machine_output::{
+    OutputFormat, ReportOptions, format_github, format_html, format_json_with_fixes, format_sarif,
+};
 use crate::playground_bundle::build_playground_bundles;
 
 use discovery::discover_sources;
 pub(super) use discovery::load_sources;
+use fix::{FixSummary, apply_suite_fixes};
 use render::{
     FindingOptions, SeverityCounts, SummaryNotes, TextReport, count_severities, format_summary, render_output,
     render_suppressed,
@@ -73,6 +77,10 @@ impl Command for AnalyzeCommand {
                 "write-baseline",
                 "Write current findings to a baseline JSON file and exit 0.",
             ))
+            .flag(FlagSpec::flag(
+                "fix",
+                "Automatically apply safe rule fixes to matching files.",
+            ))
             .flag(FlagSpec::flag("no-cache", "Bypass analysis cache reads and writes."))
             .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
     }
@@ -83,8 +91,16 @@ impl Command for AnalyzeCommand {
         };
         let target_dir = Path::new(&args.positionals()[1]);
         let started = Instant::now();
-        let cache = opts.use_cache.then(|| AnalysisCache::new(target_dir, &loaded.text));
         let suite = &loaded.suite;
+        let fix_summary = if opts.apply_fixes {
+            let Some(summary) = apply_suite_fixes(suite, target_dir, &opts, io) else {
+                return ExitCode::FAILURE;
+            };
+            summary
+        } else {
+            FixSummary::default()
+        };
+        let cache = (opts.use_cache && !opts.apply_fixes).then(|| AnalysisCache::new(target_dir, &loaded.text));
         let Some((files, mut diagnostics, suppressed_entries)) =
             run_analysis(suite, target_dir, cache.as_ref(), &opts.rule_filter, io)
         else {
@@ -115,6 +131,13 @@ impl Command for AnalyzeCommand {
             opts: &opts,
         };
         emit_analysis_report(&report, io);
+        if opts.format == OutputFormat::Text && fix_summary.fixed_edits > 0 {
+            let _ = writeln!(
+                io.stdout,
+                "Fixed {} issue(s) in {} file(s).",
+                fix_summary.fixed_edits, fix_summary.fixed_files
+            );
+        }
 
         if counts.errors > 0 {
             ExitCode::FAILURE
@@ -152,6 +175,7 @@ struct AnalyzeOptions<'a> {
     group_by: GroupBy,
     show_snippets: bool,
     show_suppressed: bool,
+    apply_fixes: bool,
     use_cache: bool,
     rule_filter: RuleFilter,
     baseline: Option<Baseline>,
@@ -163,11 +187,15 @@ impl<'a> AnalyzeOptions<'a> {
         let format = OutputFormat::parse(args.option("format"))?;
         let group_by = parse_group_by(args.option("group-by"))?;
         let rule_filter = RuleFilter::parse(args.option("select"), args.option("ignore"), args.option("severity"))?;
+        let apply_fixes = args.has_flag("fix");
         let baseline_path = args.option("baseline").map(Path::new);
         let write_baseline_path = args.option("write-baseline").map(Path::new);
 
         if baseline_path.is_some() && write_baseline_path.is_some() {
             return Err("Cannot combine '--baseline' and '--write-baseline'.".to_string());
+        }
+        if apply_fixes && write_baseline_path.is_some() {
+            return Err("Cannot combine '--fix' and '--write-baseline'.".to_string());
         }
 
         let baseline = baseline_path.map(Baseline::load).transpose()?;
@@ -178,6 +206,7 @@ impl<'a> AnalyzeOptions<'a> {
             group_by,
             show_snippets: args.has_flag("show-snippets"),
             show_suppressed: args.has_flag("show-suppressed"),
+            apply_fixes,
             use_cache: !args.has_flag("no-cache"),
             rule_filter,
             baseline,
@@ -361,11 +390,14 @@ fn emit_machine_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
     });
     let options = ReportOptions {
         show_snippets: opts.show_snippets,
+        include_fixes: !opts.apply_fixes,
         rule_tags: rule_tags.as_ref(),
         playground_bundles: playground_json.as_deref(),
     };
     let rendered = match opts.format {
-        OutputFormat::Json => format_json(report.diagnostics, report.files, &suite.interner),
+        OutputFormat::Json => {
+            format_json_with_fixes(report.diagnostics, report.files, &suite.interner, !opts.apply_fixes)
+        }
         OutputFormat::Sarif => format_sarif(report.diagnostics, report.files, &suite.interner, options),
         OutputFormat::Html => format_html(report.diagnostics, report.files, &suite.interner, options),
         OutputFormat::Text | OutputFormat::Github => unreachable!(),

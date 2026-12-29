@@ -5,13 +5,13 @@
 //! Binary cache index encoder and decoder with checksum validation.
 use std::collections::HashMap;
 
-use rspot_core::{Severity, SourceEval, Span, Value};
+use rspot_core::{Severity, SourceEval, Span, TextEdit, Value};
 
 use super::FileStamp;
 use super::hash::{Digest128, hash128};
 use super::model::{EntryHeader, EntryMap, StatStamp, StoredDiagnostic, StoredEntry, StoredFact, StoredPayload};
 
-const MAGIC: &[u8; 4] = b"RSI1";
+const MAGIC: &[u8; 4] = b"RSI2";
 const SEV_INFO: u8 = 0;
 const SEV_WARN: u8 = 1;
 const SEV_ERROR: u8 = 2;
@@ -130,6 +130,7 @@ fn write_eval_diagnostic(out: &mut Vec<u8>, diagnostic: &rspot_core::Diagnostic)
         }
         None => out.push(0),
     }
+    write_fix(out, diagnostic.fix.as_ref());
 }
 
 fn write_eval_fact(out: &mut Vec<u8>, fact: &rspot_core::FactInstance) {
@@ -234,6 +235,19 @@ fn write_diagnostic(out: &mut Vec<u8>, diagnostic: &StoredDiagnostic) {
         }
         None => out.push(0),
     }
+    write_fix(out, diagnostic.fix.as_ref());
+}
+
+fn write_fix(out: &mut Vec<u8>, fix: Option<&TextEdit>) {
+    match fix {
+        Some(edit) => {
+            out.push(1);
+            write_u32(out, edit.span.start);
+            write_u32(out, edit.span.end);
+            write_str(out, &edit.replacement);
+        }
+        None => out.push(0),
+    }
 }
 
 fn read_diagnostic(reader: &mut Reader<'_>, file_len: u64) -> Option<StoredDiagnostic> {
@@ -251,6 +265,14 @@ fn read_diagnostic(reader: &mut Reader<'_>, file_len: u64) -> Option<StoredDiagn
         1 => Some(reader.text()?.to_string()),
         _ => return None,
     };
+    let fix = match reader.byte()? {
+        0 => None,
+        1 => Some(TextEdit {
+            span: reader.span(file_len)?,
+            replacement: reader.text()?.to_string(),
+        }),
+        _ => return None,
+    };
 
     Some(StoredDiagnostic {
         rule_id,
@@ -258,6 +280,7 @@ fn read_diagnostic(reader: &mut Reader<'_>, file_len: u64) -> Option<StoredDiagn
         span,
         message,
         why,
+        fix,
     })
 }
 

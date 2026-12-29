@@ -505,3 +505,42 @@ fn evaluate_failed_analysis_does_not_cache_errors() {
     // Assert.
     assert_eq!(actual.diagnostics, result(file).diagnostics);
 }
+
+#[test]
+fn evaluate_roundtrips_diagnostic_fix_edit() {
+    // Arrange.
+    let workspace = Workspace::new();
+    let cache = AnalysisCache::new(&workspace.0, "definition");
+    let sources = sources("a.txt", "old");
+    let file = sources.iter().next().unwrap();
+    let meta = file_meta(file.text().len() as u64, Some(OLD_MTIME));
+    let expected_fix = rspot_core::TextEdit {
+        span: Span::new(0, 3),
+        replacement: "new".into(),
+    };
+    let eval = SourceEval {
+        diagnostics: vec![Diagnostic {
+            rule_id: Symbol(0),
+            severity: Severity::Warn,
+            location: Some(rspot_core::DiagnosticLocation {
+                source: file.id(),
+                span: Span::new(0, 3),
+            }),
+            message: "Replace old.".into(),
+            why: None,
+            fix: Some(expected_fix.clone()),
+        }],
+        facts: Vec::new(),
+    };
+    let _ = cache.evaluate_with_text(file, meta, OPTIONS, || Ok(eval)).unwrap();
+    cache.flush(None);
+    let reopened = AnalysisCache::new(&workspace.0, "definition");
+
+    // Act.
+    let actual = reopened
+        .evaluate_with_text(file, meta, OPTIONS, || panic!("expected cache hit"))
+        .unwrap();
+
+    // Assert.
+    assert_eq!(actual.diagnostics[0].fix, Some(expected_fix));
+}

@@ -1730,3 +1730,121 @@ error MISSING_LICENSE
                 .contains("0 error(s), 0 warning(s), 0 info")
     );
 }
+
+#[test]
+fn analyze_without_fix_flag_leaves_file_unchanged_and_marks_html_pill() {
+    // Arrange.
+    let ws = TempWorkspace::new("fix_default_readonly");
+    ws.write(
+        "rules.rspot",
+        r#"
+source s from "**/*.s" {
+  error USE_MAP_GET forbid "Get" message "Use MapGet." fix "MapGet"
+}
+"#,
+    );
+    ws.write("app.s", "app.Get();\n");
+
+    // Act.
+    let out = ws.run_analyze_with_flags("rules.rspot", &["--format", "html"]);
+    let html = String::from_utf8(out.stdout).unwrap();
+    let content = fs::read_to_string(ws.root.join("app.s")).unwrap();
+
+    // Assert.
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(content, "app.Get();\n");
+    assert!(html.contains(r#""fixes":"#) && html.contains("fix available"));
+}
+
+#[test]
+fn analyze_with_fix_flag_updates_file_and_reports_clean_exit() {
+    // Arrange.
+    let ws = TempWorkspace::new("fix_apply");
+    ws.write(
+        "rules.rspot",
+        r#"
+source s from "**/*.s" {
+  error USE_MAP_GET forbid "Get" message "Use MapGet." fix "MapGet"
+}
+"#,
+    );
+    ws.write("app.s", "app.Get();\n");
+
+    // Act.
+    let out = ws.run_analyze_with_flags("rules.rspot", &["--fix", "--no-color"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let content = fs::read_to_string(ws.root.join("app.s")).unwrap();
+
+    // Assert.
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(content, "app.MapGet();\n");
+    assert!(stdout.contains("Fixed 1 issue(s) in 1 file(s)."));
+}
+
+#[test]
+fn analyze_with_fix_and_html_omits_fixes_even_when_cycle_remains() {
+    // Arrange.
+    let ws = TempWorkspace::new("fix_cycle_html");
+    ws.write(
+        "rules.rspot",
+        r#"
+source s from "**/*.s" {
+  warn A_TO_B forbid "a" message "m" fix "b"
+  warn B_TO_A forbid "b" message "m" fix "a"
+}
+"#,
+    );
+    ws.write("app.s", "a\n");
+
+    // Act.
+    let out = ws.run_analyze_with_flags("rules.rspot", &["--fix", "--format", "html"]);
+    let html = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let content = fs::read_to_string(ws.root.join("app.s")).unwrap();
+
+    // Assert.
+    assert_eq!(content, "a\n");
+    assert!(stderr.contains("cycle detected") && stderr.contains("A_TO_B") && stderr.contains("B_TO_A"));
+    assert!(!html.contains(r#""fixes":"#));
+}
+
+#[test]
+fn analyze_with_fix_and_ignore_skips_ignored_rule() {
+    // Arrange.
+    let ws = TempWorkspace::new("fix_ignore");
+    ws.write(
+        "rules.rspot",
+        r#"
+source s from "**/*.s" {
+  warn FIRST forbid "a" message "m" fix "A"
+  warn SECOND forbid "b" message "m" fix "B"
+}
+"#,
+    );
+    ws.write("app.s", "a b\n");
+
+    // Act.
+    let out = ws.run_analyze_with_flags("rules.rspot", &["--fix", "--ignore", "FIRST"]);
+    let content = fs::read_to_string(ws.root.join("app.s")).unwrap();
+
+    // Assert.
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(content, "a B\n");
+}
+
+#[test]
+fn analyze_with_fix_and_write_baseline_fails() {
+    // Arrange.
+    let ws = TempWorkspace::new("fix_baseline_conflict");
+    ws.write("rules.rspot", r#"source s from "**/*.s" {}"#);
+    let baseline = ws.root.join("b.json");
+    let baseline_str = baseline.to_string_lossy().to_string();
+
+    // Act.
+    let out = ws.run_analyze_with_flags("rules.rspot", &["--fix", "--write-baseline", &baseline_str]);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+
+    // Assert.
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr.contains("Cannot combine '--fix' and '--write-baseline'."));
+}
