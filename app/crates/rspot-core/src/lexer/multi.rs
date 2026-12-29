@@ -222,10 +222,59 @@ fn scan_interp_segment(source: &str, start: usize, spec: &InterpSpec) -> (usize,
     (source.len(), false)
 }
 
+/// Byte-offset boundaries for a scanned comment and its inner body (excluding delimiters).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CommentSpan {
+    pub(crate) outer_start: usize,
+    pub(crate) outer_end: usize,
+    pub(crate) body_start: usize,
+    pub(crate) body_end: usize,
+}
+
+/// Scans `source` for comments declared in `ignore`, skipping strings while inspecting interpolation holes.
+pub(crate) fn scan_comments(source: &str, ignore: IgnoreRules<'_>) -> Vec<CommentSpan> {
+    if ignore.comments.is_empty() {
+        return Vec::new();
+    }
+
+    let mut comments = Vec::new();
+    let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
+    let mut cursor = 0;
+
+    while cursor < source.len() {
+        if let Some(skip) = find_longest_skip(source, cursor, ignore) {
+            if let SkipMatch::Comment(spec) = skip {
+                let span = skip_comment_span(source, cursor, spec);
+                cursor = span.outer_end;
+                comments.push(span);
+                continue;
+            }
+
+            cursor = apply_skip(source, cursor, skip, &mut interp_stack);
+            continue;
+        }
+
+        if let Some(next_cursor) = try_step_interp(source, cursor, &mut interp_stack) {
+            cursor = next_cursor;
+            continue;
+        }
+
+        let ch = source[cursor..].chars().next().expect("cursor < source.len()");
+        cursor += ch.len_utf8();
+    }
+
+    comments
+}
+
 pub(crate) fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> usize {
+    skip_comment_span(source, cursor, spec).outer_end
+}
+
+fn skip_comment_span(source: &str, cursor: usize, spec: &CommentSpec) -> CommentSpan {
     match spec {
         CommentSpec::Line { prefix } => {
-            let mut pos = cursor + prefix.len();
+            let body_start = cursor + prefix.len();
+            let mut pos = body_start;
 
             // Stop before the line break so line terminators remain intact for downstream rules.
             while pos < source.len() {
@@ -238,14 +287,33 @@ pub(crate) fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> u
                 pos += ch.len_utf8();
             }
 
-            pos
+            CommentSpan {
+                outer_start: cursor,
+                outer_end: pos,
+                body_start,
+                body_end: pos,
+            }
         }
         CommentSpec::Block { start, end } => {
             let body_start = cursor + start.len();
 
             match source[body_start..].find(end) {
-                Some(rel) => body_start + rel + end.len(),
-                None => source.len(),
+                Some(rel) => {
+                    let body_end = body_start + rel;
+
+                    CommentSpan {
+                        outer_start: cursor,
+                        outer_end: body_end + end.len(),
+                        body_start,
+                        body_end,
+                    }
+                }
+                None => CommentSpan {
+                    outer_start: cursor,
+                    outer_end: source.len(),
+                    body_start,
+                    body_end: source.len(),
+                },
             }
         }
     }

@@ -9,9 +9,9 @@ use rspot_core::{
     CrossEvalPlan, CrossSourceRules, DerivedRule, ErrorOrigin, EvalError, FactInstance, GroupRule, Interner, JoinRule,
     LocatedLowerError, MultiTestAst, QueryRule, SourcePlan, SourceTable, Span, TestAst, evaluate_cross_plan,
     evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts,
-    evaluate_unique, lower_cross_fact_plan_located, lower_derived_rules_located, lower_group_rules_with_derived,
-    lower_join_rules_with_derived, lower_query_rules, lower_source, parse_definition_file, run_multi_tests_with_rules,
-    run_tests_on_plans,
+    evaluate_unique, filter_suppressed_diagnostics, lower_cross_fact_plan_located, lower_derived_rules_located,
+    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
+    parse_definition_file, run_multi_tests_with_rules, run_tests_on_plans,
 };
 
 use crate::{DefinitionProject, definitions, json, report};
@@ -235,6 +235,7 @@ impl Engine {
         if !errors.is_empty() {
             return Err(self.eval_errors(errors));
         }
+        filter_suppressed_diagnostics(&mut diagnostics, &self.plans, sources, &self.interner);
         diagnostics.sort_by(|a, b| {
             sources
                 .get(a.source)

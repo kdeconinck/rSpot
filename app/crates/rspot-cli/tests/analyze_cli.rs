@@ -876,3 +876,41 @@ error LEGACY_ROUTE
             && stdout.contains("1 error(s), 1 warning(s), 0 info")
     );
 }
+
+#[test]
+fn analyze_inline_suppression_silences_matching_findings_and_reports_count() {
+    // Arrange.
+    let ws = TempWorkspace::new("inline_suppress");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Code from "**/*.cs" {
+  ignore comments "//"
+  ignore strings "\""
+  error NO_TODO forbid "TODO" message "Remove TODO."
+  warn NO_FIXME forbid "FIXME" message "Remove FIXME."
+}
+"#,
+    );
+    ws.write(
+        "a.cs",
+        concat!(
+            "// spot:ignore NO_TODO -- tracked\n",
+            "TODO\n",
+            "FIXME // spot:ignore NO_FIXME\n",
+            "TODO\n",
+        ),
+    );
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(1)
+            && stdout.contains("Analyzed 1 file(s): 1 error(s), 0 warning(s), 0 info (2 suppressed)")
+            && stdout.contains("4:1 NO_TODO")
+            && !stdout.contains("NO_FIXME")
+    );
+}

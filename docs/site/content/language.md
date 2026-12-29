@@ -461,6 +461,27 @@ test "Flags missing companion file." {
 Triple-quoted snippets are automatically dedented. Line numbers in `expect ... at <line>` are 1-based relative to
 the dedented snippet.
 
+## Inline suppressions (`spot:ignore`)
+
+Suppress individual diagnostics inside comments declared by `ignore comments` for a `source`:
+
+```csharp
+// spot:ignore NO_TODO -- tracked in #42
+TODO();
+
+FIXME(); // spot:ignore NO_FIXME
+```
+
+- Trailing comments and prefix block comments suppress findings on the same line.
+- Standalone line or block comments suppress findings on the immediately following line.
+- List multiple rule IDs separated by commas or spaces (`spot:ignore RULE_A, RULE_B` or `spot:ignore RULE_A RULE_B`),
+  or use `*` to suppress all rules on that line.
+- Add an optional reason after `--` or `:`.
+- Directives inside strings or files without `ignore comments` are ignored; comments inside interpolated expression
+  holes are still inspected.
+- Suppressions apply across `forbid`, `for each`, `unique`, joins, `group`, and `derive` rules in `analyze`, `test`,
+  and the browser engine. `rspot parse` continues to show raw pattern matches.
+
 ## Matching boundaries
 
 - **Rule isolation & token priority:** Balanced groups (`parens`, `braces`, `brackets`) match structurally over

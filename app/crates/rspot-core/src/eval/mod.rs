@@ -16,6 +16,7 @@ mod join_exemption;
 mod match_step;
 mod parse_report;
 mod rule_match;
+mod suppression;
 mod unique;
 
 pub(crate) use cross_fact::{eval_cross_fact_count, eval_cross_fact_exists, eval_cross_fact_lookup, eval_resolve};
@@ -32,4 +33,6 @@ pub use join::evaluate_joins;
 pub use match_step::MatchedStep;
 pub use parse_report::ParseReport;
 pub use rule_match::RuleMatch;
+pub(crate) use suppression::filter_file_suppressions;
+pub use suppression::{Suppression, SuppressionTarget, collect_suppressions, filter_suppressed_diagnostics};
 pub use unique::evaluate_unique;

@@ -494,6 +494,29 @@ test "Flags missing companion file." {
 Triple-quoted snippets are automatically dedented. Line numbers in `expect ... at <line>` are 1-based relative to
 the dedented snippet.
 
+## Inline Suppressions (`spot:ignore`)
+
+Suppress individual diagnostics inside comments declared by `ignore comments` for a `source`:
+
+```csharp
+// spot:ignore NO_TODO -- tracked in #42
+TODO();
+
+FIXME(); // spot:ignore NO_FIXME
+```
+
+- Trailing comments (`code(); // spot:ignore RULE`) and prefix block comments (`/* spot:ignore RULE */ code()`)
+  suppress findings on the same line.
+- Standalone line or block comments suppress findings on the immediately following line.
+- List multiple rule IDs separated by commas or spaces (`spot:ignore RULE_A, RULE_B` or `spot:ignore RULE_A RULE_B`),
+  or use `*` to suppress all rules on the target line.
+- Add an optional justification after `--` or `:`.
+- Directives inside strings or files without `ignore comments` are ignored. Comments inside interpolated expression
+  holes are inspected.
+- Suppressions apply after rule evaluation across `forbid`, `for each`, `unique`, joins, `group`, and `derive` rules
+  in `analyze`, `test`, and `rspot-wasm` (while `rspot parse` continues to show raw pattern matches).
+- Text summaries from `rspot analyze` append `(N suppressed)` when at least one finding is suppressed.
+
 ## Important Rules & Gotchas
 
 - **Rule isolation & token priority:** Balanced groups (`parens`, `braces`, `brackets`) match structurally over
@@ -563,7 +586,6 @@ from disk with no server or network access. Workspaces stay in memory; export a 
 These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
 available in rSpot yet:
 
-- Transitive dependency closure, numeric aggregations (`min`, `max`, `sum`), inline `spot:ignore` suppressions,
-  baselines, and CLI rule/severity filters
+- Transitive dependency closure, numeric aggregations (`min`, `max`, `sum`), baselines, and CLI rule/severity filters
 
 For the full list of planned phases, see [ROADMAP.md](../ROADMAP.md).

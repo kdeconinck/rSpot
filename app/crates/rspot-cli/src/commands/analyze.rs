@@ -16,7 +16,7 @@ use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
     Diagnostic, EvalError, FactInstance, Interner, Severity, SourceEval, SourceFile, SourcePlan, SourceTable,
     evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
-    evaluate_source_with_facts, evaluate_unique,
+    evaluate_source_with_facts, evaluate_unique, filter_suppressed_diagnostics,
 };
 use rspot_output::Table;
 
@@ -90,8 +90,8 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let diagnostics = match run_suite_with_workers(&suite, &files, None, cache.as_ref()) {
-            Ok(diagnostics) => diagnostics,
+        let (diagnostics, suppressed) = match run_suite_with_workers(&suite, &files, None, cache.as_ref()) {
+            Ok(outcome) => outcome,
             Err(errors) => {
                 for err in errors {
                     let location = files
@@ -118,6 +118,7 @@ impl Command for AnalyzeCommand {
                 &files,
                 &suite.interner,
                 &counts,
+                suppressed,
                 elapsed,
                 group_by,
                 FindingOptions {
@@ -217,7 +218,7 @@ fn run_suite_with_workers(
     sources: &SourceTable,
     worker_override: Option<usize>,
     cache: Option<&AnalysisCache>,
-) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
+) -> Result<(Vec<Diagnostic>, usize), Vec<EvalError>> {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
     let has_cross_computed = suite.plans.iter().any(SourcePlan::has_cross_computed);
@@ -325,9 +326,11 @@ fn run_suite_with_workers(
         return Err(errors);
     }
 
+    let suppressed = filter_suppressed_diagnostics(&mut diagnostics, &suite.plans, sources, &suite.interner);
+
     sort_diagnostics(&mut diagnostics, sources, &suite.interner);
 
-    Ok(diagnostics)
+    Ok((diagnostics, suppressed))
 }
 
 struct FileEvaluation<'a> {
@@ -433,6 +436,7 @@ fn render_output(
     sources: &SourceTable,
     interner: &Interner,
     counts: &SeverityCounts,
+    suppressed: usize,
     elapsed: Duration,
     group_by: GroupBy,
     options: FindingOptions,
@@ -449,7 +453,7 @@ fn render_output(
     let _ = writeln!(
         io.stdout,
         "{}",
-        format_summary(sources.len(), counts, elapsed, options.color)
+        format_summary(sources.len(), counts, suppressed, elapsed, options.color)
     );
 }
 
@@ -591,13 +595,24 @@ fn indent_lines(text: &str, prefix: &str) -> String {
         .join("\n")
 }
 
-fn format_summary(file_count: usize, counts: &SeverityCounts, elapsed: Duration, color: bool) -> String {
+fn format_summary(
+    file_count: usize,
+    counts: &SeverityCounts,
+    suppressed: usize,
+    elapsed: Duration,
+    color: bool,
+) -> String {
     let errors = format_count(counts.errors, "error(s)", Severity::Error, color);
     let warnings = format_count(counts.warnings, "warning(s)", Severity::Warn, color);
     let info = format_count(counts.info, "info", Severity::Info, color);
+    let suppressed_note = if suppressed > 0 {
+        format!(" ({suppressed} suppressed)")
+    } else {
+        String::new()
+    };
 
     format!(
-        "Analyzed {file_count} file(s): {errors}, {warnings}, {info} - Analysis took {:.3} seconds.",
+        "Analyzed {file_count} file(s): {errors}, {warnings}, {info}{suppressed_note} - Analysis took {:.3} seconds.",
         elapsed.as_secs_f64()
     )
 }
@@ -735,8 +750,8 @@ warn MISSING_DOC require App.Route matching Doc.Entry on (path) message "Missing
         }
 
         // Act.
-        let sequential = run_suite_with_workers(&suite, &sources, Some(1), None).unwrap();
-        let parallel = run_suite_with_workers(&suite, &sources, Some(4), None).unwrap();
+        let (sequential, _) = run_suite_with_workers(&suite, &sources, Some(1), None).unwrap();
+        let (parallel, _) = run_suite_with_workers(&suite, &sources, Some(4), None).unwrap();
 
         // Assert.
         assert_eq!(
@@ -925,7 +940,7 @@ source Txt from "**/*.txt" {
         };
 
         // Act.
-        let line = format_summary(156, &counts, Duration::from_millis(422), false);
+        let line = format_summary(156, &counts, 0, Duration::from_millis(422), false);
 
         // Assert.
         assert_eq!(
@@ -944,7 +959,7 @@ source Txt from "**/*.txt" {
         };
 
         // Act.
-        let line = format_summary(156, &counts, Duration::from_millis(422), true);
+        let line = format_summary(156, &counts, 0, Duration::from_millis(422), true);
 
         // Assert.
         assert_eq!(
@@ -969,7 +984,7 @@ source Txt from "**/*.txt" {
         };
 
         // Act.
-        let line = format_summary(10, &counts, Duration::from_millis(12), true);
+        let line = format_summary(10, &counts, 0, Duration::from_millis(12), true);
 
         // Assert.
         assert_eq!(

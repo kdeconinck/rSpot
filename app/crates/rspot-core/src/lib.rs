@@ -27,9 +27,10 @@ pub use def_parser::{
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
-    EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, SourceEval, evaluate_cross_plan,
-    evaluate_deferred_fact_rules, evaluate_derives, evaluate_forbid, evaluate_groups, evaluate_joins, evaluate_queries,
-    evaluate_source, evaluate_source_with_facts, evaluate_unique, extract_facts, parse_source,
+    EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, SourceEval, Suppression, SuppressionTarget,
+    collect_suppressions, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_forbid,
+    evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source, evaluate_source_with_facts, evaluate_unique,
+    extract_facts, filter_suppressed_diagnostics, parse_source,
 };
 pub use glob::{glob_match, wildcard_match};
 pub use interner::{Interner, Symbol};

@@ -10,7 +10,7 @@ mod split;
 
 pub use ignore_rules::IgnoreRules;
 pub use literal::lex_literal;
+pub(crate) use multi::{CommentSpan, match_pattern_len, scan_comments, skip_comment};
 pub use multi::{lex_literals, lex_literals_ignoring, lex_literals_with_comments};
-pub(crate) use multi::{match_pattern_len, skip_comment};
 pub use split::split_top_level;
 pub(crate) use split::strip_outer_delimiters;

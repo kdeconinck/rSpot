@@ -4,7 +4,8 @@
 // =====================================================================================================================
 //! Executes inline `test` blocks in memory against a lowered [`SourcePlan`].
 use super::{TestFailure, TestOutcome, TestResult};
-use crate::{Diagnostic, Interner, SourcePlan, SourceTable, TestAst, TestExpectAst, evaluate_source};
+use crate::eval::filter_file_suppressions;
+use crate::{Diagnostic, IgnoreRules, Interner, SourcePlan, SourceTable, TestAst, TestExpectAst, evaluate_source};
 
 /// Executes each test in `tests` against `plan` using an in-memory [`SourceTable`].
 pub fn run_tests(plan: &SourcePlan, tests: &[TestAst], interner: &Interner) -> Vec<TestResult> {
@@ -52,7 +53,7 @@ fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> T
 
     let mut sources = SourceTable::new();
     let id = sources.add("test_input", test.input.as_str());
-    let diagnostics = match evaluate_source(plan, sources.get(id)) {
+    let mut diagnostics = match evaluate_source(plan, sources.get(id)) {
         Ok(diagnostics) => diagnostics,
         Err(errors) => {
             let formatted = errors
@@ -63,6 +64,13 @@ fn evaluate_outcome(plan: &SourcePlan, test: &TestAst, interner: &Interner) -> T
             return TestOutcome::Failed(TestFailure::EvaluationFailed { errors: formatted });
         }
     };
+
+    let ignore = IgnoreRules {
+        comments: &plan.comments,
+        strings: &plan.strings,
+        interpolations: &plan.interpolations,
+    };
+    filter_file_suppressions(&mut diagnostics, sources.get(id), ignore, interner);
 
     check_expect(&diagnostics, &sources, interner, &test.expect)
 }
@@ -389,5 +397,26 @@ test "Matches second source" on B """
 
         // Assert.
         assert_eq!(results[0].outcome, TestOutcome::Passed);
+    }
+
+    #[test]
+    fn run_tests_inline_suppression_silences_expected_diagnostic() {
+        // Arrange.
+        let def = r#"
+source cs from "*.cs" {
+  ignore comments "//"
+  warn NO_TODO forbid "TODO" message "m"
+}
+test "Suppressed TODO passes expect none" on cs """
+  // spot:ignore NO_TODO -- tracked
+  TODO
+""" expect none
+"#;
+
+        // Act.
+        let result = run_snippet(def);
+
+        // Assert.
+        assert_eq!(result.outcome, TestOutcome::Passed);
     }
 }

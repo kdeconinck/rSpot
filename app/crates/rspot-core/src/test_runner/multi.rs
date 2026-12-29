@@ -10,7 +10,7 @@ use super::{TestOutcome, TestResult};
 use crate::{
     CrossEvalPlan, DerivedRule, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule, SourcePlan,
     SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_groups, evaluate_joins,
-    evaluate_queries, evaluate_source, evaluate_unique, extract_facts,
+    evaluate_queries, evaluate_source, evaluate_unique, extract_facts, filter_suppressed_diagnostics,
 };
 
 /// Cross-source rules evaluated after all sources finish extracting facts in a multi-file test.
@@ -190,6 +190,8 @@ fn evaluate_multi_outcome(
 
         return TestOutcome::Failed(super::TestFailure::EvaluationFailed { errors: formatted });
     }
+
+    filter_suppressed_diagnostics(&mut diagnostics, plans, &sources, interner);
 
     diagnostics.sort_by(|a, b| {
         sources
@@ -509,6 +511,34 @@ test "Flags route missing doc via cross-fact computed field" {
 
         // Act.
         let results = super::run_multi_tests_with_rules(&plans, rules, &parsed.multi_tests, &interner);
+
+        // Assert.
+        assert_eq!(results[0].outcome, TestOutcome::Passed);
+    }
+
+    #[test]
+    fn run_multi_tests_inline_suppression_silences_unique_diagnostic() {
+        // Arrange.
+        let def = r#"
+source Api from "**/*.api" {
+  ignore comments "//"
+  fact Endpoint match verb:ident path:ident
+  error DUP_ENDPOINT unique Endpoint by (verb, path) message "Duplicate {verb} {path}."
+}
+
+test "Suppresses duplicate route" {
+  file "a.api" = """
+    GET users
+  """;
+  file "b.api" = """
+    GET users // spot:ignore DUP_ENDPOINT -- alias
+  """;
+  expect none
+}
+"#;
+
+        // Act.
+        let results = run_multi(def);
 
         // Assert.
         assert_eq!(results[0].outcome, TestOutcome::Passed);

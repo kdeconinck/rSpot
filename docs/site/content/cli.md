@@ -22,7 +22,9 @@ rspot analyze <def> <dir> [--format text|json|sarif|html] [--group-by file|diagn
 `<def>` is the entry `.rspot` file. `<dir>` is the analysis root. Source globs and report paths are relative to that
 root. Directory traversal skips symlinked files and directories and excludes `.spot-cache` at the analysis root.
 When analyzing 16 or more files, per-file work runs in parallel across available CPU threads while keeping diagnostic
-order deterministic.
+order deterministic. Inline `spot:ignore` comments suppress matching findings across all rule types; when any finding
+is suppressed, the text summary appends `(N suppressed)`. See
+[inline suppressions](language.md#inline-suppressions-spot-ignore) for syntax details.
 
 | Option | Default | Behavior |
 | --- | --- | --- |
