@@ -15,12 +15,12 @@ Change `[workspace.package].version` in `app/Cargo.toml`, using a Cargo version 
 
 ```toml
 [workspace.package]
-version = "1.3.0"
+version = "1.4.0"
 ```
 
 Run `cargo check --workspace --manifest-path app/Cargo.toml` to update `app/Cargo.lock`, then commit both files
 and merge or push to `main`. Both workflows compare the version with the previous push, run verification, create
-Git tag `v1.3.0` if it does not exist yet, and publish their artifacts. You do not need to create or push
+Git tag `v1.4.0` if it does not exist yet, and publish their artifacts. You do not need to create or push
 the tag yourself.
 
 Other manifest changes skip publishing. Existing tags are never moved; use a new version for a different commit.
@@ -41,7 +41,7 @@ reused, and existing GitHub Release assets are replaced with `--clobber`.
 
 ### Docker image
 
-Only the version tag is published (for example, `ghcr.io/kdeconinck/rspot:v1.3.0`); no `latest` tag is added.
+Only the version tag is published (for example, `ghcr.io/kdeconinck/rspot:v1.4.0`); no `latest` tag is added.
 New GitHub container packages are private by default. To allow unauthenticated pulls, change the package visibility
 to public in its GitHub package settings after the first publish.
 
