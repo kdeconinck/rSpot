@@ -6,19 +6,16 @@
 
 /// Renders a `header` followed by `lines` indented by `indent_spaces` spaces.
 pub fn render_indented(header: &str, lines: &[&str], indent_spaces: usize) -> String {
-    if lines.is_empty() {
-        return header.to_string();
-    }
-
     let indent = " ".repeat(indent_spaces);
-    let mut output = Vec::with_capacity(lines.len() + 1);
-    output.push(header.to_string());
+    let mut output = header.to_string();
 
     for line in lines {
-        output.push(format!("{indent}{line}"));
+        output.push('\n');
+        output.push_str(&indent);
+        output.push_str(line);
     }
 
-    output.join("\n")
+    output
 }
 
 #[cfg(test)]

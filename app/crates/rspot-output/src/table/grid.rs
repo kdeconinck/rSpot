@@ -71,19 +71,24 @@ impl Table {
         }
 
         let widths = self.column_widths(col_count);
+
+        self.render_lines(&widths).join("\n")
+    }
+
+    fn render_lines(&self, widths: &[usize]) -> Vec<String> {
         let mut lines = Vec::new();
 
         if !self.columns.is_empty() {
-            let header_cells: Vec<String> = self.columns.iter().map(|col| col.header.clone()).collect();
+            let header_cells = self.columns.iter().map(|col| col.header.as_str());
 
-            lines.push(self.render_row(&header_cells, &widths));
+            lines.push(self.render_row(header_cells, widths));
         }
 
         for row in &self.rows {
-            lines.push(self.render_row(row, &widths));
+            lines.push(self.render_row(row.iter().map(String::as_str), widths));
         }
 
-        lines.join("\n")
+        lines
     }
 
     fn column_count(&self) -> usize {
@@ -95,14 +100,10 @@ impl Table {
     fn column_widths(&self, col_count: usize) -> Vec<usize> {
         let mut widths = vec![0; col_count];
 
-        for (index, col) in self.columns.iter().enumerate() {
-            widths[index] = widths[index].max(visible_width(&col.header));
-        }
+        update_widths(&mut widths, self.columns.iter().map(|col| col.header.as_str()));
 
         for row in &self.rows {
-            for (index, cell) in row.iter().enumerate() {
-                widths[index] = widths[index].max(visible_width(cell));
-            }
+            update_widths(&mut widths, row.iter().map(String::as_str));
         }
 
         widths
@@ -112,24 +113,34 @@ impl Table {
         self.columns.get(index).map_or(Alignment::Left, |col| col.alignment)
     }
 
-    fn render_row(&self, cells: &[String], widths: &[usize]) -> String {
+    fn render_row<'a>(&self, mut cells: impl Iterator<Item = &'a str>, widths: &[usize]) -> String {
         let separator = " ".repeat(self.column_gap);
-        let mut rendered = Vec::with_capacity(widths.len());
+        let mut rendered = String::new();
         let last_index = widths.len() - 1;
 
         for (index, &width) in widths.iter().enumerate() {
-            let cell = cells.get(index).map_or("", String::as_str);
+            if index > 0 {
+                rendered.push_str(&separator);
+            }
+
+            let cell = cells.next().unwrap_or("");
             let alignment = self.alignment_at(index);
 
             // Avoid trailing whitespace after the final left-aligned column.
             if index == last_index && alignment == Alignment::Left {
-                rendered.push(cell.to_string());
+                rendered.push_str(cell);
             } else {
-                rendered.push(pad_cell(cell, width, alignment));
+                rendered.push_str(&pad_cell(cell, width, alignment));
             }
         }
 
-        rendered.join(&separator)
+        rendered
+    }
+}
+
+fn update_widths<'a>(widths: &mut [usize], cells: impl Iterator<Item = &'a str>) {
+    for (width, cell) in widths.iter_mut().zip(cells) {
+        *width = (*width).max(visible_width(cell));
     }
 }
 
@@ -159,6 +170,18 @@ mod tests {
 
         // Assert.
         assert_eq!(output, "");
+    }
+
+    #[test]
+    fn render_headers_without_rows_returns_header_line() {
+        // Arrange.
+        let table = Table::new().headers(["A", "B"]);
+
+        // Act.
+        let output = table.render();
+
+        // Assert.
+        assert_eq!(output, "A  B");
     }
 
     #[test]
@@ -203,6 +226,20 @@ mod tests {
     }
 
     #[test]
+    fn render_zero_column_gap_preserves_column_alignment() {
+        // Arrange.
+        let mut table = Table::new().column_gap(0);
+        table.row(["a", "b"]);
+        table.row(["cc", "d"]);
+
+        // Act.
+        let output = table.render();
+
+        // Assert.
+        assert_eq!(output, "a b\nccd");
+    }
+
+    #[test]
     fn render_styled_cells_aligns_using_visible_width() {
         // Arrange.
         let ok = Style::new().fg(Color::Green).paint("ok", true);
@@ -229,5 +266,19 @@ mod tests {
 
         // Assert.
         assert_eq!(output, "A  B  C\n1     \n2  3  4");
+    }
+
+    #[test]
+    fn render_rows_wider_than_headers_defaults_extra_columns_to_left_alignment() {
+        // Arrange.
+        let mut table = Table::new().headers(["A"]);
+        table.row(["1", "x", "end"]);
+        table.row(["2", "yy", "stop"]);
+
+        // Act.
+        let output = table.render();
+
+        // Assert.
+        assert_eq!(output, "A      \n1  x   end\n2  yy  stop");
     }
 }

@@ -40,13 +40,19 @@ fn render_children(children: &[TreeNode], prefix: &str, lines: &mut Vec<String>)
     let last_index = children.len().saturating_sub(1);
 
     for (index, child) in children.iter().enumerate() {
-        let is_last = index == last_index;
-        let connector = if is_last { "└── " } else { "├── " };
-        let child_prefix = if is_last { "    " } else { "│   " };
-
-        lines.push(format!("{prefix}{connector}{}", child.label));
-        render_children(&child.children, &format!("{prefix}{child_prefix}"), lines);
+        render_branch(child, prefix, index == last_index, lines);
     }
+}
+
+fn render_branch(node: &TreeNode, prefix: &str, is_last: bool, lines: &mut Vec<String>) {
+    let (connector, child_prefix) = if is_last {
+        ("└── ", "    ")
+    } else {
+        ("├── ", "│   ")
+    };
+
+    lines.push(format!("{prefix}{connector}{}", node.label));
+    render_children(&node.children, &format!("{prefix}{child_prefix}"), lines);
 }
 
 #[cfg(test)]
