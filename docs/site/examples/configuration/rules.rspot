@@ -2,35 +2,50 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
+// Cross-file JSON configuration policy:
+//   1. Forbid "AllowPlainText" nested anywhere under "Security" in appsettings.json.
+//   2. Require an appsettings.Development.json companion file in every service directory.
+
 source AppSettings from "**/appsettings.json" {
+  // 'preset json' keeps string literals as tokens because JSON keys and values are quoted strings.
   preset json
 
+  // Nested 'match' enters the balanced {...} body of "Security" without crossing sibling objects.
+  // Checking 'key.unquote() == "AllowPlainText"' matches the key token regardless of nesting depth,
+  // while ignoring the same text inside a string value.
   error BANNED_NESTED_KEY
     forbid "\"Security\"" ":" braces match (key:str ":")
     where key.unquote() == "AllowPlainText"
     message "Banned key '{key.unquote()}' under Security."
     why "Keep plaintext authentication disabled in service configuration."
 
+  // Emit a lightweight marker fact per file so the top-level join below has a left side.
   fact Settings match "{"
 }
 
+// Positive test: key is nested under Security -> Tls, and nested 'match' still finds it.
 test "Reports a deeply nested security key." on AppSettings """
   { "Security": { "Tls": { "AllowPlainText": true } } }
 """ expect BANNED_NESTED_KEY at 1
 
+// Negative test: the same key under "Examples" is outside the "Security" block.
 test "Allows the same key outside Security." on AppSettings """
   { "Examples": { "AllowPlainText": false } }
 """ expect none
 
+// Companion source recording a marker fact in every appsettings.Development.json file.
 source DevAppSettings from "**/appsettings.Development.json" {
   fact DevSettings match "{"
 }
 
+// Top-level join runs after both sources finish parsing.
+// Flags any directory ('file.dir') with appsettings.json but no companion Development file.
 warn MISSING_DEV_SETTINGS
   require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir)
   message "Directory '{file.dir}' needs appsettings.Development.json."
   why "Each service must document its development configuration."
 
+// Multi-file test: services/auth passes; services/billing is missing its companion file.
 test "Reports a service without development settings." {
   file "services/auth/appsettings.json" = """
     {}

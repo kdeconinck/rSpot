@@ -14,35 +14,44 @@ export function inlineSuppressionsExampleWorkspace() {
 //   - Standalone line/block comment on the immediately preceding line
 //   - Prefix block comment on the same line
 //   - Multiple rule IDs ('RULE_A, RULE_B') or wildcard ('*')
+// Note: NO extra rule syntax is required — rSpot recognizes 'spot:ignore'
+// automatically in any comment delimiter declared via 'preset' or 'ignore comments'.
 
 source CSharp from "**/*.cs" {
+  // 'preset csharp' defines // and /*..*/ comment markers where 'spot:ignore' works.
   preset csharp
 
+  // Rule 1: can be suppressed by ID 'NO_CONSOLE_OUTPUT' or wildcard '*'.
   warn NO_CONSOLE_OUTPUT
     forbid "Console" "." "WriteLine" parens
     message "Avoid Console.WriteLine in application code."
     why "Use structured logging instead."
 
+  // Rule 2: can be suppressed individually or alongside Rule 1 via comma list.
   warn NO_LOCAL_CLOCK
     forbid "DateTime" "." "Now"
     message "Use DateTime.UtcNow instead of DateTime.Now."
     why "Local time causes timezone bugs."
 }
 
+// Form 1: trailing comment on the same line suppresses only that line.
 test "suppresses finding with trailing spot:ignore" on CSharp """
   Console.WriteLine("banner"); // spot:ignore NO_CONSOLE_OUTPUT -- startup log
 """ expect none
 
+// Form 2: standalone comment immediately above suppresses the next line.
 test "suppresses finding with standalone comment above line" on CSharp """
   // spot:ignore NO_LOCAL_CLOCK -- local report clock
   var stamp = DateTime.Now;
 """ expect none
 
+// Form 3: comma-separated list suppresses multiple rules on the next line.
 test "suppresses multiple rules with comma list" on CSharp """
   // spot:ignore NO_CONSOLE_OUTPUT, NO_LOCAL_CLOCK -- legacy bootstrap
   Console.WriteLine(DateTime.Now);
 """ expect none
 
+// Negative case: without a matching 'spot:ignore' comment, findings are still reported.
 test "still flags unsuppressed occurrence" on CSharp """
   Console.WriteLine("forgotten debug log");
 """ expect NO_CONSOLE_OUTPUT at 1`;

@@ -2,10 +2,15 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
+// Stage 2 (Parsing): run 'rspot parse' on routes.conf to inspect the matched pattern tree,
+// named captures (verb, path, body), and how the 'where' guard filters matches.
 source Routes from "**/*.conf" {
+  // Skip # comments so a commented-out 'public = true' cannot trigger the rule.
   ignore comments "#"
   ignore strings "\""
 
+  // 'body:braces' keeps the match scoped to one balanced {...} block (including nested blocks).
+  // 'body contains (...)' checks only inside that block for the token sequence public = true.
   warn PUBLIC_ROUTE
     forbid "route" verb:ident path:str body:braces
     where body contains ("public" "=" "true")

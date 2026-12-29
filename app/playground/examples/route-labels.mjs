@@ -11,25 +11,28 @@ export function routeLabelsExampleWorkspace() {
 // inside computed fields and render literal braces cleanly in messages.
 
 source Api from "**/*.api" {
+  // Skip // comments so documentation lines never produce Route facts.
   ignore comments "//"
 
+  // Captures HTTP verb alternation, route path string, and version string.
   fact Route
     match verb:("GET" | "POST" | "DELETE") path:str version:str {
       // '+' concatenates two strings (and fails loudly on non-strings).
       label = verb + " " + path.unquote()
-      // 'format(...)' evaluates {expr} placeholders at compile-checked positions.
-      // Plain strings keep {routeParams} literal without altering them!
+      // 'format(...)' evaluates {expr} placeholders explicitly.
+      // Plain strings keep {routeParams} literal without interpolating them!
       versioned = format("{verb} /{version.unquote()}{path.unquote()}")
       raw_template = "/items/{id}"
     }
 
+  // Double braces {{ and }} render literal '{' and '}' inside 'message' templates.
   warn UNVERSIONED_ROUTE
     for each r in Route
     where r.version.unquote() == ""
-    // Double braces {{ and }} render literal '{' and '}' in messages.
     message "Route '{r.label}' needs a version prefix (example: {{v1}})."
     why "Versioned routes allow safe API evolution for clients."
 
+  // Interpolates the precomputed 'r.versioned' label built with format().
   info DEBUG_ENDPOINT
     for each r in Route
     where r.path.unquote().startsWith("/debug")
@@ -37,10 +40,12 @@ source Api from "**/*.api" {
     why "Keep internal diagnostic endpoints out of public APIs."
 }
 
+// Negative test: versioned route with literal {id} placeholder passes cleanly.
 test "accepts versioned public route" on Api """
   GET "/orders/{id}" "v1"
 """ expect none
 
+// Positive test: empty version string triggers UNVERSIONED_ROUTE with '{{v1}}' escaped.
 test "flags route with empty version string" on Api """
   POST "/invoices" ""
 """ expect UNVERSIONED_ROUTE at 1`;

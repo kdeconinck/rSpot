@@ -1,31 +1,50 @@
-// Demonstrates facts, computed fields, for-each rules, rspot inspect, and cross-file unique checks.
+// Demonstrates extracting structured 'fact' records, computing derived boolean fields,
+// writing 'for each' rules over facts, enforcing cross-file uniqueness with 'unique ... by',
+// and inspecting extracted records with 'rspot inspect'.
+
 source api from "**/*.api" {
+  // Skip // line comments so commented-out endpoints never produce Route facts.
   ignore comments "//"
 
+  // Extract one Route fact per endpoint declaration.
+  // - verb:ident   captures the HTTP verb (e.g. GET, POST).
+  // - path:str     captures the quoted route path (e.g. "/health").
+  // - chain:(...)* captures zero or more chained method calls like .WithTags("Ops").
   fact Route match verb:ident path:str chain:("." ident "(" str ")")* {
+    // Computed fields run once per extracted fact and are visible in 'rspot inspect'.
+    // Keeping the checks here lets multiple rules reuse them cleanly.
     has_tag = chain contains ".WithTags("
     has_group = chain contains ".WithGroupName("
   }
 
+  // 'for each r in Route' evaluates this rule against every extracted Route fact.
+  // 'r.file.name' is built-in metadata giving just the filename (without directory path).
   warn ROUTE_MISSING_TAG
     for each r in Route
     where !r.has_tag
     message "Route '{r.verb} {r.path.unquote()}' in '{r.file.name}' is missing '.WithTags(...)'."
     why "Every endpoint must belong to a documentation tag."
 
+  // Cross-file uniqueness check: compares ALL Route facts across every matched .api file.
+  // Facts are ordered deterministically; the first (verb, path) pair is kept and later
+  // duplicates are reported as errors (exit code 1).
   error DUPLICATE_ROUTE
     unique Route by (verb, path)
     message "Route '{verb} {path.unquote()}' is registered more than once."
 }
 
+// Single-file test: route has .WithGroupName(...) but omits .WithTags(...).
 test "Reports a route missing WithTags." on api """
   GET "/health".WithGroupName("v1")
 """ expect ROUTE_MISSING_TAG at 1
 
+// Negative test: both chained calls are present, so no rule fires.
 test "Allows a route with WithTags and WithGroupName." on api """
   GET "/health".WithTags("Ops").WithGroupName("v1")
 """ expect none
 
+// Multi-file test (no 'on <source>' clause): defines virtual files across the workspace so
+// cross-file rules like 'unique Route by (verb, path)' can be verified in isolation.
 test "Reports duplicate routes across files." {
   file "users.api" = """
     GET "/items".WithTags("Items")

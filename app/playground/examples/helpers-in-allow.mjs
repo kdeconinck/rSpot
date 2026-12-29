@@ -11,20 +11,25 @@ export function helpersInAllowExampleWorkspace() {
 // 'allow' decision blocks, and name the enclosing block in the message.
 
 source Policy from "**/*.policy" {
+  // Skip // comments so commented-out blocks or calls are ignored.
   ignore comments "//"
 
+  // Outer enclosing block: balanced 'braces' captures the entire allow body span.
   fact AllowBlock match "allow" name:ident braces
+  // Inner call to check whether it falls inside an AllowBlock span.
   fact SharedCall match "shared" "." name:ident
 }
 
 // 'within' matches when the left fact's span sits inside the right fact's
 // span in the same file. On 'forbid ... within', 'parent.<field>' exposes
-// fields and metadata from the innermost enclosing right fact!
+// fields and metadata (like 'parent.name' and 'parent.line') from the
+// innermost enclosing AllowBlock!
 warn SHARED_IN_ALLOW
   forbid Policy.SharedCall within Policy.AllowBlock
   message "Call 'shared.{name}' inside allow '{parent.name}' (starts at line {parent.line})."
   why "Keep allow decisions self-contained and easy to audit."
 
+// Positive test: 'shared.legacy_check' sits inside the 'allow refund { ... }' span.
 test "flags shared helper inside allow block" {
   file "policies/pay.policy" = """
     allow refund {
@@ -34,6 +39,7 @@ test "flags shared helper inside allow block" {
   expect SHARED_IN_ALLOW at 2
 }
 
+// Negative test: 'helper validate' is not an AllowBlock, so 'within' does not match.
 test "allows shared helper outside allow blocks" {
   file "policies/pay.policy" = """
     helper validate {

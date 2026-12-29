@@ -2,9 +2,14 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
+// Stage 1 (Lexing): run 'rspot tokenize' on routes.conf to inspect recognized tokens,
+// skipped comments/strings, and byte spans before adding any diagnostic rules.
 source Routes from "**/*.conf" {
+  // Skip # line comments so prose never enters the token stream.
   ignore comments "#"
+  // Keep quoted strings as single 'str' tokens rather than splitting their contents.
   ignore strings "\""
 
+  // Capture each route declaration's HTTP verb, quoted path, and balanced {...} body.
   fact Route match "route" verb:ident path:str body:braces
 }

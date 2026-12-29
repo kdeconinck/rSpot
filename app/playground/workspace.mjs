@@ -3,10 +3,22 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 /** Editable virtual workspace and operation routing for the offline playground. */
-export const initialDefinition = `source txt from "**/*.txt" {
+export const initialDefinition = `// Starter policy: flag leftover TODO words in plain-text files.
+// 1. Choose which files to scan with 'source <name> from "<glob>"'.
+source txt from "**/*.txt" {
+  // 2. Capture identifier tokens as 'Item' facts so they show up in the Facts view.
   fact Item match name:ident
-  warn NO_TODO forbid name:"TODO" message "Remove {name}." why "Finish the work before shipping."
+
+  // 3. Flag any identifier matching "TODO".
+  //    'name:"TODO"' binds the matched text to 'name' so '{name}' renders it in 'message'.
+  //    'why' adds guidance explaining how to fix the finding.
+  warn NO_TODO
+    forbid name:"TODO"
+    message "Remove {name}."
+    why "Finish the work before shipping."
 }
+
+// 4. Inline test: run this snippet through 'txt' and expect NO_TODO on line 1.
 test "finds TODO" on txt """TODO""" expect NO_TODO at 1`;
 
 /** Creates the starter workspace used on first load. */

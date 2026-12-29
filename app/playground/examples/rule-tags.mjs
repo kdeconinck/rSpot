@@ -12,10 +12,12 @@ export function ruleTagsExampleWorkspace() {
 // In the CLI: rspot analyze rules.rspot src --select tag:security --severity warn
 
 source JavaScript from "**/*.js" {
+  // Skip // line comments, /*..*/ block comments, and both JS quote styles.
   ignore comments "//", "/*".."*/"
   ignore strings "\\"", "'"
 
-  // 'error' causes 'rspot analyze' to exit with code 1.
+  // 'error' makes 'rspot analyze' exit with code 1.
+  // Multiple tags let this rule run under either 'tag:security' or 'tag:ci'.
   error NO_EVAL
     forbid "eval" parens
     message "Avoid dynamic eval() execution."
@@ -29,7 +31,7 @@ source JavaScript from "**/*.js" {
     why "Use the structured logger instead."
     tags "observability", "ci"
 
-  // 'info' reports an informational hint.
+  // 'info' reports an informational hint without blocking CI merges.
   info PREFER_CONST
     forbid "var" name:ident "="
     message "Consider 'const' or 'let' instead of 'var {name}'."
@@ -37,6 +39,7 @@ source JavaScript from "**/*.js" {
     tags "style"
 }
 
+// Inline tests verify each rule's pattern regardless of tag/severity filters.
 test "flags eval as security error" on JavaScript """
   eval(userInput);
 """ expect NO_EVAL at 1

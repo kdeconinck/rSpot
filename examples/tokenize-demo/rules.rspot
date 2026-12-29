@@ -1,33 +1,51 @@
-// Demonstrates comments, strings, interpolated strings, custom tokens, and paired delimiters.
+// Demonstrates lexing controls: skipping comments and strings, re-entering interpolated
+// strings, defining a custom token, and matching balanced parentheses.
+// Run 'rspot tokenize' on sample.cs to see the exact token stream and skipped spans.
+
 source cs from "**/*.cs" {
+  // Line comments ("//") skip until end of line.
+  // Block comments ("/*".."*/") skip from the opening marker through the closing marker.
   ignore comments "//", "/*".."*/"
+
+  // Plain "..." strings skip with backslash escapes.
+  // Verbatim @"...".."" strings skip until the closing quote (handling "" escapes).
+  // 'except "$\"".."{"' stops skipping when entering an interpolation hole so expressions
+  // inside $"...{DateTime.Now}" are still tokenized and checked by rules.
   ignore strings "\"", "@\"".."\"" except "$\"".."{"
 
+  // Custom token rule evaluated character-by-character during lexing:
+  // matches '0', then 'x', then one or more (+) hex digits using character ranges ('a'..'f').
   token hex = '0' 'x' ('0'..'9' | 'a'..'f' | 'A'..'F')+
 
+  // Matches the three-token sequence DateTime, '.', Now outside ignored comments/strings.
   warn NO_DATETIME_NOW
     forbid "DateTime" "." "Now"
     message "Use 'DateTime.UtcNow' instead of 'DateTime.Now'."
 
+  // 'info' reports an informational finding (exit code 0). References the custom 'hex' token.
   info NO_HEX_LITERAL
     forbid hex
     message "Avoid raw hexadecimal literals."
 
+  // 'parens' matches any balanced (...) group, including nested calls and arguments.
   warn NO_EMPTY_CALL
     forbid "Log" parens
     message "Avoid direct 'Log(...)' calls."
 }
 
+// Negative test: comments, plain strings, and verbatim strings must all be skipped.
 test "Ignores DateTime.Now inside comments and plain strings." on cs """
   // DateTime.Now
   var msg = "DateTime.Now";
   var raw = @"DateTime.Now";
 """ expect none
 
+// Positive test: the 'except' clause opens scanning inside {...} of an interpolated string.
 test "Reports DateTime.Now inside an interpolated string." on cs """
   var name = $"users_{DateTime.Now}.json";
 """ expect NO_DATETIME_NOW at 1
 
+// Verifies the custom 'hex' token matches uppercase hex digits (A-F) as well as digits.
 test "Reports a raw hexadecimal literal." on cs """
   var mask = 0xCAFE;
 """ expect NO_HEX_LITERAL at 1

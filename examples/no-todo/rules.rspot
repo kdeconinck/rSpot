@@ -1,23 +1,36 @@
-// Flags leftover TODO and FIXME markers in plain-text notes.
+// Minimal example: flags leftover TODO and FIXME markers in plain-text notes.
+// Pipeline: select .txt files -> match literal words -> emit diagnostics -> verify with inline tests.
+
+// 'source txt from "**/*.txt"' names the source 'txt' and scans every .txt file recursively.
+// Non-matching files (such as ignored.md) are skipped automatically.
 source txt from "**/*.txt" {
+  // 'warn' reports a finding without failing the CLI (exit code 0 by itself).
+  // Quoted literals like "TODO" match that exact token outside of other words.
   warn NO_TODO
     forbid "TODO"
+    // 'message' is the headline shown next to the matched span.
     message "Remove 'TODO' before shipping."
 
+  // 'error' reports a finding and makes 'rspot analyze' exit with code 1.
   error NO_FIXME
     forbid "FIXME"
     message "Resolve 'FIXME' before merging."
 }
 
+// Inline tests run with 'rspot test' and verify your rules directly against sample snippets.
+// 'on txt' runs the triple-quoted snippet through the 'txt' source defined above.
+// 'expect NO_TODO at 2' asserts that NO_TODO fires on line 2 of the snippet (1-based).
 test "Reports a diagnostic on a 'TODO' marker." on txt """
   Release notes
     TODO: finalize changelog.
 """ expect NO_TODO at 2
 
+// Verifies the error rule fires on the exact line containing FIXME.
 test "Reports a diagnostic on a 'FIXME' marker." on txt """
   FIXME: update version number.
 """ expect NO_FIXME at 1
 
+// Negative test: confirms clean text produces no findings at all.
 test "Reports nothing on a clean file." on txt """
   Everything in this file is ready.
 """ expect none

@@ -13,17 +13,21 @@ export function shellTrueExampleWorkspace() {
 // lines without a closing anchor, prefer balanced 'parens' + 'contains'.
 
 source Python from "**/*.py" {
+  // Skip # comments and Python string literals before matching calls.
   preset python
 
-  // Flat skip '...' jumps ahead until it sees 'shell = True'.
-  // Safe here because the match checks only a single-line pattern,
-  // or pair it with balanced 'parens' + 'contains' for multi-line calls.
+  // Approach 1 — Flat skip '...':
+  // Matches 'subprocess.run(' or 'subprocess.Popen(', skips any number of
+  // tokens with '...', and stops at 'shell = True'.
+  // Works cleanly for single-line calls, though '...' does not respect ')'.
   error SHELL_TRUE_CALL
     forbid "subprocess" "." fn:("run" | "Popen") "(" ... "shell" "=" "True"
     message "Unsafe subprocess.{fn}(..., shell=True) call."
     why "Pass an argument list instead of invoking a shell."
 
-  // Safer alternative using balanced 'parens' and 'contains':
+  // Approach 2 — Balanced 'parens' + 'contains' (safer across lines):
+  // Captures the entire balanced argument list into 'args', then searches
+  // ONLY inside those parentheses so it can never bleed into the next call.
   error INSECURE_TLS
     forbid "requests" "." fn:("get" | "post") args:parens
     where args contains ("verify" "=" "False")
@@ -31,14 +35,17 @@ source Python from "**/*.py" {
     why "Never skip TLS certificate verification in production code."
 }
 
+// Positive test: '...' skips '"ls -la", capture_output=True,'.
 test "flags subprocess.run with shell=True" on Python """
   subprocess.run("ls -la", capture_output=True, shell=True)
 """ expect SHELL_TRUE_CALL at 1
 
+// Negative test: no 'shell=True' argument is present.
 test "allows safe subprocess.run call" on Python """
   subprocess.run(["ls", "-la"], check=True)
 """ expect none
 
+// Positive test: balanced 'parens' safely handles multi-line argument lists.
 test "flags multi-line requests.get with verify=False" on Python """
   requests.get(
       "https://api.example.com",

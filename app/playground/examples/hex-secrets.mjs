@@ -11,14 +11,19 @@ export function hexSecretsExampleWorkspace() {
 // committed in source files, while ignoring short bitmasks like 0xff00.
 
 source Config from "**/*.py" {
+  // Skip # comments and both "..." and '...' strings so documented examples
+  // do not trigger false positives.
   ignore comments "#"
   ignore strings "\\"", "'"
 
-  // Custom tokens match character-by-character before patterns run.
-  // Supports single chars ('0'), ranges ('a'..'f'), negation (~'\\n'),
-  // alternation (|), grouping (...), and quantifiers (?, *, +).
+  // Custom tokens match character-by-character during lexing, before patterns run.
+  // Here: literal '0', then 'x', then one or more (+) hex digits from three ranges.
+  // Also supports negation (~'\\n'), grouping (...), and quantifiers (?, *, +).
   token hex_literal = '0' 'x' ('0'..'9' | 'a'..'f' | 'A'..'F')+
 
+  // 'secret:hex_literal' captures the matched custom token text as 'secret'.
+  // 'where secret.length() >= 10' allows short bitmasks like 0x00ff (6 chars)
+  // while flagging long literals like 0xdeadbeef1234 (14 chars).
   error HARDCODED_HEX_SECRET
     forbid secret:hex_literal
     where secret.length() >= 10
@@ -26,14 +31,17 @@ source Config from "**/*.py" {
     why "Load signing keys and tokens from environment variables or a vault."
 }
 
+// Positive test: 14-char hex literal meets length >= 10 -> error on line 1.
 test "flags long hardcoded hex token" on Config """
   SIGNING_KEY = 0xdeadbeef1234
 """ expect HARDCODED_HEX_SECRET at 1
 
+// Negative test: 6-char bitmask is shorter than the threshold -> allowed.
 test "allows short hex bitmasks" on Config """
   MASK = 0xff00
 """ expect none
 
+// Negative test: ignored # comments never produce hex_literal tokens.
 test "ignores hex values inside comments" on Config """
   # Example: 0xdeadbeef1234
 """ expect none`;

@@ -12,9 +12,11 @@ export function highlightOffenderExampleWorkspace() {
 // member keeps diagnostics sharp and quick to scan in editors and CI.
 
 source CSharp from "**/*.cs" {
+  // Skip C# comments and non-interpolated string literals.
   preset csharp
 
-  // Matches the full 'app.Get' sequence, but underlines only 'Get'.
+  // Matches the full sequence 'app . <verb>' for context, filters to 'Get',
+  // and uses 'report verb' so the diagnostic underlines ONLY 'Get' instead of 'app.Get'.
   warn USE_MAP_GET
     forbid "app" "." verb:ident
     where verb == "Get"
@@ -22,7 +24,8 @@ source CSharp from "**/*.cs" {
     message "Use 'app.MapGet' instead of 'app.{verb}'."
     why "Standardize minimal API route registration calls."
 
-  // Matches 'DateTime.Now', underlines only 'Now'.
+  // Matches 'DateTime . Now' for context, but 'report member' points the span
+  // directly at 'Now' — the exact token the developer needs to replace with 'UtcNow'.
   warn USE_UTC_NOW
     forbid "DateTime" "." member:"Now"
     report member
@@ -30,10 +33,12 @@ source CSharp from "**/*.cs" {
     why "Local wall-clock time breaks across regions and DST shifts."
 }
 
+// Positive test: matches 'app.Get' and reports only the 'verb' capture span.
 test "reports only the offending verb capture" on CSharp """
   app.Get("/health", Check);
 """ expect USE_MAP_GET at 1
 
+// Negative test: 'MapGet' does not satisfy 'where verb == "Get"'.
 test "accepts MapGet" on CSharp """
   app.MapGet("/health", Check);
 """ expect none`;

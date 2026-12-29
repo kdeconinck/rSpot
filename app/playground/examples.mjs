@@ -74,22 +74,27 @@ export const exampleDescriptions = {
 };
 
 const routeRules = `// API route guardrails — one source, one pass, no compiler required.
-// Showcases: source glob, ignore comments, fact with computed field,
-// forbid with 'where ... does not contain', unique, and inline tests.
+// Pipeline: select .api files -> skip comments -> extract Route facts ->
+// run rules over those facts -> verify behavior with inline tests.
 
+// 'source api from "**/*.api"' matches every .api file in any subdirectory.
 source api from "**/*.api" {
-  // Skip // line comments so documentation notes never trigger rules.
+  // Skip // line comments so documentation notes never trigger rules or create facts.
   ignore comments "//"
 
   // Extract a structured Route record for each endpoint registration.
-  // 'chain' captures zero or more chained calls such as .WithTags("Users").
+  // - verb:ident            captures the HTTP verb (e.g. GET, POST).
+  // - path:str              captures the quoted path (e.g. "/users").
+  // - chain:(...)*          captures zero or more chained calls like .WithTags("Users").
   fact Route match verb:ident path:str
     chain:("." ident "(" str ")")* {
-    // Computed boolean visible in the Facts view and reusable in rules.
+    // Computed boolean stored on each fact (visible in the Facts view and reusable in rules).
     has_tag = chain contains ".WithTags("
   }
 
   // Flag endpoints that omit .WithTags("...") from their chained calls.
+  // 'where chain does not contain (...)' checks ONLY the captured chain tokens.
+  // '{path.unquote()}' strips the surrounding quotes from the captured string token.
   warn ROUTE_MISSING_TAG
     forbid verb:ident path:str
       chain:("." ident "(" str ")")*
@@ -97,7 +102,8 @@ source api from "**/*.api" {
     message "Route '{verb} {path.unquote()}' needs a tag."
     why "Every endpoint belongs to a documentation group."
 
-  // Cross-file uniqueness: keep the first registration and flag duplicates.
+  // Cross-file uniqueness: compares Route facts across ALL .api files.
+  // Keeps the first registration for each (verb, path) pair and flags later duplicates.
   error DUPLICATE_ROUTE
     unique Route by (verb, path)
     message "Route '{verb} {path.unquote()}' is registered twice."
@@ -105,13 +111,16 @@ source api from "**/*.api" {
 }
 
 // Inline tests run right beside your rules (see the Tests tab).
+// Positive test: route has .WithGroupName but no .WithTags -> warns on line 1.
 test "untagged endpoint is reported" on api
   """POST "/users".WithGroupName("v1")"""
   expect ROUTE_MISSING_TAG at 1
 
+// Negative test: .WithTags is present -> no diagnostics.
 test "tagged endpoint is accepted" on api
   """GET "/users".WithTags("Users")""" expect none
 
+// Multi-file test (no 'on <source>'): defines virtual files to exercise cross-file 'unique'.
 test "duplicate routes across modules" {
   file "a.api" = """GET "/items".WithTags("A")""";
   file "b.api" = """GET "/items".WithTags("B")""";
@@ -119,33 +128,39 @@ test "duplicate routes across modules" {
 }`;
 
 const configRules = `// Cross-file configuration — enforce a companion file per service directory.
-// Showcases: preset json, multiple sources, and top-level 'require matching'.
+// Pattern: declare one 'source' per file type, emit a lightweight marker fact in each,
+// then connect them with a top-level join rule outside the source blocks.
 
-// Primary production settings found under any service folder.
+// Source 1: primary production settings found under any service folder.
 source Settings from "**/appsettings.json" {
+  // 'preset json' keeps JSON strings visible as tokens (keys and values).
   preset json
+  // Emit one marker fact per balanced root '{ ... }' object.
   fact Config match braces
 }
 
-// Companion local development settings in the same directory.
+// Source 2: companion local development settings in the same directory.
 source Development from "**/appsettings.Development.json" {
   preset json
   fact Config match braces
 }
 
-// Top-level join runs after BOTH sources finish parsing.
-// Matches facts that share the same 'file.dir' directory path.
+// Top-level join runs AFTER both sources finish parsing.
+// 'on (file.dir)' matches facts that live in the exact same directory path.
+// Flags any Settings.Config fact with NO matching Development.Config in its folder.
 warn MISSING_DEVELOPMENT_CONFIG
   require Settings.Config matching Development.Config
     on (file.dir)
   message "'{file.dir}' needs appsettings.Development.json."
   why "Keep local development settings alongside production."
 
+// Multi-file test: billing/ has only appsettings.json, so line 1 is flagged.
 test "missing companion is reported" {
   file "billing/appsettings.json" = """{}""";
   expect MISSING_DEVELOPMENT_CONFIG at 1
 }
 
+// Negative test: auth/ contains both files sharing the same 'file.dir'.
 test "complete service passes" {
   file "auth/appsettings.json" = """{}""";
   file "auth/appsettings.Development.json" = """{}""";

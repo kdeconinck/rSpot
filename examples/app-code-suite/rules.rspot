@@ -1,59 +1,91 @@
-// Real-world application code suite (C#) checking style conventions, missing attribute reasons,
-// required chained calls, and unique route registration across modules.
+// Real-world application code suite (C#) demonstrating how to combine lexing rules,
+// reusable patterns, exclusions, attribute checks, chained-call facts, and uniqueness:
+//   - Source-level and rule-level 'excluding' globs.
+//   - Skipping comments/strings while still scanning inside $"" interpolation holes.
+//   - Checking SuppressMessage attributes for missing or blank Justification values.
+//   - Parsing minimal-API route registrations into facts with computed checks.
+//   - Detecting duplicate (verb, path) routes across files.
+
+// Source-level 'excluding' skips build artifacts and generated code for EVERY rule in this block.
 source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/**" {
+  // Ignore // line comments and /* ... */ block comments.
   ignore comments "//", "/*".."*/"
+  // Ignore "..." and verbatim @"..." strings, EXCEPT inside $"...{...}" interpolation holes
+  // so real code expressions like $"at-{DateTime.Now}" are still analyzed.
   ignore strings "\"", "@\"".."\"" except "$\"".."{"
 
+  // Reusable pattern matching either Console.WriteLine or Debug.WriteLine.
   pattern raw_output = ("Console" | "Debug") "." "WriteLine"
 
+  // Captures the matched callee into 'kind' so the message names the exact call used.
   warn NO_RAW_OUTPUT
     forbid kind:raw_output parens
     message "Avoid '{kind}' in application code."
     why "Use structured logging instead of raw console or debug output."
 
+  // Rule-level 'excluding' comes after 'forbid' and exempts only Tests folders from this rule;
+  // other rules (like NO_RAW_OUTPUT) still run inside Tests folders.
   warn NO_DATETIME_NOW
     forbid "DateTime" "." "Now"
     excluding "**/Tests/**"
     message "Use 'DateTime.UtcNow' instead of 'DateTime.Now'."
     why "Local wall-clock time causes timezone and DST bugs."
 
+  // Captures the balanced argument list 'args' and checks that no Justification = <str> exists
+  // anywhere inside those parentheses (without crossing into neighboring attributes).
   warn SUPPRESS_MISSING_REASON
     forbid "SuppressMessage" args:parens
     where args does not contain ("Justification" "=" str)
     message "SuppressMessage is missing a 'Justification' argument."
     why "Document why a static-analysis warning is suppressed."
 
+  // Nested 'match' searches inside the balanced argument list and anchors the diagnostic span
+  // directly on the offending Justification = "..." pair.
+  // '.unquote().trim() == ""' catches both "" and whitespace-only strings like "   ".
   info SUPPRESS_EMPTY_REASON
     forbid "SuppressMessage" parens match ("Justification" "=" reason:str)
     where reason.unquote().trim() == ""
     message "SuppressMessage has an empty justification ({reason})."
     why "Provide a meaningful explanation instead of a blank string."
 
+  // Reusable alternation for ASP.NET Core minimal-API registration verbs.
   pattern route_verb = "MapGet" | "MapPost" | "MapPut" | "MapDelete"
 
+  // Extracts one Route fact per minimal-API endpoint:
+  // - verb:route_verb       captures MapGet / MapPost / MapPut / MapDelete.
+  // - path:str              captures the route string (e.g. "/orders").
+  // - ident ("." ident)*    matches the handler name (simple or qualified like Api.List).
+  // - chain:(...)*          captures zero or more chained extension calls such as
+  //                         .WithTags("Orders") or .RequireAuthorization().
   fact Route match verb:route_verb "(" path:str "," ident ("." ident)* ")" chain:("." ident "(" str? ")")* {
+    // Computed boolean fields keep the rules below concise and inspectable via 'rspot inspect'.
     has_tags = chain contains ".WithTags("
     has_auth = chain contains ".RequireAuthorization(" || chain contains ".AllowAnonymous("
   }
 
+  // Ensures every endpoint carries an OpenAPI documentation tag.
   warn ROUTE_MISSING_TAGS
     for each r in Route
     where !r.has_tags
     message "Route '{r.verb} {r.path.unquote()}' is missing '.WithTags(...)'."
     why "Every endpoint must belong to an OpenAPI documentation tag."
 
+  // Ensures every endpoint declares an explicit authorization policy (or opts out via AllowAnonymous).
   warn ROUTE_MISSING_AUTH
     for each r in Route
     where !r.has_auth
     message "Route '{r.verb} {r.path.unquote()}' must declare auth policy."
     why "Call '.RequireAuthorization(...)' or '.AllowAnonymous()' explicitly."
 
+  // Cross-file uniqueness check: flags duplicate (verb, path) registrations across modules
+  // while allowing the same path under different HTTP verbs (e.g. GET /users and POST /users).
   error DUPLICATE_ROUTE
     unique Route by (verb, path)
     message "Route '{verb} {path.unquote()}' is registered more than once."
     why "Each HTTP verb and path combination must map to a single handler."
 }
 
+// Style rule tests: verify both branches of the 'raw_output' alternation.
 test "Flags Console.WriteLine in application code." on CSharp """
   Console.WriteLine("starting");
 """ expect NO_RAW_OUTPUT at 1
@@ -62,6 +94,7 @@ test "Flags Debug.WriteLine in application code." on CSharp """
   Debug.WriteLine("trace");
 """ expect NO_RAW_OUTPUT at 1
 
+// Lexing tests: comments, plain strings, and verbatim strings are skipped; interpolation holes are scanned.
 test "Ignores DateTime.Now in comments and plain or verbatim strings." on CSharp """
   // DateTime.Now
   var msg = "DateTime.Now";
@@ -72,6 +105,7 @@ test "Flags DateTime.Now inside an interpolated string." on CSharp """
   var label = $"at-{DateTime.Now}";
 """ expect NO_DATETIME_NOW at 1
 
+// Attribute tests: missing argument, blank value, valid value, and blank after another argument.
 test "Flags SuppressMessage without Justification." on CSharp """
   [SuppressMessage("Performance", "CA1822")]
 """ expect SUPPRESS_MISSING_REASON at 1
@@ -88,6 +122,7 @@ test "Flags blank Justification when preceded by another named argument." on CSh
   [SuppressMessage("Style", "S100", Scope = "member", Justification = "   ")]
 """ expect SUPPRESS_EMPTY_REASON at 1
 
+// Route fact tests: missing tags, missing auth, and valid route using AllowAnonymous.
 test "Flags a route missing WithTags." on CSharp """
   app.MapPost("/orders", CreateOrder).RequireAuthorization();
 """ expect ROUTE_MISSING_TAGS at 1
@@ -100,6 +135,7 @@ test "Allows a route with WithTags and AllowAnonymous." on CSharp """
   app.MapGet("/health", CheckHealth).WithTags("Ops").AllowAnonymous();
 """ expect none
 
+// Uniqueness tests: different verbs on the same path pass; identical (verb, path) across files fail.
 test "Allows identical paths with different HTTP verbs." {
   file "src/Users/UsersEndpoints.cs" = """
     app.MapGet("/users", ListUsers).WithTags("Users").RequireAuthorization();
@@ -118,6 +154,7 @@ test "Flags duplicate routes registered across modules." {
   expect DUPLICATE_ROUTE at 1
 }
 
+// Rule-level exclusion test: NO_DATETIME_NOW does not fire inside Tests directories.
 test "Excludes DateTime.Now in Tests folders." {
   file "src/Tests/ClockTests.cs" = """
     var now = DateTime.Now;

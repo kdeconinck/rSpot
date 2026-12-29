@@ -1,29 +1,43 @@
-// Demonstrates match trees with flat '...' skips, ignored delimiters, and balanced groups.
+// Demonstrates how rSpot builds match trees during parsing using flat '...' wildcards,
+// ignored comments/strings, and balanced 'braces' groups.
+// Run 'rspot parse' on sample.js to inspect each match tree and skipped-token count.
+
 source js from "**/*.js" {
+  // Skip // comments so commented-out console.log or debug markers never match.
   ignore comments "//"
+  // Skip "..." strings so a ")" inside a string literal does NOT close console.log(...) early.
   ignore strings "\""
 
+  // Flat wildcard '...' skips zero or more tokens until the next literal (")").
+  // Because strings are ignored first, the ")" inside console.log(")", ok,) is skipped over.
   warn NO_CONSOLE_LOG
     forbid "console" "." "log" "(" ... ")"
     message "Remove 'console.log(...)' calls."
 
+  // Simple single-token rule to show how non-skipped matches appear alongside wildcard trees.
   warn NO_DEBUG
     forbid "debug"
     message "Remove leftover 'debug' markers."
 
+  // Combines flat '...' (skips the condition between 'if' and '{') with 'braces', which
+  // matches a balanced {...} block including any nested braces inside it.
   info NO_IF_BLOCK
     forbid "if" ... braces
     message "Review conditional block."
 }
 
+// Verifies string ignoring prevents ")" inside quotes from terminating the pattern prematurely,
+// and that '...' handles arbitrary argument tokens including a trailing comma.
 test "Matches console.log with trailing comma and closing paren in string." on js """
   console.log(")", ok,);
 """ expect NO_CONSOLE_LOG at 1
 
+// Verifies '...' bridges '(ready)' and 'braces' captures the balanced '{ return; }' block.
 test "Matches if with balanced braces." on js """
   if (ready) { return; }
 """ expect NO_IF_BLOCK at 1
 
+// Negative test: comments are stripped before pattern matching runs.
 test "Ignores console.log inside a comment." on js """
   // console.log("ignored")
 """ expect none

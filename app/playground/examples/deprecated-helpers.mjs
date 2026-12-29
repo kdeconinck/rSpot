@@ -10,23 +10,27 @@ export function deprecatedHelpersExampleWorkspace() {
 // Real case: Maintain a central 'deprecated.list' of retired helper names
 // and automatically flag any policy file that still calls one of them.
 
+// Source 1: central denylist declaring each retired helper name.
 source Deprecations from "**/deprecated.list" {
   ignore comments "//"
   fact Retired match "deprecate" name:ident
 }
 
+// Source 2: policy files calling helpers via 'shared.<name>'.
 source Policy from "**/*.policy" {
   ignore comments "//"
   fact Call match "shared" "." name:ident
 }
 
-// Opposite of 'require matching': flags every left fact that DOES match
-// a right fact on the shared join key(s).
+// Opposite of 'require matching': runs at top level after both sources finish,
+// and flags every left fact (Policy.Call) that DOES match a right fact
+// (Deprecations.Retired) on the shared join key '(name)'.
 error DEPRECATED_HELPER
   forbid Policy.Call matching Deprecations.Retired on (name)
   message "Helper 'shared.{name}' is deprecated — replace it."
   why "Retired helpers are scheduled for removal in the next release."
 
+// Positive test: 'legacy_auth' appears in both sources -> error on line 2 of auth.policy.
 test "flags call listed in deprecated.list" {
   file "deprecated.list" = """
     deprecate legacy_auth
@@ -39,6 +43,7 @@ test "flags call listed in deprecated.list" {
   expect DEPRECATED_HELPER at 2
 }
 
+// Negative test: 'current_auth' has no matching Retired fact in deprecated.list.
 test "allows active helper not in deprecated.list" {
   file "deprecated.list" = """
     deprecate legacy_auth

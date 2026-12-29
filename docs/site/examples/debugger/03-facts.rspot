@@ -2,10 +2,15 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
+// Stage 3 (Facts): run 'rspot inspect' on routes.conf to inspect extracted Route records
+// and their computed 'is_public' boolean field before writing rules over them.
 source Routes from "**/*.conf" {
+  // Skip # comments so commented-out settings do not affect 'is_public'.
   ignore comments "#"
   ignore strings "\""
 
+  // Extract one Route fact per declaration and compute 'is_public' once per fact.
+  // Keeping this computation on the fact lets multiple rules reuse it and lets 'inspect' display it.
   fact Route match "route" verb:ident path:str body:braces {
     is_public = body contains ("public" "=" "true")
   }

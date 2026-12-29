@@ -12,15 +12,20 @@ export function excludeGeneratedExampleWorkspace() {
 // inside unit test folders.
 
 // Source-level 'excluding' skips matching paths for ALL rules in this block.
+// Files under obj/, bin/, or Generated/ are never even tokenized or matched.
 source App from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/**" {
+  // Use standard C# comment and string skipping rules.
   preset csharp
 
+  // No rule-level 'excluding' here, so this rule runs in EVERY non-generated file
+  // (including unit tests under Tests/).
   warn NO_CONSOLE_WRITE
     forbid "Console" "." "WriteLine" parens
     message "Use the structured logger instead of Console.WriteLine."
     why "Raw stdout calls bypass log levels and correlation IDs."
 
-  // Rule-level 'excluding' comes AFTER 'forbid' and scopes only this rule.
+  // Rule-level 'excluding' comes AFTER 'forbid' and narrows ONLY this rule.
+  // DateTime.Now is exempt inside Tests/ while still flagged in production code.
   warn NO_LOCAL_CLOCK
     forbid "DateTime" "." "Now"
     excluding "**/Tests/**"
@@ -28,6 +33,8 @@ source App from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/**" 
     why "Local time is fine in deterministic unit tests, risky in services."
 }
 
+// Multi-file tests supply explicit paths so glob exclusions can be verified.
+// 1. Source-level exclusion skips both rules under Generated/.
 test "skips generated folders for all rules" {
   file "src/Generated/Client.cs" = """
     Console.WriteLine("generated");
@@ -36,6 +43,7 @@ test "skips generated folders for all rules" {
   expect none
 }
 
+// 2. Rule-level exclusion skips NO_LOCAL_CLOCK inside Tests/.
 test "allows DateTime.Now in Tests folders" {
   file "src/Tests/ClockTests.cs" = """
     var t = DateTime.Now;
@@ -43,6 +51,7 @@ test "allows DateTime.Now in Tests folders" {
   expect none
 }
 
+// 3. NO_CONSOLE_WRITE has no rule exclusion, so it still fires inside Tests/.
 test "still flags Console.WriteLine in Tests folders" {
   file "src/Tests/ClockTests.cs" = """
     Console.WriteLine("debug");

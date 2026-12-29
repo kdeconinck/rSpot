@@ -2,29 +2,41 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
+// Final stage (Rules & Tests): turns the extracted Route facts into two diagnostics:
+//   - PUBLIC_ROUTE (warn): flags routes whose body sets 'public = true'.
+//   - DUPLICATE_ROUTE (error): flags duplicate (verb, path) pairs across files.
+
 source Routes from "**/*.conf" {
+  // Skip # line comments so commented-out flags never trip 'is_public'.
   ignore comments "#"
   ignore strings "\""
 
+  // 'body:braces' matches a balanced {...} block (nested braces stay inside 'body').
+  // Computed 'is_public' is reusable in rules and visible in 'rspot inspect'.
   fact Route match "route" verb:ident path:str body:braces {
     is_public = body contains ("public" "=" "true")
   }
 
+  // 'for each r in Route' evaluates once per Route fact and reads 'r.is_public'.
+  // '.unquote()' strips surrounding quotes from the captured path string in the message.
   warn PUBLIC_ROUTE
     for each r in Route
     where r.is_public
     message "Route '{r.verb} {r.path.unquote()}' is public."
     why "Review whether anonymous access is intentional."
 
+  // Cross-file uniqueness check: keeps the first (verb, path) and flags later duplicates.
   error DUPLICATE_ROUTE
     unique Route by (verb, path)
     message "Duplicate route '{verb} {path.unquote()}'."
 }
 
+// Positive test: route body explicitly contains 'public = true'.
 test "Reports a public route." on Routes """
   route GET "/orders" { public = true; }
 """ expect PUBLIC_ROUTE at 1
 
+// Negative test: the misleading 'public = true;' sits inside an ignored # comment.
 test "Allows a private route with a misleading comment." on Routes """
   route GET "/orders" {
     # public = true;
@@ -32,11 +44,13 @@ test "Allows a private route with a misleading comment." on Routes """
   }
 """ expect none
 
+// Edge case: nested 'retry { ... }' does not close route A early or leak into route B.
 test "Allows nested private routes without crossing into the next body." on Routes """
   route GET "/a" { retry { count = 3; } public = false; }
   route GET "/b" { public = false; }
 """ expect none
 
+// Multi-file test: same (verb, path) across a.conf and b.conf triggers DUPLICATE_ROUTE.
 test "Reports a duplicate route across files." {
   file "a.conf" = """
     route GET "/orders" { public = false; }

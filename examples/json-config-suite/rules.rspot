@@ -1,7 +1,19 @@
-// Real-world JSON configuration suite validating companion files per directory and banned nested keys.
+// Real-world JSON configuration suite validating two invariants across service folders:
+//   1. No "AllowPlainText" key anywhere inside a "Security" object (nested at any depth).
+//   2. Every directory with appsettings.json must also have appsettings.Development.json.
+// Note: strings are NOT ignored here because JSON keys and values are quoted string tokens.
+
+// Primary config source: matches appsettings.json inside any service subdirectory.
 source AppSettings from "**/appsettings.json" {
+  // Record one fact per balanced JSON object so the cross-source join below has a left side.
   fact Settings match braces
 
+  // 'forbid braces match (...)' enters the root JSON object and looks for any "section": { ... }
+  // property pair without crossing into sibling objects.
+  // - section.unquote() == "Security" restricts the check to the Security object only.
+  // - body contains ("\"AllowPlainText\"" ":") matches the key token followed by ':' at ANY
+  //   nesting depth inside 'body', while ignoring the same text inside a string value.
+  //   (Escaping \" inside a literal matches the surrounding quotes of a JSON key token.)
   error BANNED_NESTED_KEY
     forbid braces match (section:str ":" body:braces)
     where section.unquote() == "Security" && body contains ("\"AllowPlainText\"" ":")
@@ -9,15 +21,20 @@ source AppSettings from "**/appsettings.json" {
     why "Production settings must not enable plain-text transport."
 }
 
+// Companion config source: matches appsettings.Development.json in any subdirectory.
 source DevAppSettings from "**/appsettings.Development.json" {
   fact DevSettings match braces
 }
 
+// Cross-source join: lives at top level so it runs after both sources have extracted facts.
+// Flags any directory ('file.dir') that has AppSettings.Settings without a matching
+// DevAppSettings.DevSettings fact.
 warn MISSING_DEV_SETTINGS
   require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir)
   message "Directory '{file.dir}' is missing 'appsettings.Development.json'."
   why "Each service needs a development configuration companion file."
 
+// Direct child under Security: diagnostic anchors on the "Security" line (line 5).
 test "Flags AllowPlainText directly under Security." on AppSettings """
   {
     "Logging": {
@@ -29,6 +46,7 @@ test "Flags AllowPlainText directly under Security." on AppSettings """
   }
 """ expect BANNED_NESTED_KEY at 5
 
+// Deeply nested under Security.Tls: 'contains' searches recursively inside balanced braces.
 test "Flags AllowPlainText nested deeper inside Security." on AppSettings """
   {
     "Security": {
@@ -39,6 +57,7 @@ test "Flags AllowPlainText nested deeper inside Security." on AppSettings """
   }
 """ expect BANNED_NESTED_KEY at 2
 
+// Negative test: the same key is allowed outside the "Security" section.
 test "Allows AllowPlainText under a non-Security section." on AppSettings """
   {
     "Examples": {
@@ -47,6 +66,7 @@ test "Allows AllowPlainText under a non-Security section." on AppSettings """
   }
 """ expect none
 
+// Negative test: a valid Security section without the banned key passes.
 test "Allows a clean Security section." on AppSettings """
   {
     "Security": {
@@ -55,6 +75,7 @@ test "Allows a clean Security section." on AppSettings """
   }
 """ expect none
 
+// Edge case: escaped key text inside a string value is one str token, NOT ("\"AllowPlainText\"" ":").
 test "Allows escaped key text inside a string value." on AppSettings """
   {
     "Security": {
@@ -63,6 +84,7 @@ test "Allows escaped key text inside a string value." on AppSettings """
   }
 """ expect none
 
+// Multi-file test: services/auth has both files, while services/billing is missing Development.
 test "Flags directory missing appsettings.Development.json." {
   file "services/auth/appsettings.json" = """
     {}
@@ -76,6 +98,7 @@ test "Flags directory missing appsettings.Development.json." {
   expect MISSING_DEV_SETTINGS at 1
 }
 
+// Negative multi-file test: every service directory has its companion file.
 test "Passes when every service directory has its companion file." {
   file "services/auth/appsettings.json" = """
     {}

@@ -13,21 +13,26 @@ export function enrichEndpointsExampleWorkspace() {
 
 source Routes from "**/routes/*.api" {
   ignore comments "//"
+
+  // Each Route fact pulls three values from other sources declared below:
   fact Route match verb:ident path:str handler:ident {
-    // 'exists' returns true when at least one matching fact exists.
+    // 'exists' returns true when at least one Docs.Doc matches (verb, path).
     has_doc = exists matching Docs.Doc on (verb, path)
-    // 'count' returns how many facts match the relation.
+    // 'count' returns how many Docs.Doc facts match (verb, path) (0, 1, 2, ...).
     doc_count = count(matching Docs.Doc on (verb, path))
-    // 'lookup' returns one field from the first matching fact ("" if absent).
+    // 'lookup' pulls the 'team' field from the first matching Owners.Owner
+    // (returns empty string "" when no owner matches 'handler').
     owner = lookup(matching Owners.Owner on (handler), team)
   }
 
+  // Reuses all three enriched fields in one rule and diagnostic message.
   warn UNDOCUMENTED_ROUTE
     for each r in Route
     where !r.has_doc
     message "Route '{r.verb} {r.path.unquote()}' (owner: '{r.owner}') has {r.doc_count} doc entries."
     why "Add a matching entry under docs/ for every API route."
 
+  // Empty string from lookup() indicates no Owners.Owner entry was found.
   error UNOWNED_ROUTE
     for each r in Route
     where r.owner == ""
@@ -35,16 +40,19 @@ source Routes from "**/routes/*.api" {
     why "Assign an owning team so alerts route to the right engineers."
 }
 
+// Lookup source 1: API documentation entries joined on (verb, path).
 source Docs from "**/docs/*.doc" {
   ignore comments "//"
   fact Doc match verb:ident path:str
 }
 
+// Lookup source 2: handler-to-team ownership map joined on (handler).
 source Owners from "**/owners/*.own" {
   ignore comments "//"
   fact Owner match handler:ident "->" team:ident
 }
 
+// Negative test: matching Doc AND matching Owner exist -> both rules pass.
 test "accepts documented and owned route" {
   file "routes/a.api" = """GET "/orders" ListOrders""";
   file "docs/a.doc" = """GET "/orders" """;
@@ -52,6 +60,7 @@ test "accepts documented and owned route" {
   expect none
 }
 
+// Positive test: Owner exists, but no Docs.Doc matches -> UNDOCUMENTED_ROUTE.
 test "flags route missing documentation" {
   file "routes/a.api" = """POST "/refunds" CreateRefund""";
   file "owners/a.own" = """CreateRefund -> billing""";

@@ -2,9 +2,16 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
+// C# policy example combining source-level exclusions, the csharp preset, and a rule-level
+// exclusion so production code must use DateTime.UtcNow while test helpers remain exempt.
+
+// Skip build output directories globally for every rule in this source block.
 source Code from "**/*.cs" excluding "**/obj/**", "**/bin/**" {
+  // 'preset csharp' ignores // and /*..*/ comments, char literals, and plain/verbatim strings,
+  // while still scanning expressions inside $"...{...}" interpolation holes.
   preset csharp
 
+  // Rule-level 'excluding' narrows only USE_UTC so other rules could still check Tests files.
   warn USE_UTC
     forbid "DateTime" "." "Now"
     excluding "**/Tests/**"
@@ -12,19 +19,23 @@ source Code from "**/*.cs" excluding "**/obj/**", "**/bin/**" {
     why "Store timestamps with an explicit UTC convention."
 }
 
+// Positive test: normal application code triggers USE_UTC.
 test "Reports application code." on Code """
   var created = DateTime.Now;
 """ expect USE_UTC at 1
 
+// Negative test: comments and plain strings are skipped by 'preset csharp'.
 test "Skips comments and strings." on Code """
   // DateTime.Now
   var note = "DateTime.Now";
 """ expect none
 
+// Edge case: code inside an interpolated string hole IS scanned by 'preset csharp'.
 test "Checks interpolation expressions." on Code """
   var note = $"Created at {DateTime.Now}";
 """ expect USE_UTC at 1
 
+// Multi-file test: supplies a virtual path matching '**/Tests/**' to verify the rule exclusion.
 test "Excludes test helpers." {
   file "src/Tests/ClockTests.cs" = """
     var created = DateTime.Now;

@@ -2,24 +2,43 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
+// Demonstrates built-in language presets so you do not have to repeat comment/string
+// ignore rules for common formats. Run with 'rspot test', 'analyze', 'tokenize', 'parse',
+// or 'inspect' to see what each preset expands to.
+
+// JSON source: 'preset json' keeps string literals visible as tokens (since JSON keys and
+// values are strings) and defines the reusable 'json_member' pattern (str ":").
 source Settings from "**/*.json" {
   preset json
+  // Extract a fact for every JSON key-colon pair so 'rspot inspect' lists them.
   fact Member match json_member
+  // Flag every matched JSON member using the preset-supplied pattern directly.
   warn JSON_MEMBER forbid json_member message "Review this JSON member."
 }
 
+// C# source: 'preset csharp' skips // and /*..*/ comments, char literals, and regular or
+// verbatim @"..." strings — while still scanning inside $"" interpolated expression holes.
 source Code from "**/*.cs" {
   preset csharp
+  // Because comments are ignored by the preset, "// TODO" is skipped while code "TODO" matches.
   warn NO_TODO forbid "TODO" message "Remove TODO."
 }
 
+// Python source: 'preset python' skips # line comments and single/double/triple-quoted strings.
 source Scripts from "**/*.py" {
   preset python
+  // 'parens' is a built-in token class matching a balanced (...) argument list.
   warn NO_PRINT forbid "print" parens message "Use a logger."
 }
 
+// Each inline test targets its matching source block to verify preset behavior:
+// 1. JSON exposes quoted keys as tokens, so '{"enabled": true}' produces a json_member match.
 test "JSON member" on Settings """{"enabled": true}""" expect JSON_MEMBER at 1
+// 2. C# skips // line comments, so a commented TODO does not trigger NO_TODO.
 test "C# comment" on Code """// TODO""" expect none
+// 3. C# still scans normal code tokens, so bare TODO triggers NO_TODO on line 1.
 test "C# expression" on Code """TODO""" expect NO_TODO at 1
+// 4. Python skips single-quoted strings, so 'print()' inside quotes is ignored.
 test "Python string" on Scripts """text = 'print()'""" expect none
+// 5. Python matches real function calls with balanced parentheses.
 test "Python call" on Scripts """print()""" expect NO_PRINT at 1

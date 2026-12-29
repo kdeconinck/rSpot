@@ -18,26 +18,30 @@ source CSharp from "**/*.cs" {
 
   // Plain "..." strings use backslash escapes.
   // Verbatim @"...".."" strings use doubled quotes ("").
-  // 'except "$\\"".."{"' pauses skipping inside {...} expression holes
-  // so code executed inside interpolated strings is STILL checked.
+  // 'except "$\\"".."{", "$@\\"".."{"' pauses skipping inside {...} holes
+  // so code executed inside interpolated strings is STILL tokenized and checked.
   ignore strings "\\"", "@\\"".."\\"" except "$\\"".."{", "$@\\"".."{"
 
+  // Matches the three-token sequence DateTime, '.', Now anywhere scanning is active.
   warn NO_LOCAL_CLOCK
     forbid "DateTime" "." "Now"
     message "Replace 'DateTime.Now' with 'DateTime.UtcNow'."
     why "UTC timestamps stay consistent across regions and DST changes."
 }
 
+// Negative test: both line and block comments are skipped before matching.
 test "ignores matches in line and block comments" on CSharp """
   // DateTime.Now
   /* DateTime.Now */
 """ expect none
 
+// Negative test: both regular "..." and verbatim @"..." strings are skipped.
 test "ignores matches in plain and verbatim strings" on CSharp """
   var msg = "Use DateTime.Now carefully";
   var doc = @"Example: DateTime.Now";
 """ expect none
 
+// Positive test: the 'except' clause re-enables scanning inside {...} holes.
 test "catches DateTime.Now inside an interpolation hole" on CSharp """
   var key = $"export-{DateTime.Now}";
 """ expect NO_LOCAL_CLOCK at 1`;

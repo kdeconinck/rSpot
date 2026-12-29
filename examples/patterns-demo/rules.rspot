@@ -1,53 +1,77 @@
-// Demonstrates alternation, quantifiers, reusable patterns, captures, where clauses,
-// string helpers, template interpolation, scoped contains, and nested match.
+// Demonstrates core pattern-matching building blocks: alternation, quantifiers, reusable
+// patterns, named captures, 'where' clauses, string helpers, message/why interpolation,
+// scoped 'does not contain', and nested 'match'.
+
 source cs from "**/*.cs" {
+  // Skip comments and double-quoted strings so prose never triggers code rules.
   ignore comments "//", "/*".."*/"
   ignore strings "\""
 
+  // Reusable named pattern: alternation ("Console" | "Debug") followed by "." and "WriteLine".
+  // Factoring this out avoids duplicating the call shape across rules.
   pattern deprecated_call = ("Console" | "Debug") "." "WriteLine"
 
+  // 'kind:deprecated_call' captures the matched text into 'kind' for use in the message.
+  // 'parens' consumes the balanced argument list without needing to list every parameter.
   warn NO_DEPRECATED_WRITE
     forbid kind:deprecated_call parens
+    // '{kind}' interpolates the captured text (e.g. "Console.WriteLine" or "Debug.WriteLine").
     message "Avoid '{kind}' in production code."
+    // 'why' prints an extra explanation line telling developers how to fix the finding.
     why "Use the structured logger instead of raw output."
 
+  // Captures the balanced argument list as 'args' and filters with a 'where' guard.
+  // 'does not contain' searches ONLY inside 'args' (never crossing the closing ')') for
+  // the token sequence Justification = <string>.
   warn SUPPRESS_MISSING_REASON
     forbid "SuppressMessage" args:parens
     where args does not contain ("Justification" "=" str)
     message "SuppressMessage is missing a 'Justification' argument."
 
+  // Nested 'match' enters the balanced 'parens' group and matches the inner sequence directly.
+  // This gives two benefits: the diagnostic underlines just 'Justification = "   "', and
+  // 'reason:str' binds the string literal token itself.
   info SUPPRESS_EMPTY_REASON
     forbid "SuppressMessage" parens match ("Justification" "=" reason:str)
+    // '.unquote()' strips surrounding quotes; '.trim()' strips whitespace so "   " counts as empty.
     where reason.unquote().trim() == ""
     message "SuppressMessage has an empty justification ({reason})."
     why "Explain why the warning is suppressed."
 
+  // Captures two built-in token classes ('ident' and 'str') and combines conditions with '&&'.
+  // '.lower()' normalizes case so "TmpName" matches "tmp"; '!=' checks non-empty string value.
   warn NO_TEMP_NAME
     forbid "var" name:ident "=" value:str
     where name.lower().startsWith("tmp") && value.unquote() != ""
     message "Avoid temporary variable name '{name}'."
 }
 
+// Verifies the first branch of the reusable pattern alternation ('Console').
 test "Flags Console.WriteLine via reusable pattern and alternation." on cs """
   Console.WriteLine("hello");
 """ expect NO_DEPRECATED_WRITE at 1
 
+// Verifies the second branch of the reusable pattern alternation ('Debug').
 test "Flags Debug.WriteLine via reusable pattern and alternation." on cs """
   Debug.WriteLine("trace");
 """ expect NO_DEPRECATED_WRITE at 1
 
+// Verifies 'does not contain' triggers when no Justification named argument is present.
 test "Flags SuppressMessage without Justification." on cs """
   [SuppressMessage("Style", "S100")]
 """ expect SUPPRESS_MISSING_REASON at 1
 
+// Verifies nested 'match' catches whitespace-only justifications after unquote().trim().
 test "Flags SuppressMessage with blank Justification on its inner span." on cs """
   [SuppressMessage("Style", "S100", Justification = "   ")]
 """ expect SUPPRESS_EMPTY_REASON at 1
 
+// Negative test: a meaningful Justification satisfies both SuppressMessage rules.
 test "Allows SuppressMessage with a non-empty Justification." on cs """
   [SuppressMessage("Style", "S100", Justification = "Required by interface.")]
 """ expect none
 
+// Verifies case-insensitive prefix matching via '.lower().startsWith("tmp")'.
 test "Flags variable whose lowered name starts with tmp." on cs """
   var TmpName = "scratch";
 """ expect NO_TEMP_NAME at 1

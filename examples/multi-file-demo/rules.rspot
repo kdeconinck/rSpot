@@ -1,29 +1,44 @@
-// Demonstrates multiple source blocks, cross-source joins, and multi-file test blocks.
+// Demonstrates multiple 'source' blocks, top-level cross-source joins ('require matching'
+// and 'forbid matching'), and multi-file inline 'test' blocks.
+// Notice the two-phase structure: each 'source' collects facts from its own files first,
+// then top-level rules join facts across sources.
+
+// Source 1: finds every production appsettings.json and records a marker fact at its opening '{'.
 source AppSettings from "**/appsettings.json" {
   fact Settings match "{"
 }
 
+// Source 2: finds every companion development config file and records a matching marker fact.
 source DevAppSettings from "**/appsettings.Development.json" {
   fact DevSettings match "{"
 }
 
+// Source 3: parses API endpoint entries (verb + identifier path) from .api files.
 source Api from "**/*.api" {
   fact Endpoint match verb:ident path:ident
 }
 
+// Source 4: parses denied endpoint entries from .block policy files.
 source Blocked from "**/*.block" {
   fact Denied match verb:ident path:ident
 }
 
+// Top-level 'require ... matching ... on (...)' runs outside any source block so it can join
+// facts from both sources. It flags every AppSettings.Settings fact that has NO matching
+// DevAppSettings.DevSettings fact in the same directory ('file.dir').
 warn MISSING_DEV_SETTINGS
   require AppSettings.Settings matching DevAppSettings.DevSettings on (file.dir)
   message "Directory '{file.dir}' is missing 'appsettings.Development.json'."
   why "Each service needs a development configuration companion file."
 
+// Top-level 'forbid ... matching ... on (...)' is the inverse of 'require': it flags every
+// Api.Endpoint fact that DOES match a Blocked.Denied fact with the same (verb, path) key pair.
 error BLOCKED_ENDPOINT
   forbid Api.Endpoint matching Blocked.Denied on (verb, path)
   message "Endpoint '{verb} {path}' is blocked by policy."
 
+// Multi-file test: svc-a has its companion file, while svc-b is missing one.
+// The diagnostic anchors on line 1 of svc-b/appsettings.json (the unmatched Settings fact).
 test "Flags directory missing appsettings.Development.json." {
   file "svc-a/appsettings.json" = """
     {}
@@ -37,6 +52,7 @@ test "Flags directory missing appsettings.Development.json." {
   expect MISSING_DEV_SETTINGS at 1
 }
 
+// Negative test: every directory with appsettings.json also has its Development companion.
 test "Passes when every service has appsettings.Development.json." {
   file "svc-a/appsettings.json" = """
     {}
@@ -47,6 +63,7 @@ test "Passes when every service has appsettings.Development.json." {
   expect none
 }
 
+// Positive test for 'forbid matching': 'GET admin' appears in both Api and Blocked sources.
 test "Flags endpoint matching a blocked entry across sources." {
   file "routes.api" = """
     GET admin
@@ -57,6 +74,7 @@ test "Flags endpoint matching a blocked entry across sources." {
   expect BLOCKED_ENDPOINT at 1
 }
 
+// Negative test for 'forbid matching': 'GET health' does not collide with 'GET admin'.
 test "Passes when no endpoint matches a blocked entry." {
   file "routes.api" = """
     GET health

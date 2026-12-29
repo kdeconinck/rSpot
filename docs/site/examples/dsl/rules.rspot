@@ -2,25 +2,39 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-// Real-world declarative policy DSL suite checking package-scoped name collisions,
-// unused imports, and filename conventions.
+// Real-world declarative policy DSL suite showing how to lint a custom domain language:
+//   1. Package-scoped rule name collisions ('unique ... by (file.dir, name)').
+//   2. Unused import aliases within the same file ('require ... matching ... on (file.path, alias)').
+//   3. Filename conventions using built-in 'file.name' metadata and string helpers.
+
 source Policy from "**/*.policy" {
+  // Skip // comments and "..." strings so mentions of aliases or keywords in prose are ignored.
   ignore comments "//"
   ignore strings "\""
 
+  // Collect package headers so filename rules can anchor diagnostics on line 1 of the file.
   fact Package match "package" name:ident
 
+  // Collect import declarations (e.g. 'import "core/roles" as roles') with their alias name.
   fact Import match "import" path:str "as" alias:ident
 
+  // Collect qualified member accesses (e.g. 'roles.Admin') to check whether each alias is used.
   fact Usage match alias:ident "." member:ident
 
+  // Collect rule declarations to check for duplicate names within each package directory.
   fact Rule match "rule" name:ident "{"
 
+  // Composite uniqueness key '(file.dir, name)':
+  // - Duplicate names in the same file OR different files in the same directory fail.
+  // - Identical names in different package directories are allowed.
   error DUPLICATE_RULE
     unique Rule by (file.dir, name)
     message "Duplicate rule '{name}' in package '{file.dir}'."
     why "Rule names must be unique within each package directory."
 
+  // Checks each Package fact's filename metadata:
+  // - 'p.file.name != p.file.name.lower()' catches any uppercase character.
+  // - '!p.file.name.endsWith("_policy.policy")' enforces the required suffix.
   warn INVALID_POLICY_FILENAME
     for each p in Package
     where p.file.name != p.file.name.lower() || !p.file.name.endsWith("_policy.policy")
@@ -28,11 +42,15 @@ source Policy from "**/*.policy" {
     why "Consistent filenames keep policy packages predictable and easy to discover."
 }
 
+// Top-level join matching Policy.Import against Policy.Usage within the same file.
+// Joining on '(file.path, alias)' guarantees an import used in file A does not satisfy
+// an unused import with the same alias in file B.
 warn UNUSED_IMPORT
   require Policy.Import matching Policy.Usage on (file.path, alias)
   message "Import alias '{alias}' in '{file.path}' is never used."
   why "Remove unused imports to keep policy dependencies minimal."
 
+// Same file, same rule name: second declaration (line 5) is flagged.
 test "Flags duplicate rule names in the same file." {
   file "policies/billing/invoices_policy.policy" = """
     package billing
@@ -46,6 +64,7 @@ test "Flags duplicate rule names in the same file." {
   expect DUPLICATE_RULE at 5
 }
 
+// Two files sharing the same 'file.dir' ('policies/billing') and rule name: flagged.
 test "Flags duplicate rule names across files in the same package." {
   file "policies/billing/invoices_policy.policy" = """
     package billing
@@ -62,6 +81,7 @@ test "Flags duplicate rule names across files in the same package." {
   expect DUPLICATE_RULE at 2
 }
 
+// Negative test: different package directories ('auth' vs 'billing') may reuse rule names.
 test "Allows the same rule name in different package directories." {
   file "policies/auth/access_policy.policy" = """
     package auth
@@ -78,6 +98,7 @@ test "Allows the same rule name in different package directories." {
   expect none
 }
 
+// 'roles' is referenced by 'roles.Admin', while 'audit' (line 3) has no Usage fact.
 test "Flags an unused import alias." {
   file "policies/billing/invoices_policy.policy" = """
     package billing
@@ -90,6 +111,7 @@ test "Flags an unused import alias." {
   expect UNUSED_IMPORT at 3
 }
 
+// Edge case: mentions inside ignored comments or string literals do NOT create Usage facts.
 test "Ignores import alias mentions inside comments and strings." {
   file "policies/billing/invoices_policy.policy" = """
     package billing
@@ -102,6 +124,7 @@ test "Ignores import alias mentions inside comments and strings." {
   expect UNUSED_IMPORT at 2
 }
 
+// Negative test: a real member access satisfies the 'require matching' join.
 test "Allows an import alias used inside a rule body." {
   file "policies/billing/invoices_policy.policy" = """
     package billing
@@ -113,6 +136,7 @@ test "Allows an import alias used inside a rule body." {
   expect none
 }
 
+// Filename check: capital 'C' in 'Credits_policy.policy' triggers INVALID_POLICY_FILENAME.
 test "Flags a policy filename containing uppercase letters." {
   file "policies/billing/Credits_policy.policy" = """
     package billing
@@ -123,6 +147,7 @@ test "Flags a policy filename containing uppercase letters." {
   expect INVALID_POLICY_FILENAME at 1
 }
 
+// Filename check: lowercase name missing the required '_policy.policy' suffix triggers.
 test "Flags a policy filename missing the _policy.policy suffix." {
   file "policies/reporting/exports.policy" = """
     package reporting
@@ -133,6 +158,7 @@ test "Flags a policy filename missing the _policy.policy suffix." {
   expect INVALID_POLICY_FILENAME at 1
 }
 
+// Negative filename test: lowercase and ending with '_policy.policy' passes.
 test "Allows a lowercase policy filename ending with _policy.policy." {
   file "policies/audit/events_policy.policy" = """
     package audit

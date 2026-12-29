@@ -12,17 +12,20 @@ export function unclosedFilesExampleWorkspace() {
 // Neither assertion consumes tokens from the match span.
 
 source Python from "**/*.py" {
+  // Skip # comments and Python string literals before checking call context.
   preset python
 
-  // Lookbehind goes immediately BEFORE the token it checks.
-  // Matches 'open(...)' only when the preceding token is NOT 'with'.
+  // Lookbehind ('not preceded by "with"') goes immediately BEFORE the token it checks.
+  // - Matches 'open(...)' only when the previous token is NOT 'with'.
+  // - 'report call' underlines just 'open' rather than the entire argument list.
   warn OPEN_WITHOUT_WITH
     forbid not preceded by "with" call:"open" parens
     report call
     message "Wrap '{call}(...)' in a 'with' context manager."
     why "Unclosed file handles leak OS descriptors when exceptions occur."
 
-  // Lookahead checks what comes next without including 'pass' in the span.
+  // Lookahead ('followed by "pass"') checks what comes after the colon and newline
+  // without including 'pass' in the diagnostic span.
   error SWALLOWED_EXCEPTION
     forbid "except" ":" newline
     followed by "pass"
@@ -30,20 +33,24 @@ source Python from "**/*.py" {
     why "Log or re-raise exceptions so failures stay diagnosable."
 }
 
+// Negative test: 'open' is immediately preceded by 'with', so lookbehind fails.
 test "allows open() managed by with" on Python """
   with open("config.yml") as f:
       data = f.read()
 """ expect none
 
+// Positive test: 'open' is preceded by '=', not 'with', so rule fires.
 test "flags open() without with" on Python """
   f = open("config.yml")
 """ expect OPEN_WITHOUT_WITH at 1
 
+// Positive test: bare 'except:' followed by 'pass' on the next line triggers.
 test "flags bare except followed by pass" on Python """
   except:
       pass
 """ expect SWALLOWED_EXCEPTION at 1
 
+// Negative test: re-raising with 'raise' does not match 'followed by "pass"'.
 test "allows except that re-raises" on Python """
   except:
       raise

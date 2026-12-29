@@ -12,10 +12,12 @@ export function expandPlaceholdersExampleWorkspace() {
 // Unmatched holes like {orderId} stay verbatim (and cycles are caught!).
 // Note: Cross-fact fields run in Findings/Tests; single-file Facts shows local fields.
 
+// Lookup table source: collects key/value pairs inside "variables": { ... }.
 source Env from "**/env.json" {
   preset json
   fact Variable
     match "\\"variables\\"" ":" braces match (key:str ":" val:str) {
+      // Unquote both sides so 'name' matches placeholder text and 'value' expands cleanly.
       name = key.unquote()
       value = val.unquote()
     }
@@ -26,16 +28,21 @@ source Services from "**/services/*/config.json" {
   fact Endpoint
     match "\\"endpoints\\"" ":" braces match (key:str ":" raw_url:str) {
       route_key = key.unquote()
-      // Default delimiters are "{" and "}"; pass optional custom ones here:
+      // Recursively replaces \${name} with Env.Variable.value until no known
+      // placeholder remains (e.g. \${host} -> https://\${env}.api -> https://prod.api).
+      // Arguments: (input, matching Target on (keyField), valueField, open, close).
+      // Default delimiters are "{" and "}"; here we pass "\${" and "}" explicitly.
       url = resolve(raw_url.unquote(), matching Env.Variable on (name), value, "\${", "}")
     }
 
+  // Runs against the RESOLVED URL, so http:// inherited from env.json is still caught!
   error INSECURE_RESOLVED_URL
     for each ep in Endpoint
     where !ep.url.matches("https://*")
     message "'{ep.route_key}' resolves to insecure URL '{ep.url}'."
     why "Every service endpoint must resolve to HTTPS."
 
+  // Any "\${" left after expansion means a referenced variable is missing from env.json.
   error UNRESOLVED_VARIABLE
     for each ep in Endpoint
     where ep.url.includes("\${")
@@ -43,6 +50,8 @@ source Services from "**/services/*/config.json" {
     why "Define every referenced variable in env.json."
 }
 
+// Negative test: two-hop expansion yields https://prod.api.acme.dev/orders/{orderId}.
+// Note '{orderId}' uses single braces, so custom "\${".."}" leaves it untouched.
 test "expands nested variables recursively and preserves route params" {
   file "env.json" = """
     { "variables": { "env": "prod", "host": "https://\${env}.api.acme.dev" } }
@@ -53,6 +62,7 @@ test "expands nested variables recursively and preserves route params" {
   expect none
 }
 
+// Positive test: \${host} resolves to http://..., failing the HTTPS glob check.
 test "flags endpoint resolving to HTTP" {
   file "env.json" = """
     { "variables": { "host": "http://legacy.acme.dev" } }
@@ -63,6 +73,7 @@ test "flags endpoint resolving to HTTP" {
   expect INSECURE_RESOLVED_URL at 1
 }
 
+// Positive test: \${missing_host} stays verbatim, triggering UNRESOLVED_VARIABLE.
 test "flags undefined placeholder" {
   file "env.json" = """{ "variables": {} }""";
   file "services/billing/config.json" = """

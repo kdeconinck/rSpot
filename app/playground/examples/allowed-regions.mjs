@@ -11,16 +11,20 @@ export function allowedRegionsExampleWorkspace() {
 // levels in production deployment manifests using clean allow/denylists.
 
 source Manifest from "**/*.cfg" {
+  // Skip # comments so commented-out examples never trigger manifest errors.
   ignore comments "#"
 
-  // 'not in (...)' enforces an explicit allowlist of approved regions.
+  // Allowlist with 'not in (...)':
+  // Strips quotes via '.unquote()' before comparing against the approved region set.
+  // Fails if the value is anything other than the three listed regions.
   error DISALLOWED_REGION
     forbid "region" "=" region:str
     where region.unquote() not in ("eu-west-1", "eu-central-1", "us-east-1")
     message "Region {region} is not on the approved deployment list."
     why "Data residency rules limit deployments to approved regions."
 
-  // 'in (...)' enforces a denylist of overly noisy production log levels.
+  // Denylist with 'in (...)':
+  // Normalizes casing with '.lower()' so "TRACE", "Trace", and "trace" all match.
   warn NOISY_LOG_LEVEL
     forbid "log_level" "=" level:str
     where level.unquote().lower() in ("trace", "debug")
@@ -28,14 +32,17 @@ source Manifest from "**/*.cfg" {
     why "Debug and trace logs inflate storage costs and may leak sensitive data."
 }
 
+// Negative test: "eu-west-1" is in the approved region allowlist.
 test "allows approved EU region" on Manifest """
   region = "eu-west-1"
 """ expect none
 
+// Positive test: "ap-south-9" is not in the allowlist -> error on line 1.
 test "flags unapproved region" on Manifest """
   region = "ap-south-9"
 """ expect DISALLOWED_REGION at 1
 
+// Positive test: '.lower()' normalizes "TRACE" -> "trace", matching the denylist.
 test "flags trace log level regardless of casing" on Manifest """
   log_level = "TRACE"
 """ expect NOISY_LOG_LEVEL at 1`;

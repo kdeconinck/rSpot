@@ -11,27 +11,33 @@ export function packageQuotasExampleWorkspace() {
 // 'allow' rule, and no directory may accumulate more than 2 allow rules.
 
 source Policy from "**/*.policy" {
+  // Skip // comments so commented-out headers or rules are not counted.
   ignore comments "//"
+  // Package facts give each directory a bucket even when it has zero allow rules.
   fact Package match "package" name:ident
+  // Allow facts are counted per directory in both aggregation rules below.
   fact Allow match "allow" name:ident braces
 }
 
-// 'count(Policy.Allow)' counts facts from ANOTHER fact set sharing
-// the same composite 'by (...)' key tuple.
+// Cross-fact count: groups Policy.Package facts by 'file.dir', then
+// 'count(Policy.Allow)' counts Allow facts sharing that exact same directory key.
+// Anchors on the first Package fact in each violating directory.
 warn PACKAGE_NO_ALLOW
   group Policy.Package by (file.dir)
   where count(Policy.Allow) == 0
   message "Package '{file.dir}' has {count(Policy.Allow)} allow rules."
   why "Every package must explicitly declare at least one allow decision."
 
-// 'count()' counts target facts inside the current group.
-// Each violating group emits ONE diagnostic anchored on its first fact.
+// Self count: groups Policy.Allow facts by 'file.dir', then 'count()' counts
+// how many Allow facts are in that group.
+// Emits ONE diagnostic per violating directory, anchored on its first Allow fact.
 warn TOO_MANY_ALLOWS
   group Policy.Allow by (file.dir)
   where count() > 2
   message "Directory '{file.dir}' defines {count} allow rules (max 2)."
   why "Split overly broad packages into smaller directories."
 
+// Positive test: package has 0 allow rules -> anchored on 'package reporting' (line 1).
 test "flags package directory with zero allow rules" {
   file "policies/reporting/exports.policy" = """
     package reporting
@@ -39,6 +45,7 @@ test "flags package directory with zero allow rules" {
   expect PACKAGE_NO_ALLOW at 1
 }
 
+// Positive test: 3 allow rules exceed max 2 -> anchored on first 'allow a' (line 2).
 test "flags directory exceeding two allow rules" {
   file "policies/billing/a.policy" = """
     package billing
