@@ -677,7 +677,10 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn expect_template_literal(&mut self, label: &str) -> Result<LiteralAst, DefParseError> {
-        if self.peek().is_some_and(|token| token.kind == DefTokenKind::TripleString) {
+        if self
+            .peek()
+            .is_some_and(|token| token.kind == DefTokenKind::TripleString)
+        {
             let token = self.expect_kind(DefTokenKind::TripleString, label)?;
             return Ok(LiteralAst {
                 value: super::super::dedent::dedent_triple_string(token.span.slice(self.source)),

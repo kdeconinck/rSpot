@@ -58,7 +58,10 @@ pub(super) fn apply_suite_fixes(
             .iter()
             .filter(|plan| plan.matches_path(&item.relative))
             .collect();
-        if !plans.iter().any(|plan| plan.rules.iter().any(|rule| rule.fix.is_some())) {
+        if !plans
+            .iter()
+            .any(|plan| plan.rules.iter().any(|rule| rule.fix.is_some()))
+        {
             continue;
         }
         if !process_file(&ctx, item, &plans, &mut summary, io) {

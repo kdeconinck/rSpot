@@ -208,9 +208,7 @@ fn attach_fix(node: TreeNode, fix: Option<&FixSpec>, color: bool) -> TreeNode {
         return node;
     };
     let dim = Style::new().fg(Color::BrightBlack);
-    node.child(TreeNode::new(
-        dim.paint(&format!("fix: {}", fix.display_text()), color),
-    ))
+    node.child(TreeNode::new(dim.paint(&format!("fix: {}", fix.display_text()), color)))
 }
 
 pub(super) fn format_ignored(plan: &SourcePlan) -> Option<String> {
