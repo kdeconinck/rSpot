@@ -35,6 +35,7 @@ pub(super) fn encode(key: &str, result: &SourceEval) -> Vec<u8> {
         for (name, value) in &fact.fields {
             let (kind, text) = match value {
                 Value::Str(text) => ("str", text.clone()),
+                Value::IntText(text) => ("int_text", text.clone()),
                 Value::Int(number) => ("int", number.to_string()),
                 Value::Bool(flag) => ("bool", flag.to_string()),
             };
@@ -110,6 +111,7 @@ fn read_fact(reader: &mut Reader<'_>, file: &SourceFile) -> Option<FactInstance>
         let text = reader.text()?;
         let value = match kind {
             "str" => Value::Str(text.to_string()),
+            "int_text" => Value::IntText(text.to_string()),
             "int" => Value::Int(text.parse().ok()?),
             "bool" => Value::Bool(text.parse().ok()?),
             _ => return None,

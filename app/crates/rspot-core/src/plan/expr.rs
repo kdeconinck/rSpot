@@ -77,6 +77,9 @@ pub enum Value {
     /// Text value (either a string literal or raw captured slice).
     Str(String),
 
+    /// Raw text captured from an `int` token: compares/calculates numerically while preserving exact text.
+    IntText(String),
+
     /// Signed 64-bit integer value.
     Int(i64),
 
@@ -399,7 +402,7 @@ impl WhereExpr {
             }
             Self::Call { receiver, method, args } => {
                 let target = match receiver.eval_with(ctx)? {
-                    Value::Str(text) => text,
+                    Value::Str(text) | Value::IntText(text) => text,
                     other => return Err(format!("string method receiver must be a string, got '{other:?}'")),
                 };
                 let values = args
@@ -507,6 +510,7 @@ impl WhereExpr {
                 let text = contains_target_text(&ctx, target)?;
                 let idx = match index.eval_with(ctx)? {
                     Value::Int(num) => num,
+                    Value::IntText(raw) => parse_int_value(&raw)?,
                     other => return Err(format!("item requires an integer index, got '{other:?}'")),
                 };
                 let items = split_top_level(&text, separator, ctx.ignore);
@@ -526,18 +530,24 @@ impl WhereExpr {
             Self::SumFact { query, field, .. } => crate::eval::eval_cross_fact_sum(query, field, &ctx),
             Self::LookupFact { query, field, .. } => crate::eval::eval_cross_fact_lookup(query, field, &ctx),
             Self::Concat(left, right) => match (left.eval_with(ctx)?, right.eval_with(ctx)?) {
-                (Value::Str(lhs), Value::Str(rhs)) => Ok(Value::Str(format!("{lhs}{rhs}"))),
-                (Value::Int(lhs), Value::Int(rhs)) => lhs
-                    .checked_add(rhs)
-                    .map(Value::Int)
-                    .ok_or_else(|| format!("integer overflow in '{lhs} + {rhs}'")),
+                (Value::Str(lhs), Value::Str(rhs))
+                | (Value::IntText(lhs), Value::Str(rhs))
+                | (Value::Str(lhs), Value::IntText(rhs)) => Ok(Value::Str(format!("{lhs}{rhs}"))),
+                (Value::Int(lhs), Value::Int(rhs)) => checked_add(lhs, rhs),
+                (Value::IntText(lhs), Value::Int(rhs)) => checked_add(parse_int_value(&lhs)?, rhs),
+                (Value::Int(lhs), Value::IntText(rhs)) => checked_add(lhs, parse_int_value(&rhs)?),
+                (Value::IntText(lhs), Value::IntText(rhs)) => {
+                    checked_add(parse_int_value(&lhs)?, parse_int_value(&rhs)?)
+                }
                 (lhs, rhs) => Err(format!("cannot apply '+' to '{lhs:?}' and '{rhs:?}'")),
             },
             Self::Sub(left, right) => match (left.eval_with(ctx)?, right.eval_with(ctx)?) {
-                (Value::Int(lhs), Value::Int(rhs)) => lhs
-                    .checked_sub(rhs)
-                    .map(Value::Int)
-                    .ok_or_else(|| format!("integer overflow in '{lhs} - {rhs}'")),
+                (Value::Int(lhs), Value::Int(rhs)) => checked_sub(lhs, rhs),
+                (Value::IntText(lhs), Value::Int(rhs)) => checked_sub(parse_int_value(&lhs)?, rhs),
+                (Value::Int(lhs), Value::IntText(rhs)) => checked_sub(lhs, parse_int_value(&rhs)?),
+                (Value::IntText(lhs), Value::IntText(rhs)) => {
+                    checked_sub(parse_int_value(&lhs)?, parse_int_value(&rhs)?)
+                }
                 (lhs, rhs) => Err(format!("cannot apply '-' to '{lhs:?}' and '{rhs:?}'")),
             },
             Self::Format(template) => {
@@ -546,7 +556,7 @@ impl WhereExpr {
             }
             Self::Resolve { text, query } => {
                 let input = match text.eval_with(ctx)? {
-                    Value::Str(s) => s,
+                    Value::Str(s) | Value::IntText(s) => s,
                     other => return Err(format!("resolve requires a string expression, got '{other:?}'")),
                 };
                 crate::eval::eval_resolve(&input, query, &ctx)
@@ -609,7 +619,7 @@ fn contains_target_text(ctx: &EvalCtx<'_>, target: &str) -> Result<String, Strin
     }
 
     match ctx.values.and_then(|values| values.get(target)) {
-        Some(Value::Str(text)) => Ok(text.clone()),
+        Some(Value::Str(text) | Value::IntText(text)) => Ok(text.clone()),
         _ => Err(format!("unbound capture '{target}'")),
     }
 }
@@ -632,7 +642,7 @@ fn part_at(text: &str, sep: &str, index: i64) -> Result<Value, String> {
 
 fn str_arg<'a>(args: &'a [Value], index: usize, method: &str) -> Result<&'a str, String> {
     match args.get(index) {
-        Some(Value::Str(text)) => Ok(text),
+        Some(Value::Str(text) | Value::IntText(text)) => Ok(text),
         other => Err(format!("{method} requires a string argument, got '{other:?}'")),
     }
 }
@@ -640,6 +650,7 @@ fn str_arg<'a>(args: &'a [Value], index: usize, method: &str) -> Result<&'a str,
 fn int_arg(args: &[Value], index: usize, method: &str) -> Result<i64, String> {
     match args.get(index) {
         Some(Value::Int(num)) => Ok(*num),
+        Some(Value::IntText(raw)) => parse_int_value(raw),
         other => Err(format!("{method} requires an integer argument, got '{other:?}'")),
     }
 }
@@ -664,17 +675,41 @@ fn unquote_text(text: &str) -> &str {
     }
 }
 
+fn parse_int_value(raw: &str) -> Result<i64, String> {
+    raw.parse::<i64>()
+        .map_err(|_| format!("integer overflow parsing '{raw}' as i64"))
+}
+
+fn checked_add(lhs: i64, rhs: i64) -> Result<Value, String> {
+    lhs.checked_add(rhs)
+        .map(Value::Int)
+        .ok_or_else(|| format!("integer overflow in '{lhs} + {rhs}'"))
+}
+
+fn checked_sub(lhs: i64, rhs: i64) -> Result<Value, String> {
+    lhs.checked_sub(rhs)
+        .map(Value::Int)
+        .ok_or_else(|| format!("integer overflow in '{lhs} - {rhs}'"))
+}
+
 fn eval_compare(op: CmpOp, lhs: Value, rhs: Value) -> Result<bool, String> {
     match (lhs, rhs) {
         (Value::Int(a), Value::Int(b)) => Ok(apply_ord(op, a.cmp(&b))),
-        (Value::Str(a), Value::Int(b)) => {
+        (Value::IntText(a), Value::IntText(b)) => {
+            if matches!(op, CmpOp::Eq | CmpOp::NotEq) {
+                Ok(apply_ord(op, a.cmp(&b)))
+            } else {
+                Ok(apply_ord(op, parse_int_value(&a)?.cmp(&parse_int_value(&b)?)))
+            }
+        }
+        (Value::Str(a) | Value::IntText(a), Value::Int(b)) => {
             let parsed = a
                 .parse::<i64>()
                 .map_err(|_| format!("cannot compare '{a}' as integer"))?;
 
             Ok(apply_ord(op, parsed.cmp(&b)))
         }
-        (Value::Int(a), Value::Str(b)) => {
+        (Value::Int(a), Value::Str(b) | Value::IntText(b)) => {
             let parsed = b
                 .parse::<i64>()
                 .map_err(|_| format!("cannot compare '{b}' as integer"))?;
@@ -686,21 +721,21 @@ fn eval_compare(op: CmpOp, lhs: Value, rhs: Value) -> Result<bool, String> {
             CmpOp::NotEq => Ok(a != b),
             _ => Err("ordering operators cannot be applied to booleans".to_string()),
         },
-        (Value::Str(a), Value::Bool(b)) => {
+        (Value::Str(a) | Value::IntText(a), Value::Bool(b)) => {
             let parsed = a
                 .parse::<bool>()
                 .map_err(|_| format!("cannot compare '{a}' as boolean"))?;
 
             eval_compare(op, Value::Bool(parsed), Value::Bool(b))
         }
-        (Value::Bool(a), Value::Str(b)) => {
+        (Value::Bool(a), Value::Str(b) | Value::IntText(b)) => {
             let parsed = b
                 .parse::<bool>()
                 .map_err(|_| format!("cannot compare '{b}' as boolean"))?;
 
             eval_compare(op, Value::Bool(a), Value::Bool(parsed))
         }
-        (Value::Str(a), Value::Str(b)) => Ok(apply_ord(op, a.cmp(&b))),
+        (Value::Str(a) | Value::IntText(a), Value::Str(b) | Value::IntText(b)) => Ok(apply_ord(op, a.cmp(&b))),
         (left, right) => Err(format!("cannot compare '{left:?}' with '{right:?}'")),
     }
 }

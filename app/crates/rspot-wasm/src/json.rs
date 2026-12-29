@@ -42,7 +42,7 @@ pub(crate) fn span(span: Span) -> String {
 
 pub(crate) fn value(value: &Value) -> String {
     match value {
-        Value::Str(text) => string(text),
+        Value::Str(text) | Value::IntText(text) => string(text),
         Value::Int(number) => number.to_string(),
         Value::Bool(boolean) => boolean.to_string(),
     }

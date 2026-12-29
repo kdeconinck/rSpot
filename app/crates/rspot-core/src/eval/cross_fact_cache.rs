@@ -178,7 +178,7 @@ pub(crate) fn is_same_fact(a: &FactInstance, b: &FactInstance) -> bool {
 /// Converts a runtime [`Value`] to its stringified join/resolve key representation.
 pub(crate) fn value_to_key(val: Value) -> String {
     match val {
-        Value::Str(text) => text,
+        Value::Str(text) | Value::IntText(text) => text,
         Value::Int(num) => num.to_string(),
         Value::Bool(flag) => flag.to_string(),
     }

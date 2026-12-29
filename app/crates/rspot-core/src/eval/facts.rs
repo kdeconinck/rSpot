@@ -3,7 +3,7 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Extracts [`FactInstance`] records from a target source file.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::forbid::{MatchState, find_inner_scope_span};
 use super::{EvalError, FactInstance, MatchCtx, StreamCache, match_from};
@@ -28,6 +28,7 @@ pub fn extract_facts(plan: &SourcePlan, file: &SourceFile) -> Result<Vec<FactIns
 /// One located fact occurrence: its captures and the span it covers.
 struct FactHit {
     captures: BTreeMap<String, Span>,
+    int_captures: BTreeSet<String>,
     span: Span,
 }
 
@@ -52,6 +53,7 @@ pub(crate) fn extract_facts_with_cache(
         if def.per_file {
             let hit = FactHit {
                 captures: BTreeMap::new(),
+                int_captures: BTreeSet::new(),
                 span: Span::new(0, 0),
             };
             facts.push(build_instance(plan, def, file, ignore, hit, &mut errors));
@@ -108,6 +110,7 @@ fn fact_hits(
     let Some(inner) = &def.inner_match else {
         return vec![FactHit {
             captures: outer.captures.clone(),
+            int_captures: outer.int_captures.clone(),
             span: outer_span,
         }];
     };
@@ -133,8 +136,14 @@ fn fact_hits(
             && state.tok_idx > idx
         {
             let mut captures = outer.captures.clone();
+            let mut int_captures = outer.int_captures.clone();
 
             for (name, span) in &state.captures {
+                if state.int_captures.contains(name) {
+                    int_captures.insert(name.clone());
+                } else {
+                    int_captures.remove(name);
+                }
                 captures.insert(name.clone(), shift(*span, scope.start));
             }
 
@@ -142,6 +151,7 @@ fn fact_hits(
 
             hits.push(FactHit {
                 captures,
+                int_captures,
                 span: shift(span, scope.start),
             });
             idx = state.tok_idx;
@@ -169,7 +179,13 @@ fn build_instance(
     let mut fields = BTreeMap::new();
 
     for (name, cap_span) in &hit.captures {
-        fields.insert(name.clone(), Value::Str(cap_span.slice(file.text()).to_string()));
+        let raw = cap_span.slice(file.text()).to_string();
+        let value = if hit.int_captures.contains(name) {
+            Value::IntText(raw)
+        } else {
+            Value::Str(raw)
+        };
+        fields.insert(name.clone(), value);
     }
 
     // Computed expressions also see the implicit `file.*` metadata, which is never stored as a field.

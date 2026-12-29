@@ -476,6 +476,7 @@ fn write_eval_errors(io: &mut CommandIo<'_>, sources: &SourceTable, interner: &I
 fn format_value(value: &Value) -> String {
     match value {
         Value::Str(text) => format!("\"{}\"", escape_preview(text)),
+        Value::IntText(text) => text.clone(),
         Value::Int(num) => num.to_string(),
         Value::Bool(flag) => flag.to_string(),
     }

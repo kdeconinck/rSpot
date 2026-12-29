@@ -79,7 +79,7 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<
 
 fn value_key(value: &Value) -> String {
     match value {
-        Value::Str(text) => text.clone(),
+        Value::Str(text) | Value::IntText(text) => text.clone(),
         Value::Int(num) => num.to_string(),
         Value::Bool(flag) => flag.to_string(),
     }

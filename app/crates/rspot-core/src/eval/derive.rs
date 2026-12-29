@@ -380,7 +380,7 @@ fn extract_key_values(
 
 fn value_to_key(val: Value) -> String {
     match val {
-        Value::Str(text) => text,
+        Value::Str(text) | Value::IntText(text) => text,
         Value::Int(num) => num.to_string(),
         Value::Bool(flag) => flag.to_string(),
     }
@@ -1625,5 +1625,176 @@ info UNMATCHED
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, vec!["0..0"]);
+    }
+
+    #[test]
+    fn evaluate_derives_int_captures_compare_and_calculate_numerically() {
+        // Arrange.
+        let def = r#"
+source T from "**/*.t" {
+  fact P match "p" a:int b:int {
+    sum_ab = a + b
+    diff_ab = a - b
+    plus_one = a + 1
+    minus_one = a - 1
+  }
+}
+
+info ORDER
+  for each f in T.P
+  where f.a > f.b
+  message "{f.a}>{f.b}"
+
+info MATH
+  for each f in T.P
+  where f.sum_ab == 90 && f.diff_ab == 30 && f.plus_one == 61 && f.minus_one == 59
+  message "{f.a},{f.b}"
+"#;
+        let files = [("T", [("a.t", "p 9 10\np 10 9\np 60 30")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["10>9", "60>30", "60,30"]);
+    }
+
+    #[test]
+    fn evaluate_derives_highest_int_capture_with_left_join_returns_sixty() {
+        // Arrange.
+        let def = r#"
+source S from "**/*.s" {
+  fact Num match "n" n:int
+}
+
+derive S.HasLarger from S.Num
+  join S.Num as r on (file.path)
+  where n < r.n
+
+derive S.Max from S.Num
+  left join S.HasLarger as h on (n)
+  where !h.matched
+
+info MAX
+  for each m in S.Max
+  message "{m.n}"
+"#;
+        let files = [("S", [("a.s", "n 9\nn 10\nn 60")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["60"]);
+    }
+
+    #[test]
+    fn evaluate_derives_int_capture_preserves_leading_zeros_and_semantics_through_chain() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.a" {
+  fact N match "n" v:int {
+    copy = v
+  }
+}
+
+source B from "**/*.b" {
+  fact N match "m" v:int {
+    copy = v
+  }
+}
+
+derive U.All from A.N
+  union B.N
+
+derive T.Step from U.All
+  transitive on (v == v) as end
+  max depth 1
+
+info OUT
+  for each r in T.Step
+  where r.copy > 5 && r.end.copy > 5 && r.copy + 3 == 10
+  message "{r.v}:{r.copy}"
+"#;
+        let files = [("A", [("a.a", "n 007")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["007:007"]);
+    }
+
+    #[test]
+    fn evaluate_derives_int_capture_overflow_returns_eval_error() {
+        // Arrange.
+        let def = r#"
+source T from "**/*.t" {
+  fact P match "p" a:int b:int
+}
+
+info CMP
+  for each f in T.P
+  where f.a > f.b
+  message "{f.a}"
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.t", "p 99999999999999999999 1");
+        let facts = BTreeMap::from([("T".to_string(), extract_facts(&plans[0], sources.get(id)).unwrap())]);
+        let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let queries = lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap();
+
+        // Act.
+        let errors = evaluate_queries(&queries, &facts).unwrap_err();
+
+        // Assert.
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("integer overflow"));
+    }
+
+    #[test]
+    fn evaluate_derives_str_and_ident_digit_captures_stay_text_and_alt_int_tracks_dynamically() {
+        // Arrange.
+        let def = r#"
+source T from "**/*.t" {
+  fact S match "s" a:str b:str {
+    joined = a + b
+  }
+  fact I match "i" a:ident b:ident
+  fact V match "v" a:(int | str) b:(int | str)
+}
+
+info STR_TEXT
+  for each f in T.S
+  where f.a > f.b
+  message "{f.joined}"
+
+info IDENT_TEXT
+  for each f in T.I
+  where f.a > f.b
+  message "{f.a}>{f.b}"
+
+info ALT_INT
+  for each f in T.V
+  where f.a + f.b == 19
+  message "{f.a}+{f.b}"
+"#;
+        let files = [("T", [("a.t", "s \"9\" \"10\"\ni a9 a10\nv 9 10")].as_slice())];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["\"9\"\"10\"", "a9>a10", "9+10"]);
     }
 }

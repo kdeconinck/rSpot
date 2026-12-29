@@ -236,7 +236,7 @@ fn extract_key(
         };
 
         key.push(match val {
-            Value::Str(text) => text,
+            Value::Str(text) | Value::IntText(text) => text,
             Value::Int(num) => num.to_string(),
             Value::Bool(flag) => flag.to_string(),
         });

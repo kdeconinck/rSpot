@@ -458,9 +458,13 @@ derive All.Permission from CSharp.Permission
 
 ### Operators
 
-- Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`
-- Addition, subtraction, and string concatenation: `a + b` adds two integers (checked; overflow is an evaluation
-  error) or joins two strings; `a - b` subtracts two integers (checked). Mixed types fail. Both are
+- Comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=` (captures matched by an `int` token compare numerically with `<`,
+  `<=`, `>`, `>=` and against integer literals, while preserving raw text such as `"007"` in messages, `==`/`!=`,
+  `in`, join keys, `unique`, `group`, and string helpers; values exceeding `i64` fail with an evaluation error when
+  used numerically)
+- Addition, subtraction, and string concatenation: `a + b` adds two integers (including `int` captures, checked;
+  overflow is an evaluation error) or joins strings (including `int` capture + string); `a - b` subtracts two
+  integers (checked). Mixed `int`/`str` types fail on `-` and when adding a literal integer to a string. Both are
   left-associative, bind tighter than comparisons and looser than `!` and `.method(...)`. `*`, `/`, and `%` are not
   supported.
 - Formatted templates: `format("{prefix}/{path}")` uses the same `{expr}`, chained string helpers, `{{`/`}}`

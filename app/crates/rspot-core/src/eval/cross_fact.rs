@@ -40,7 +40,7 @@ pub(crate) fn eval_cross_fact_exists(query: &CrossFactQuery, ctx: &EvalCtx<'_>) 
 pub(crate) fn parse_strict_int(value: &Value, field: &str) -> Result<i64, String> {
     match value {
         Value::Int(num) => Ok(*num),
-        Value::Str(text) => {
+        Value::Str(text) | Value::IntText(text) => {
             let digits = text.strip_prefix('-').unwrap_or(text);
             if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
                 return Err(format!("field '{field}' must be an integer for sum, got '{text}'"));
@@ -1989,5 +1989,45 @@ source B from "**/*.b" {
         let item = &facts["A"][0];
         assert_eq!(item.get("other_start"), Some(Value::Int(0)));
         assert_eq!(item.get("other_end"), Some(Value::Int(0)));
+    }
+
+    #[test]
+    fn evaluate_cross_plan_lookup_preserves_int_capture_type_and_raw_text() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.a" {
+  fact Ref match "ref" id:ident {
+    looked_up = lookup(matching B.Target on (id), num)
+    plus_three = looked_up + 3
+  }
+}
+
+source B from "**/*.b" {
+  fact Target match "target" id:ident num:int
+}
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
+        let mut sources = SourceTable::new();
+        let a = sources.add("a.a", "ref x");
+        let b = sources.add("b.b", "target x 007");
+        let mut facts = BTreeMap::from([
+            ("A".to_string(), extract_facts(&plans[0], sources.get(a)).unwrap()),
+            ("B".to_string(), extract_facts(&plans[1], sources.get(b)).unwrap()),
+        ]);
+
+        // Act.
+        evaluate_cross_plan(&cross_plan, &plans, &derives, &mut facts).unwrap();
+
+        // Assert.
+        let item = &facts["A"][0];
+        assert_eq!(item.get("looked_up"), Some(Value::IntText("007".to_string())));
+        assert_eq!(item.get("plus_three"), Some(Value::Int(10)));
     }
 }

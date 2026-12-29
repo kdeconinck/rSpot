@@ -128,7 +128,7 @@ impl MessageTemplate {
                     let mut current = initial.clone();
 
                     for call in calls {
-                        let Value::Str(ref text) = current else {
+                        let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
                             break;
                         };
 
@@ -139,7 +139,7 @@ impl MessageTemplate {
                     }
 
                     match current {
-                        Value::Str(text) => output.push_str(&text),
+                        Value::Str(text) | Value::IntText(text) => output.push_str(&text),
                         Value::Int(num) => output.push_str(&num.to_string()),
                         Value::Bool(flag) => output.push_str(&flag.to_string()),
                     }
@@ -166,7 +166,7 @@ impl MessageTemplate {
                     let mut current = initial.clone();
 
                     for call in calls {
-                        let Value::Str(ref text) = current else {
+                        let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
                             return Err(format!("string method receiver must be a string, got '{current:?}'"));
                         };
 
@@ -174,7 +174,7 @@ impl MessageTemplate {
                     }
 
                     match current {
-                        Value::Str(text) => output.push_str(&text),
+                        Value::Str(text) | Value::IntText(text) => output.push_str(&text),
                         Value::Int(num) => output.push_str(&num.to_string()),
                         Value::Bool(flag) => output.push_str(&flag.to_string()),
                     }
@@ -222,6 +222,7 @@ impl MessageTemplate {
                                     output.push_str(text);
                                     output.push('"');
                                 }
+                                Value::IntText(text) => output.push_str(text),
                                 Value::Int(num) => output.push_str(&num.to_string()),
                                 Value::Bool(flag) => output.push_str(&flag.to_string()),
                             }

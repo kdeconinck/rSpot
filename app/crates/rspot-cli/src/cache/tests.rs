@@ -73,6 +73,7 @@ fn result(file: &SourceFile) -> SourceEval {
             span: Span { start: 0, end: 1 },
             fields: BTreeMap::from([
                 ("text".into(), Value::Str("a\0b\n\"é".into())),
+                ("int_text".into(), Value::IntText("007".into())),
                 ("number".into(), Value::Int(i64::MIN)),
                 ("flag".into(), Value::Bool(true)),
             ]),

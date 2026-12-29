@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::EvalError;
 use crate::{
     Diagnostic, EvalCtx, FactInstance, ForbidRule, IgnoreRules, MatchedStep, ParseReport, RuleMatch, RuleStep,
-    SourceFile, SourcePlan, Span, Token, TokenDef, TokenId, TokenPattern, TokenStream, lex_literals_ignoring,
+    SourceFile, SourcePlan, Span, Token, TokenDef, TokenId, TokenPattern, TokenStream, Value, lex_literals_ignoring,
 };
 
 /// Evaluation output from a single pass over one source file.
@@ -426,9 +426,10 @@ fn collect_matches(
             }
 
             if let Some(filter) = &rule.filter {
+                let eval_values = build_capture_values(&state.captures, &state.int_captures, file.text());
                 match filter.try_matches_with(EvalCtx {
                     captures: &state.captures,
-                    values: None,
+                    values: eval_values.as_ref(),
                     source: file.text(),
                     ignore,
                     patterns,
@@ -511,8 +512,14 @@ fn collect_inner_matches(
         {
             let offset = scope_span.start;
             let mut merged_captures = outer_state.captures.clone();
+            let mut merged_int_captures = outer_state.int_captures.clone();
 
             for (name, cap_span) in inner_state.captures {
+                if inner_state.int_captures.contains(&name) {
+                    merged_int_captures.insert(name.clone());
+                } else {
+                    merged_int_captures.remove(&name);
+                }
                 merged_captures.insert(name, Span::new(offset + cap_span.start, offset + cap_span.end));
             }
 
@@ -522,9 +529,10 @@ fn collect_inner_matches(
             );
 
             if let Some(filter) = &rule.filter {
+                let eval_values = build_capture_values(&merged_captures, &merged_int_captures, source);
                 match filter.try_matches_with(EvalCtx {
                     captures: &merged_captures,
-                    values: None,
+                    values: eval_values.as_ref(),
                     source,
                     ignore,
                     patterns,
@@ -619,7 +627,33 @@ pub(crate) struct MatchState {
     require_ws: bool,
     pub(crate) matched: Vec<MatchedStep>,
     pub(crate) captures: BTreeMap<String, Span>,
+    pub(crate) int_captures: BTreeSet<String>,
     active_patterns: Vec<(usize, usize)>,
+}
+
+fn build_capture_values(
+    captures: &BTreeMap<String, Span>,
+    int_captures: &BTreeSet<String>,
+    source: &str,
+) -> Option<BTreeMap<String, Value>> {
+    if int_captures.is_empty() {
+        return None;
+    }
+
+    Some(
+        captures
+            .iter()
+            .map(|(name, span)| {
+                let raw = span.slice(source).to_string();
+                let value = if int_captures.contains(name) {
+                    Value::IntText(raw)
+                } else {
+                    Value::Str(raw)
+                };
+                (name.clone(), value)
+            })
+            .collect(),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -638,6 +672,7 @@ pub(crate) fn match_from(ctx: MatchCtx<'_>, start: usize, steps: &[RuleStep]) ->
         require_ws: false,
         matched: Vec::new(),
         captures: BTreeMap::new(),
+        int_captures: BTreeSet::new(),
         active_patterns: Vec::new(),
     };
 
@@ -661,7 +696,7 @@ struct ChoiceFrame<'c> {
 
 struct MatchMachine<'c> {
     state: MatchState,
-    capture_undo: Vec<(&'c str, Option<Span>)>,
+    capture_undo: Vec<(&'c str, Option<Span>, bool)>,
     active_undo: Vec<ActiveUndo>,
     frames: Vec<ChoiceFrame<'c>>,
 }
@@ -694,7 +729,7 @@ impl<'c> MatchMachine<'c> {
         self.state.matched.truncate(frame.matched_len);
 
         while self.capture_undo.len() > frame.capture_undo_len {
-            let (name, prev) = self.capture_undo.pop().expect("undo entry exists");
+            let (name, prev, prev_is_int) = self.capture_undo.pop().expect("undo entry exists");
             match prev {
                 Some(span) => {
                     self.state.captures.insert(name.to_string(), span);
@@ -702,6 +737,11 @@ impl<'c> MatchMachine<'c> {
                 None => {
                     self.state.captures.remove(name);
                 }
+            }
+            if prev_is_int {
+                self.state.int_captures.insert(name.to_string());
+            } else {
+                self.state.int_captures.remove(name);
             }
         }
 
@@ -855,8 +895,22 @@ fn match_cont<'c>(ctx: MatchCtx<'c>, mut cont: Vec<Cont<'c>>, state: MatchState)
                     let offset = tokens.get(start_tok).map_or(source.len() as u32, |tok| tok.span.start);
                     Span::new(offset, offset)
                 };
+                let is_int = machine.state.tok_idx == start_tok + 1
+                    && matches!(
+                        machine.state.matched.last(),
+                        Some(MatchedStep::Token { token_id, .. })
+                            if ctx
+                                .token_defs
+                                .iter()
+                                .any(|def| def.id == *token_id && def.pattern == crate::TokenPattern::Int)
+                    );
                 let prev = machine.state.captures.insert(name.to_string(), span);
-                machine.capture_undo.push((name, prev));
+                let prev_is_int = if is_int {
+                    !machine.state.int_captures.insert(name.to_string())
+                } else {
+                    machine.state.int_captures.remove(name)
+                };
+                machine.capture_undo.push((name, prev, prev_is_int));
                 true
             }
             Cont::ExitPattern => {
@@ -872,6 +926,7 @@ fn match_cont<'c>(ctx: MatchCtx<'c>, mut cont: Vec<Cont<'c>>, state: MatchState)
                     require_ws: machine.state.require_ws,
                     matched: Vec::new(),
                     captures: BTreeMap::new(),
+                    int_captures: BTreeSet::new(),
                     active_patterns: machine.state.active_patterns.clone(),
                 };
                 let matched = match_cont(ctx, vec![Cont::Step(inner)], probe).is_some();
@@ -1049,6 +1104,7 @@ fn matches_lookbehind(
             require_ws: false,
             matched: Vec::new(),
             captures: BTreeMap::new(),
+            int_captures: BTreeSet::new(),
             active_patterns: active_patterns.to_vec(),
         };
 
@@ -3917,5 +3973,40 @@ source txt from "**/*.txt" {
         // Assert.
         let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(messages, vec!["one:3..10"]);
+    }
+
+    #[test]
+    fn evaluate_source_forbid_compares_and_calculates_int_captures_numerically() {
+        // Arrange.
+        let def = r#"
+source txt from "**/*.txt" {
+  info ORDER
+    forbid "f" a:int b:int
+    where a > b
+    message "{a}>{b}"
+
+  info ADD
+    forbid "add" a:int b:int
+    where a + b == 90 && a - b == 30 && a + 1 == 61 && a - 1 == 59
+    message "{a},{b}"
+
+  info RAW
+    forbid "raw" a:int
+    where a > 5
+    message "{a}"
+}
+"#;
+        let ast = parse_definition(def).unwrap();
+        let mut interner = Interner::new();
+        let plan = lower_source(&ast, &mut interner).unwrap();
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "f 9 10\nf 10 9\nadd 60 30\nraw 007\n");
+
+        // Act.
+        let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["10>9", "60,30", "007"]);
     }
 }
