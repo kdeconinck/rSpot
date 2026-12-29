@@ -36,19 +36,29 @@ impl TreeNode {
     }
 }
 
+enum BranchPosition {
+    Intermediate,
+    Last,
+}
+
 fn render_children(children: &[TreeNode], prefix: &str, lines: &mut Vec<String>) {
     let last_index = children.len().saturating_sub(1);
 
     for (index, child) in children.iter().enumerate() {
-        render_branch(child, prefix, index == last_index, lines);
+        let position = if index == last_index {
+            BranchPosition::Last
+        } else {
+            BranchPosition::Intermediate
+        };
+
+        render_branch(child, prefix, position, lines);
     }
 }
 
-fn render_branch(node: &TreeNode, prefix: &str, is_last: bool, lines: &mut Vec<String>) {
-    let (connector, child_prefix) = if is_last {
-        ("└── ", "    ")
-    } else {
-        ("├── ", "│   ")
+fn render_branch(node: &TreeNode, prefix: &str, position: BranchPosition, lines: &mut Vec<String>) {
+    let (connector, child_prefix) = match position {
+        BranchPosition::Last => ("└── ", "    "),
+        BranchPosition::Intermediate => ("├── ", "│   "),
     };
 
     lines.push(format!("{prefix}{connector}{}", node.label));

@@ -16,8 +16,8 @@ use crate::{CmpOp, FactInstance, IgnoreRules, JoinRelation, QuantifierKind, Span
 
 pub use eval::apply_string_method;
 use eval::{
-    contains_target_text, eval_capture, eval_compare, eval_concat, eval_contains, eval_count, eval_in, eval_item,
-    eval_quantify, eval_sub, template_values,
+    PatternSearch, QuantifySpec, contains_target_text, eval_capture, eval_compare, eval_concat, eval_contains,
+    eval_count, eval_in, eval_item, eval_quantify, eval_sub, template_values,
 };
 
 /// Cross-fact lookup context passed when evaluating `exists`, `count`, or `lookup` expressions.
@@ -456,20 +456,46 @@ impl WhereExpr {
                 tokens,
                 patterns,
                 negated,
-            } => eval_contains(target, steps, tokens, patterns, *negated, ctx),
+            } => eval_contains(
+                PatternSearch {
+                    target,
+                    steps,
+                    tokens,
+                    patterns,
+                },
+                *negated,
+                ctx,
+            ),
             Self::Count {
                 target,
                 steps,
                 tokens,
                 patterns,
-            } => eval_count(target, steps, tokens, patterns, ctx),
+            } => eval_count(
+                PatternSearch {
+                    target,
+                    steps,
+                    tokens,
+                    patterns,
+                },
+                ctx,
+            ),
             Self::Quantify {
                 kind,
                 var,
                 target,
                 separator,
                 predicate,
-            } => eval_quantify(*kind, var, target, separator, predicate, ctx),
+            } => eval_quantify(
+                QuantifySpec {
+                    kind: *kind,
+                    var,
+                    target,
+                    separator,
+                    predicate,
+                },
+                ctx,
+            ),
             Self::Item {
                 target,
                 separator,

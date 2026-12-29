@@ -31,7 +31,7 @@ pub fn format_help(command: &CommandSpec, command_path: &[&str], color: bool) ->
 #[derive(Clone, Copy)]
 struct HelpStyle {
     heading: Style,
-    item: Style,
+    entry: Style,
     color: bool,
 }
 
@@ -39,7 +39,7 @@ impl HelpStyle {
     fn new(color: bool) -> Self {
         Self {
             heading: Style::new().bold().fg(Color::Cyan),
-            item: Style::new().fg(Color::Green),
+            entry: Style::new().fg(Color::Green),
             color,
         }
     }
@@ -48,8 +48,8 @@ impl HelpStyle {
         self.heading.paint(text, self.color)
     }
 
-    fn paint_item(self, text: &str) -> String {
-        self.item.paint(text, self.color)
+    fn paint_entry(self, text: &str) -> String {
+        self.entry.paint(text, self.color)
     }
 
     fn section(self, title: &str, body: &str) -> String {
@@ -95,7 +95,7 @@ fn format_commands(command: &CommandSpec, style: HelpStyle) -> String {
     let mut table = Table::new();
 
     for sub in &command.subcommands {
-        table.row([style.paint_item(sub.name), sub.summary.to_string()]);
+        table.row([style.paint_entry(sub.name), sub.summary.to_string()]);
     }
 
     style.section("Commands:", &table.render())
@@ -105,7 +105,7 @@ fn format_args(args: &[ArgSpec], style: HelpStyle) -> String {
     let mut table = Table::new();
 
     for arg in args {
-        table.row([style.paint_item(&format_arg_placeholder(arg)), arg.summary.to_string()]);
+        table.row([style.paint_entry(&format_arg_placeholder(arg)), arg.summary.to_string()]);
     }
 
     style.section("Arguments:", &table.render())
@@ -115,10 +115,10 @@ fn format_flags(flags: &[FlagSpec], style: HelpStyle) -> String {
     let mut table = Table::new();
 
     for flag in flags {
-        table.row([style.paint_item(&format_flag_label(flag)), flag.summary.to_string()]);
+        table.row([style.paint_entry(&format_flag_label(flag)), flag.summary.to_string()]);
     }
 
-    table.row([style.paint_item("-h, --help"), "Show help.".to_string()]);
+    table.row([style.paint_entry("-h, --help"), "Show help.".to_string()]);
 
     style.section("Options:", &table.render())
 }

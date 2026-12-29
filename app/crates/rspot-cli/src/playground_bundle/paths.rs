@@ -186,32 +186,39 @@ fn rewrite_imports(
     index: &OriginIndex,
 ) -> String {
     let mut text = file.text.clone();
-    let from_path = &zip_paths[&file_idx];
+    let env = ImportRewriteEnv {
+        file,
+        from_path: &zip_paths[&file_idx],
+        needed,
+        zip_paths,
+        index,
+    };
     let mut imports: Vec<_> = file.ast.imports.iter().collect();
     imports.sort_by_key(|item| std::cmp::Reverse(item.span.start));
     for import in imports {
-        rewrite_single_import(&mut text, file, import, from_path, needed, zip_paths, index);
+        rewrite_single_import(&mut text, import, &env);
     }
     text
 }
 
-fn rewrite_single_import(
-    text: &mut String,
-    file: &DefinitionOriginFile,
-    import: &rspot_core::LiteralAst,
-    from_path: &str,
-    needed: &BTreeSet<usize>,
-    zip_paths: &BTreeMap<usize, String>,
-    index: &OriginIndex,
-) {
-    let target = index
-        .resolve_import(file, &import.value)
-        .filter(|idx| needed.contains(idx));
+struct ImportRewriteEnv<'a> {
+    file: &'a DefinitionOriginFile,
+    from_path: &'a str,
+    needed: &'a BTreeSet<usize>,
+    zip_paths: &'a BTreeMap<usize, String>,
+    index: &'a OriginIndex,
+}
+
+fn rewrite_single_import(text: &mut String, import: &rspot_core::LiteralAst, env: &ImportRewriteEnv<'_>) {
+    let target = env
+        .index
+        .resolve_import(env.file, &import.value)
+        .filter(|idx| env.needed.contains(idx));
     let Some(target_idx) = target else {
         remove_line_containing(text, import.span.start as usize);
         return;
     };
-    let rel = relative_zip_path(from_path, &zip_paths[&target_idx]);
+    let rel = relative_zip_path(env.from_path, &env.zip_paths[&target_idx]);
     let start = import.span.start as usize;
     let end = import.span.end as usize;
     if end <= text.len() && start <= end {

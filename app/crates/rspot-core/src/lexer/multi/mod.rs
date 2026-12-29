@@ -10,8 +10,8 @@ mod tests;
 
 use crate::{CommentSpec, IgnoreRules, Span, Token, TokenDef, TokenPattern, TokenStream};
 
-use patterns::find_longest_match_dispatch;
 pub(crate) use patterns::match_pattern_len;
+use patterns::{PatternScan, find_longest_match_dispatch};
 pub(crate) use skip::{
     CommentSpan, InterpFrame, SkipMatch, apply_skip, find_longest_skip, scan_comments, skip_comment, try_step_interp,
 };
@@ -119,13 +119,7 @@ impl LexState<'_, '_> {
     fn step(&mut self) {
         let cur = self.source.as_bytes()[self.cursor];
         if self.skip_starts.contains(cur)
-            && let Some((kind, next_cursor)) = try_apply_skip(
-                self.source,
-                self.cursor,
-                self.ignore,
-                self.has_str_token,
-                &mut self.interp_stack,
-            )
+            && let Some((kind, next_cursor)) = self.try_apply_skip()
         {
             self.finish_skip(kind, next_cursor);
             return;
@@ -136,15 +130,13 @@ impl LexState<'_, '_> {
             self.finish_skip(SkippedKind::Interpolation, next_cursor);
             return;
         }
-        if let Some((matched, match_len)) = find_longest_match_dispatch(
-            self.source,
-            self.cursor,
-            cur,
-            self.tokens,
-            &self.dispatch,
-            self.ignore,
-            self.skip_starts,
-        ) {
+        let scan = PatternScan {
+            source: self.source,
+            cursor: self.cursor,
+            ignore: self.ignore,
+            skip_starts: self.skip_starts,
+        };
+        if let Some((matched, match_len)) = find_longest_match_dispatch(scan, cur, self.tokens, &self.dispatch) {
             let match_end = self.cursor + match_len;
             push_unknown_if_non_empty(&mut self.stream, self.unknown_start, self.cursor);
             self.stream
@@ -156,31 +148,25 @@ impl LexState<'_, '_> {
         self.cursor += step_utf8(self.source, self.cursor, cur);
     }
 
+    fn try_apply_skip(&mut self) -> Option<(SkippedKind, usize)> {
+        let skip = find_longest_skip(self.source, self.cursor, self.ignore)?;
+        let allow_str_token =
+            self.has_str_token && matches!(skip, SkipMatch::String(spec) if spec.start == "\"" && spec.end == "\"");
+        if allow_str_token {
+            return None;
+        }
+
+        let kind = skip.skipped_kind();
+        let next_cursor = apply_skip(self.source, self.cursor, skip, &mut self.interp_stack);
+        Some((kind, next_cursor))
+    }
+
     fn finish_skip(&mut self, kind: SkippedKind, next_cursor: usize) {
         push_unknown_if_non_empty(&mut self.stream, self.unknown_start, self.cursor);
         record_skipped(&mut self.skipped, kind, self.cursor, next_cursor);
         self.cursor = next_cursor;
         self.unknown_start = next_cursor;
     }
-}
-
-fn try_apply_skip<'a>(
-    source: &str,
-    cursor: usize,
-    ignore: IgnoreRules<'a>,
-    has_str_token: bool,
-    interp_stack: &mut Vec<InterpFrame<'a>>,
-) -> Option<(SkippedKind, usize)> {
-    let skip = find_longest_skip(source, cursor, ignore)?;
-    let allow_str_token =
-        has_str_token && matches!(skip, SkipMatch::String(spec) if spec.start == "\"" && spec.end == "\"");
-    if allow_str_token {
-        return None;
-    }
-
-    let kind = skip.skipped_kind();
-    let next_cursor = apply_skip(source, cursor, skip, interp_stack);
-    Some((kind, next_cursor))
 }
 
 fn record_skipped(skipped: &mut Option<&mut Vec<SkippedSpan>>, kind: SkippedKind, start: usize, end: usize) {

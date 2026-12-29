@@ -538,26 +538,36 @@ pub fn lower_query_rules_with_defines(
         pattern_indices: &patterns,
         pattern_decls: &[],
     };
+    let env = QueryLowerEnv {
+        plans,
+        derived,
+        defines,
+        ctx: &ctx,
+    };
     query_asts
         .iter()
-        .map(|rule| lower_single_query_rule(rule, plans, derived, defines, &ctx, interner))
+        .map(|rule| lower_single_query_rule(rule, &env, interner))
         .collect()
+}
+
+struct QueryLowerEnv<'a> {
+    plans: &'a [SourcePlan],
+    derived: &'a [DerivedRule],
+    defines: &'a DefineEnv,
+    ctx: &'a LowerCtx<'a>,
 }
 
 fn lower_single_query_rule(
     rule: &QueryRuleAst,
-    plans: &[SourcePlan],
-    derived: &[DerivedRule],
-    defines: &DefineEnv,
-    ctx: &LowerCtx<'_>,
+    env: &QueryLowerEnv<'_>,
     interner: &mut Interner,
 ) -> Result<QueryRule, LowerError> {
-    let fields = find_fact_fields(plans, derived, interner, &rule.target)?;
+    let fields = find_fact_fields(env.plans, env.derived, interner, &rule.target)?;
     let allowed: BTreeSet<String> = fields
         .into_iter()
         .map(|field| format!("{}.{field}", rule.var))
         .collect();
-    let filter = lower_query_filter(rule, &allowed, plans, derived, defines, ctx, interner)?;
+    let filter = lower_query_filter(rule, &allowed, env, interner)?;
     let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
     let why = rule
         .why
@@ -581,23 +591,20 @@ fn lower_single_query_rule(
 fn lower_query_filter(
     rule: &QueryRuleAst,
     allowed: &BTreeSet<String>,
-    plans: &[SourcePlan],
-    derived: &[DerivedRule],
-    defines: &DefineEnv,
-    ctx: &LowerCtx<'_>,
+    env: &QueryLowerEnv<'_>,
     interner: &Interner,
 ) -> Result<Option<WhereExpr>, LowerError> {
     let Some(expr) = &rule.filter else {
         return Ok(None);
     };
-    let expr = defines.expand_expr(expr)?;
+    let expr = env.defines.expand_expr(expr)?;
     reject_scoped_pattern_ops(&expr)?;
-    if !fact_declares_span(plans, interner, &rule.target) {
+    if !fact_declares_span(env.plans, interner, &rule.target) {
         let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
         reject_span_ordering(&expr, &span_meta)?;
     }
-    let lowered_expr = lower_expr(&expr, allowed, ctx)?;
-    validate_expr_cross_refs(&lowered_expr, plans, derived, interner)?;
+    let lowered_expr = lower_expr(&expr, allowed, env.ctx)?;
+    validate_expr_cross_refs(&lowered_expr, env.plans, env.derived, interner)?;
     Ok(Some(lowered_expr))
 }
 

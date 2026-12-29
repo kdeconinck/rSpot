@@ -43,14 +43,15 @@ impl<'a> StreamCache<'a> {
             let mut referenced = BTreeSet::new();
             let mut visited_patterns = BTreeSet::new();
 
+            let mut collector = IsolatedTokenCollector {
+                token_defs: &self.plan.tokens,
+                patterns: &self.plan.patterns,
+                visited_patterns: &mut visited_patterns,
+                out: &mut referenced,
+            };
+
             for step in steps {
-                collect_isolated_tokens(
-                    step,
-                    &self.plan.tokens,
-                    &self.plan.patterns,
-                    &mut visited_patterns,
-                    &mut referenced,
-                );
+                collector.collect(step);
             }
 
             referenced.into_iter().collect()
@@ -96,34 +97,37 @@ fn is_isolated_token(pattern: &TokenPattern) -> bool {
     )
 }
 
-pub(super) fn collect_isolated_tokens(
-    step: &RuleStep,
-    token_defs: &[TokenDef],
-    patterns: &[RuleStep],
-    visited_patterns: &mut BTreeSet<usize>,
-    out: &mut BTreeSet<TokenId>,
-) {
-    match step {
-        RuleStep::Token(id) => record_isolated_token(*id, token_defs, out),
-        RuleStep::Delim { .. } | RuleStep::Skip => {}
-        RuleStep::Seq(items) | RuleStep::Alt(items) => {
-            for item in items {
-                collect_isolated_tokens(item, token_defs, patterns, visited_patterns, out);
+struct IsolatedTokenCollector<'a> {
+    token_defs: &'a [TokenDef],
+    patterns: &'a [RuleStep],
+    visited_patterns: &'a mut BTreeSet<usize>,
+    out: &'a mut BTreeSet<TokenId>,
+}
+
+impl IsolatedTokenCollector<'_> {
+    fn collect(&mut self, step: &RuleStep) {
+        match step {
+            RuleStep::Token(id) => record_isolated_token(*id, self.token_defs, self.out),
+            RuleStep::Delim { .. } | RuleStep::Skip => {}
+            RuleStep::Seq(items) | RuleStep::Alt(items) => {
+                for item in items {
+                    self.collect(item);
+                }
             }
-        }
-        RuleStep::Optional(inner)
-        | RuleStep::ZeroOrMore(inner)
-        | RuleStep::OneOrMore(inner)
-        | RuleStep::Capture { inner, .. }
-        | RuleStep::Lookahead { inner, .. }
-        | RuleStep::Lookbehind { inner, .. } => {
-            collect_isolated_tokens(inner, token_defs, patterns, visited_patterns, out);
-        }
-        RuleStep::Pattern(idx) => {
-            if visited_patterns.insert(*idx)
-                && let Some(body) = patterns.get(*idx)
-            {
-                collect_isolated_tokens(body, token_defs, patterns, visited_patterns, out);
+            RuleStep::Optional(inner)
+            | RuleStep::ZeroOrMore(inner)
+            | RuleStep::OneOrMore(inner)
+            | RuleStep::Capture { inner, .. }
+            | RuleStep::Lookahead { inner, .. }
+            | RuleStep::Lookbehind { inner, .. } => {
+                self.collect(inner);
+            }
+            RuleStep::Pattern(idx) => {
+                if self.visited_patterns.insert(*idx)
+                    && let Some(body) = self.patterns.get(*idx)
+                {
+                    self.collect(body);
+                }
             }
         }
     }

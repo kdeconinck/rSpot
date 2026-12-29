@@ -470,7 +470,17 @@ fn step_lookahead<'c>(ctx: MatchCtx<'c>, state: &MatchState, inner: &'c RuleStep
 }
 
 fn step_lookbehind<'c>(ctx: MatchCtx<'c>, state: &MatchState, inner: &'c RuleStep, negated: bool) -> bool {
-    matches_lookbehind(ctx, inner, state.tok_idx, !state.require_ws, &state.active_patterns) != negated
+    let gap_policy = if state.require_ws {
+        LookbehindGap::Skip
+    } else {
+        LookbehindGap::RequireTrivia
+    };
+    let target = LookbehindTarget {
+        end_idx: state.tok_idx,
+        gap_policy,
+        active_patterns: &state.active_patterns,
+    };
+    matches_lookbehind(ctx, inner, target) != negated
 }
 
 fn step_pattern<'c>(
@@ -673,25 +683,32 @@ fn step_alt<'c>(cont: &mut Vec<Cont<'c>>, machine: &mut MatchMachine<'c>, branch
     true
 }
 
-/// Checks whether `inner` matches ending immediately before token index `end_idx`.
-fn matches_lookbehind(
-    ctx: MatchCtx<'_>,
-    inner: &RuleStep,
+enum LookbehindGap {
+    Skip,
+    RequireTrivia,
+}
+
+struct LookbehindTarget<'a> {
     end_idx: usize,
-    check_gap: bool,
-    active_patterns: &[(usize, usize)],
-) -> bool {
-    let check_boundary = check_gap && end_idx > 0 && end_idx < ctx.tokens.len();
+    gap_policy: LookbehindGap,
+    active_patterns: &'a [(usize, usize)],
+}
+
+/// Checks whether `inner` matches ending immediately before token index `target.end_idx`.
+fn matches_lookbehind(ctx: MatchCtx<'_>, inner: &RuleStep, target: LookbehindTarget<'_>) -> bool {
+    let check_boundary = matches!(target.gap_policy, LookbehindGap::RequireTrivia)
+        && target.end_idx > 0
+        && target.end_idx < ctx.tokens.len();
     let boundary_is_trivia = !check_boundary
         || is_trivia_gap(
             ctx.source,
-            ctx.tokens[end_idx - 1].span.end as usize,
-            ctx.tokens[end_idx].span.start as usize,
+            ctx.tokens[target.end_idx - 1].span.end as usize,
+            ctx.tokens[target.end_idx].span.start as usize,
             ctx.ignore,
         );
 
     let probe_from = |start_idx: usize| {
-        if start_idx < end_idx && !boundary_is_trivia {
+        if start_idx < target.end_idx && !boundary_is_trivia {
             return false;
         }
 
@@ -701,17 +718,17 @@ fn matches_lookbehind(
             matched: Vec::new(),
             captures: BTreeMap::new(),
             int_captures: BTreeSet::new(),
-            active_patterns: active_patterns.to_vec(),
+            active_patterns: target.active_patterns.to_vec(),
         };
 
-        match_cont(ctx, vec![Cont::EndAt(end_idx), Cont::Step(inner)], probe).is_some()
+        match_cont(ctx, vec![Cont::EndAt(target.end_idx), Cont::Step(inner)], probe).is_some()
     };
 
     if let Some(len) = fixed_token_len(inner) {
-        return end_idx >= len && probe_from(end_idx - len);
+        return target.end_idx >= len && probe_from(target.end_idx - len);
     }
 
-    (0..=end_idx).rev().any(probe_from)
+    (0..=target.end_idx).rev().any(probe_from)
 }
 
 fn fixed_token_len(step: &RuleStep) -> Option<usize> {

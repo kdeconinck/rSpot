@@ -146,29 +146,38 @@ impl StoredPayload {
         file_text: Option<&str>,
         symbols: usize,
     ) -> Option<SourceEval> {
-        let diagnostics = decode_diagnostics(self.diagnostics, source_id, file_len, file_text, symbols)?;
-        let facts = decode_facts(self.facts, source_id, path, file_len, file_text)?;
+        let target = DecodeTarget {
+            source_id,
+            path,
+            file_len,
+            file_text,
+            symbols,
+        };
+        let diagnostics = decode_diagnostics(self.diagnostics, &target)?;
+        let facts = decode_facts(self.facts, &target)?;
         Some(SourceEval { diagnostics, facts })
     }
 }
 
-fn decode_diagnostics(
-    stored_diags: Vec<StoredDiagnostic>,
+struct DecodeTarget<'a> {
     source_id: SourceId,
+    path: &'a str,
     file_len: u64,
-    file_text: Option<&str>,
+    file_text: Option<&'a str>,
     symbols: usize,
-) -> Option<Vec<Diagnostic>> {
+}
+
+fn decode_diagnostics(stored_diags: Vec<StoredDiagnostic>, target: &DecodeTarget<'_>) -> Option<Vec<Diagnostic>> {
     let mut diagnostics = Vec::with_capacity(stored_diags.len());
     for stored in stored_diags {
-        if stored.rule_id as usize >= symbols || !span_valid(stored.span, file_len, file_text) {
+        if stored.rule_id as usize >= target.symbols || !span_valid(stored.span, target.file_len, target.file_text) {
             return None;
         }
         diagnostics.push(Diagnostic {
             rule_id: Symbol(stored.rule_id),
             severity: stored.severity,
             location: Some(DiagnosticLocation {
-                source: source_id,
+                source: target.source_id,
                 span: stored.span,
             }),
             message: stored.message,
@@ -178,26 +187,20 @@ fn decode_diagnostics(
     Some(diagnostics)
 }
 
-fn decode_facts(
-    stored_facts: Vec<StoredFact>,
-    source_id: SourceId,
-    path: &str,
-    file_len: u64,
-    file_text: Option<&str>,
-) -> Option<Vec<FactInstance>> {
-    let (file_dir, file_name, file_ext) = path_parts(path);
-    let shared_path: Arc<str> = Arc::from(path);
+fn decode_facts(stored_facts: Vec<StoredFact>, target: &DecodeTarget<'_>) -> Option<Vec<FactInstance>> {
+    let (file_dir, file_name, file_ext) = path_parts(target.path);
+    let shared_path: Arc<str> = Arc::from(target.path);
     let shared_dir: Arc<str> = Arc::from(file_dir);
     let shared_name: Arc<str> = Arc::from(file_name);
     let shared_ext: Arc<str> = Arc::from(file_ext);
     let mut facts = Vec::with_capacity(stored_facts.len());
     for stored in stored_facts {
-        if !span_valid(stored.span, file_len, file_text) {
+        if !span_valid(stored.span, target.file_len, target.file_text) {
             return None;
         }
         facts.push(FactInstance {
             fact_name: stored.fact_name,
-            source_id,
+            source_id: target.source_id,
             file_path: Arc::clone(&shared_path),
             file_dir: Arc::clone(&shared_dir),
             file_name: Arc::clone(&shared_name),

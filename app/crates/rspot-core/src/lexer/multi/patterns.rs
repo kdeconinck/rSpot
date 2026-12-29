@@ -7,36 +7,36 @@ use super::skip::{InterpFrame, apply_skip, find_longest_skip, try_step_interp};
 use super::{ByteSet, TokenDispatch, build_skip_starts, step_utf8};
 use crate::{IgnoreRules, TokenDef, TokenPattern};
 
+#[derive(Clone, Copy)]
+pub(super) struct PatternScan<'a> {
+    pub(super) source: &'a str,
+    pub(super) cursor: usize,
+    pub(super) ignore: IgnoreRules<'a>,
+    pub(super) skip_starts: ByteSet,
+}
+
 pub(super) fn find_longest_match_dispatch<'a>(
-    source: &str,
-    cursor: usize,
+    scan: PatternScan<'_>,
     cur: u8,
     tokens: &'a [TokenDef],
     dispatch: &TokenDispatch,
-    ignore: IgnoreRules<'_>,
-    skip_starts: ByteSet,
 ) -> Option<(&'a TokenDef, usize)> {
     match dispatch {
-        TokenDispatch::Small(table) => {
-            find_longest_small(table[cur as usize], source, cursor, tokens, ignore, skip_starts)
-        }
-        TokenDispatch::Large(starts) => find_longest_large(starts, cur, source, cursor, tokens, ignore, skip_starts),
+        TokenDispatch::Small(table) => find_longest_small(table[cur as usize], scan, tokens),
+        TokenDispatch::Large(starts) => find_longest_large(starts, cur, scan, tokens),
     }
 }
 
 fn find_longest_small<'a>(
     mut mask: u64,
-    source: &str,
-    cursor: usize,
+    scan: PatternScan<'_>,
     tokens: &'a [TokenDef],
-    ignore: IgnoreRules<'_>,
-    skip_starts: ByteSet,
 ) -> Option<(&'a TokenDef, usize)> {
     let mut best = None;
     while mask != 0 {
         let idx = mask.trailing_zeros() as usize;
         mask &= mask - 1;
-        update_best(&mut best, &tokens[idx], source, cursor, ignore, skip_starts);
+        update_best(&mut best, &tokens[idx], scan);
     }
     best
 }
@@ -44,31 +44,21 @@ fn find_longest_small<'a>(
 fn find_longest_large<'a>(
     starts: &ByteSet,
     cur: u8,
-    source: &str,
-    cursor: usize,
+    scan: PatternScan<'_>,
     tokens: &'a [TokenDef],
-    ignore: IgnoreRules<'_>,
-    skip_starts: ByteSet,
 ) -> Option<(&'a TokenDef, usize)> {
     if !starts.contains(cur) {
         return None;
     }
     let mut best = None;
     for def in tokens {
-        update_best(&mut best, def, source, cursor, ignore, skip_starts);
+        update_best(&mut best, def, scan);
     }
     best
 }
 
-fn update_best<'a>(
-    best: &mut Option<(&'a TokenDef, usize)>,
-    def: &'a TokenDef,
-    source: &str,
-    cursor: usize,
-    ignore: IgnoreRules<'_>,
-    skip_starts: ByteSet,
-) {
-    let Some(len) = match_pattern_len_with_skips(source, cursor, &def.pattern, ignore, skip_starts) else {
+fn update_best<'a>(best: &mut Option<(&'a TokenDef, usize)>, def: &'a TokenDef, scan: PatternScan<'_>) {
+    let Some(len) = match_pattern_len_with_skips(scan, &def.pattern) else {
         return;
     };
     if is_better_match(*best, def, len) {
@@ -93,58 +83,51 @@ pub(crate) fn match_pattern_len(
     pattern: &TokenPattern,
     ignore: IgnoreRules<'_>,
 ) -> Option<usize> {
-    match_pattern_len_with_skips(source, cursor, pattern, ignore, build_skip_starts(ignore))
+    let scan = PatternScan {
+        source,
+        cursor,
+        ignore,
+        skip_starts: build_skip_starts(ignore),
+    };
+    match_pattern_len_with_skips(scan, pattern)
 }
 
-fn match_pattern_len_with_skips(
-    source: &str,
-    cursor: usize,
-    pattern: &TokenPattern,
-    ignore: IgnoreRules<'_>,
-    skip_starts: ByteSet,
-) -> Option<usize> {
+fn match_pattern_len_with_skips(scan: PatternScan<'_>, pattern: &TokenPattern) -> Option<usize> {
     match pattern {
-        TokenPattern::Literal(lit) => matches_literal(source, cursor, lit).then_some(lit.len()),
-        TokenPattern::Ident => match_ident_len(source, cursor),
-        TokenPattern::Int => match_int_len(source, cursor),
-        TokenPattern::Str => match_str_len(source, cursor),
-        TokenPattern::Newline => match_newline_len(source, cursor),
-        TokenPattern::Parens => match_paired_len(source, cursor, b'(', b')', ignore, skip_starts),
-        TokenPattern::Braces => match_paired_len(source, cursor, b'{', b'}', ignore, skip_starts),
-        TokenPattern::Brackets => match_paired_len(source, cursor, b'[', b']', ignore, skip_starts),
-        TokenPattern::Custom(expr) => expr.match_prefix(&source[cursor..]),
+        TokenPattern::Literal(lit) => matches_literal(scan.source, scan.cursor, lit).then_some(lit.len()),
+        TokenPattern::Ident => match_ident_len(scan.source, scan.cursor),
+        TokenPattern::Int => match_int_len(scan.source, scan.cursor),
+        TokenPattern::Str => match_str_len(scan.source, scan.cursor),
+        TokenPattern::Newline => match_newline_len(scan.source, scan.cursor),
+        TokenPattern::Parens => match_paired_len(scan, b'(', b')'),
+        TokenPattern::Braces => match_paired_len(scan, b'{', b'}'),
+        TokenPattern::Brackets => match_paired_len(scan, b'[', b']'),
+        TokenPattern::Custom(expr) => expr.match_prefix(&scan.source[scan.cursor..]),
     }
 }
 
-fn match_paired_len(
-    source: &str,
-    cursor: usize,
-    open: u8,
-    close: u8,
-    ignore: IgnoreRules<'_>,
-    skip_starts: ByteSet,
-) -> Option<usize> {
-    let bytes = source.as_bytes();
-    if bytes.get(cursor) != Some(&open) {
+fn match_paired_len(scan: PatternScan<'_>, open: u8, close: u8) -> Option<usize> {
+    let bytes = scan.source.as_bytes();
+    if bytes.get(scan.cursor) != Some(&open) {
         return None;
     }
 
-    let mut pos = cursor + 1;
+    let mut pos = scan.cursor + 1;
     let mut depth = 1usize;
     let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
 
     while pos < bytes.len() {
         let cur = bytes[pos];
 
-        if skip_starts.contains(cur)
-            && let Some(skip) = find_longest_skip(source, pos, ignore)
+        if scan.skip_starts.contains(cur)
+            && let Some(skip) = find_longest_skip(scan.source, pos, scan.ignore)
         {
-            pos = apply_skip(source, pos, skip, &mut interp_stack);
+            pos = apply_skip(scan.source, pos, skip, &mut interp_stack);
             continue;
         }
 
         if !interp_stack.is_empty()
-            && let Some(next_pos) = try_step_interp(source, pos, &mut interp_stack)
+            && let Some(next_pos) = try_step_interp(scan.source, pos, &mut interp_stack)
         {
             pos = next_pos;
             continue;
@@ -156,10 +139,10 @@ fn match_paired_len(
             depth -= 1;
         }
         if depth == 0 {
-            return Some(pos + 1 - cursor);
+            return Some(pos + 1 - scan.cursor);
         }
 
-        pos += step_utf8(source, pos, cur);
+        pos += step_utf8(scan.source, pos, cur);
     }
 
     None

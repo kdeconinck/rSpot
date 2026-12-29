@@ -97,7 +97,16 @@ fn matches_query_fact(
         return true;
     };
     let values = select_query_filter_values(&rule.var, fact, filter_keys, filter_values, full_values);
-    query_filter_matches(rule, fact, filter, values, env, errors)
+    query_filter_matches(
+        QueryFilterCheck {
+            rule,
+            fact,
+            filter,
+            values,
+        },
+        env,
+        errors,
+    )
 }
 
 fn build_query_diagnostic(rule: &QueryRule, fact: &FactInstance, values: &BTreeMap<String, Value>) -> Diagnostic {
@@ -135,35 +144,35 @@ fn select_query_filter_values<'a>(
     filter_values
 }
 
-fn query_filter_matches(
-    rule: &QueryRule,
-    fact: &FactInstance,
-    filter: &WhereExpr,
-    values: &BTreeMap<String, Value>,
-    env: &QueryEvalEnv<'_>,
-    errors: &mut Vec<EvalError>,
-) -> bool {
+struct QueryFilterCheck<'a> {
+    rule: &'a QueryRule,
+    fact: &'a FactInstance,
+    filter: &'a WhereExpr,
+    values: &'a BTreeMap<String, Value>,
+}
+
+fn query_filter_matches(check: QueryFilterCheck<'_>, env: &QueryEvalEnv<'_>, errors: &mut Vec<EvalError>) -> bool {
     let ctx = EvalCtx {
         captures: env.empty_caps,
-        values: Some(values),
+        values: Some(check.values),
         source: "",
         ignore: IgnoreRules::default(),
         patterns: &[],
         cross_facts: Some(CrossFactCtx {
             facts_by_source: env.facts_by_source,
-            current_source: &rule.source,
-            current_fact: fact,
+            current_source: &check.rule.source,
+            current_fact: check.fact,
             cache: env.cache,
         }),
     };
 
-    match filter.try_matches_with(ctx) {
+    match check.filter.try_matches_with(ctx) {
         Ok(passed) => passed,
         Err(message) => {
             errors.push(EvalError::for_rule(
-                fact.file_path.to_string(),
-                fact.span,
-                rule.id,
+                check.fact.file_path.to_string(),
+                check.fact.span,
+                check.rule.id,
                 message,
             ));
             false

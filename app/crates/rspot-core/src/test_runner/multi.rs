@@ -86,8 +86,12 @@ fn evaluate_multi_outcome(
 
     let mut state = MultiEvalState::default();
     let flags = CrossSourceFlags::detect(plans, rules);
+    let file_set = TestFileSet {
+        sources: &sources,
+        file_ids: &file_ids,
+    };
 
-    state.evaluate_plans(plans, &sources, &file_ids, flags, interner);
+    state.evaluate_plans(plans, &file_set, flags, interner);
     state.evaluate_cross_source(plans, rules, flags, interner);
 
     if !state.errors.is_empty() {
@@ -142,6 +146,16 @@ struct MultiEvalState {
     facts_by_source: BTreeMap<String, Vec<FactInstance>>,
 }
 
+struct TestFileSet<'a> {
+    sources: &'a SourceTable,
+    file_ids: &'a [crate::SourceId],
+}
+
+enum FactCollection {
+    Skip,
+    Collect,
+}
+
 impl MultiEvalState {
     fn record<T>(
         &mut self,
@@ -157,15 +171,18 @@ impl MultiEvalState {
     fn evaluate_plans(
         &mut self,
         plans: &[SourcePlan],
-        sources: &SourceTable,
-        file_ids: &[crate::SourceId],
+        file_set: &TestFileSet<'_>,
         flags: CrossSourceFlags,
         interner: &Interner,
     ) {
         for plan in plans {
             let source_name = interner.resolve(plan.name).to_string();
-            let need_facts = !plan.unique_rules.is_empty() || flags.has_any;
-            let plan_facts = self.evaluate_plan_files(plan, sources, file_ids, need_facts);
+            let collection = if !plan.unique_rules.is_empty() || flags.has_any {
+                FactCollection::Collect
+            } else {
+                FactCollection::Skip
+            };
+            let plan_facts = self.evaluate_plan_files(plan, file_set, collection);
             if !flags.has_cross_computed && !plan.unique_rules.is_empty() {
                 self.record(evaluate_unique(plan, &plan_facts), |state| &mut state.diagnostics);
             }
@@ -176,18 +193,17 @@ impl MultiEvalState {
     fn evaluate_plan_files(
         &mut self,
         plan: &SourcePlan,
-        sources: &SourceTable,
-        file_ids: &[crate::SourceId],
-        need_facts: bool,
+        file_set: &TestFileSet<'_>,
+        collection: FactCollection,
     ) -> Vec<FactInstance> {
         let mut plan_facts = Vec::new();
-        for &source_id in file_ids {
-            let file = sources.get(source_id);
+        for &source_id in file_set.file_ids {
+            let file = file_set.sources.get(source_id);
             if !plan.matches_path(file.path()) {
                 continue;
             }
             self.record(evaluate_source(plan, file), |state| &mut state.diagnostics);
-            if need_facts {
+            if matches!(collection, FactCollection::Collect) {
                 match extract_facts(plan, file) {
                     Ok(found) => plan_facts.extend(found),
                     Err(found) => self.errors.extend(found),

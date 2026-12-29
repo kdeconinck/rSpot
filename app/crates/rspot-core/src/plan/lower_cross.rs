@@ -623,13 +623,19 @@ fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisitState {
+    Unvisited,
+    Visiting,
+    Visited,
+}
+
 fn topo_sort_nodes(nodes: &[NodeMeta], deps: &[Vec<usize>]) -> Result<Vec<usize>, LocatedLowerError> {
-    // 0 = unvisited, 1 = visiting, 2 = visited.
-    let mut state = vec![0u8; nodes.len()];
+    let mut state = vec![VisitState::Unvisited; nodes.len()];
     let mut order = Vec::with_capacity(nodes.len());
 
     for idx in 0..nodes.len() {
-        if state[idx] == 0 {
+        if state[idx] == VisitState::Unvisited {
             visit_node(idx, nodes, deps, &mut state, &mut order)?;
         }
     }
@@ -641,13 +647,13 @@ fn visit_node(
     idx: usize,
     nodes: &[NodeMeta],
     deps: &[Vec<usize>],
-    state: &mut [u8],
+    state: &mut [VisitState],
     order: &mut Vec<usize>,
 ) -> Result<(), LocatedLowerError> {
-    state[idx] = 1;
+    state[idx] = VisitState::Visiting;
 
     for &dep in &deps[idx] {
-        if state[dep] == 1 {
+        if state[dep] == VisitState::Visiting {
             return Err(LocatedLowerError::new(
                 nodes[idx].origin(),
                 LowerError::new(
@@ -659,12 +665,12 @@ fn visit_node(
                 ),
             ));
         }
-        if state[dep] == 0 {
+        if state[dep] == VisitState::Unvisited {
             visit_node(dep, nodes, deps, state, order)?;
         }
     }
 
-    state[idx] = 2;
+    state[idx] = VisitState::Visited;
     order.push(idx);
 
     Ok(())

@@ -27,7 +27,8 @@ use crate::playground_bundle::build_playground_bundles;
 use discovery::discover_sources;
 pub(super) use discovery::load_sources;
 use render::{
-    FindingOptions, SeverityCounts, SummaryNotes, count_severities, format_summary, render_output, render_suppressed,
+    FindingOptions, SeverityCounts, SummaryNotes, TextReport, count_severities, format_summary, render_output,
+    render_suppressed,
 };
 use runner::{RunFailure, run_suite_cached, run_suite_detailed};
 
@@ -312,16 +313,18 @@ fn emit_text_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
     let suite = &report.loaded.suite;
     let opts = report.opts;
     render_output(
-        report.diagnostics,
-        report.files,
-        &suite.interner,
-        report.counts,
-        report.notes,
-        report.elapsed,
-        opts.group_by,
-        FindingOptions {
-            color: opts.color,
-            show_snippets: opts.show_snippets,
+        &TextReport {
+            diagnostics: report.diagnostics,
+            sources: report.files,
+            interner: &suite.interner,
+            counts: report.counts,
+            notes: report.notes,
+            elapsed: report.elapsed,
+            group_by: opts.group_by,
+            options: FindingOptions {
+                color: opts.color,
+                show_snippets: opts.show_snippets,
+            },
         },
         io,
     );

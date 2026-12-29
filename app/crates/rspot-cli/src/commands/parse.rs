@@ -62,9 +62,19 @@ impl Command for ParseCommand {
             return ExitCode::FAILURE;
         }
 
-        let show_header = plans.len() > 1;
+        let header_mode = if plans.len() > 1 {
+            HeaderMode::Show
+        } else {
+            HeaderMode::Hide
+        };
         for (index, plan) in plans.into_iter().enumerate() {
-            if !parse_file_with_plan(file, plan, &suite.interner, show_header, index, color, io) {
+            let ctx = ParseRenderCtx {
+                file,
+                plan,
+                interner: &suite.interner,
+                color,
+            };
+            if !parse_file_with_plan(&ctx, header_mode, index, io) {
                 return ExitCode::FAILURE;
             }
         }
@@ -72,29 +82,39 @@ impl Command for ParseCommand {
     }
 }
 
-fn parse_file_with_plan(
-    file: &SourceFile,
-    plan: &SourcePlan,
-    interner: &Interner,
-    show_header: bool,
-    index: usize,
+#[derive(Clone, Copy)]
+enum HeaderMode {
+    Hide,
+    Show,
+}
+
+struct ParseRenderCtx<'a> {
+    file: &'a SourceFile,
+    plan: &'a SourcePlan,
+    interner: &'a Interner,
     color: bool,
+}
+
+fn parse_file_with_plan(
+    ctx: &ParseRenderCtx<'_>,
+    header_mode: HeaderMode,
+    index: usize,
     io: &mut CommandIo<'_>,
 ) -> bool {
-    let trace = match parse_source_trace(plan, file) {
+    let trace = match parse_source_trace(ctx.plan, ctx.file) {
         Ok(trace) => trace,
         Err(errors) => {
-            write_parse_errors(file, interner, errors, io);
+            write_parse_errors(ctx.file, ctx.interner, errors, io);
             return false;
         }
     };
-    if show_header {
+    if matches!(header_mode, HeaderMode::Show) {
         if index > 0 {
             let _ = writeln!(io.stdout);
         }
-        let _ = writeln!(io.stdout, "Source {}:", interner.resolve(plan.name));
+        let _ = writeln!(io.stdout, "Source {}:", ctx.interner.resolve(ctx.plan.name));
     }
-    render_trace(file, &trace, plan, interner, color, io);
+    render_trace(ctx, &trace, io);
     true
 }
 
@@ -114,14 +134,7 @@ fn write_parse_errors(
     }
 }
 
-fn render_trace(
-    file: &SourceFile,
-    trace: &ParseTrace,
-    plan: &SourcePlan,
-    interner: &Interner,
-    color: bool,
-    io: &mut CommandIo<'_>,
-) {
+fn render_trace(ctx: &ParseRenderCtx<'_>, trace: &ParseTrace, io: &mut CommandIo<'_>) {
     let mut skipped_tokens = 0usize;
     let mut active_rules = 0usize;
 
@@ -130,13 +143,13 @@ fn render_trace(
             active_rules += 1;
         }
         skipped_tokens += count_skipped_tokens(&matched.steps);
-        let tree = build_rule_tree(file, matched, plan, interner, color);
+        let tree = build_rule_tree(ctx, matched);
         let _ = writeln!(io.stdout, "{}\n", tree.render());
     }
 
     for fact in &trace.facts {
         skipped_tokens += count_skipped_tokens(&fact.steps);
-        let tree = build_fact_tree(file, fact, plan, color);
+        let tree = build_fact_tree(ctx, fact);
         let _ = writeln!(io.stdout, "{}\n", tree.render());
     }
 
@@ -155,7 +168,7 @@ fn render_trace(
     let _ = writeln!(
         io.stdout,
         "Parsed {}: {active_rules} match(es){summary_suffix}{fact_suffix}, {} token(s) skipped, {} unknown span(s).",
-        file.path(),
+        ctx.file.path(),
         skipped_tokens,
         trace.stream.unknown_spans().len()
     );
@@ -171,22 +184,16 @@ fn count_skipped_tokens(steps: &[MatchedStep]) -> usize {
         .sum()
 }
 
-fn build_rule_tree(
-    file: &SourceFile,
-    matched: &TracedRuleMatch,
-    plan: &SourcePlan,
-    interner: &Interner,
-    color: bool,
-) -> TreeNode {
-    let mut root = TreeNode::new(rule_tree_label(file, matched, interner, color));
+fn build_rule_tree(ctx: &ParseRenderCtx<'_>, matched: &TracedRuleMatch) -> TreeNode {
+    let mut root = TreeNode::new(rule_tree_label(ctx.file, matched, ctx.interner, ctx.color));
     if let Some(capture) = &matched.report_capture {
         root = root.child(TreeNode::new(format!(
             "report {capture} (outer {}..{})",
             matched.outer_span.start, matched.outer_span.end
         )));
     }
-    root = append_captures(root, file, &matched.captures, color);
-    append_steps(root, file, &matched.steps, plan, color)
+    root = append_captures(root, ctx.file, &matched.captures, ctx.color);
+    append_steps(root, ctx, &matched.steps)
 }
 
 fn rule_tree_label(file: &SourceFile, matched: &TracedRuleMatch, interner: &Interner, color: bool) -> String {
@@ -220,24 +227,24 @@ fn rule_tree_label(file: &SourceFile, matched: &TracedRuleMatch, interner: &Inte
     )
 }
 
-fn build_fact_tree(file: &SourceFile, matched: &TracedFactMatch, plan: &SourcePlan, color: bool) -> TreeNode {
+fn build_fact_tree(ctx: &ParseRenderCtx<'_>, matched: &TracedFactMatch) -> TreeNode {
     let header_style = Style::new().bold();
     let dim_style = Style::new().fg(Color::BrightBlack);
-    let pos = file.position(matched.span.start);
+    let pos = ctx.file.position(matched.span.start);
     let tag = if matched.is_inner { " (inner)" } else { "" };
     let label = format!(
         "{} {} {}@{}:{} [{}..{}]",
-        dim_style.paint("fact", color),
-        header_style.paint(&matched.fact_name, color),
-        format_args!("{}{tag}", file.path()),
+        dim_style.paint("fact", ctx.color),
+        header_style.paint(&matched.fact_name, ctx.color),
+        format_args!("{}{tag}", ctx.file.path()),
         pos.line,
         pos.column,
         matched.span.start,
         matched.span.end
     );
     let root = TreeNode::new(label);
-    let root = append_captures(root, file, &matched.captures, color);
-    append_steps(root, file, &matched.steps, plan, color)
+    let root = append_captures(root, ctx.file, &matched.captures, ctx.color);
+    append_steps(root, ctx, &matched.steps)
 }
 
 fn append_captures(mut root: TreeNode, file: &SourceFile, captures: &BTreeMap<String, Span>, color: bool) -> TreeNode {
@@ -257,15 +264,14 @@ fn append_captures(mut root: TreeNode, file: &SourceFile, captures: &BTreeMap<St
     root
 }
 
-fn append_steps(
-    mut root: TreeNode,
-    file: &SourceFile,
-    steps: &[MatchedStep],
-    plan: &SourcePlan,
-    color: bool,
-) -> TreeNode {
+fn append_steps(mut root: TreeNode, ctx: &ParseRenderCtx<'_>, steps: &[MatchedStep]) -> TreeNode {
     for step in steps {
-        root = root.child(TreeNode::new(format_matched_step(file, step, &plan.tokens, color)));
+        root = root.child(TreeNode::new(format_matched_step(
+            ctx.file,
+            step,
+            &ctx.plan.tokens,
+            ctx.color,
+        )));
     }
     root
 }

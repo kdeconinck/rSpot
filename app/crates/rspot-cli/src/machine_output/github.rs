@@ -35,7 +35,7 @@ fn annotation(
         Some(why) => format!("{}\n{why}", diagnostic.message),
         None => diagnostic.message.clone(),
     };
-    let text = escape_data(&message);
+    let text = escape_annotation_text(&message);
 
     match diagnostic.location {
         Some(loc) => {
@@ -74,10 +74,10 @@ fn prefixed_path(prefix: Option<&str>, path: &str) -> String {
     }
 }
 
-fn escape_data(value: &str) -> String {
+fn escape_annotation_text(value: &str) -> String {
     value.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
 }
 
 fn escape_property(value: &str) -> String {
-    escape_data(value).replace(':', "%3A").replace(',', "%2C")
+    escape_annotation_text(value).replace(':', "%3A").replace(',', "%2C")
 }

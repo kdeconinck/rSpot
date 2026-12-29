@@ -46,43 +46,56 @@ impl Command for PlanCommand {
                 return ExitCode::FAILURE;
             }
         };
-        render_full_plan(&loaded, &def_path.display().to_string(), color, verbose, io);
+        let opts = PlanRenderOptions { color, verbose };
+        render_full_plan(&loaded, &def_path.display().to_string(), opts, io);
         ExitCode::SUCCESS
     }
+}
+
+#[derive(Clone, Copy)]
+struct PlanRenderOptions {
+    color: bool,
+    verbose: bool,
+}
+
+struct PipelinePhases {
+    has_cross: bool,
+    has_rules: bool,
 }
 
 fn render_full_plan(
     loaded: &crate::definition::LoadedDefinition,
     def_name: &str,
-    color: bool,
-    verbose: bool,
+    opts: PlanRenderOptions,
     io: &mut CommandIo<'_>,
 ) {
     let ctx = RenderCtx {
         suite: &loaded.suite,
-        color,
-        verbose,
+        color: opts.color,
+        verbose: opts.verbose,
     };
-    let has_cross = !loaded.suite.cross_plan.is_empty();
-    let has_phase_three = has_cross_phase_rules(&loaded.suite);
+    let phases = PipelinePhases {
+        has_cross: !loaded.suite.cross_plan.is_empty(),
+        has_rules: has_cross_phase_rules(&loaded.suite),
+    };
 
-    render_header(def_name, has_cross, has_phase_three, &ctx, io);
+    render_header(def_name, &phases, &ctx, io);
     if loaded.imports.len() > 1 {
-        render_imports(&loaded.imports, color, io);
+        render_imports(&loaded.imports, opts.color, io);
     }
     if !loaded.suite.defines.is_empty() {
-        render_definitions(&loaded.suite, color, io);
+        render_definitions(&loaded.suite, opts.color, io);
     }
     if !loaded.suite.file_sets.is_empty() {
-        render_file_sets(&loaded.suite, color, io);
+        render_file_sets(&loaded.suite, opts.color, io);
     }
     render_extract_phase(&ctx, io);
     let mut step = 2;
-    if has_cross {
+    if phases.has_cross {
         render_cross_phase(step, &ctx, io);
         step += 1;
     }
-    if has_phase_three {
+    if phases.has_rules {
         render_cross_rules_phase(step, &ctx, io);
     }
     render_summary(&loaded.suite, io);
@@ -94,15 +107,15 @@ pub(super) struct RenderCtx<'a> {
     verbose: bool,
 }
 
-fn render_header(def_name: &str, has_cross: bool, has_rules: bool, ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
+fn render_header(def_name: &str, flags: &PipelinePhases, ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
     let bold = Style::new().bold();
     let dim = Style::new().fg(Color::BrightBlack);
     let mut phases = vec!["1. Scan & extract"];
-    if has_cross {
+    if flags.has_cross {
         phases.push("2. Derive & compute");
     }
-    if has_rules {
-        phases.push(if has_cross {
+    if flags.has_rules {
+        phases.push(if flags.has_cross {
             "3. Cross-file rules"
         } else {
             "2. Cross-file rules"

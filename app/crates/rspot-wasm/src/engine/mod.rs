@@ -208,43 +208,41 @@ impl Engine {
             || !self.queries.is_empty()
             || !self.require_any.is_empty();
 
-        let mut diagnostics = Vec::new();
-        let mut errors = Vec::new();
-        let mut facts_by_source = self.evaluate_source_plans(
-            sources,
+        let flags = CrossAnalysisFlags {
             has_cross_source,
             has_cross_computed,
-            &mut diagnostics,
-            &mut errors,
-        );
-        self.evaluate_cross_analysis(
-            has_cross_computed,
             has_deferred_rules,
-            &mut facts_by_source,
-            &mut diagnostics,
-            &mut errors,
-        );
-        if !errors.is_empty() {
-            return Err(self.eval_errors(errors));
+        };
+        let mut outputs = AnalysisOutputs::default();
+        let mut facts_by_source = self.evaluate_source_plans(sources, flags, &mut outputs);
+        self.evaluate_cross_analysis(flags, &mut facts_by_source, &mut outputs);
+        if !outputs.errors.is_empty() {
+            return Err(self.eval_errors(outputs.errors));
         }
 
-        Ok(self.encode_analysis_response(diagnostics, sources))
+        Ok(self.encode_analysis_response(outputs.diagnostics, sources))
     }
 
     fn evaluate_source_plans(
         &self,
         sources: &SourceTable,
-        has_cross_source: bool,
-        has_cross_computed: bool,
-        diagnostics: &mut Vec<rspot_core::Diagnostic>,
-        errors: &mut Vec<EvalError>,
+        flags: CrossAnalysisFlags,
+        outputs: &mut AnalysisOutputs,
     ) -> BTreeMap<String, Vec<FactInstance>> {
         let mut facts_by_source = BTreeMap::new();
         for plan in &self.plans {
-            let need_facts = !plan.unique_rules.is_empty() || has_cross_source;
-            let facts = evaluate_plan_files(plan, sources, need_facts, diagnostics, errors);
-            if !has_cross_computed {
-                collect(evaluate_unique(plan, &facts), diagnostics, errors);
+            let collection = if !plan.unique_rules.is_empty() || flags.has_cross_source {
+                FactCollection::Collect
+            } else {
+                FactCollection::Skip
+            };
+            let facts = evaluate_plan_files(plan, sources, collection, outputs);
+            if !flags.has_cross_computed {
+                collect(
+                    evaluate_unique(plan, &facts),
+                    &mut outputs.diagnostics,
+                    &mut outputs.errors,
+                );
             }
             facts_by_source.insert(self.interner.resolve(plan.name).to_string(), facts);
         }
@@ -254,28 +252,40 @@ impl Engine {
 
     fn evaluate_cross_analysis(
         &self,
-        has_cross_computed: bool,
-        has_deferred_rules: bool,
+        flags: CrossAnalysisFlags,
         facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
-        diagnostics: &mut Vec<rspot_core::Diagnostic>,
-        errors: &mut Vec<EvalError>,
+        outputs: &mut AnalysisOutputs,
     ) {
         if !self.cross_plan.is_empty()
             && let Err(found) = evaluate_cross_plan(&self.cross_plan, &self.plans, &self.derives, facts_by_source)
         {
-            errors.extend(found);
+            outputs.errors.extend(found);
         }
-        if has_cross_computed {
-            self.evaluate_deferred_unique(facts_by_source, diagnostics, errors);
+        if flags.has_cross_computed {
+            self.evaluate_deferred_unique(facts_by_source, &mut outputs.diagnostics, &mut outputs.errors);
         }
-        if has_deferred_rules {
+        if flags.has_deferred_rules {
             let found = evaluate_deferred_fact_rules(&self.plans, &self.interner, facts_by_source);
-            collect(found, diagnostics, errors);
+            collect(found, &mut outputs.diagnostics, &mut outputs.errors);
         }
-        collect(evaluate_joins(&self.joins, facts_by_source), diagnostics, errors);
-        collect(evaluate_groups(&self.groups, facts_by_source), diagnostics, errors);
-        collect(evaluate_queries(&self.queries, facts_by_source), diagnostics, errors);
-        diagnostics.extend(evaluate_require_any(&self.require_any, facts_by_source));
+        collect(
+            evaluate_joins(&self.joins, facts_by_source),
+            &mut outputs.diagnostics,
+            &mut outputs.errors,
+        );
+        collect(
+            evaluate_groups(&self.groups, facts_by_source),
+            &mut outputs.diagnostics,
+            &mut outputs.errors,
+        );
+        collect(
+            evaluate_queries(&self.queries, facts_by_source),
+            &mut outputs.diagnostics,
+            &mut outputs.errors,
+        );
+        outputs
+            .diagnostics
+            .extend(evaluate_require_any(&self.require_any, facts_by_source));
     }
 
     fn evaluate_deferred_unique(
@@ -351,23 +361,41 @@ fn virtual_files(files: &[(&str, &str)]) -> Result<SourceTable, Vec<String>> {
     Ok(sources)
 }
 
+#[derive(Clone, Copy)]
+struct CrossAnalysisFlags {
+    has_cross_source: bool,
+    has_cross_computed: bool,
+    has_deferred_rules: bool,
+}
+
+#[derive(Default)]
+struct AnalysisOutputs {
+    diagnostics: Vec<rspot_core::Diagnostic>,
+    errors: Vec<EvalError>,
+}
+
+enum FactCollection {
+    Skip,
+    Collect,
+}
+
 fn evaluate_plan_files(
     plan: &SourcePlan,
     sources: &SourceTable,
-    need_facts: bool,
-    diagnostics: &mut Vec<rspot_core::Diagnostic>,
-    errors: &mut Vec<EvalError>,
+    collection: FactCollection,
+    outputs: &mut AnalysisOutputs,
 ) -> Vec<FactInstance> {
     let mut facts = Vec::new();
+    let include_facts = matches!(collection, FactCollection::Collect);
     for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
-        let result = match evaluate_source_with_facts(plan, file, need_facts) {
+        let result = match evaluate_source_with_facts(plan, file, include_facts) {
             Ok(result) => result,
             Err(found) => {
-                errors.extend(found);
+                outputs.errors.extend(found);
                 continue;
             }
         };
-        diagnostics.extend(result.diagnostics);
+        outputs.diagnostics.extend(result.diagnostics);
         facts.extend(result.facts);
     }
 

@@ -12,40 +12,41 @@ use crate::{
     lex_literals_ignoring,
 };
 
-pub(super) fn collect_matches(
-    rule: &ForbidRule,
-    token_defs: &[TokenDef],
-    patterns: &[RuleStep],
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
-    stream: &TokenStream,
-    errors: &mut Vec<EvalError>,
-) -> Vec<RuleMatch> {
-    if rule.is_excluded(file.path()) {
+pub(super) struct ForbidScan<'a> {
+    pub(super) rule: &'a ForbidRule,
+    pub(super) token_defs: &'a [TokenDef],
+    pub(super) patterns: &'a [RuleStep],
+    pub(super) ignore: IgnoreRules<'a>,
+    pub(super) file: &'a SourceFile,
+    pub(super) stream: &'a TokenStream,
+}
+
+pub(super) fn collect_matches(scan: ForbidScan<'_>, errors: &mut Vec<EvalError>) -> Vec<RuleMatch> {
+    if scan.rule.is_excluded(scan.file.path()) {
         return Vec::new();
     }
 
-    let steps = &rule.steps;
-    let tokens = stream.tokens();
+    let steps = &scan.rule.steps;
+    let tokens = scan.stream.tokens();
 
     if steps.is_empty() || tokens.is_empty() {
         return Vec::new();
     }
 
     let mut matches = Vec::new();
-    let start_filter = StartFilter::new(steps, token_defs, patterns);
+    let start_filter = StartFilter::new(steps, scan.token_defs, scan.patterns);
     let match_ctx = MatchCtx {
         tokens,
-        token_defs,
-        patterns,
-        ignore,
-        source: file.text(),
+        token_defs: scan.token_defs,
+        patterns: scan.patterns,
+        ignore: scan.ignore,
+        source: scan.file.text(),
     };
     let filter_env = ForbidFilterEnv {
-        rule,
-        patterns,
-        ignore,
-        file,
+        rule: scan.rule,
+        patterns: scan.patterns,
+        ignore: scan.ignore,
+        file: scan.file,
     };
     let mut index = 0;
 
@@ -55,8 +56,12 @@ pub(super) fn collect_matches(
             continue;
         };
         let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
-        let end_tok = state.tok_idx;
-        index = finish_outer_match(&filter_env, state, outer_span, index, end_tok, &mut matches, errors);
+        let candidate = OuterMatch {
+            state,
+            span: outer_span,
+            start_tok: index,
+        };
+        index = finish_outer_match(&filter_env, candidate, &mut matches, errors);
     }
 
     matches
@@ -75,21 +80,25 @@ fn try_match_rule_at(
     (state.tok_idx > index).then_some(state)
 }
 
+struct OuterMatch {
+    state: MatchState,
+    span: Span,
+    start_tok: usize,
+}
+
 fn finish_outer_match(
     env: &ForbidFilterEnv<'_>,
-    state: MatchState,
-    outer_span: Span,
-    start_tok: usize,
-    end_tok: usize,
+    candidate: OuterMatch,
     matches: &mut Vec<RuleMatch>,
     errors: &mut Vec<EvalError>,
 ) -> usize {
+    let end_tok = candidate.state.tok_idx;
     if let Some(inner) = &env.rule.inner_match {
         let inner_ctx = InnerMatchCtx {
             rule: env.rule,
             inner,
-            outer_state: &state,
-            outer_span,
+            outer_state: &candidate.state,
+            outer_span: candidate.span,
             patterns: env.patterns,
             ignore: env.ignore,
             file: env.file,
@@ -97,12 +106,17 @@ fn finish_outer_match(
         matches.extend(collect_inner_matches(&inner_ctx, errors));
         return end_tok;
     }
-    match eval_forbid_filter(env, &state.captures, &state.int_captures, outer_span, errors) {
+    let matched_caps = MatchCaptures {
+        captures: &candidate.state.captures,
+        int_captures: &candidate.state.int_captures,
+        span: candidate.span,
+    };
+    match eval_forbid_filter(env, matched_caps, errors) {
         Some(true) => {
-            matches.push(build_outer_rule_match(env.rule, state, outer_span));
+            matches.push(build_outer_rule_match(env.rule, candidate.state, candidate.span));
             end_tok
         }
-        Some(false) => start_tok + 1,
+        Some(false) => candidate.start_tok + 1,
         None => end_tok,
     }
 }
@@ -161,17 +175,14 @@ fn collect_inner_matches(ctx: &InnerMatchCtx<'_>, errors: &mut Vec<EvalError>) -
             idx += 1;
             continue;
         };
-        let end_tok = inner_state.tok_idx;
-        let (matched, next_idx) = finish_inner_match(
-            &filter_env,
-            ctx.outer_state,
+        let candidate = InnerMatchCandidate {
+            outer_state: ctx.outer_state,
             inner_state,
-            match_ctx.tokens,
-            scope_span.start,
-            idx,
-            end_tok,
-            errors,
-        );
+            inner_tokens: match_ctx.tokens,
+            offset: scope_span.start,
+            start_tok: idx,
+        };
+        let (matched, next_idx) = finish_inner_match(&filter_env, candidate, errors);
         results.extend(matched);
         idx = next_idx;
     }
@@ -179,32 +190,45 @@ fn collect_inner_matches(ctx: &InnerMatchCtx<'_>, errors: &mut Vec<EvalError>) -
     results
 }
 
-#[allow(clippy::too_many_arguments)]
+struct InnerMatchCandidate<'a> {
+    outer_state: &'a MatchState,
+    inner_state: MatchState,
+    inner_tokens: &'a [crate::Token],
+    offset: u32,
+    start_tok: usize,
+}
+
 fn finish_inner_match(
     filter_env: &ForbidFilterEnv<'_>,
-    outer_state: &MatchState,
-    inner_state: MatchState,
-    inner_tokens: &[crate::Token],
-    offset: u32,
-    idx: usize,
-    end_tok: usize,
+    candidate: InnerMatchCandidate<'_>,
     errors: &mut Vec<EvalError>,
 ) -> (Option<RuleMatch>, usize) {
-    let (merged_captures, merged_int_captures) =
-        merge_inner_captures(outer_state, inner_state.captures, &inner_state.int_captures, offset);
-    let match_span = Span::new(
-        offset + inner_tokens[idx].span.start,
-        offset + inner_tokens[end_tok - 1].span.end,
+    let end_tok = candidate.inner_state.tok_idx;
+    let (merged_captures, merged_int_captures) = merge_inner_captures(
+        candidate.outer_state,
+        candidate.inner_state.captures,
+        &candidate.inner_state.int_captures,
+        candidate.offset,
     );
-    match eval_forbid_filter(filter_env, &merged_captures, &merged_int_captures, match_span, errors) {
+    let match_span = Span::new(
+        candidate.offset + candidate.inner_tokens[candidate.start_tok].span.start,
+        candidate.offset + candidate.inner_tokens[end_tok - 1].span.end,
+    );
+    let matched_caps = MatchCaptures {
+        captures: &merged_captures,
+        int_captures: &merged_int_captures,
+        span: match_span,
+    };
+    match eval_forbid_filter(filter_env, matched_caps, errors) {
         Some(true) => {}
-        Some(false) => return (None, idx + 1),
+        Some(false) => return (None, candidate.start_tok + 1),
         None => return (None, end_tok),
     }
-    let shifted_steps = inner_state
+    let shifted_steps = candidate
+        .inner_state
         .matched
         .into_iter()
-        .map(|step| shift_matched_step(step, offset))
+        .map(|step| shift_matched_step(step, candidate.offset))
         .collect();
     let rule_match = RuleMatch {
         rule_id: filter_env.rule.id,
@@ -244,20 +268,24 @@ struct ForbidFilterEnv<'a> {
     file: &'a SourceFile,
 }
 
+struct MatchCaptures<'a> {
+    captures: &'a BTreeMap<String, Span>,
+    int_captures: &'a BTreeSet<String>,
+    span: Span,
+}
+
 fn eval_forbid_filter(
     ctx: &ForbidFilterEnv<'_>,
-    captures: &BTreeMap<String, Span>,
-    int_captures: &BTreeSet<String>,
-    match_span: Span,
+    matched: MatchCaptures<'_>,
     errors: &mut Vec<EvalError>,
 ) -> Option<bool> {
     let Some(filter) = &ctx.rule.filter else {
         return Some(true);
     };
     let source = ctx.file.text();
-    let eval_values = build_capture_values(captures, int_captures, source);
+    let eval_values = build_capture_values(matched.captures, matched.int_captures, source);
     let eval_ctx = EvalCtx {
-        captures,
+        captures: matched.captures,
         values: eval_values.as_ref(),
         source,
         ignore: ctx.ignore,
@@ -270,7 +298,7 @@ fn eval_forbid_filter(
         Err(message) => {
             errors.push(EvalError::for_rule(
                 ctx.file.path().to_string(),
-                match_span,
+                matched.span,
                 ctx.rule.id,
                 message,
             ));

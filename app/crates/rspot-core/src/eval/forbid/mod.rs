@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::EvalError;
 use crate::{
     Diagnostic, EvalCtx, FactInstance, ForbidRule, IgnoreRules, ParseReport, RuleStep, SourceFile, SourcePlan, Span,
-    TokenDef, TokenStream, Value,
+    TokenStream, Value,
 };
 
-use collect::collect_matches;
+use collect::{ForbidScan, collect_matches};
 pub(crate) use collect::{find_inner_scope_span, reported_span, shift_matched_step};
 pub(crate) use matcher::{MatchCtx, MatchState, StartFilter, match_from};
 pub(crate) use stream_cache::StreamCache;
@@ -39,7 +39,15 @@ pub fn evaluate_forbid(
     stream: &TokenStream,
 ) -> Result<Vec<Diagnostic>, Vec<EvalError>> {
     let mut errors = Vec::new();
-    let diagnostics = evaluate_forbid_with_context(rule, &[], &[], IgnoreRules::default(), file, stream, &mut errors);
+    let scan = ForbidScan {
+        rule,
+        token_defs: &[],
+        patterns: &[],
+        ignore: IgnoreRules::default(),
+        file,
+        stream,
+    };
+    let diagnostics = evaluate_forbid_with_context(scan, &mut errors);
 
     if !errors.is_empty() {
         return Err(errors);
@@ -48,16 +56,10 @@ pub fn evaluate_forbid(
     Ok(diagnostics)
 }
 
-fn evaluate_forbid_with_context(
-    rule: &ForbidRule,
-    token_defs: &[TokenDef],
-    patterns: &[RuleStep],
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
-    stream: &TokenStream,
-    errors: &mut Vec<EvalError>,
-) -> Vec<Diagnostic> {
-    collect_matches(rule, token_defs, patterns, ignore, file, stream, errors)
+fn evaluate_forbid_with_context(scan: ForbidScan<'_>, errors: &mut Vec<EvalError>) -> Vec<Diagnostic> {
+    let rule = scan.rule;
+    let file = scan.file;
+    collect_matches(scan, errors)
         .into_iter()
         .map(|matched| Diagnostic {
             rule_id: matched.rule_id,
@@ -108,15 +110,8 @@ pub fn evaluate_source_with_facts(
     let mut cache = StreamCache::new(plan, file, ignore);
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
-    evaluate_active_forbids(
-        &active_rules,
-        plan,
-        file,
-        ignore,
-        &mut cache,
-        &mut diagnostics,
-        &mut errors,
-    );
+    let forbid_env = ActiveForbidsEnv { plan, file, ignore };
+    evaluate_active_forbids(&active_rules, &forbid_env, &mut cache, &mut diagnostics, &mut errors);
     let extracted_facts = if need_facts {
         let mut fact_eval = SourceFactEvalCtx {
             plan,
@@ -142,26 +137,30 @@ pub fn evaluate_source_with_facts(
     })
 }
 
+struct ActiveForbidsEnv<'a> {
+    plan: &'a SourcePlan,
+    file: &'a SourceFile,
+    ignore: IgnoreRules<'a>,
+}
+
 fn evaluate_active_forbids(
     active_rules: &[&ForbidRule],
-    plan: &SourcePlan,
-    file: &SourceFile,
-    ignore: IgnoreRules<'_>,
+    env: &ActiveForbidsEnv<'_>,
     cache: &mut StreamCache<'_>,
     diagnostics: &mut Vec<Diagnostic>,
     errors: &mut Vec<EvalError>,
 ) {
     for rule in active_rules {
         let stream = cache.get_for_steps(&rule.steps);
-        diagnostics.extend(evaluate_forbid_with_context(
+        let scan = ForbidScan {
             rule,
-            &plan.tokens,
-            &plan.patterns,
-            ignore,
-            file,
+            token_defs: &env.plan.tokens,
+            patterns: &env.plan.patterns,
+            ignore: env.ignore,
+            file: env.file,
             stream,
-            errors,
-        ));
+        };
+        diagnostics.extend(evaluate_forbid_with_context(scan, errors));
     }
 }
 
@@ -218,16 +217,14 @@ fn evaluate_fact_rule(
         .filter
         .as_ref()
         .and_then(|filter| fact_filter_keys(&rule.var, filter));
-    let mut filter_values = BTreeMap::new();
-    let mut full_values = BTreeMap::new();
+    let mut buffers = FactValueBuffers::default();
 
     for fact in ctx.facts.iter().filter(|fact| fact.fact_name == rule.fact_name) {
         if !matches_fact_rule(
             rule,
             fact,
             filter_keys.as_deref(),
-            &mut filter_values,
-            &mut full_values,
+            &mut buffers,
             &empty_caps,
             ctx,
             errors,
@@ -236,21 +233,25 @@ fn evaluate_fact_rule(
         }
         // Only populate all metadata and fields when a diagnostic is actually emitted.
         if rule.filter.is_none() || filter_keys.is_some() {
-            populate_fact_values(&rule.var, fact, &mut full_values);
+            populate_fact_values(&rule.var, fact, &mut buffers.full);
         }
-        diagnostics.push(build_fact_diagnostic(rule, ctx.file.id(), fact.span, &full_values));
+        diagnostics.push(build_fact_diagnostic(rule, ctx.file.id(), fact.span, &buffers.full));
     }
 
     diagnostics
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Default)]
+struct FactValueBuffers {
+    filter: BTreeMap<String, Value>,
+    full: BTreeMap<String, Value>,
+}
+
 fn matches_fact_rule(
     rule: &crate::FactRule,
     fact: &crate::FactInstance,
     filter_keys: Option<&[(String, String)]>,
-    filter_values: &mut BTreeMap<String, crate::Value>,
-    full_values: &mut BTreeMap<String, crate::Value>,
+    buffers: &mut FactValueBuffers,
     empty_caps: &BTreeMap<String, Span>,
     ctx: &FactRuleEvalCtx<'_>,
     errors: &mut Vec<EvalError>,
@@ -258,57 +259,63 @@ fn matches_fact_rule(
     let Some(filter) = &rule.filter else {
         return true;
     };
-    let values = select_fact_filter_values(&rule.var, fact, filter_keys, filter_values, full_values);
-    fact_filter_matches(rule, fact, filter, values, empty_caps, ctx, errors)
+    let values = select_fact_filter_values(&rule.var, fact, filter_keys, buffers);
+    let check = FactFilterCheck {
+        rule,
+        fact,
+        filter,
+        values,
+        empty_caps,
+    };
+    fact_filter_matches(check, ctx, errors)
 }
 
 fn select_fact_filter_values<'a>(
     var: &str,
     fact: &crate::FactInstance,
     filter_keys: Option<&[(String, String)]>,
-    filter_values: &'a mut BTreeMap<String, crate::Value>,
-    full_values: &'a mut BTreeMap<String, crate::Value>,
+    buffers: &'a mut FactValueBuffers,
 ) -> &'a BTreeMap<String, crate::Value> {
     let Some(keys) = filter_keys else {
-        populate_fact_values(var, fact, full_values);
-        return full_values;
+        populate_fact_values(var, fact, &mut buffers.full);
+        return &buffers.full;
     };
 
-    filter_values.clear();
+    buffers.filter.clear();
     for (prefixed, field) in keys {
         if let Some(val) = fact.get(field) {
-            filter_values.insert(prefixed.clone(), val);
+            buffers.filter.insert(prefixed.clone(), val);
         }
     }
 
-    filter_values
+    &buffers.filter
 }
 
-fn fact_filter_matches(
-    rule: &crate::FactRule,
-    fact: &crate::FactInstance,
-    filter: &crate::WhereExpr,
-    values: &BTreeMap<String, crate::Value>,
-    empty_caps: &BTreeMap<String, Span>,
-    ctx: &FactRuleEvalCtx<'_>,
-    errors: &mut Vec<EvalError>,
-) -> bool {
+struct FactFilterCheck<'a> {
+    rule: &'a crate::FactRule,
+    fact: &'a crate::FactInstance,
+    filter: &'a crate::WhereExpr,
+    values: &'a BTreeMap<String, Value>,
+    empty_caps: &'a BTreeMap<String, Span>,
+}
+
+fn fact_filter_matches(check: FactFilterCheck<'_>, ctx: &FactRuleEvalCtx<'_>, errors: &mut Vec<EvalError>) -> bool {
     let eval_ctx = EvalCtx {
-        captures: empty_caps,
-        values: Some(values),
+        captures: check.empty_caps,
+        values: Some(check.values),
         source: ctx.file.text(),
         ignore: ctx.ignore,
         patterns: ctx.patterns,
         cross_facts: None,
     };
 
-    match filter.try_matches_with(eval_ctx) {
+    match check.filter.try_matches_with(eval_ctx) {
         Ok(passed) => passed,
         Err(message) => {
             errors.push(EvalError::for_rule(
                 ctx.file.path().to_string(),
-                fact.span,
-                rule.id,
+                check.fact.span,
+                check.rule.id,
                 message,
             ));
             false
@@ -383,15 +390,15 @@ pub fn parse_source(plan: &SourcePlan, file: &SourceFile) -> Result<ParseReport,
 
     for rule in &plan.rules {
         let stream = cache.get_for_steps(&rule.steps);
-        matches.extend(collect_matches(
+        let scan = ForbidScan {
             rule,
-            &plan.tokens,
-            &plan.patterns,
+            token_defs: &plan.tokens,
+            patterns: &plan.patterns,
             ignore,
             file,
             stream,
-            &mut errors,
-        ));
+        };
+        matches.extend(collect_matches(scan, &mut errors));
     }
 
     if !errors.is_empty() {

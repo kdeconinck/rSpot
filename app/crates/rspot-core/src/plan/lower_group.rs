@@ -84,8 +84,6 @@ fn lower_single_group_rule(
         reject_span_ordering(&expanded_filter, &span_meta)?;
     }
 
-    let mut counts = Vec::new();
-    let mut sums = Vec::new();
     let ctx = GroupLowerCtx {
         plans: env.plans,
         derived: env.derived,
@@ -95,7 +93,14 @@ fn lower_single_group_rule(
         target_fields: &target_fields,
         allowed: &allowed,
     };
-    let filter = lower_group_expr(&expanded_filter, &ctx, &mut counts, &mut sums)?;
+    let mut lowerer = GroupExprLowerer {
+        ctx: &ctx,
+        counts: Vec::new(),
+        sums: Vec::new(),
+    };
+    let filter = lowerer.lower(&expanded_filter)?;
+    let counts = lowerer.counts;
+    let sums = lowerer.sums;
     extend_group_template_fields(&mut allowed, &by, &counts, &sums);
     let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
     let why = rule
@@ -163,159 +168,137 @@ struct GroupLowerCtx<'a> {
     allowed: &'a BTreeSet<String>,
 }
 
-fn lower_group_expr(
-    ast: &ExprAst,
-    ctx: &GroupLowerCtx<'_>,
-    counts: &mut Vec<GroupCountRef>,
-    sums: &mut Vec<GroupSumRef>,
-) -> Result<WhereExpr, LowerError> {
-    match ast {
-        ExprAst::GroupCount { fact: None, .. } => Ok(WhereExpr::Capture("count()".to_string())),
-        ExprAst::GroupCount { fact: Some(fact), .. } => lower_group_count(fact, ctx, counts),
-        ExprAst::GroupSum { field, .. } => lower_group_sum(field, ctx, sums),
-        ExprAst::Count { target_span, .. } => Err(LowerError::new(
-            "pattern 'count(target, pattern)' cannot be used in a 'group' rule",
-            *target_span,
-        )),
-        ExprAst::Contains { target_span, .. } => Err(LowerError::new(
-            "'contains' cannot be used in a 'group' rule",
-            *target_span,
-        )),
-        ExprAst::Quantify { target_span, .. } => Err(LowerError::new(
-            "balanced-group quantifiers cannot be used in a 'group' rule",
-            *target_span,
-        )),
-        ExprAst::Item { target_span, .. } => Err(LowerError::new(
-            "'item(...)' cannot be used in a 'group' rule",
-            *target_span,
-        )),
-        ExprAst::ItemCount { target_span, .. } => Err(LowerError::new(
-            "'item_count(...)' cannot be used in a 'group' rule",
-            *target_span,
-        )),
-        ExprAst::ExistsFact { query }
-        | ExprAst::CountFact { query }
-        | ExprAst::SumFact { query, .. }
-        | ExprAst::LookupFact { query, .. } => Err(LowerError::new(
-            "cross-fact expressions cannot be used in a 'group' rule",
-            query.target.span,
-        )),
-        ExprAst::Resolve { target, .. } => Err(LowerError::new(
-            "cross-fact expressions cannot be used in a 'group' rule",
-            target.span,
-        )),
-        ExprAst::Concat(left, right) => lower_group_pair(left, right, ctx, counts, sums, WhereExpr::Concat),
-        ExprAst::Sub(left, right) => lower_group_pair(left, right, ctx, counts, sums, WhereExpr::Sub),
-        ExprAst::And(left, right) => lower_group_pair(left, right, ctx, counts, sums, WhereExpr::And),
-        ExprAst::Or(left, right) => lower_group_pair(left, right, ctx, counts, sums, WhereExpr::Or),
-        ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(lower_group_expr(inner, ctx, counts, sums)?))),
-        ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
-            op: *op,
-            left: Box::new(lower_group_expr(left, ctx, counts, sums)?),
-            right: Box::new(lower_group_expr(right, ctx, counts, sums)?),
-        }),
-        ExprAst::In { value, items, negated } => lower_group_in(value, items, *negated, ctx, counts, sums),
-        ExprAst::Call {
-            receiver, method, args, ..
-        } => lower_group_call(receiver, *method, args, ctx, counts, sums),
-        other => lower_group_fallback(other, ctx.allowed),
-    }
+struct GroupExprLowerer<'a> {
+    ctx: &'a GroupLowerCtx<'a>,
+    counts: Vec<GroupCountRef>,
+    sums: Vec<GroupSumRef>,
 }
 
-fn lower_group_count(
-    fact: &FactRefAst,
-    ctx: &GroupLowerCtx<'_>,
-    counts: &mut Vec<GroupCountRef>,
-) -> Result<WhereExpr, LowerError> {
-    let fields = find_fact_fields(ctx.plans, ctx.derived, ctx.interner, fact)?;
-    for key in ctx.by {
-        check_join_key(key, fact, &fields)?;
+impl GroupExprLowerer<'_> {
+    fn lower(&mut self, ast: &ExprAst) -> Result<WhereExpr, LowerError> {
+        match ast {
+            ExprAst::GroupCount { fact: None, .. } => Ok(WhereExpr::Capture("count()".to_string())),
+            ExprAst::GroupCount { fact: Some(fact), .. } => self.lower_count(fact),
+            ExprAst::GroupSum { field, .. } => self.lower_sum(field),
+            ExprAst::Count { target_span, .. } => Err(LowerError::new(
+                "pattern 'count(target, pattern)' cannot be used in a 'group' rule",
+                *target_span,
+            )),
+            ExprAst::Contains { target_span, .. } => Err(LowerError::new(
+                "'contains' cannot be used in a 'group' rule",
+                *target_span,
+            )),
+            ExprAst::Quantify { target_span, .. } => Err(LowerError::new(
+                "balanced-group quantifiers cannot be used in a 'group' rule",
+                *target_span,
+            )),
+            ExprAst::Item { target_span, .. } => Err(LowerError::new(
+                "'item(...)' cannot be used in a 'group' rule",
+                *target_span,
+            )),
+            ExprAst::ItemCount { target_span, .. } => Err(LowerError::new(
+                "'item_count(...)' cannot be used in a 'group' rule",
+                *target_span,
+            )),
+            ExprAst::ExistsFact { query }
+            | ExprAst::CountFact { query }
+            | ExprAst::SumFact { query, .. }
+            | ExprAst::LookupFact { query, .. } => Err(LowerError::new(
+                "cross-fact expressions cannot be used in a 'group' rule",
+                query.target.span,
+            )),
+            ExprAst::Resolve { target, .. } => Err(LowerError::new(
+                "cross-fact expressions cannot be used in a 'group' rule",
+                target.span,
+            )),
+            ExprAst::Concat(left, right) => self.lower_pair(left, right, WhereExpr::Concat),
+            ExprAst::Sub(left, right) => self.lower_pair(left, right, WhereExpr::Sub),
+            ExprAst::And(left, right) => self.lower_pair(left, right, WhereExpr::And),
+            ExprAst::Or(left, right) => self.lower_pair(left, right, WhereExpr::Or),
+            ExprAst::Not(inner) => Ok(WhereExpr::Not(Box::new(self.lower(inner)?))),
+            ExprAst::Compare { op, left, right } => Ok(WhereExpr::Compare {
+                op: *op,
+                left: Box::new(self.lower(left)?),
+                right: Box::new(self.lower(right)?),
+            }),
+            ExprAst::In { value, items, negated } => self.lower_in(value, items, *negated),
+            ExprAst::Call {
+                receiver, method, args, ..
+            } => self.lower_call(receiver, *method, args),
+            other => lower_group_fallback(other, self.ctx.allowed),
+        }
     }
-    let key = format!("count({}.{})", fact.source_name, fact.fact_name);
-    if !counts.iter().any(|entry| entry.key == key) {
-        counts.push(GroupCountRef {
-            source: fact.source_name.clone(),
-            fact: fact.fact_name.clone(),
-            key: key.clone(),
-        });
+
+    fn lower_count(&mut self, fact: &FactRefAst) -> Result<WhereExpr, LowerError> {
+        let fields = find_fact_fields(self.ctx.plans, self.ctx.derived, self.ctx.interner, fact)?;
+        for key in self.ctx.by {
+            check_join_key(key, fact, &fields)?;
+        }
+        let key = format!("count({}.{})", fact.source_name, fact.fact_name);
+        if !self.counts.iter().any(|entry| entry.key == key) {
+            self.counts.push(GroupCountRef {
+                source: fact.source_name.clone(),
+                fact: fact.fact_name.clone(),
+                key: key.clone(),
+            });
+        }
+        Ok(WhereExpr::Capture(key))
     }
-    Ok(WhereExpr::Capture(key))
-}
 
-fn lower_group_sum(
-    field: &LiteralAst,
-    ctx: &GroupLowerCtx<'_>,
-    sums: &mut Vec<GroupSumRef>,
-) -> Result<WhereExpr, LowerError> {
-    if !ctx.target_fields.contains(&field.value) {
-        return Err(LowerError::new(
-            format!(
-                "unknown field '{}' on '{}.{}'",
-                field.value, ctx.target.source_name, ctx.target.fact_name
-            ),
-            field.span,
-        ));
+    fn lower_sum(&mut self, field: &LiteralAst) -> Result<WhereExpr, LowerError> {
+        if !self.ctx.target_fields.contains(&field.value) {
+            return Err(LowerError::new(
+                format!(
+                    "unknown field '{}' on '{}.{}'",
+                    field.value, self.ctx.target.source_name, self.ctx.target.fact_name
+                ),
+                field.span,
+            ));
+        }
+        let key = format!("sum({})", field.value);
+        if !self.sums.iter().any(|entry| entry.key == key) {
+            self.sums.push(GroupSumRef {
+                field: field.value.clone(),
+                key: key.clone(),
+            });
+        }
+        Ok(WhereExpr::Capture(key))
     }
-    let key = format!("sum({})", field.value);
-    if !sums.iter().any(|entry| entry.key == key) {
-        sums.push(GroupSumRef {
-            field: field.value.clone(),
-            key: key.clone(),
-        });
+
+    fn lower_pair(
+        &mut self,
+        left: &ExprAst,
+        right: &ExprAst,
+        build: fn(Box<WhereExpr>, Box<WhereExpr>) -> WhereExpr,
+    ) -> Result<WhereExpr, LowerError> {
+        Ok(build(Box::new(self.lower(left)?), Box::new(self.lower(right)?)))
     }
-    Ok(WhereExpr::Capture(key))
-}
 
-fn lower_group_pair(
-    left: &ExprAst,
-    right: &ExprAst,
-    ctx: &GroupLowerCtx<'_>,
-    counts: &mut Vec<GroupCountRef>,
-    sums: &mut Vec<GroupSumRef>,
-    build: fn(Box<WhereExpr>, Box<WhereExpr>) -> WhereExpr,
-) -> Result<WhereExpr, LowerError> {
-    Ok(build(
-        Box::new(lower_group_expr(left, ctx, counts, sums)?),
-        Box::new(lower_group_expr(right, ctx, counts, sums)?),
-    ))
-}
+    fn lower_in(&mut self, value: &ExprAst, items: &[ExprAst], negated: bool) -> Result<WhereExpr, LowerError> {
+        let lowered_items = items
+            .iter()
+            .map(|item| self.lower(item))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(WhereExpr::In {
+            value: Box::new(self.lower(value)?),
+            items: lowered_items,
+            negated,
+        })
+    }
 
-fn lower_group_in(
-    value: &ExprAst,
-    items: &[ExprAst],
-    negated: bool,
-    ctx: &GroupLowerCtx<'_>,
-    counts: &mut Vec<GroupCountRef>,
-    sums: &mut Vec<GroupSumRef>,
-) -> Result<WhereExpr, LowerError> {
-    let lowered_items = items
-        .iter()
-        .map(|item| lower_group_expr(item, ctx, counts, sums))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(WhereExpr::In {
-        value: Box::new(lower_group_expr(value, ctx, counts, sums)?),
-        items: lowered_items,
-        negated,
-    })
-}
-
-fn lower_group_call(
-    receiver: &ExprAst,
-    method: crate::StringMethod,
-    args: &[ExprAst],
-    ctx: &GroupLowerCtx<'_>,
-    counts: &mut Vec<GroupCountRef>,
-    sums: &mut Vec<GroupSumRef>,
-) -> Result<WhereExpr, LowerError> {
-    let lowered_args = args
-        .iter()
-        .map(|arg| lower_group_expr(arg, ctx, counts, sums))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(WhereExpr::Call {
-        receiver: Box::new(lower_group_expr(receiver, ctx, counts, sums)?),
-        method,
-        args: lowered_args,
-    })
+    fn lower_call(
+        &mut self,
+        receiver: &ExprAst,
+        method: crate::StringMethod,
+        args: &[ExprAst],
+    ) -> Result<WhereExpr, LowerError> {
+        let lowered_args = args.iter().map(|arg| self.lower(arg)).collect::<Result<Vec<_>, _>>()?;
+        Ok(WhereExpr::Call {
+            receiver: Box::new(self.lower(receiver)?),
+            method,
+            args: lowered_args,
+        })
+    }
 }
 
 fn lower_group_fallback(ast: &ExprAst, allowed: &BTreeSet<String>) -> Result<WhereExpr, LowerError> {

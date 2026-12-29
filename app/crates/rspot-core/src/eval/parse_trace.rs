@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use super::forbid::{MatchState, find_inner_scope_span, reported_span, shift_matched_step};
 use super::{EvalError, MatchCtx, StreamCache, match_from};
 use crate::{
-    EvalCtx, FactDef, ForbidRule, IgnoreRules, InnerMatch, MatchedStep, RuleStep, Severity, SourceFile, SourcePlan,
-    Span, Symbol, TokenStream, lex_literals_ignoring,
+    EvalCtx, FactDef, ForbidRule, IgnoreRules, InnerMatch, MatchedStep, Severity, SourceFile, SourcePlan, Span, Symbol,
+    TokenStream, lex_literals_ignoring,
 };
 
 /// Traced pattern match produced for a `forbid` rule occurrence.
@@ -90,17 +90,19 @@ pub fn parse_source_trace(plan: &SourcePlan, file: &SourceFile) -> Result<ParseT
     let mut facts = Vec::new();
     let mut errors = Vec::new();
 
+    let env = TraceEnv { plan, ignore, file };
+
     for rule in &plan.rules {
         if rule.is_excluded(file.path()) {
             continue;
         }
         let stream = cache.get_for_steps(&rule.steps);
-        rules.extend(trace_forbid_rule(rule, plan, ignore, file, stream, &mut errors));
+        rules.extend(trace_forbid_rule(rule, &env, stream, &mut errors));
     }
 
     for def in &plan.facts {
         let stream = cache.get_for_steps(&def.steps);
-        facts.extend(trace_fact_def(def, plan, ignore, file, stream));
+        facts.extend(trace_fact_def(def, &env, stream));
     }
 
     if !errors.is_empty() {
@@ -114,11 +116,28 @@ pub fn parse_source_trace(plan: &SourcePlan, file: &SourceFile) -> Result<ParseT
     Ok(ParseTrace { stream, rules, facts })
 }
 
+struct TraceEnv<'a> {
+    plan: &'a SourcePlan,
+    ignore: IgnoreRules<'a>,
+    file: &'a SourceFile,
+}
+
+struct OuterTraceMatch<'a> {
+    tokens: &'a [crate::Token],
+    index: usize,
+    state: MatchState,
+}
+
+struct InnerMatchFrame<'a> {
+    inner_tokens: &'a [crate::Token],
+    offset: u32,
+    start_tok: usize,
+    inner_state: MatchState,
+}
+
 fn trace_forbid_rule(
     rule: &ForbidRule,
-    plan: &SourcePlan,
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
+    env: &TraceEnv<'_>,
     stream: &TokenStream,
     errors: &mut Vec<EvalError>,
 ) -> Vec<TracedRuleMatch> {
@@ -128,10 +147,10 @@ fn trace_forbid_rule(
     }
     let match_ctx = MatchCtx {
         tokens,
-        token_defs: &plan.tokens,
-        patterns: &plan.patterns,
-        ignore,
-        source: file.text(),
+        token_defs: &env.plan.tokens,
+        patterns: &env.plan.patterns,
+        ignore: env.ignore,
+        source: env.file.text(),
     };
     let mut results = Vec::new();
     let mut index = 0;
@@ -141,45 +160,42 @@ fn trace_forbid_rule(
             index += 1;
             continue;
         };
-        index = finish_traced_forbid(rule, plan, ignore, file, tokens, index, state, &mut results, errors);
+        let outer = OuterTraceMatch { tokens, index, state };
+        index = finish_traced_forbid(rule, env, outer, &mut results, errors);
     }
 
     results
 }
 
-#[allow(clippy::too_many_arguments)]
 fn finish_traced_forbid(
     rule: &ForbidRule,
-    plan: &SourcePlan,
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
-    tokens: &[crate::Token],
-    index: usize,
-    state: MatchState,
+    env: &TraceEnv<'_>,
+    outer: OuterTraceMatch<'_>,
     results: &mut Vec<TracedRuleMatch>,
     errors: &mut Vec<EvalError>,
 ) -> usize {
-    let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
+    let outer_span = Span::new(
+        outer.tokens[outer.index].span.start,
+        outer.tokens[outer.state.tok_idx - 1].span.end,
+    );
     if let Some(inner) = &rule.inner_match {
         let inner_ctx = InnerTraceCtx {
             rule,
             inner,
-            outer_state: &state,
+            outer_state: &outer.state,
             outer_span,
-            patterns: &plan.patterns,
-            ignore,
-            file,
+            env,
         };
         results.extend(trace_inner_forbid(&inner_ctx, errors));
-        return state.tok_idx;
+        return outer.state.tok_idx;
     }
 
-    let where_passed = eval_where(rule, &state.captures, outer_span, &plan.patterns, ignore, file, errors);
-    let span = reported_span(rule, &state.captures, outer_span);
+    let where_passed = eval_where(rule, &outer.state.captures, outer_span, env, errors);
+    let span = reported_span(rule, &outer.state.captures, outer_span);
     let next = if where_passed == Some(false) {
-        index + 1
+        outer.index + 1
     } else {
-        state.tok_idx
+        outer.state.tok_idx
     };
     results.push(TracedRuleMatch {
         rule_id: rule.id,
@@ -189,8 +205,8 @@ fn finish_traced_forbid(
         report_capture: rule.report.clone(),
         where_passed,
         is_inner: false,
-        steps: state.matched,
-        captures: state.captures,
+        steps: outer.state.matched,
+        captures: outer.state.captures,
     });
     next
 }
@@ -200,21 +216,19 @@ struct InnerTraceCtx<'a> {
     inner: &'a InnerMatch,
     outer_state: &'a MatchState,
     outer_span: Span,
-    patterns: &'a [RuleStep],
-    ignore: IgnoreRules<'a>,
-    file: &'a SourceFile,
+    env: &'a TraceEnv<'a>,
 }
 
 fn trace_inner_forbid(ctx: &InnerTraceCtx<'_>, errors: &mut Vec<EvalError>) -> Vec<TracedRuleMatch> {
-    let source = ctx.file.text();
+    let source = ctx.env.file.text();
     let scope_span = find_inner_scope_span(&ctx.outer_state.matched, ctx.outer_span, source);
     let inner_text = scope_span.slice(source);
-    let inner_stream = lex_literals_ignoring(inner_text, &ctx.inner.tokens, ctx.ignore);
+    let inner_stream = lex_literals_ignoring(inner_text, &ctx.inner.tokens, ctx.env.ignore);
     let match_ctx = MatchCtx {
         tokens: inner_stream.tokens(),
         token_defs: &ctx.inner.tokens,
         patterns: &ctx.inner.patterns,
-        ignore: ctx.ignore,
+        ignore: ctx.env.ignore,
         source: inner_text,
     };
     let mut results = Vec::new();
@@ -225,8 +239,13 @@ fn trace_inner_forbid(ctx: &InnerTraceCtx<'_>, errors: &mut Vec<EvalError>) -> V
             idx += 1;
             continue;
         };
-        let (traced, next_idx) =
-            build_traced_inner_forbid(ctx, match_ctx.tokens, scope_span.start, idx, inner_state, errors);
+        let frame = InnerMatchFrame {
+            inner_tokens: match_ctx.tokens,
+            offset: scope_span.start,
+            start_tok: idx,
+            inner_state,
+        };
+        let (traced, next_idx) = build_traced_inner_forbid(ctx, frame, errors);
         results.push(traced);
         idx = next_idx;
     }
@@ -236,35 +255,25 @@ fn trace_inner_forbid(ctx: &InnerTraceCtx<'_>, errors: &mut Vec<EvalError>) -> V
 
 fn build_traced_inner_forbid(
     ctx: &InnerTraceCtx<'_>,
-    inner_tokens: &[crate::Token],
-    offset: u32,
-    idx: usize,
-    inner_state: MatchState,
+    frame: InnerMatchFrame<'_>,
     errors: &mut Vec<EvalError>,
 ) -> (TracedRuleMatch, usize) {
-    let merged = merge_shifted_captures(&ctx.outer_state.captures, inner_state.captures, offset);
+    let merged = merge_shifted_captures(&ctx.outer_state.captures, frame.inner_state.captures, frame.offset);
     let match_span = Span::new(
-        offset + inner_tokens[idx].span.start,
-        offset + inner_tokens[inner_state.tok_idx - 1].span.end,
+        frame.offset + frame.inner_tokens[frame.start_tok].span.start,
+        frame.offset + frame.inner_tokens[frame.inner_state.tok_idx - 1].span.end,
     );
-    let where_passed = eval_where(
-        ctx.rule,
-        &merged,
-        match_span,
-        ctx.patterns,
-        ctx.ignore,
-        ctx.file,
-        errors,
-    );
-    let shifted_steps = inner_state
+    let where_passed = eval_where(ctx.rule, &merged, match_span, ctx.env, errors);
+    let shifted_steps = frame
+        .inner_state
         .matched
         .into_iter()
-        .map(|step| shift_matched_step(step, offset))
+        .map(|step| shift_matched_step(step, frame.offset))
         .collect();
     let next_idx = if where_passed == Some(false) {
-        idx + 1
+        frame.start_tok + 1
     } else {
-        inner_state.tok_idx
+        frame.inner_state.tok_idx
     };
     let traced = TracedRuleMatch {
         rule_id: ctx.rule.id,
@@ -296,45 +305,37 @@ fn eval_where(
     rule: &ForbidRule,
     captures: &BTreeMap<String, Span>,
     span: Span,
-    patterns: &[RuleStep],
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
+    env: &TraceEnv<'_>,
     errors: &mut Vec<EvalError>,
 ) -> Option<bool> {
     let filter = rule.filter.as_ref()?;
     match filter.try_matches_with(EvalCtx {
         captures,
         values: None,
-        source: file.text(),
-        ignore,
-        patterns,
+        source: env.file.text(),
+        ignore: env.ignore,
+        patterns: &env.plan.patterns,
         cross_facts: None,
     }) {
         Ok(passed) => Some(passed),
         Err(message) => {
-            errors.push(EvalError::for_rule(file.path().to_string(), span, rule.id, message));
+            errors.push(EvalError::for_rule(env.file.path().to_string(), span, rule.id, message));
             Some(false)
         }
     }
 }
 
-fn trace_fact_def(
-    def: &FactDef,
-    plan: &SourcePlan,
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
-    stream: &TokenStream,
-) -> Vec<TracedFactMatch> {
+fn trace_fact_def(def: &FactDef, env: &TraceEnv<'_>, stream: &TokenStream) -> Vec<TracedFactMatch> {
     let tokens = stream.tokens();
     if def.steps.is_empty() || tokens.is_empty() {
         return Vec::new();
     }
     let match_ctx = MatchCtx {
         tokens,
-        token_defs: &plan.tokens,
-        patterns: &plan.patterns,
-        ignore,
-        source: file.text(),
+        token_defs: &env.plan.tokens,
+        patterns: &env.plan.patterns,
+        ignore: env.ignore,
+        source: env.file.text(),
     };
     let mut results = Vec::new();
     let mut index = 0;
@@ -347,7 +348,14 @@ fn trace_fact_def(
         let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
         index = state.tok_idx;
         if let Some(inner) = &def.inner_match {
-            results.extend(trace_inner_fact(def, inner, &state, outer_span, ignore, file));
+            let ctx = InnerFactTraceCtx {
+                def,
+                inner,
+                outer_state: &state,
+                outer_span,
+                env,
+            };
+            results.extend(trace_inner_fact(&ctx));
             continue;
         }
         results.push(TracedFactMatch {
@@ -363,73 +371,64 @@ fn trace_fact_def(
     results
 }
 
-fn trace_inner_fact(
-    def: &FactDef,
-    inner: &InnerMatch,
-    outer_state: &MatchState,
+struct InnerFactTraceCtx<'a> {
+    def: &'a FactDef,
+    inner: &'a InnerMatch,
+    outer_state: &'a MatchState,
     outer_span: Span,
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
-) -> Vec<TracedFactMatch> {
-    let source = file.text();
-    let scope_span = find_inner_scope_span(&outer_state.matched, outer_span, source);
+    env: &'a TraceEnv<'a>,
+}
+
+fn trace_inner_fact(ctx: &InnerFactTraceCtx<'_>) -> Vec<TracedFactMatch> {
+    let source = ctx.env.file.text();
+    let scope_span = find_inner_scope_span(&ctx.outer_state.matched, ctx.outer_span, source);
     let inner_text = scope_span.slice(source);
-    let inner_stream = lex_literals_ignoring(inner_text, &inner.tokens, ignore);
+    let inner_stream = lex_literals_ignoring(inner_text, &ctx.inner.tokens, ctx.env.ignore);
     let match_ctx = MatchCtx {
         tokens: inner_stream.tokens(),
-        token_defs: &inner.tokens,
-        patterns: &inner.patterns,
-        ignore,
+        token_defs: &ctx.inner.tokens,
+        patterns: &ctx.inner.patterns,
+        ignore: ctx.env.ignore,
         source: inner_text,
     };
     let mut results = Vec::new();
     let mut idx = 0;
 
     while idx < match_ctx.tokens.len() {
-        let Some(inner_state) = match_from(match_ctx, idx, &inner.steps).filter(|s| s.tok_idx > idx) else {
+        let Some(inner_state) = match_from(match_ctx, idx, &ctx.inner.steps).filter(|s| s.tok_idx > idx) else {
             idx += 1;
             continue;
         };
         let next_idx = inner_state.tok_idx;
-        let traced = build_traced_inner_fact(
-            def,
-            outer_state,
-            outer_span,
-            match_ctx.tokens,
-            scope_span.start,
-            idx,
+        let frame = InnerMatchFrame {
+            inner_tokens: match_ctx.tokens,
+            offset: scope_span.start,
+            start_tok: idx,
             inner_state,
-        );
-        results.push(traced);
+        };
+        results.push(build_traced_inner_fact(ctx, frame));
         idx = next_idx;
     }
 
     results
 }
 
-fn build_traced_inner_fact(
-    def: &FactDef,
-    outer_state: &MatchState,
-    outer_span: Span,
-    inner_tokens: &[crate::Token],
-    offset: u32,
-    idx: usize,
-    inner_state: MatchState,
-) -> TracedFactMatch {
-    let merged = merge_shifted_captures(&outer_state.captures, inner_state.captures, offset);
+fn build_traced_inner_fact(ctx: &InnerFactTraceCtx<'_>, frame: InnerMatchFrame<'_>) -> TracedFactMatch {
+    let merged = merge_shifted_captures(&ctx.outer_state.captures, frame.inner_state.captures, frame.offset);
     let match_span = Span::new(
-        offset + inner_tokens[idx].span.start,
-        offset + inner_tokens[inner_state.tok_idx - 1].span.end,
+        frame.offset + frame.inner_tokens[frame.start_tok].span.start,
+        frame.offset + frame.inner_tokens[frame.inner_state.tok_idx - 1].span.end,
     );
-    let shifted_steps = inner_state
+    let shifted_steps = frame
+        .inner_state
         .matched
         .into_iter()
-        .map(|step| shift_matched_step(step, offset))
+        .map(|step| shift_matched_step(step, frame.offset))
         .collect();
     TracedFactMatch {
-        fact_name: def.name.clone(),
+        fact_name: ctx.def.name.clone(),
         span: match_span,
-        outer_span,
+        outer_span: ctx.outer_span,
         is_inner: true,
         steps: shifted_steps,
         captures: merged,

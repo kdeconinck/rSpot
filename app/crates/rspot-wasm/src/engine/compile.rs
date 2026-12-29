@@ -35,11 +35,15 @@ fn compile_files(files: Vec<definitions::DefinitionFile>) -> Result<Engine, Vec<
     let imports = collect_imports(&files);
     let envs = compile_global_envs(&files)?;
     let mut interner = Interner::new();
-    let (plans, source_files) = lower_sources(&files, &envs.file_sets, &envs.defines, &mut interner)?;
-    let (derives, cross_plan, all_derives) =
-        lower_derives_and_cross_plan(&files, &envs, &plans, &source_files, &interner)?;
+    let lowered_sources = lower_sources(&files, &envs.file_sets, &envs.defines, &mut interner)?;
+    let (derives, cross_plan, all_derives) = lower_derives_and_cross_plan(&files, &envs, &lowered_sources, &interner)?;
     let expansions = collect_expansions(&files, &all_derives, &envs.defines);
-    let cross = lower_cross_rules(files, &plans, &derives, &envs.defines, &mut interner)?;
+    let cross_env = CrossRuleEnv {
+        plans: &lowered_sources.plans,
+        derives: &derives,
+        defines: &envs.defines,
+    };
+    let cross = lower_cross_rules(files, &cross_env, &mut interner)?;
 
     Ok(Engine {
         imports,
@@ -48,7 +52,7 @@ fn compile_files(files: Vec<definitions::DefinitionFile>) -> Result<Engine, Vec<
         expansions,
         tests: cross.tests,
         multi_tests: cross.multi_tests,
-        plans,
+        plans: lowered_sources.plans,
         derives,
         cross_plan,
         joins: cross.joins,
@@ -142,12 +146,17 @@ impl SourceLowering<'_> {
     }
 }
 
+struct LoweredSources {
+    plans: Vec<SourcePlan>,
+    source_files: Vec<usize>,
+}
+
 fn lower_sources(
     files: &[definitions::DefinitionFile],
     file_sets: &FileSetEnv,
     defines: &DefineEnv,
     interner: &mut Interner,
-) -> Result<(Vec<SourcePlan>, Vec<usize>), Vec<String>> {
+) -> Result<LoweredSources, Vec<String>> {
     let mut lowering = SourceLowering {
         file_sets,
         defines,
@@ -160,14 +169,16 @@ fn lower_sources(
         lowering.lower_file(file, file_idx)?;
     }
 
-    Ok((lowering.plans, lowering.source_files))
+    Ok(LoweredSources {
+        plans: lowering.plans,
+        source_files: lowering.source_files,
+    })
 }
 
 fn lower_derives_and_cross_plan(
     files: &[definitions::DefinitionFile],
     envs: &GlobalEnvs,
-    plans: &[SourcePlan],
-    source_files: &[usize],
+    sources: &LoweredSources,
     interner: &Interner,
 ) -> Result<(Vec<DerivedRule>, CrossEvalPlan, Vec<rspot_core::DeriveRuleAst>), Vec<String>> {
     let mut all_derives = Vec::new();
@@ -179,22 +190,22 @@ fn lower_derives_and_cross_plan(
         }
     }
     let derive_origins = ErrorFiles {
-        sources: source_files,
+        sources: &sources.source_files,
         derives: &derive_ast_files,
         defines: &envs.define_files,
         file_sets: &envs.file_set_files,
     };
     let (derives, derive_order) =
-        lower_derived_rules_located_with_defines(&all_derives, plans, &envs.defines, interner)
+        lower_derived_rules_located_with_defines(&all_derives, &sources.plans, &envs.defines, interner)
             .map_err(|err| located_error(files, &derive_origins, &err))?;
     let derive_files: Vec<usize> = derive_order.into_iter().map(|idx| derive_ast_files[idx]).collect();
     let cross_origins = ErrorFiles {
-        sources: source_files,
+        sources: &sources.source_files,
         derives: &derive_files,
         defines: &envs.define_files,
         file_sets: &envs.file_set_files,
     };
-    let cross_plan = lower_cross_fact_plan_located(plans, &derives, interner)
+    let cross_plan = lower_cross_fact_plan_located(&sources.plans, &derives, interner)
         .map_err(|err| located_error(files, &cross_origins, &err))?;
 
     Ok((derives, cross_plan, all_derives))
@@ -235,11 +246,15 @@ struct LoweredCrossRules {
     multi_tests: Vec<MultiTestAst>,
 }
 
+struct CrossRuleEnv<'a> {
+    plans: &'a [SourcePlan],
+    derives: &'a [DerivedRule],
+    defines: &'a DefineEnv,
+}
+
 fn lower_cross_rules(
     files: Vec<definitions::DefinitionFile>,
-    plans: &[SourcePlan],
-    derives: &[DerivedRule],
-    defines: &DefineEnv,
+    env: &CrossRuleEnv<'_>,
     interner: &mut Interner,
 ) -> Result<LoweredCrossRules, Vec<String>> {
     let mut joins = Vec::new();
@@ -251,19 +266,19 @@ fn lower_cross_rules(
     for file in files {
         let path = file.path.as_deref();
         joins.extend(
-            lower_join_rules_with_defines(&file.ast.join_rules, plans, derives, defines, interner)
+            lower_join_rules_with_defines(&file.ast.join_rules, env.plans, env.derives, env.defines, interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?,
         );
         groups.extend(
-            lower_group_rules_with_defines(&file.ast.group_rules, plans, derives, defines, interner)
+            lower_group_rules_with_defines(&file.ast.group_rules, env.plans, env.derives, env.defines, interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?,
         );
         queries.extend(
-            lower_query_rules_with_defines(&file.ast.query_rules, plans, derives, defines, interner)
+            lower_query_rules_with_defines(&file.ast.query_rules, env.plans, env.derives, env.defines, interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?,
         );
         require_any.extend(
-            lower_require_any_rules(&file.ast.require_any_rules, plans, derives, interner)
+            lower_require_any_rules(&file.ast.require_any_rules, env.plans, env.derives, interner)
                 .map_err(|err| definitions::error(path, &err.message, Some(err.span)))?,
         );
         tests.extend(file.ast.tests);

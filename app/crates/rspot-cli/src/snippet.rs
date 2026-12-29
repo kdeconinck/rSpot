@@ -15,14 +15,13 @@ pub fn format_snippet(diagnostic: &Diagnostic, file: &SourceFile, color: bool) -
     let (line_start, line_end) = affected_line_bounds(text, location.span);
     let first_line = file.position(location.span.start).line as usize;
     let lines: Vec<_> = text[line_start..line_end].split('\n').collect();
-    let mut output = format_snippet_lines(
-        &lines,
-        line_start,
+    let window = SnippetWindow {
+        lines: &lines,
+        offset: line_start,
         first_line,
-        location.span,
-        diagnostic.severity,
-        color,
-    );
+        target: location.span,
+    };
+    let mut output = format_snippet_lines(window, diagnostic.severity, color);
     if let Some(why) = &diagnostic.why {
         output.push(Style::new().fg(Color::Cyan).paint(&format!("why: {why}"), color));
     }
@@ -42,23 +41,23 @@ fn affected_line_bounds(text: &str, span: Span) -> (usize, usize) {
     (line_start, line_end)
 }
 
-fn format_snippet_lines(
-    lines: &[&str],
-    mut offset: usize,
+struct SnippetWindow<'a> {
+    lines: &'a [&'a str],
+    offset: usize,
     first_line: usize,
     target: Span,
-    severity: Severity,
-    color: bool,
-) -> Vec<String> {
-    let gutter_width = (first_line + lines.len() - 1).to_string().len();
-    let mut output = Vec::with_capacity(lines.len() * 2 + 1);
-    for (index, line) in lines.iter().enumerate() {
+}
+
+fn format_snippet_lines(mut window: SnippetWindow<'_>, severity: Severity, color: bool) -> Vec<String> {
+    let gutter_width = (window.first_line + window.lines.len() - 1).to_string().len();
+    let mut output = Vec::with_capacity(window.lines.len() * 2 + 1);
+    for (index, line) in window.lines.iter().enumerate() {
         let content = line.strip_suffix('\r').unwrap_or(line);
         let span = Span::new(
-            (target.start as usize).saturating_sub(offset) as u32,
-            (target.end as usize).saturating_sub(offset) as u32,
+            (window.target.start as usize).saturating_sub(window.offset) as u32,
+            (window.target.end as usize).saturating_sub(window.offset) as u32,
         );
-        let gutter = format!("{:>gutter_width$} |", first_line + index);
+        let gutter = format!("{:>gutter_width$} |", window.first_line + index);
         let (preview, padding, width) = underline(content, span);
         let marker = format!("{}{}", " ".repeat(padding), "^".repeat(width.max(1)));
         output.push(format!(
@@ -70,7 +69,7 @@ fn format_snippet_lines(
             " ".repeat(gutter_width),
             caret_style(severity).paint(&marker, color)
         ));
-        offset += line.len() + 1;
+        window.offset += line.len() + 1;
     }
     output
 }

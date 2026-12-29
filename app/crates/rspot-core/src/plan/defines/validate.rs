@@ -174,62 +174,63 @@ enum CycleState {
 }
 
 pub(super) fn reject_cycles(defs: &[CompiledDefine], index: &BTreeMap<String, usize>) -> Result<(), LocatedLowerError> {
-    let mut state = vec![CycleState::Unvisited; defs.len()];
-    let mut stack = Vec::new();
+    let mut detector = CycleDetector {
+        defs,
+        index,
+        state: vec![CycleState::Unvisited; defs.len()],
+        stack: Vec::new(),
+    };
 
     for start in 0..defs.len() {
-        if state[start] == CycleState::Unvisited {
-            visit_cycles(start, defs, index, &mut state, &mut stack)?;
+        if detector.state[start] == CycleState::Unvisited {
+            detector.visit(start)?;
         }
     }
 
     Ok(())
 }
 
-fn visit_cycles(
-    current: usize,
-    defs: &[CompiledDefine],
-    index: &BTreeMap<String, usize>,
-    state: &mut [CycleState],
-    stack: &mut Vec<usize>,
-) -> Result<(), LocatedLowerError> {
-    state[current] = CycleState::Visiting;
-    stack.push(current);
-
-    let mut calls = Vec::new();
-    collect_calls(&defs[current].body, index, &mut calls);
-
-    for (callee, span) in calls {
-        match state[callee] {
-            CycleState::Visiting => return Err(cycle_error(current, callee, span, defs, stack)),
-            CycleState::Unvisited => visit_cycles(callee, defs, index, state, stack)?,
-            CycleState::Done => {}
-        }
-    }
-
-    stack.pop();
-    state[current] = CycleState::Done;
-    Ok(())
+struct CycleDetector<'a> {
+    defs: &'a [CompiledDefine],
+    index: &'a BTreeMap<String, usize>,
+    state: Vec<CycleState>,
+    stack: Vec<usize>,
 }
 
-fn cycle_error(
-    current: usize,
-    callee: usize,
-    span: Span,
-    defs: &[CompiledDefine],
-    stack: &[usize],
-) -> LocatedLowerError {
-    let start = stack.iter().position(|&id| id == callee).unwrap_or(0);
-    let chain = stack[start..]
-        .iter()
-        .chain(std::iter::once(&callee))
-        .map(|&id| defs[id].name.as_str())
-        .collect::<Vec<_>>()
-        .join(" -> ");
-    LocatedLowerError::new(
-        ErrorOrigin::Define(current),
-        LowerError::new(format!("recursive definition cycle: {chain}"), span),
-    )
+impl CycleDetector<'_> {
+    fn visit(&mut self, current: usize) -> Result<(), LocatedLowerError> {
+        self.state[current] = CycleState::Visiting;
+        self.stack.push(current);
+
+        let mut calls = Vec::new();
+        collect_calls(&self.defs[current].body, self.index, &mut calls);
+
+        for (callee, span) in calls {
+            match self.state[callee] {
+                CycleState::Visiting => return Err(self.cycle_error(current, callee, span)),
+                CycleState::Unvisited => self.visit(callee)?,
+                CycleState::Done => {}
+            }
+        }
+
+        self.stack.pop();
+        self.state[current] = CycleState::Done;
+        Ok(())
+    }
+
+    fn cycle_error(&self, current: usize, callee: usize, span: Span) -> LocatedLowerError {
+        let start = self.stack.iter().position(|&id| id == callee).unwrap_or(0);
+        let chain = self.stack[start..]
+            .iter()
+            .chain(std::iter::once(&callee))
+            .map(|&id| self.defs[id].name.as_str())
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        LocatedLowerError::new(
+            ErrorOrigin::Define(current),
+            LowerError::new(format!("recursive definition cycle: {chain}"), span),
+        )
+    }
 }
 
 fn collect_calls(expr: &ExprAst, index: &BTreeMap<String, usize>, out: &mut Vec<(usize, Span)>) {

@@ -5,7 +5,7 @@
 //! Inspection traces for `unique`, `group ... by (...)`, and `require` / `forbid` join rules.
 use std::collections::BTreeMap;
 
-use super::group::{build_group_values, build_groups, collect_secondary_counts, compute_group_sums};
+use super::group::{GroupMetrics, build_group_values, build_groups, collect_secondary_counts, compute_group_sums};
 use super::join::RightFacts;
 use super::join_exemption::Exemptions;
 use super::{EvalError, FactInstance};
@@ -187,7 +187,7 @@ fn trace_group_rule(
     sort_by_location(&mut target_facts);
 
     let groups = build_groups(rule, &target_facts, errors);
-    let secondary_counts = collect_secondary_counts(&rule.counts, &rule.by, rule.id, facts_by_source, errors);
+    let secondary_counts = collect_secondary_counts(rule, facts_by_source, errors);
     let empty_caps = BTreeMap::new();
 
     for (key, group) in groups {
@@ -207,7 +207,13 @@ fn build_group_trace(
 ) -> Option<GroupTrace> {
     let group_sums = compute_group_sums(rule, &group.members, errors)?;
     let count = group.members.len() as i64;
-    let values = build_group_values(rule, group.representative, count, &key, secondary_counts, &group_sums);
+    let metrics = GroupMetrics {
+        left_count: count,
+        key: &key,
+        secondary_counts,
+        group_sums: &group_sums,
+    };
+    let values = build_group_values(rule, group.representative, &metrics);
     let violated = eval_group_trace_filter(rule, group.representative, &values, empty_caps, errors)?;
     let sec = secondary_counts
         .iter()
@@ -341,9 +347,15 @@ fn trace_join_rule(
 
     let exemptions = Exemptions::collect(rule, facts_by_source, errors);
     let same_kind = rule.left_source == rule.right_source && rule.left_fact == rule.right_fact;
+    let ctx = JoinTraceCtx {
+        rule,
+        right: &right,
+        exemptions: &exemptions,
+        same_kind,
+    };
     let entries = left_facts
         .into_iter()
-        .filter_map(|fact| trace_join_entry(rule, &right, &exemptions, fact, same_kind, errors))
+        .filter_map(|fact| trace_join_entry(&ctx, fact, errors))
         .collect();
 
     Some(JoinTrace {
@@ -358,15 +370,22 @@ fn trace_join_rule(
     })
 }
 
-fn trace_join_entry(
-    rule: &JoinRule,
-    right: &RightFacts<'_>,
-    exemptions: &Exemptions<'_>,
-    fact: &FactInstance,
+struct JoinTraceCtx<'a> {
+    rule: &'a JoinRule,
+    right: &'a RightFacts<'a>,
+    exemptions: &'a Exemptions<'a>,
     same_kind: bool,
+}
+
+fn trace_join_entry(
+    ctx: &JoinTraceCtx<'_>,
+    fact: &FactInstance,
     errors: &mut Vec<EvalError>,
 ) -> Option<JoinTraceEntry> {
-    let (matched, parent) = right.match_fact(rule.relation, &rule.on, rule.id, fact, same_kind, errors)?;
+    let rule = ctx.rule;
+    let (matched, parent) = ctx
+        .right
+        .match_fact(rule.relation, &rule.on, rule.id, fact, ctx.same_kind, errors)?;
     let violated = match rule.kind {
         JoinKind::Require => !matched,
         JoinKind::Forbid => matched,
@@ -375,7 +394,7 @@ fn trace_join_entry(
         .then_some(parent)
         .flatten();
     let exempted_by = violated
-        .then(|| exemptions.exempting_index(rule, fact, exposed_parent, errors))
+        .then(|| ctx.exemptions.exempting_index(rule, fact, exposed_parent, errors))
         .flatten();
 
     Some(JoinTraceEntry {

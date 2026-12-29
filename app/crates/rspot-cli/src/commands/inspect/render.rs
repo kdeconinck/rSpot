@@ -63,7 +63,7 @@ pub(super) fn render_facts(
 }
 
 fn build_fact_tree(file: &SourceFile, fact: &FactInstance, defs: &[FactDef], color: bool) -> TreeNode {
-    let (local_computed, deferred_computed) = collect_computed_sets(defs, &fact.fact_name);
+    let computed = collect_computed_sets(defs, &fact.fact_name);
     let pos = file.position(fact.span.start);
     let label = format!(
         "{} {}@{}:{} [{}..{}]",
@@ -76,35 +76,34 @@ fn build_fact_tree(file: &SourceFile, fact: &FactInstance, defs: &[FactDef], col
     );
     let mut root = TreeNode::new(label);
     for (name, value) in &fact.fields {
-        let child = format_fact_field(name, value, &local_computed, &deferred_computed, color);
+        let child = format_fact_field(name, value, &computed, color);
         root = root.child(TreeNode::new(child));
     }
     root
 }
 
-fn collect_computed_sets<'a>(defs: &'a [FactDef], fact_name: &str) -> (HashSet<&'a str>, HashSet<&'a str>) {
+#[derive(Default)]
+struct ComputedFieldSets<'a> {
+    local: HashSet<&'a str>,
+    deferred: HashSet<&'a str>,
+}
+
+fn collect_computed_sets<'a>(defs: &'a [FactDef], fact_name: &str) -> ComputedFieldSets<'a> {
     defs.iter()
         .find(|def| def.name == fact_name)
-        .map(|def| {
-            let local = def.computed.iter().map(|field| field.name.as_str()).collect();
-            let deferred = def.deferred_computed.iter().map(|field| field.name.as_str()).collect();
-            (local, deferred)
+        .map(|def| ComputedFieldSets {
+            local: def.computed.iter().map(|field| field.name.as_str()).collect(),
+            deferred: def.deferred_computed.iter().map(|field| field.name.as_str()).collect(),
         })
         .unwrap_or_default()
 }
 
-fn format_fact_field(
-    name: &str,
-    value: &Value,
-    local_computed: &HashSet<&str>,
-    deferred_computed: &HashSet<&str>,
-    color: bool,
-) -> String {
+fn format_fact_field(name: &str, value: &Value, computed: &ComputedFieldSets<'_>, color: bool) -> String {
     let key_style = Style::new().fg(Color::Cyan);
     let dim_style = Style::new().fg(Color::BrightBlack);
-    let tag = if deferred_computed.contains(name) {
+    let tag = if computed.deferred.contains(name) {
         format!(" {}", dim_style.paint("(cross-fact)", color))
-    } else if local_computed.contains(name) {
+    } else if computed.local.contains(name) {
         format!(" {}", dim_style.paint("(computed)", color))
     } else {
         String::new()

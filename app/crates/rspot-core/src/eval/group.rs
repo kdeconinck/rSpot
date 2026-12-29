@@ -56,21 +56,20 @@ fn evaluate_group_rule(
     });
 
     let groups = build_groups(rule, &target_facts, errors);
-    let secondary_counts = collect_secondary_counts(&rule.counts, &rule.by, rule.id, facts_by_source, errors);
+    let secondary_counts = collect_secondary_counts(rule, facts_by_source, errors);
     let empty_caps = BTreeMap::new();
 
     for (key, group) in groups {
         let Some(group_sums) = compute_group_sums(rule, &group.members, errors) else {
             continue;
         };
-        let values = build_group_values(
-            rule,
-            group.representative,
-            group.members.len() as i64,
-            &key,
-            &secondary_counts,
-            &group_sums,
-        );
+        let metrics = GroupMetrics {
+            left_count: group.members.len() as i64,
+            key: &key,
+            secondary_counts: &secondary_counts,
+            group_sums: &group_sums,
+        };
+        let values = build_group_values(rule, group.representative, &metrics);
         if group_filter_matches(rule, group.representative, &values, &empty_caps, errors) {
             diagnostics.push(build_group_diagnostic(rule, group.representative, &values));
         }
@@ -149,16 +148,14 @@ pub(super) fn build_groups<'a>(
 }
 
 pub(super) fn collect_secondary_counts(
-    count_refs: &[GroupCountRef],
-    by: &[String],
-    rule_id: crate::Symbol,
+    rule: &GroupRule,
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     errors: &mut Vec<EvalError>,
 ) -> Vec<(String, HashMap<Vec<String>, i64>)> {
-    count_refs
+    rule.counts
         .iter()
         .map(|count_ref| {
-            let counts = count_secondary_facts(count_ref, by, rule_id, facts_by_source, errors);
+            let counts = count_secondary_facts(count_ref, rule, facts_by_source, errors);
             (count_ref.key.clone(), counts)
         })
         .collect()
@@ -166,8 +163,7 @@ pub(super) fn collect_secondary_counts(
 
 fn count_secondary_facts(
     count_ref: &GroupCountRef,
-    by: &[String],
-    rule_id: crate::Symbol,
+    rule: &GroupRule,
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     errors: &mut Vec<EvalError>,
 ) -> HashMap<Vec<String>, i64> {
@@ -176,7 +172,7 @@ fn count_secondary_facts(
         return counts;
     };
     for fact in source_facts.iter().filter(|fact| fact.fact_name == count_ref.fact) {
-        if let Some(key) = extract_key(fact, by, rule_id, errors) {
+        if let Some(key) = extract_key(fact, &rule.by, rule.id, errors) {
             *counts.entry(key).or_insert(0) += 1;
         }
     }
@@ -279,13 +275,17 @@ fn read_group_member_int(
     }
 }
 
+pub(super) struct GroupMetrics<'a> {
+    pub(super) left_count: i64,
+    pub(super) key: &'a [String],
+    pub(super) secondary_counts: &'a [(String, HashMap<Vec<String>, i64>)],
+    pub(super) group_sums: &'a [(String, i64)],
+}
+
 pub(super) fn build_group_values(
     rule: &GroupRule,
     representative: &FactInstance,
-    left_count: i64,
-    key: &[String],
-    secondary_counts: &[(String, HashMap<Vec<String>, i64>)],
-    group_sums: &[(String, i64)],
+    metrics: &GroupMetrics<'_>,
 ) -> BTreeMap<String, Value> {
     let mut values = BTreeMap::new();
 
@@ -301,17 +301,17 @@ pub(super) fn build_group_values(
         }
     }
 
-    values.insert("count()".to_string(), Value::Int(left_count));
+    values.insert("count()".to_string(), Value::Int(metrics.left_count));
     if !rule.by.iter().any(|field| field == "count") {
-        values.insert("count".to_string(), Value::Int(left_count));
+        values.insert("count".to_string(), Value::Int(metrics.left_count));
     }
 
-    for (count_key, map) in secondary_counts {
-        let total = map.get(key).copied().unwrap_or(0);
+    for (count_key, map) in metrics.secondary_counts {
+        let total = map.get(metrics.key).copied().unwrap_or(0);
         values.insert(count_key.clone(), Value::Int(total));
     }
 
-    for (sum_key, total) in group_sums {
+    for (sum_key, total) in metrics.group_sums {
         values.insert(sum_key.clone(), Value::Int(*total));
     }
 

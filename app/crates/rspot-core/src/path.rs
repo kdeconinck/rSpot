@@ -79,12 +79,11 @@ fn split_prefix(input: &str) -> (PathPrefix, &str) {
 }
 
 fn normalize_with_prefix(prefix: PathPrefix, parts: &[&str]) -> String {
-    let absolute = prefix.is_absolute();
     let mut segments: Vec<&str> = Vec::new();
 
     for part in parts {
         for segment in part.split(['/', '\\']) {
-            push_path_segment(&mut segments, segment, absolute);
+            push_path_segment(&mut segments, segment, prefix);
         }
     }
 
@@ -94,7 +93,7 @@ fn normalize_with_prefix(prefix: PathPrefix, parts: &[&str]) -> String {
     out
 }
 
-fn push_path_segment<'a>(segments: &mut Vec<&'a str>, segment: &'a str, absolute: bool) {
+fn push_path_segment<'a>(segments: &mut Vec<&'a str>, segment: &'a str, prefix: PathPrefix) {
     if segment.is_empty() || segment == "." {
         return;
     }
@@ -104,7 +103,7 @@ fn push_path_segment<'a>(segments: &mut Vec<&'a str>, segment: &'a str, absolute
     }
     if segments.last().is_some_and(|&last| last != "..") {
         segments.pop();
-    } else if !absolute {
+    } else if !prefix.is_absolute() {
         segments.push("..");
     }
 }

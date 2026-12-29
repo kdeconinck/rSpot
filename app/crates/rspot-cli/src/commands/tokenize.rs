@@ -108,15 +108,34 @@ fn tokenize_with_plan(
         let _ = writeln!(io.stdout, "Source {}:", interner.resolve(plan.name));
     }
     let visible_skipped = if opts.show_ignored { skipped.as_slice() } else { &[] };
-    render_stream(
+    let ignored_view = if opts.show_ignored {
+        IgnoredVisibility::Show
+    } else {
+        IgnoredVisibility::Hide
+    };
+    let view = StreamView {
         file,
-        &stream,
-        &plan.tokens,
-        visible_skipped,
-        opts.show_ignored,
-        opts.color,
-        io,
-    );
+        stream: &stream,
+        patterns: &plan.tokens,
+        skipped: visible_skipped,
+        ignored: ignored_view,
+        color: opts.color,
+    };
+    render_stream(&view, io);
+}
+
+enum IgnoredVisibility {
+    Hide,
+    Show,
+}
+
+struct StreamView<'a> {
+    file: &'a SourceFile,
+    stream: &'a TokenStream,
+    patterns: &'a [rspot_core::TokenDef],
+    skipped: &'a [SkippedSpan],
+    ignored: IgnoredVisibility,
+    color: bool,
 }
 
 enum EntryKind<'a> {
@@ -130,38 +149,33 @@ struct StreamEntry<'a> {
     kind: EntryKind<'a>,
 }
 
-fn render_stream(
-    file: &SourceFile,
-    stream: &TokenStream,
-    patterns: &[rspot_core::TokenDef],
-    skipped: &[SkippedSpan],
-    show_ignored: bool,
-    color: bool,
-    io: &mut CommandIo<'_>,
-) {
-    let entries = collect_stream_entries(stream, patterns, skipped);
+fn render_stream(view: &StreamView<'_>, io: &mut CommandIo<'_>) {
+    let entries = collect_stream_entries(view.stream, view.patterns, view.skipped);
 
     if !entries.is_empty() {
-        let _ = writeln!(io.stdout, "{}\n", format_stream_table(file, &entries, color));
+        let _ = writeln!(io.stdout, "{}\n", format_stream_table(view.file, &entries, view.color));
     }
 
-    if show_ignored {
-        let _ = writeln!(
-            io.stdout,
-            "Tokenized {}: {} token(s), {} unknown span(s), {} ignored span(s).",
-            file.path(),
-            stream.len(),
-            stream.unknown_spans().len(),
-            skipped.len()
-        );
-    } else {
-        let _ = writeln!(
-            io.stdout,
-            "Tokenized {}: {} token(s), {} unknown span(s).",
-            file.path(),
-            stream.len(),
-            stream.unknown_spans().len()
-        );
+    match view.ignored {
+        IgnoredVisibility::Show => {
+            let _ = writeln!(
+                io.stdout,
+                "Tokenized {}: {} token(s), {} unknown span(s), {} ignored span(s).",
+                view.file.path(),
+                view.stream.len(),
+                view.stream.unknown_spans().len(),
+                view.skipped.len()
+            );
+        }
+        IgnoredVisibility::Hide => {
+            let _ = writeln!(
+                io.stdout,
+                "Tokenized {}: {} token(s), {} unknown span(s).",
+                view.file.path(),
+                view.stream.len(),
+                view.stream.unknown_spans().len()
+            );
+        }
     }
 }
 

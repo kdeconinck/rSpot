@@ -41,46 +41,48 @@ pub(super) fn eval_in(
     Ok(Value::Bool(found != negated))
 }
 
-pub(super) fn eval_contains(
-    target: &str,
-    steps: &[RuleStep],
-    tokens: &[TokenDef],
-    patterns: &[RuleStep],
-    negated: bool,
-    ctx: EvalCtx<'_>,
-) -> Result<Value, String> {
-    let text = contains_target_text(&ctx, target)?;
+pub(super) struct PatternSearch<'a> {
+    pub(super) target: &'a str,
+    pub(super) steps: &'a [RuleStep],
+    pub(super) tokens: &'a [TokenDef],
+    pub(super) patterns: &'a [RuleStep],
+}
+
+pub(super) struct QuantifySpec<'a> {
+    pub(super) kind: QuantifierKind,
+    pub(super) var: &'a str,
+    pub(super) target: &'a str,
+    pub(super) separator: &'a str,
+    pub(super) predicate: &'a WhereExpr,
+}
+
+pub(super) fn eval_contains(search: PatternSearch<'_>, negated: bool, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, search.target)?;
     let inner = strip_outer_delimiters(&text);
-    let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
+    let stream = lex_literals_ignoring(inner, search.tokens, ctx.ignore);
     let found = (0..stream.len()).any(|start| {
         let match_ctx = crate::eval::MatchCtx {
             tokens: stream.tokens(),
-            token_defs: tokens,
-            patterns,
+            token_defs: search.tokens,
+            patterns: search.patterns,
             ignore: ctx.ignore,
             source: inner,
         };
 
-        crate::eval::match_from(match_ctx, start, steps).is_some_and(|state| state.tok_idx > start)
+        crate::eval::match_from(match_ctx, start, search.steps).is_some_and(|state| state.tok_idx > start)
     });
 
     Ok(Value::Bool(if negated { !found } else { found }))
 }
 
-pub(super) fn eval_count(
-    target: &str,
-    steps: &[RuleStep],
-    tokens: &[TokenDef],
-    patterns: &[RuleStep],
-    ctx: EvalCtx<'_>,
-) -> Result<Value, String> {
-    let text = contains_target_text(&ctx, target)?;
+pub(super) fn eval_count(search: PatternSearch<'_>, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, search.target)?;
     let inner = strip_outer_delimiters(&text);
-    let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
+    let stream = lex_literals_ignoring(inner, search.tokens, ctx.ignore);
     let match_ctx = crate::eval::MatchCtx {
         tokens: stream.tokens(),
-        token_defs: tokens,
-        patterns,
+        token_defs: search.tokens,
+        patterns: search.patterns,
         ignore: ctx.ignore,
         source: inner,
     };
@@ -88,7 +90,7 @@ pub(super) fn eval_count(
     let mut idx = 0;
 
     while idx < stream.len() {
-        if let Some(state) = crate::eval::match_from(match_ctx, idx, steps)
+        if let Some(state) = crate::eval::match_from(match_ctx, idx, search.steps)
             && state.tok_idx > idx
         {
             count += 1;
@@ -102,20 +104,13 @@ pub(super) fn eval_count(
     Ok(Value::Int(count))
 }
 
-pub(super) fn eval_quantify(
-    kind: QuantifierKind,
-    var: &str,
-    target: &str,
-    separator: &str,
-    predicate: &WhereExpr,
-    ctx: EvalCtx<'_>,
-) -> Result<Value, String> {
-    let text = contains_target_text(&ctx, target)?;
-    let items = split_top_level(&text, separator, ctx.ignore);
+pub(super) fn eval_quantify(spec: QuantifySpec<'_>, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, spec.target)?;
+    let items = split_top_level(&text, spec.separator, ctx.ignore);
     let mut scoped_values = ctx.values.cloned().unwrap_or_default();
 
     for item in items {
-        scoped_values.insert(var.to_string(), Value::Str(item.to_string()));
+        scoped_values.insert(spec.var.to_string(), Value::Str(item.to_string()));
         let item_ctx = EvalCtx {
             captures: ctx.captures,
             values: Some(&scoped_values),
@@ -124,9 +119,9 @@ pub(super) fn eval_quantify(
             patterns: ctx.patterns,
             cross_facts: ctx.cross_facts,
         };
-        let matched = predicate.eval_with(item_ctx)?.into_bool()?;
+        let matched = spec.predicate.eval_with(item_ctx)?.into_bool()?;
 
-        match kind {
+        match spec.kind {
             QuantifierKind::All if !matched => return Ok(Value::Bool(false)),
             QuantifierKind::Any if matched => return Ok(Value::Bool(true)),
             QuantifierKind::None if matched => return Ok(Value::Bool(false)),
@@ -134,7 +129,7 @@ pub(super) fn eval_quantify(
         }
     }
 
-    Ok(Value::Bool(!matches!(kind, QuantifierKind::Any)))
+    Ok(Value::Bool(!matches!(spec.kind, QuantifierKind::Any)))
 }
 
 pub(super) fn eval_item(target: &str, separator: &str, index: &WhereExpr, ctx: EvalCtx<'_>) -> Result<Value, String> {

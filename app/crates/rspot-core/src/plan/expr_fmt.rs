@@ -28,12 +28,44 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
         ExprAst::Bool(flag) => flag.to_string(),
         ExprAst::Capture { name, .. } => name.clone(),
         ExprAst::Not(inner) => format!("!{}", format_expr_prec(inner, 5)),
-        ExprAst::Or(left, right) => format_binary(left, right, "||", 1, parent_prec),
-        ExprAst::And(left, right) => format_binary(left, right, "&&", 2, parent_prec),
+        ExprAst::Or(left, right) => format_binary(
+            left,
+            right,
+            BinaryFmt {
+                op: "||",
+                prec: 1,
+                parent_prec,
+            },
+        ),
+        ExprAst::And(left, right) => format_binary(
+            left,
+            right,
+            BinaryFmt {
+                op: "&&",
+                prec: 2,
+                parent_prec,
+            },
+        ),
         ExprAst::Compare { op, left, right } => format_cmp(*op, left, right, parent_prec),
         ExprAst::In { value, items, negated } => format_in(value, items, *negated, parent_prec),
-        ExprAst::Concat(left, right) => format_binary(left, right, "+", 4, parent_prec),
-        ExprAst::Sub(left, right) => format_binary(left, right, "-", 4, parent_prec),
+        ExprAst::Concat(left, right) => format_binary(
+            left,
+            right,
+            BinaryFmt {
+                op: "+",
+                prec: 4,
+                parent_prec,
+            },
+        ),
+        ExprAst::Sub(left, right) => format_binary(
+            left,
+            right,
+            BinaryFmt {
+                op: "-",
+                prec: 4,
+                parent_prec,
+            },
+        ),
         ExprAst::Call {
             receiver, method, args, ..
         } => format_method_call(receiver, *method, args),
@@ -55,7 +87,13 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
             separator,
             predicate,
             ..
-        } => format_quantify(*kind, var, target, separator, predicate),
+        } => format_quantify(QuantifyFmt {
+            kind: *kind,
+            var,
+            target,
+            separator,
+            predicate,
+        }),
         ExprAst::Item {
             target,
             separator,
@@ -79,17 +117,31 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
             value,
             open,
             close,
-        } => format_resolve(text, target, &key.value, &value.value, open.as_ref(), close.as_ref()),
+        } => format_resolve(ResolveFmt {
+            text,
+            target,
+            key: &key.value,
+            value: &value.value,
+            open: open.as_ref(),
+            close: close.as_ref(),
+        }),
     }
 }
 
-fn format_binary(left: &ExprAst, right: &ExprAst, op: &str, prec: u8, parent_prec: u8) -> String {
+struct BinaryFmt {
+    op: &'static str,
+    prec: u8,
+    parent_prec: u8,
+}
+
+fn format_binary(left: &ExprAst, right: &ExprAst, fmt: BinaryFmt) -> String {
     let text = format!(
-        "{} {op} {}",
-        format_expr_prec(left, prec),
-        format_expr_prec(right, prec + 1)
+        "{} {} {}",
+        format_expr_prec(left, fmt.prec),
+        fmt.op,
+        format_expr_prec(right, fmt.prec + 1)
     );
-    wrap_prec(parent_prec, prec, text)
+    wrap_prec(fmt.parent_prec, fmt.prec, text)
 }
 
 fn format_cmp(op: CmpOp, left: &ExprAst, right: &ExprAst, parent_prec: u8) -> String {
@@ -131,34 +183,48 @@ fn format_pattern_list(pattern: &[PatternItemAst]) -> String {
     pattern.iter().map(format_pattern_item).collect::<Vec<_>>().join(" ")
 }
 
-fn format_quantify(kind: QuantifierKind, var: &str, target: &str, separator: &str, predicate: &ExprAst) -> String {
-    let kw = match kind {
+struct QuantifyFmt<'a> {
+    kind: QuantifierKind,
+    var: &'a str,
+    target: &'a str,
+    separator: &'a str,
+    predicate: &'a ExprAst,
+}
+
+fn format_quantify(fmt: QuantifyFmt<'_>) -> String {
+    let kw = match fmt.kind {
         QuantifierKind::All => "all",
         QuantifierKind::Any => "any",
         QuantifierKind::None => "none",
     };
     format!(
-        "{kw} {var} in {target} by {} ({})",
-        quote_string(separator),
-        format_expr_ast(predicate)
+        "{kw} {} in {} by {} ({})",
+        fmt.var,
+        fmt.target,
+        quote_string(fmt.separator),
+        format_expr_ast(fmt.predicate)
     )
 }
 
-fn format_resolve(
-    text: &ExprAst,
-    target: &crate::FactRefAst,
-    key: &str,
-    value: &str,
-    open: Option<&crate::LiteralAst>,
-    close: Option<&crate::LiteralAst>,
-) -> String {
+struct ResolveFmt<'a> {
+    text: &'a ExprAst,
+    target: &'a crate::FactRefAst,
+    key: &'a str,
+    value: &'a str,
+    open: Option<&'a crate::LiteralAst>,
+    close: Option<&'a crate::LiteralAst>,
+}
+
+fn format_resolve(fmt: ResolveFmt<'_>) -> String {
     let base = format!(
-        "resolve({}, matching {}.{} on ({key}), {value}",
-        format_expr_ast(text),
-        target.source_name,
-        target.fact_name,
+        "resolve({}, matching {}.{} on ({}), {}",
+        format_expr_ast(fmt.text),
+        fmt.target.source_name,
+        fmt.target.fact_name,
+        fmt.key,
+        fmt.value,
     );
-    match (open, close) {
+    match (fmt.open, fmt.close) {
         (Some(open), Some(close)) => format!("{base}, {}, {})", quote_string(&open.value), quote_string(&close.value)),
         _ => format!("{base})"),
     }

@@ -118,32 +118,38 @@ fn match_seq(text: &str, offset: usize, items: &[TokenExpr], emit: &mut dyn FnMu
 
 fn match_repeat(text: &str, start: usize, inner: &TokenExpr, emit: &mut dyn FnMut(usize)) {
     // Iterative expansion avoids stack overflows on long lines matching `(~'\n')*`.
-    let mut frontier = vec![start];
-    let mut seen = vec![start];
+    let mut expander = RepeatExpander {
+        text,
+        inner,
+        frontier: vec![start],
+        seen: vec![start],
+    };
 
-    while let Some(offset) = frontier.pop() {
-        expand_repeat_step(text, offset, inner, &mut seen, &mut frontier, emit);
+    while let Some(offset) = expander.frontier.pop() {
+        expander.expand_from(offset, emit);
     }
 }
 
-fn expand_repeat_step(
-    text: &str,
-    offset: usize,
-    inner: &TokenExpr,
-    seen: &mut Vec<usize>,
-    frontier: &mut Vec<usize>,
-    emit: &mut dyn FnMut(usize),
-) {
-    collect_matches(&text[offset..], inner, &mut |len| {
-        // Guard against zero-length iterations so nullable inner expressions terminate.
-        if len == 0 {
-            return;
-        }
-        let end = offset + len;
-        if !seen.contains(&end) {
-            seen.push(end);
-            frontier.push(end);
-            emit(end);
-        }
-    });
+struct RepeatExpander<'a> {
+    text: &'a str,
+    inner: &'a TokenExpr,
+    frontier: Vec<usize>,
+    seen: Vec<usize>,
+}
+
+impl RepeatExpander<'_> {
+    fn expand_from(&mut self, offset: usize, emit: &mut dyn FnMut(usize)) {
+        collect_matches(&self.text[offset..], self.inner, &mut |len| {
+            // Guard against zero-length iterations so nullable inner expressions terminate.
+            if len == 0 {
+                return;
+            }
+            let end = offset + len;
+            if !self.seen.contains(&end) {
+                self.seen.push(end);
+                self.frontier.push(end);
+                emit(end);
+            }
+        });
+    }
 }

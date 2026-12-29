@@ -9,11 +9,11 @@ use crate::{CommandSpec, FlagKind, FlagSpec};
 /// Parses `raw_args` against `root` and returns structured [`ParsedArgs`].
 pub fn parse_args(root: &CommandSpec, raw_args: &[String]) -> Result<ParsedArgs, ParseError> {
     let resolved = resolve_command(root, raw_args);
-    let mut state = ArgParser::new(resolved);
-    state.parse_remaining()?;
-    validate_positionals(state.command, state.parsed.positionals())?;
+    let mut parser = ArgParser::new(resolved);
+    parser.parse_remaining()?;
+    validate_positionals(parser.command, parser.parsed.positionals())?;
 
-    Ok(state.parsed)
+    Ok(parser.parsed)
 }
 
 struct ResolvedCommand<'a, 'b> {
@@ -88,10 +88,10 @@ impl<'a, 'b> ArgParser<'a, 'b> {
         self.index += 1;
     }
 
-    fn parse_long_flag(&mut self, raw: &str) -> Result<(), ParseError> {
-        let (name, inline_value) = match raw.split_once('=') {
+    fn parse_long_flag(&mut self, raw_flag: &str) -> Result<(), ParseError> {
+        let (name, inline_value) = match raw_flag.split_once('=') {
             Some((key, value)) => (key, Some(value)),
-            None => (raw, None),
+            None => (raw_flag, None),
         };
 
         let spec = self

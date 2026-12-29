@@ -175,16 +175,19 @@ pub(crate) fn scan_comments(source: &str, ignore: IgnoreRules<'_>) -> Vec<Commen
         return Vec::new();
     }
 
-    let mut comments = Vec::new();
-    let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
+    let mut scanner = CommentScanner {
+        source,
+        interp_stack: Vec::new(),
+        comments: Vec::new(),
+    };
     let mut cursor = 0;
 
     while cursor < source.len() {
         if let Some(skip) = find_longest_skip(source, cursor, ignore) {
-            cursor = consume_comment_scan_skip(source, cursor, skip, &mut interp_stack, &mut comments);
+            cursor = scanner.consume_skip(cursor, skip);
             continue;
         }
-        if let Some(next_cursor) = try_step_interp(source, cursor, &mut interp_stack) {
+        if let Some(next_cursor) = try_step_interp(source, cursor, &mut scanner.interp_stack) {
             cursor = next_cursor;
             continue;
         }
@@ -192,22 +195,24 @@ pub(crate) fn scan_comments(source: &str, ignore: IgnoreRules<'_>) -> Vec<Commen
         cursor += ch.len_utf8();
     }
 
-    comments
+    scanner.comments
 }
 
-fn consume_comment_scan_skip<'a>(
-    source: &str,
-    cursor: usize,
-    skip: SkipMatch<'a>,
-    interp_stack: &mut Vec<InterpFrame<'a>>,
-    comments: &mut Vec<CommentSpan>,
-) -> usize {
-    if let SkipMatch::Comment(spec) = skip {
-        let span = skip_comment_span(source, cursor, spec);
-        comments.push(span);
-        return span.outer_end;
+struct CommentScanner<'a> {
+    source: &'a str,
+    interp_stack: Vec<InterpFrame<'a>>,
+    comments: Vec<CommentSpan>,
+}
+
+impl<'a> CommentScanner<'a> {
+    fn consume_skip(&mut self, cursor: usize, skip: SkipMatch<'a>) -> usize {
+        if let SkipMatch::Comment(spec) = skip {
+            let span = skip_comment_span(self.source, cursor, spec);
+            self.comments.push(span);
+            return span.outer_end;
+        }
+        apply_skip(self.source, cursor, skip, &mut self.interp_stack)
     }
-    apply_skip(source, cursor, skip, interp_stack)
 }
 
 pub(crate) fn skip_comment(source: &str, cursor: usize, spec: &CommentSpec) -> usize {
