@@ -347,17 +347,29 @@ fn build_derive_deps(
         if let Some(&dep) = derive_index.get(&(rule.left_source.clone(), rule.left_fact.clone())) {
             deps[node_id].push(dep);
         }
-        if rule.kind != crate::DerivedJoinKind::Transitive
+        if rule.kind == crate::DerivedJoinKind::Union {
+            for union_ref in &rule.unions {
+                if let Some(&dep) = derive_index.get(union_ref) {
+                    deps[node_id].push(dep);
+                }
+            }
+        } else if rule.kind != crate::DerivedJoinKind::Transitive
             && let Some(&dep) = derive_index.get(&(rule.right_source.clone(), rule.right_fact.clone()))
         {
             deps[node_id].push(dep);
         }
 
-        // Wait for any deferred computed field on left or right facts since derive copies all fields.
+        // Wait for any deferred computed field on left, right, or union inputs since derive copies all fields.
         for ((src, fact, _), &dep) in deferred_index {
             let is_left = src == &rule.left_source && fact == &rule.left_fact;
-            let is_right = src == &rule.right_source && fact == &rule.right_fact;
-            if is_left || is_right {
+            let is_right = rule.kind != crate::DerivedJoinKind::Union
+                && src == &rule.right_source
+                && fact == &rule.right_fact;
+            let is_union = rule
+                .unions
+                .iter()
+                .any(|(u_src, u_fact)| src == u_src && fact == u_fact);
+            if is_left || is_right || is_union {
                 deps[node_id].push(dep);
             }
         }

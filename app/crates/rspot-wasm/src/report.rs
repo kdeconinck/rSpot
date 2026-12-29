@@ -348,6 +348,24 @@ fn describe_cross_step(
                         reason,
                     )
                 }
+                DerivedJoinKind::Union => {
+                    let others: Vec<String> = rule
+                        .unions
+                        .iter()
+                        .map(|(src, fact)| format!("union {src}.{fact}"))
+                        .collect();
+                    (
+                        format!(
+                            "{}.{} from {}.{} {}",
+                            rule.output_source,
+                            rule.output_fact,
+                            rule.left_source,
+                            rule.left_fact,
+                            others.join(" ")
+                        ),
+                        "Combines facts with matching fields from all input sources without deduplication.".to_string(),
+                    )
+                }
                 DerivedJoinKind::Inner | DerivedJoinKind::Left => {
                     let (join, reason) = if rule.kind == DerivedJoinKind::Left {
                         (

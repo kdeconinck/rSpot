@@ -31,6 +31,7 @@ import { packageQuotasExampleWorkspace } from "./examples/package-quotas.mjs";
 import { routeToServiceExampleWorkspace } from "./examples/route-to-service.mjs";
 import { missingHandlersExampleWorkspace } from "./examples/missing-handlers.mjs";
 import { circularDepsExampleWorkspace } from "./examples/circular-deps.mjs";
+import { unionPermissionsExampleWorkspace } from "./examples/union-permissions.mjs";
 import { enrichEndpointsExampleWorkspace } from "./examples/enrich-endpoints.mjs";
 import { expandPlaceholdersExampleWorkspace } from "./examples/expand-placeholders.mjs";
 import { resolvePathExampleWorkspace } from "./examples/resolve-path.mjs";
@@ -73,6 +74,7 @@ export const exampleDescriptions = {
   route_to_service: "Chain three sources together using derive ... join and top-level for each.",
   missing_handlers: "Keep unmatched rows and detect missing references with derive ... left join.",
   circular_deps: "Find circular dependencies and indirect layer leaks with transitive and max depth.",
+  union_permissions: "Combine matching facts from C#, Rego, and Terraform sources with derive ... union.",
   enrich_endpoints: "Enrich facts from other sources using cross-fact exists, count, and lookup.",
   expand_placeholders: "Recursively expand nested config placeholders with resolve().",
   resolve_path: "Resolve relative '../' module references against file.dir with .resolvePath().",
@@ -253,6 +255,7 @@ GET "/health".WithGroupName("v1")
   route_to_service: routeToServiceExampleWorkspace,
   missing_handlers: missingHandlersExampleWorkspace,
   circular_deps: circularDepsExampleWorkspace,
+  union_permissions: unionPermissionsExampleWorkspace,
   enrich_endpoints: enrichEndpointsExampleWorkspace,
   expand_placeholders: expandPlaceholdersExampleWorkspace,
   resolve_path: resolvePathExampleWorkspace,

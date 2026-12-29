@@ -17,6 +17,9 @@ pub enum DerivedJoinKind {
 
     /// Computes cycle-safe transitive closure over `left` (1+ hops) following `on` edges.
     Transitive,
+
+    /// Combines facts with matching schemas from multiple sources without deduplication.
+    Union,
 }
 
 /// One equality key clause inside a `derive` rule's `on (...)` list.
@@ -55,6 +58,9 @@ pub struct DeriveRuleAst {
 
     /// Optional maximum hop count for `transitive` derive rules (must be at least 1).
     pub max_depth: Option<u32>,
+
+    /// Additional input fact references combined by `union` derive rules.
+    pub unions: Vec<FactRefAst>,
 
     /// Optional boolean filter expression evaluated per joined row (`where <expr>`).
     pub filter: Option<ExprAst>,

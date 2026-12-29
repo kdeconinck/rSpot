@@ -547,6 +547,30 @@ impl<'a> Parser<'a> {
         self.expect_keyword("from")?;
         let left = self.parse_fact_ref()?;
 
+        if self.peek_is_keyword("union") {
+            let mut unions = Vec::new();
+            while self.peek_is_keyword("union") {
+                self.expect_keyword("union")?;
+                unions.push(self.parse_fact_ref()?);
+            }
+            let filter = self.parse_optional_where()?;
+            let computed = self.parse_optional_computed_fields()?;
+
+            return Ok(DeriveRuleAst {
+                output,
+                right: left.clone(),
+                alias: String::new(),
+                alias_span: left.span,
+                left,
+                kind: DerivedJoinKind::Union,
+                on: Vec::new(),
+                max_depth: None,
+                unions,
+                filter,
+                computed,
+            });
+        }
+
         let (kind, right) = if self.peek_is_keyword("transitive") {
             self.expect_keyword("transitive")?;
             (DerivedJoinKind::Transitive, left.clone())
@@ -586,6 +610,7 @@ impl<'a> Parser<'a> {
             alias_span,
             on,
             max_depth,
+            unions: Vec::new(),
             filter,
             computed,
         })

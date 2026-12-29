@@ -460,6 +460,24 @@ error CIRCULAR_DEP
 - `transitive` chains cleanly after `join`/`left join` derives (for example, enriching edges with layer metadata
   before computing reachability).
 
+Use `union` to combine facts with the same field names from multiple sources (or derived facts) into one set:
+
+```rspot
+derive All.Permission from CSharp.Permission
+  union Rego.Permission
+  union Terraform.Permission
+```
+
+- Emits one fact for every input fact without deduplication.
+- Every input must expose the exact same non-metadata field names; missing or extra fields fail at compile time and
+  name the offending input.
+- Fields and implicit metadata (`file.*`, `line`, `end_line`, `span`) carry over from each originating input fact.
+- Output order is deterministic by file path, then span.
+- Optional `where <expr>` and `{ field = expr }` computed fields work just like other derives; `union` inputs may be
+  derived facts, and topological ordering and cycle detection still apply.
+- `union` stays usable as a capture or fact name when not following `derive ... from <Source>.<Fact>`.
+- Declaring the same derived output twice remains a compile-time error.
+
 ## Expressions (`where`, Computed Fields, Templates)
 
 ### Operators

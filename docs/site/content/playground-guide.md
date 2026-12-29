@@ -11,7 +11,7 @@ results pane contains **Findings**, **Plan**, **Tokens**, **Parse tree**, **Fact
 summarizes the most recent execution, workspace findings, selected-file tokens, and inline test results.
 
 Choose an example in the header and click **Load** to replace the workspace. If you have edited work, the playground
-asks before replacing it. The **39 built-in examples** give each rSpot feature its own focused, real-world scenario,
+asks before replacing it. The **40 built-in examples** give each rSpot feature its own focused, real-world scenario,
 grouped into:
 
 - **Getting started:** API route guardrails (default), imports, companion config files, and your first rule.
@@ -22,7 +22,7 @@ grouped into:
   helpers, `+`/`-`/`format()`/`{{}}`, and `in`/`not in`.
 - **Cross-file checks:** `unique`, `require`/`forbid matching`, positional joins (`within`, `before`, `after`,
   `same line as`, `adjacent to`), `unless`, `group ... by` (`count`/`sum`), `per file` facts, and `require any`.
-- **Dependencies & lookups:** `derive ... join`, `left join`, `transitive`/`max depth`, cross-fact
+- **Dependencies & lookups:** `derive ... join`, `left join`, `union`, `transitive`/`max depth`, cross-fact
   `exists`/`count`/`lookup`, `resolve()`, and `.resolvePath(base)`.
 - **Governance & filtering:** inline `spot:ignore` suppressions and severities/`tags`.
 

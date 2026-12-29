@@ -40,6 +40,9 @@ pub(super) fn evaluate_single_derive(
     if rule.kind == DerivedJoinKind::Transitive {
         return evaluate_transitive_derive(rule, facts_by_source, errors);
     }
+    if rule.kind == DerivedJoinKind::Union {
+        return evaluate_union_derive(rule, facts_by_source, errors);
+    }
 
     let Some(left_all) = facts_by_source.get(&rule.left_source) else {
         return Vec::new();
@@ -178,6 +181,48 @@ fn evaluate_transitive_derive(
     produced
 }
 
+fn evaluate_union_derive(
+    rule: &DerivedRule,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    errors: &mut Vec<EvalError>,
+) -> Vec<FactInstance> {
+    let inputs = std::iter::once((&rule.left_source, &rule.left_fact))
+        .chain(rule.unions.iter().map(|(src, fact)| (src, fact)));
+
+    let mut entries: Vec<(&str, &FactInstance)> = Vec::new();
+    for (source_name, fact_name) in inputs {
+        let Some(all_facts) = facts_by_source.get(source_name.as_str()) else {
+            continue;
+        };
+        for fact in all_facts.iter().filter(|fact| fact.fact_name == *fact_name) {
+            entries.push((source_name.as_str(), fact));
+        }
+    }
+
+    entries.sort_by(|(src_a, a), (src_b, b)| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+            .then_with(|| a.span.end.cmp(&b.span.end))
+            .then_with(|| src_a.cmp(src_b))
+            .then_with(|| a.fact_name.cmp(&b.fact_name))
+    });
+
+    let mut produced = Vec::new();
+    let cache = CrossFactCache::new();
+
+    for (source_name, fact) in entries {
+        let fields = fact.fields.clone();
+        if let Some(instance) =
+            finalize_derived_instance(rule, source_name, fact, fields, facts_by_source, &cache, errors)
+        {
+            produced.push(instance);
+        }
+    }
+
+    produced
+}
+
 fn build_derived_instance(
     rule: &DerivedRule,
     left: &FactInstance,
@@ -214,6 +259,18 @@ fn build_derived_instance(
         }
     }
 
+    finalize_derived_instance(rule, &rule.left_source, left, fields, facts_by_source, cache, errors)
+}
+
+fn finalize_derived_instance(
+    rule: &DerivedRule,
+    current_source: &str,
+    left: &FactInstance,
+    mut fields: BTreeMap<String, Value>,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    cache: &CrossFactCache,
+    errors: &mut Vec<EvalError>,
+) -> Option<FactInstance> {
     let mut eval_values = fields.clone();
     for meta in META_FIELDS {
         if let Some(val) = left.get(meta) {
@@ -231,7 +288,7 @@ fn build_derived_instance(
             patterns: &[],
             cross_facts: Some(CrossFactCtx {
                 facts_by_source,
-                current_source: &rule.left_source,
+                current_source,
                 current_fact: left,
                 cache,
             }),
@@ -261,7 +318,7 @@ fn build_derived_instance(
             patterns: &[],
             cross_facts: Some(CrossFactCtx {
                 facts_by_source,
-                current_source: &rule.left_source,
+                current_source,
                 current_fact: left,
                 cache,
             }),
@@ -1175,5 +1232,344 @@ derive Flow.AB from App.A
 
         // Assert.
         assert!(err.message.contains("only be used on 'transitive' derive rules"));
+    }
+
+    #[test]
+    fn evaluate_derives_union_combines_sources_without_dedup_in_deterministic_order() {
+        // Arrange.
+        let def = r#"
+source CSharp from "**/*.cs" {
+  fact Permission match "perm" name:ident
+}
+
+source Rego from "**/*.rego" {
+  fact Permission match "allow" name:ident
+}
+
+source Terraform from "**/*.tf" {
+  fact Permission match "grant" name:ident
+}
+
+derive All.Permission from CSharp.Permission
+  union Rego.Permission
+  union Terraform.Permission
+
+info FOUND
+  for each p in All.Permission
+  message "{p.name}@{p.file.path}:{p.line}"
+"#;
+        let files = [
+            ("CSharp", [("c/a.cs", "perm admin\nperm read")].as_slice()),
+            ("Rego", [("a/policy.rego", "allow admin")].as_slice()),
+            ("Terraform", [("b/main.tf", "grant read")].as_slice()),
+        ];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "admin@a/policy.rego:1",
+                "read@b/main.tf:1",
+                "admin@c/a.cs:1",
+                "read@c/a.cs:2",
+            ]
+        );
+    }
+
+    #[test]
+    fn evaluate_derives_union_preserves_original_source_and_span() {
+        // Arrange.
+        let def = r#"
+source Left from "**/*.left" {
+  fact Item match "item" name:ident
+}
+
+source Right from "**/*.right" {
+  fact Item match "entry" name:ident
+}
+
+derive All.Item from Left.Item
+  union Right.Item
+
+info ITEM
+  for each x in All.Item
+  message "{x.name}:{x.file.path}:{x.line}:{x.end_line}"
+"#;
+        let files = [
+            ("Left", [("a.left", "item one")].as_slice()),
+            ("Right", [("b.right", "\n\nentry two")].as_slice()),
+        ];
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let mut plans = Vec::new();
+        let mut sources = SourceTable::new();
+        let mut facts_by_source = BTreeMap::new();
+        for source_ast in parsed.all_sources() {
+            let plan = lower_source(source_ast, &mut interner).unwrap();
+            let mut extracted = Vec::new();
+            if let Some((_, list)) = files.iter().find(|(name, _)| *name == source_ast.name) {
+                for &(path, text) in *list {
+                    let id = sources.add(path, text);
+                    extracted.extend(extract_facts(&plan, sources.get(id)).unwrap());
+                }
+            }
+            facts_by_source.insert(source_ast.name.clone(), extracted);
+            plans.push(plan);
+        }
+        let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let queries = lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap();
+
+        // Act.
+        evaluate_derives(&derives, &mut facts_by_source).unwrap();
+        let diagnostics = evaluate_queries(&queries, &facts_by_source).unwrap();
+
+        // Assert.
+        let second = diagnostics[1].location.unwrap();
+        assert_eq!(sources.get(second.source).path(), "b.right");
+        assert_eq!(sources.get(second.source).position(second.span.start).line, 3);
+    }
+
+    #[test]
+    fn lower_derived_rules_union_rejects_missing_and_extra_fields() {
+        // Arrange.
+        let def = r#"
+source CSharp from "**/*.cs" {
+  fact Permission match "perm" name:ident scope:ident
+}
+
+source Rego from "**/*.rego" {
+  fact Permission match "allow" name:ident role:ident
+}
+
+derive All.Permission from CSharp.Permission
+  union Rego.Permission
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("Rego.Permission"));
+        assert!(err.message.contains("missing [scope]"));
+        assert!(err.message.contains("extra [role]"));
+    }
+
+    #[test]
+    fn evaluate_derives_union_applies_where_and_computed_fields() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.a" {
+  fact Item match "item" name:ident kind:ident
+}
+
+source B from "**/*.b" {
+  fact Item match "item" name:ident kind:ident
+}
+
+derive All.Active from A.Item
+  union B.Item
+  where kind == "active"
+{
+  label = name + ":" + file.ext
+}
+
+info ACTIVE
+  for each x in All.Active
+  message "{x.label}"
+"#;
+        let files = [
+            ("A", [("one.a", "item alpha active\nitem beta old")].as_slice()),
+            ("B", [("two.b", "item gamma active")].as_slice()),
+        ];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["alpha:a", "gamma:b"]);
+    }
+
+    #[test]
+    fn evaluate_derives_union_orders_derived_inputs_topologically_and_feeds_group() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.a" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+source B from "**/*.b" {
+  fact Edge match "link" from:ident "->" to:ident
+}
+
+derive Graph.AllEdges from Graph.DirectA
+  union B.Edge
+
+derive Graph.DirectA from A.Edge
+  union A.Edge
+  where from == "never"
+
+error DUP_TARGET
+  group Graph.AllEdges by (to)
+  where count() > 1
+  message "target={to} count={count()}"
+"#;
+        let files = [
+            ("A", [("a.a", "edge X -> Y")].as_slice()),
+            ("B", [("b.b", "link Y -> Z\nlink W -> Z")].as_slice()),
+        ];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["target=Z count=2"]);
+    }
+
+    #[test]
+    fn evaluate_derives_union_from_derived_input_feeds_transitive_reachability() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.a" {
+  fact Edge match "edge" from:ident "->" to:ident
+}
+
+source B from "**/*.b" {
+  fact Edge match "link" from:ident "->" to:ident
+}
+
+source C from "**/*.c" {
+  fact Edge match "jump" from:ident "->" to:ident
+}
+
+derive Graph.Reach from Graph.AllEdges
+  transitive on (to == from) as end
+  where from == "X"
+
+derive Graph.AllEdges from Graph.AB
+  union C.Edge
+
+derive Graph.AB from A.Edge
+  union B.Edge
+
+info REACH
+  for each r in Graph.Reach
+  message "{r.from}->{r.end.to}:{r.depth}"
+"#;
+        let files = [
+            ("A", [("a.a", "edge X -> Y")].as_slice()),
+            ("B", [("b.b", "link Y -> Z")].as_slice()),
+            ("C", [("c.c", "jump Z -> W")].as_slice()),
+        ];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["X->Y:1", "X->Z:2", "X->W:3"]);
+    }
+
+    #[test]
+    fn lower_derived_rules_union_detects_dependency_cycle() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.a" {
+  fact Item match "item" name:ident
+}
+
+derive G.One from G.Two
+  union A.Item
+
+derive G.Two from G.One
+  union A.Item
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("cyclic derived fact dependency"));
+    }
+
+    #[test]
+    fn lower_derived_rules_rejects_duplicate_union_output() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.a" {
+  fact Item match "item" name:ident
+}
+
+source B from "**/*.b" {
+  fact Item match "item" name:ident
+}
+
+derive All.Item from A.Item
+  union B.Item
+
+derive All.Item from B.Item
+  union A.Item
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap_err();
+
+        // Assert.
+        assert!(err.message.contains("duplicate derived fact 'All.Item'"));
+    }
+
+    #[test]
+    fn parse_and_lower_union_as_fact_and_capture_name_succeeds() {
+        // Arrange.
+        let def = r#"
+source S from "**/*.s" {
+  fact union match "kind" union:ident
+}
+
+source T from "**/*.t" {
+  fact union match "other" union:ident
+}
+
+derive All.union from S.union
+  union T.union
+
+info SEEN
+  for each u in All.union
+  message "{u.union}"
+"#;
+        let files = [
+            ("S", [("a.s", "kind alpha")].as_slice()),
+            ("T", [("b.t", "other beta")].as_slice()),
+        ];
+
+        // Act.
+        let diagnostics = run_pipeline(def, &files);
+
+        // Assert.
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages, vec!["alpha", "beta"]);
     }
 }

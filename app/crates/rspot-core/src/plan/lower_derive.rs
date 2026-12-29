@@ -160,10 +160,10 @@ fn visit_derive(
     state[idx] = 1;
     let rule = &rules[idx];
 
-    let deps: Vec<&FactRefAst> = if rule.kind == DerivedJoinKind::Transitive {
-        vec![&rule.left]
-    } else {
-        vec![&rule.left, &rule.right]
+    let deps: Vec<&FactRefAst> = match rule.kind {
+        DerivedJoinKind::Transitive => vec![&rule.left],
+        DerivedJoinKind::Union => std::iter::once(&rule.left).chain(rule.unions.iter()).collect(),
+        DerivedJoinKind::Inner | DerivedJoinKind::Left => vec![&rule.left, &rule.right],
     };
 
     for dep in deps {
@@ -199,6 +199,10 @@ fn lower_single_derive(
     lowered: &[DerivedRule],
     interner: &Interner,
 ) -> Result<DerivedRule, LowerError> {
+    if rule.kind == DerivedJoinKind::Union {
+        return lower_union_derive(rule, plans, lowered, interner);
+    }
+
     let left_fields = find_fact_fields(plans, lowered, interner, &rule.left)?;
     let right_fields = find_fact_fields(plans, lowered, interner, &rule.right)?;
 
@@ -316,9 +320,114 @@ fn lower_single_derive(
         alias: rule.alias.clone(),
         on,
         max_depth: rule.max_depth,
+        unions: Vec::new(),
         filter,
         computed,
         right_fields: right_fields.into_iter().collect(),
+        fields: output_fields.into_iter().collect(),
+    })
+}
+
+fn lower_union_derive(
+    rule: &DeriveRuleAst,
+    plans: &[SourcePlan],
+    lowered: &[DerivedRule],
+    interner: &Interner,
+) -> Result<DerivedRule, LowerError> {
+    let base_all = find_fact_fields(plans, lowered, interner, &rule.left)?;
+    let mut base_fields = base_all.clone();
+    for meta in META_FIELDS {
+        base_fields.remove(meta);
+    }
+
+    let mut unions = Vec::with_capacity(rule.unions.len());
+    for union_ref in &rule.unions {
+        let mut candidate = find_fact_fields(plans, lowered, interner, union_ref)?;
+        for meta in META_FIELDS {
+            candidate.remove(meta);
+        }
+
+        let missing: Vec<&str> = base_fields.difference(&candidate).map(String::as_str).collect();
+        let extra: Vec<&str> = candidate.difference(&base_fields).map(String::as_str).collect();
+        if !missing.is_empty() || !extra.is_empty() {
+            let mut details = Vec::new();
+            if !missing.is_empty() {
+                details.push(format!("missing [{}]", missing.join(", ")));
+            }
+            if !extra.is_empty() {
+                details.push(format!("extra [{}]", extra.join(", ")));
+            }
+            return Err(LowerError::new(
+                format!(
+                    "union input '{}.{}' does not match fields of '{}.{}': {}",
+                    union_ref.source_name,
+                    union_ref.fact_name,
+                    rule.left.source_name,
+                    rule.left.fact_name,
+                    details.join(", ")
+                ),
+                union_ref.span,
+            ));
+        }
+
+        unions.push((union_ref.source_name.clone(), union_ref.fact_name.clone()));
+    }
+
+    let (tokens, patterns) = (HashMap::new(), HashMap::new());
+    let ctx = LowerCtx {
+        custom_tokens: &tokens,
+        pattern_indices: &patterns,
+        pattern_decls: &[],
+    };
+
+    let filter = match &rule.filter {
+        Some(expr) => {
+            reject_scoped_pattern_ops(expr)?;
+            Some(lower_expr(expr, &base_all, &ctx)?)
+        }
+        None => None,
+    };
+
+    let mut computed = Vec::with_capacity(rule.computed.len());
+    let mut output_fields = base_all;
+    for field in &rule.computed {
+        if output_fields.contains(&field.name) {
+            return Err(LowerError::new(
+                format!(
+                    "duplicate field '{}' on derived fact '{}.{}'",
+                    field.name, rule.output.source_name, rule.output.fact_name
+                ),
+                field.name_span,
+            ));
+        }
+        reject_scoped_pattern_ops(&field.expr)?;
+        let expr = lower_expr(&field.expr, &output_fields, &ctx)?;
+        output_fields.insert(field.name.clone());
+        computed.push(ComputedField {
+            name: field.name.clone(),
+            expr,
+        });
+    }
+
+    for meta in META_FIELDS {
+        output_fields.remove(meta);
+    }
+
+    Ok(DerivedRule {
+        output_source: rule.output.source_name.clone(),
+        output_fact: rule.output.fact_name.clone(),
+        left_source: rule.left.source_name.clone(),
+        left_fact: rule.left.fact_name.clone(),
+        kind: DerivedJoinKind::Union,
+        right_source: rule.left.source_name.clone(),
+        right_fact: rule.left.fact_name.clone(),
+        alias: String::new(),
+        on: Vec::new(),
+        max_depth: None,
+        unions,
+        filter,
+        computed,
+        right_fields: Vec::new(),
         fields: output_fields.into_iter().collect(),
     })
 }

@@ -49,6 +49,9 @@ pub struct DerivedRule {
     /// Optional maximum hop count for `transitive` derive rules (must be at least 1).
     pub max_depth: Option<u32>,
 
+    /// Additional `(source, fact)` inputs combined by `union` derive rules.
+    pub unions: Vec<(String, String)>,
+
     /// Optional `where` filter evaluated on each joined row.
     pub filter: Option<WhereExpr>,
 

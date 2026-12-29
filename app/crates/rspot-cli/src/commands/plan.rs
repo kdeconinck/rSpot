@@ -493,6 +493,21 @@ fn format_cross_step(step: &CrossEvalStep, plans: &[SourcePlan], derives: &[Deri
                         rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
                     )
                 }
+                DerivedJoinKind::Union => {
+                    let others: Vec<String> = rule
+                        .unions
+                        .iter()
+                        .map(|(src, fact)| format!("union {src}.{fact}"))
+                        .collect();
+                    format!(
+                        "derive {}.{} from {}.{} {}",
+                        rule.output_source,
+                        rule.output_fact,
+                        rule.left_source,
+                        rule.left_fact,
+                        others.join(" ")
+                    )
+                }
                 DerivedJoinKind::Inner | DerivedJoinKind::Left => {
                     let join = if rule.kind == DerivedJoinKind::Left {
                         "left join"
@@ -536,6 +551,9 @@ fn cross_step_reason(step: &CrossEvalStep, derives: &[DerivedRule]) -> String {
                         "Follows linked facts transitively (cycle-safe) so rules can query reachability.".to_string()
                     }
                 },
+                DerivedJoinKind::Union => {
+                    "Combines facts with matching fields from all input sources without deduplication.".to_string()
+                }
                 DerivedJoinKind::Left => {
                     "Keeps every left fact and attaches matching right facts when present.".to_string()
                 }
