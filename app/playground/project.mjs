@@ -13,7 +13,8 @@ import { wireDefinitionImport } from "./rule-import.mjs";
 export function fileLanguage(path) {
   const ext = path.split(".").at(-1).toLowerCase();
   return { api: "Route DSL", cs: "C#", js: "JavaScript", ts: "TypeScript", json: "JSON", py: "Python",
-    rs: "Rust", txt: "Plain text", policy: "Policy DSL" }[ext] ?? ext.toUpperCase();
+    pyi: "Python stub", rs: "Rust", txt: "Plain text", policy: "Policy DSL", handler: "Handler DSL",
+    svc: "Service catalog", dep: "Dependency graph" }[ext] ?? ext.toUpperCase();
 }
 
 /** Renders grouped file paths with accessible active-file state and source selection. */

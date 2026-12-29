@@ -49,7 +49,11 @@ test("selection_offsets_multibyte_prefix_returns_utf16_selection", () => {
 
 const engine = await createEngine(await readFile("target/wasm32-unknown-unknown/release/rspot_wasm.wasm"));
 
-for (const name of ["routes", "config", "todo", "modular"]) {
+const allExamples = [
+  "routes", "modular", "config", "todo", "csharp", "python", "config_resolve", "policy_guards", "architecture",
+];
+
+for (const name of allExamples) {
   test(`example_workspace_${name}_inline_tests_pass`, () => {
     // Arrange.
     const workspace = exampleWorkspace(name);
@@ -58,6 +62,15 @@ for (const name of ["routes", "config", "todo", "modular"]) {
     // Assert.
     assert.ok(response.ok && response.result.length > 0 && response.result.every(result => result.passed),
       JSON.stringify(response));
+  });
+
+  test(`example_workspace_${name}_analyze_reports_findings`, () => {
+    // Arrange.
+    const workspace = exampleWorkspace(name);
+    // Act.
+    const response = engine.analyze(definitionRequest(workspace), workspace.files);
+    // Assert.
+    assert.ok(response.ok && response.result.length > 0, JSON.stringify(response));
   });
 }
 

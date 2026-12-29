@@ -14,8 +14,21 @@ and embeds WASM and worker code in `playground.js` as a classic script so `file:
 loading modules. Pass a different WASM path to `build.py` if using a custom Cargo target directory.
 
 The workbench opens with **API route guardrails**: missing documentation tags and duplicate registrations across
-modules. Choose another example in the header (**Multi-file rule suite**, **Cross-file configuration**, or
-**Your first rule**) to try other workflows. Loading an example asks before replacing edited work.
+modules. Choose another example in the header, grouped into:
+
+- **Getting started:** **API route guardrails**, **Multi-file rule suite**, **Cross-file configuration**, and
+  **Your first rule**.
+- **Language & pattern showcases:** **C# code quality & suppressions** (`preset csharp`, `excluding`, `report`,
+  `brackets`, `int`, balanced-group `all`/`any`/`none`/`item`/`item_count`, scoped `count`, `tags`, `spot:ignore`),
+  **Python security & custom tokens** (`preset python`, custom `token`, lookahead/lookbehind, recursive `pattern`,
+  `newline`, flat skip `...`, `+`, `format()`, `{{}}`), and **JSON config & placeholder resolution** (`preset json`,
+  nested `match`, `exists`/`count`/`lookup`, recursive `resolve()`, and string helpers).
+- **Cross-file reasoning:** **Policy DSL & grouping** (`unique`, `require`/`forbid matching`, positional `within`
+  with `parent.*`, `before`, `after`, `same line as`, `adjacent to`, `unless`, and `group ... by (...)`) and
+  **Service deps & layers** (`derive`, `join`, `left join`, multi-hop chaining, top-level `for each`, `transitive`,
+  and `max depth`).
+
+Loading an example asks before replacing edited work.
 
 Use the **+** beside **Rule definitions** (or the **+** in the editor tabs) to add another `.rspot` file. New files
 receive a small source template and an explicit `import` in `rules.rspot`. The fixed `rules.rspot` file is the entry

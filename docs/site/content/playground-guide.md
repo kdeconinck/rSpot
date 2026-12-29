@@ -11,8 +11,15 @@ results pane contains **Findings**, **Tokens**, **Parse tree**, **Facts**, and *
 the most recent execution, workspace findings, selected-file tokens, and inline test results.
 
 Choose an example in the header and click **Load** to replace the workspace. If you have edited work, the playground
-asks before replacing it. The built-in examples are **API route guardrails** (default), **Multi-file rule suite**,
-**Cross-file configuration**, and **Your first rule**. The header also includes a quick guide button.
+asks before replacing it. Built-in examples are grouped into:
+
+- **Getting started:** **API route guardrails** (default), **Multi-file rule suite**, **Cross-file configuration**,
+  and **Your first rule**.
+- **Language & pattern showcases:** **C# code quality & suppressions**, **Python security & custom tokens**, and
+  **JSON config & placeholder resolution**.
+- **Cross-file reasoning:** **Policy DSL & grouping** and **Service deps & layers**.
+
+The header also includes a quick guide button.
 
 ## Edit and run
 

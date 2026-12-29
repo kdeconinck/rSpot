@@ -40,8 +40,9 @@ def build(wasm_path):
         raise ValueError("Expected a WebAssembly 1.0 binary")
     modules = [root.parent / "crates/rspot-wasm/browser.mjs"]
     modules.extend(root / name for name in [
-        "workspace.mjs", "archive.mjs", "examples.mjs", "editor.mjs", "transport.mjs", "render.mjs",
-        "diagnostics.mjs", "results.mjs", "facts.mjs", "layout.mjs", "rule-import.mjs", "project.mjs",
+        "workspace.mjs", "archive.mjs", "examples-csharp.mjs", "examples-python.mjs", "examples-config.mjs",
+        "examples-policy.mjs", "examples-architecture.mjs", "examples.mjs", "editor.mjs", "transport.mjs",
+        "render.mjs", "diagnostics.mjs", "results.mjs", "facts.mjs", "layout.mjs", "rule-import.mjs", "project.mjs",
         "tabs.mjs", "overview.mjs",
         "main.mjs",
     ])

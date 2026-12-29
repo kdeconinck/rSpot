@@ -43,10 +43,21 @@
       <div class="example-picker">
         <label for="example" class="sr-only">Choose an example</label>
         <select id="example" aria-describedby="example-description">
-          <option value="routes">API route guardrails</option>
-          <option value="modular">Multi-file rule suite</option>
-          <option value="config">Cross-file configuration</option>
-          <option value="todo">Your first rule</option>
+          <optgroup label="Getting started">
+            <option value="routes">API route guardrails</option>
+            <option value="modular">Multi-file rule suite</option>
+            <option value="config">Cross-file configuration</option>
+            <option value="todo">Your first rule</option>
+          </optgroup>
+          <optgroup label="Language &amp; pattern showcases">
+            <option value="csharp">C# code quality &amp; suppressions</option>
+            <option value="python">Python security &amp; custom tokens</option>
+            <option value="config_resolve">JSON config &amp; placeholder resolution</option>
+          </optgroup>
+          <optgroup label="Cross-file reasoning">
+            <option value="policy_guards">Policy DSL &amp; grouping</option>
+            <option value="architecture">Service deps &amp; layers</option>
+          </optgroup>
         </select>
         <button id="load-example" class="quiet" title="Load selected example">Load</button>
         <span id="example-description" class="sr-only"></span>
