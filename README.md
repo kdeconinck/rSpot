@@ -16,7 +16,7 @@ Download a prebuilt binary for Linux, macOS, or Windows from
 (Linux amd64):
 
 ```sh
-docker run --rm ghcr.io/kdeconinck/rspot:v0.5.0-beta1 --help
+docker run --rm ghcr.io/kdeconinck/rspot:v1.0.0-beta1 --help
 ```
 
 Follow the [installation guide](https://kdeconinck.github.io/rSpot/installation/) to verify a binary or run Docker

@@ -15,12 +15,12 @@ Change `[workspace.package].version` in `app/Cargo.toml`, using a Cargo version 
 
 ```toml
 [workspace.package]
-version = "0.5.0-beta1"
+version = "1.0.0-beta1"
 ```
 
 Run `cargo check --workspace --manifest-path app/Cargo.toml` to update `app/Cargo.lock`, then commit both files
 and merge or push to `main`. Both workflows compare the version with the previous push, run verification, create
-Git tag `v0.5.0-beta1` if it does not exist yet, and publish their artifacts. You do not need to create or push
+Git tag `v1.0.0-beta1` if it does not exist yet, and publish their artifacts. You do not need to create or push
 the tag yourself.
 
 Other manifest changes skip publishing. Existing tags are never moved; use a new version for a different commit.
@@ -41,7 +41,7 @@ reused, and existing GitHub Release assets are replaced with `--clobber`.
 
 ### Docker image
 
-Only the version tag is published (for example, `ghcr.io/kdeconinck/rspot:v0.5.0-beta1`); no `latest` tag is added.
+Only the version tag is published (for example, `ghcr.io/kdeconinck/rspot:v1.0.0-beta1`); no `latest` tag is added.
 New GitHub container packages are private by default. To allow unauthenticated pulls, change the package visibility
 to public in its GitHub package settings after the first publish.
 
@@ -64,4 +64,4 @@ Each GitHub Release attaches `SHA256SUMS` and one archive per target, containing
 - `aarch64-apple-darwin` (`.tar.gz`, tested natively)
 - `x86_64-pc-windows-msvc` (`.zip`, static MSVC CRT, tested natively)
 
-Versions containing `-` (such as `0.5.0-beta1`) are marked as prereleases on GitHub. Binaries are currently unsigned.
+Versions containing `-` (such as `1.0.0-beta1`) are marked as prereleases on GitHub. Binaries are currently unsigned.

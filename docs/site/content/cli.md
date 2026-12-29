@@ -6,11 +6,11 @@ or `inspect`; verify inline fixtures with `test`; enforce the policy across a di
 To try the current testing release with Docker:
 
 ```sh
-docker run --rm ghcr.io/kdeconinck/rspot:v0.5.0-beta1 --help
+docker run --rm ghcr.io/kdeconinck/rspot:v1.0.0-beta1 --help
 ```
 
 See [Start with Docker](installation.md#start-with-docker) to mount your files and run these commands against
-[your first policy](first-policy.md). Use `v0.5.0-beta1` explicitly; no `latest` tag is published.
+[your first policy](first-policy.md). Use `v1.0.0-beta1` explicitly; no `latest` tag is published.
 
 ## Analyze a directory
 
