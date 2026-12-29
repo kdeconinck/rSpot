@@ -1,0 +1,137 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Per-rule isolated token stream cache.
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{
+    IgnoreRules, RuleStep, SourceFile, SourcePlan, TokenDef, TokenId, TokenPattern, TokenStream, lex_literals_ignoring,
+};
+
+/// Lazily lexes and caches token streams for one file keyed by active isolated-token sets.
+pub(crate) struct StreamCache<'a> {
+    plan: &'a SourcePlan,
+    file: &'a SourceFile,
+    ignore: IgnoreRules<'a>,
+    isolated_ids: Vec<TokenId>,
+    streams: BTreeMap<Vec<TokenId>, TokenStream>,
+}
+
+impl<'a> StreamCache<'a> {
+    pub(crate) fn new(plan: &'a SourcePlan, file: &'a SourceFile, ignore: IgnoreRules<'a>) -> Self {
+        let isolated_ids = plan
+            .tokens
+            .iter()
+            .filter(|def| is_isolated_token(&def.pattern))
+            .map(|def| def.id)
+            .collect();
+
+        Self {
+            plan,
+            file,
+            ignore,
+            isolated_ids,
+            streams: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn get_for_steps(&mut self, steps: &[RuleStep]) -> &TokenStream {
+        let key = if self.isolated_ids.is_empty() {
+            Vec::new()
+        } else {
+            let mut referenced = BTreeSet::new();
+            let mut visited_patterns = BTreeSet::new();
+
+            for step in steps {
+                collect_isolated_tokens(
+                    step,
+                    &self.plan.tokens,
+                    &self.plan.patterns,
+                    &mut visited_patterns,
+                    &mut referenced,
+                );
+            }
+
+            referenced.into_iter().collect()
+        };
+
+        self.get_or_lex(key)
+    }
+
+    pub(crate) fn full_stream(&mut self) -> &TokenStream {
+        let key = self.isolated_ids.clone();
+
+        self.get_or_lex(key)
+    }
+
+    fn get_or_lex(&mut self, key: Vec<TokenId>) -> &TokenStream {
+        let plan = self.plan;
+        let file = self.file;
+        let ignore = self.ignore;
+        let full_count = self.isolated_ids.len();
+
+        self.streams.entry(key.clone()).or_insert_with(|| {
+            if key.len() == full_count {
+                return lex_literals_ignoring(file.text(), &plan.tokens, ignore);
+            }
+
+            let filtered: Vec<TokenDef> = plan
+                .tokens
+                .iter()
+                .filter(|def| !is_isolated_token(&def.pattern) || key.contains(&def.id))
+                .cloned()
+                .collect();
+
+            lex_literals_ignoring(file.text(), &filtered, ignore)
+        })
+    }
+}
+
+/// Token classes that can hide or split another rule's matches when emitted globally.
+fn is_isolated_token(pattern: &TokenPattern) -> bool {
+    matches!(
+        pattern,
+        TokenPattern::Custom(_) | TokenPattern::Newline | TokenPattern::Str
+    )
+}
+
+pub(super) fn collect_isolated_tokens(
+    step: &RuleStep,
+    token_defs: &[TokenDef],
+    patterns: &[RuleStep],
+    visited_patterns: &mut BTreeSet<usize>,
+    out: &mut BTreeSet<TokenId>,
+) {
+    match step {
+        RuleStep::Token(id) => {
+            if token_defs
+                .iter()
+                .any(|def| def.id == *id && is_isolated_token(&def.pattern))
+            {
+                out.insert(*id);
+            }
+        }
+        RuleStep::Delim { .. } | RuleStep::Skip => {}
+        RuleStep::Seq(items) | RuleStep::Alt(items) => {
+            for item in items {
+                collect_isolated_tokens(item, token_defs, patterns, visited_patterns, out);
+            }
+        }
+        RuleStep::Optional(inner)
+        | RuleStep::ZeroOrMore(inner)
+        | RuleStep::OneOrMore(inner)
+        | RuleStep::Capture { inner, .. }
+        | RuleStep::Lookahead { inner, .. }
+        | RuleStep::Lookbehind { inner, .. } => {
+            collect_isolated_tokens(inner, token_defs, patterns, visited_patterns, out);
+        }
+        RuleStep::Pattern(idx) => {
+            if visited_patterns.insert(*idx)
+                && let Some(body) = patterns.get(*idx)
+            {
+                collect_isolated_tokens(body, token_defs, patterns, visited_patterns, out);
+            }
+        }
+    }
+}

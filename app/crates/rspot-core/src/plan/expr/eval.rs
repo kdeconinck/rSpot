@@ -1,0 +1,361 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Evaluation helpers for operators, quantifiers, and string methods.
+use std::collections::BTreeMap;
+
+use super::super::{RuleStep, TokenDef};
+use super::{EvalCtx, Value, WhereExpr};
+use crate::lexer::strip_outer_delimiters;
+use crate::split_top_level;
+use crate::{CmpOp, QuantifierKind, StringMethod, lex_literals_ignoring, resolve_path, wildcard_match};
+
+pub(super) fn eval_capture(name: &str, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    if let Some(val) = ctx.values.and_then(|map| map.get(name)) {
+        return Ok(val.clone());
+    }
+
+    ctx.captures
+        .get(name)
+        .map(|span| Value::Str(span.slice(ctx.source).to_string()))
+        .ok_or_else(|| format!("unbound capture '{name}'"))
+}
+
+pub(super) fn eval_in(
+    value: &WhereExpr,
+    items: &[WhereExpr],
+    negated: bool,
+    ctx: EvalCtx<'_>,
+) -> Result<Value, String> {
+    let needle = value.eval_with(ctx)?;
+    let mut found = false;
+
+    for item in items {
+        if eval_compare(CmpOp::Eq, needle.clone(), item.eval_with(ctx)?)? {
+            found = true;
+            break;
+        }
+    }
+
+    Ok(Value::Bool(found != negated))
+}
+
+pub(super) fn eval_contains(
+    target: &str,
+    steps: &[RuleStep],
+    tokens: &[TokenDef],
+    patterns: &[RuleStep],
+    negated: bool,
+    ctx: EvalCtx<'_>,
+) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let inner = strip_outer_delimiters(&text);
+    let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
+    let found = (0..stream.len()).any(|start| {
+        let match_ctx = crate::eval::MatchCtx {
+            tokens: stream.tokens(),
+            token_defs: tokens,
+            patterns,
+            ignore: ctx.ignore,
+            source: inner,
+        };
+
+        crate::eval::match_from(match_ctx, start, steps).is_some_and(|state| state.tok_idx > start)
+    });
+
+    Ok(Value::Bool(if negated { !found } else { found }))
+}
+
+pub(super) fn eval_count(
+    target: &str,
+    steps: &[RuleStep],
+    tokens: &[TokenDef],
+    patterns: &[RuleStep],
+    ctx: EvalCtx<'_>,
+) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let inner = strip_outer_delimiters(&text);
+    let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
+    let match_ctx = crate::eval::MatchCtx {
+        tokens: stream.tokens(),
+        token_defs: tokens,
+        patterns,
+        ignore: ctx.ignore,
+        source: inner,
+    };
+    let mut count = 0i64;
+    let mut idx = 0;
+
+    while idx < stream.len() {
+        if let Some(state) = crate::eval::match_from(match_ctx, idx, steps)
+            && state.tok_idx > idx
+        {
+            count += 1;
+            idx = state.tok_idx;
+            continue;
+        }
+
+        idx += 1;
+    }
+
+    Ok(Value::Int(count))
+}
+
+pub(super) fn eval_quantify(
+    kind: QuantifierKind,
+    var: &str,
+    target: &str,
+    separator: &str,
+    predicate: &WhereExpr,
+    ctx: EvalCtx<'_>,
+) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let items = split_top_level(&text, separator, ctx.ignore);
+    let mut scoped_values = ctx.values.cloned().unwrap_or_default();
+
+    for item in items {
+        scoped_values.insert(var.to_string(), Value::Str(item.to_string()));
+        let item_ctx = EvalCtx {
+            captures: ctx.captures,
+            values: Some(&scoped_values),
+            source: ctx.source,
+            ignore: ctx.ignore,
+            patterns: ctx.patterns,
+            cross_facts: ctx.cross_facts,
+        };
+        let matched = predicate.eval_with(item_ctx)?.into_bool()?;
+
+        match kind {
+            QuantifierKind::All if !matched => return Ok(Value::Bool(false)),
+            QuantifierKind::Any if matched => return Ok(Value::Bool(true)),
+            QuantifierKind::None if matched => return Ok(Value::Bool(false)),
+            _ => {}
+        }
+    }
+
+    Ok(Value::Bool(!matches!(kind, QuantifierKind::Any)))
+}
+
+pub(super) fn eval_item(target: &str, separator: &str, index: &WhereExpr, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let idx = match index.eval_with(ctx)? {
+        Value::Int(num) => num,
+        Value::IntText(raw) => parse_int_value(&raw)?,
+        other => return Err(format!("item requires an integer index, got '{other:?}'")),
+    };
+    let items = split_top_level(&text, separator, ctx.ignore);
+    let resolved = if idx < 0 { idx + items.len() as i64 } else { idx };
+    let item = usize::try_from(resolved).ok().and_then(|pos| items.get(pos)).copied();
+
+    Ok(Value::Str(item.unwrap_or_default().to_string()))
+}
+
+pub(super) fn eval_concat(left: Value, right: Value) -> Result<Value, String> {
+    match (left, right) {
+        (Value::Str(lhs), Value::Str(rhs))
+        | (Value::IntText(lhs), Value::Str(rhs))
+        | (Value::Str(lhs), Value::IntText(rhs)) => Ok(Value::Str(format!("{lhs}{rhs}"))),
+        (Value::Int(lhs), Value::Int(rhs)) => checked_add(lhs, rhs),
+        (Value::IntText(lhs), Value::Int(rhs)) => checked_add(parse_int_value(&lhs)?, rhs),
+        (Value::Int(lhs), Value::IntText(rhs)) => checked_add(lhs, parse_int_value(&rhs)?),
+        (Value::IntText(lhs), Value::IntText(rhs)) => checked_add(parse_int_value(&lhs)?, parse_int_value(&rhs)?),
+        (lhs, rhs) => Err(format!("cannot apply '+' to '{lhs:?}' and '{rhs:?}'")),
+    }
+}
+
+pub(super) fn eval_sub(left: Value, right: Value) -> Result<Value, String> {
+    match (left, right) {
+        (Value::Int(lhs), Value::Int(rhs)) => checked_sub(lhs, rhs),
+        (Value::IntText(lhs), Value::Int(rhs)) => checked_sub(parse_int_value(&lhs)?, rhs),
+        (Value::Int(lhs), Value::IntText(rhs)) => checked_sub(lhs, parse_int_value(&rhs)?),
+        (Value::IntText(lhs), Value::IntText(rhs)) => checked_sub(parse_int_value(&lhs)?, parse_int_value(&rhs)?),
+        (lhs, rhs) => Err(format!("cannot apply '-' to '{lhs:?}' and '{rhs:?}'")),
+    }
+}
+
+/// Applies a built-in string helper method to `text`.
+pub fn apply_string_method(method: StringMethod, text: &str, args: &[Value]) -> Result<Value, String> {
+    match method {
+        StringMethod::Unquote => Ok(Value::Str(unquote_text(text).to_string())),
+        StringMethod::Trim => Ok(Value::Str(text.trim().to_string())),
+        StringMethod::Lower => Ok(Value::Str(text.to_lowercase())),
+        StringMethod::StartsWith => Ok(Value::Bool(text.starts_with(str_arg(args, 0, "startsWith")?))),
+        StringMethod::EndsWith => Ok(Value::Bool(text.ends_with(str_arg(args, 0, "endsWith")?))),
+        StringMethod::Compact => Ok(Value::Str(text.chars().filter(|ch| !ch.is_whitespace()).collect())),
+        StringMethod::First => {
+            let sep = separator(args, "first")?;
+            Ok(Value::Str(
+                text.split_once(sep).map_or(text, |(head, _)| head).to_string(),
+            ))
+        }
+        StringMethod::Last => {
+            let sep = separator(args, "last")?;
+            Ok(Value::Str(
+                text.rsplit_once(sep).map_or(text, |(_, tail)| tail).to_string(),
+            ))
+        }
+        StringMethod::Parts => Ok(Value::Int(text.split(separator(args, "parts")?).count() as i64)),
+        StringMethod::Includes => Ok(Value::Bool(text.contains(str_arg(args, 0, "includes")?))),
+        StringMethod::Length => Ok(Value::Int(text.chars().count() as i64)),
+        StringMethod::Replace => replace_all(text, str_arg(args, 0, "replace")?, str_arg(args, 1, "replace")?),
+        StringMethod::Matches => Ok(Value::Bool(wildcard_match(str_arg(args, 0, "matches")?, text))),
+        StringMethod::Part => part_at(text, separator(args, "part")?, int_arg(args, 1, "part")?),
+        StringMethod::ResolvePath => Ok(Value::Str(resolve_path(text, str_arg(args, 0, "resolvePath")?))),
+    }
+}
+
+pub(super) fn template_values(ctx: &EvalCtx<'_>) -> BTreeMap<String, Value> {
+    let mut values: BTreeMap<String, Value> = ctx
+        .captures
+        .iter()
+        .map(|(k, span)| (k.clone(), Value::Str(span.slice(ctx.source).to_string())))
+        .collect();
+
+    if let Some(pre) = ctx.values {
+        for (k, v) in pre {
+            values.insert(k.clone(), v.clone());
+        }
+    }
+
+    values
+}
+
+/// Resolves the text searched by `contains`: a rule capture, or a fact field value in `for each` rules.
+pub(super) fn contains_target_text(ctx: &EvalCtx<'_>, target: &str) -> Result<String, String> {
+    if let Some(span) = ctx.captures.get(target) {
+        return Ok(span.slice(ctx.source).to_string());
+    }
+
+    match ctx.values.and_then(|values| values.get(target)) {
+        Some(Value::Str(text) | Value::IntText(text)) => Ok(text.clone()),
+        _ => Err(format!("unbound capture '{target}'")),
+    }
+}
+
+fn replace_all(text: &str, from: &str, to: &str) -> Result<Value, String> {
+    if from.is_empty() {
+        return Err("replace requires a non-empty text to replace".to_string());
+    }
+
+    Ok(Value::Str(text.replace(from, to)))
+}
+
+fn part_at(text: &str, sep: &str, index: i64) -> Result<Value, String> {
+    let parts: Vec<&str> = text.split(sep).collect();
+    let resolved = if index < 0 { index + parts.len() as i64 } else { index };
+    let part = usize::try_from(resolved).ok().and_then(|idx| parts.get(idx)).copied();
+
+    Ok(Value::Str(part.unwrap_or_default().to_string()))
+}
+
+fn str_arg<'a>(args: &'a [Value], index: usize, method: &str) -> Result<&'a str, String> {
+    match args.get(index) {
+        Some(Value::Str(text) | Value::IntText(text)) => Ok(text),
+        other => Err(format!("{method} requires a string argument, got '{other:?}'")),
+    }
+}
+
+fn int_arg(args: &[Value], index: usize, method: &str) -> Result<i64, String> {
+    match args.get(index) {
+        Some(Value::Int(num)) => Ok(*num),
+        Some(Value::IntText(raw)) => parse_int_value(raw),
+        other => Err(format!("{method} requires an integer argument, got '{other:?}'")),
+    }
+}
+
+fn separator<'a>(args: &'a [Value], method: &str) -> Result<&'a str, String> {
+    match str_arg(args, 0, method)? {
+        "" => Err(format!("{method} requires a non-empty separator argument")),
+        sep => Ok(sep),
+    }
+}
+
+fn unquote_text(text: &str) -> &str {
+    let mut chars = text.chars();
+    let (Some(first), Some(last)) = (chars.next(), chars.next_back()) else {
+        return text;
+    };
+
+    if first == last && matches!(first, '"' | '\'' | '`') {
+        &text[first.len_utf8()..text.len() - last.len_utf8()]
+    } else {
+        text
+    }
+}
+
+fn parse_int_value(raw: &str) -> Result<i64, String> {
+    raw.parse::<i64>()
+        .map_err(|_| format!("integer overflow parsing '{raw}' as i64"))
+}
+
+fn checked_add(lhs: i64, rhs: i64) -> Result<Value, String> {
+    lhs.checked_add(rhs)
+        .map(Value::Int)
+        .ok_or_else(|| format!("integer overflow in '{lhs} + {rhs}'"))
+}
+
+fn checked_sub(lhs: i64, rhs: i64) -> Result<Value, String> {
+    lhs.checked_sub(rhs)
+        .map(Value::Int)
+        .ok_or_else(|| format!("integer overflow in '{lhs} - {rhs}'"))
+}
+
+pub(super) fn eval_compare(op: CmpOp, lhs: Value, rhs: Value) -> Result<bool, String> {
+    match (lhs, rhs) {
+        (Value::Int(a), Value::Int(b)) => Ok(apply_ord(op, a.cmp(&b))),
+        (Value::IntText(a), Value::IntText(b)) => {
+            if matches!(op, CmpOp::Eq | CmpOp::NotEq) {
+                Ok(apply_ord(op, a.cmp(&b)))
+            } else {
+                Ok(apply_ord(op, parse_int_value(&a)?.cmp(&parse_int_value(&b)?)))
+            }
+        }
+        (Value::Str(a) | Value::IntText(a), Value::Int(b)) => {
+            let parsed = a
+                .parse::<i64>()
+                .map_err(|_| format!("cannot compare '{a}' as integer"))?;
+
+            Ok(apply_ord(op, parsed.cmp(&b)))
+        }
+        (Value::Int(a), Value::Str(b) | Value::IntText(b)) => {
+            let parsed = b
+                .parse::<i64>()
+                .map_err(|_| format!("cannot compare '{b}' as integer"))?;
+
+            Ok(apply_ord(op, a.cmp(&parsed)))
+        }
+        (Value::Bool(a), Value::Bool(b)) => match op {
+            CmpOp::Eq => Ok(a == b),
+            CmpOp::NotEq => Ok(a != b),
+            _ => Err("ordering operators cannot be applied to booleans".to_string()),
+        },
+        (Value::Str(a) | Value::IntText(a), Value::Bool(b)) => {
+            let parsed = a
+                .parse::<bool>()
+                .map_err(|_| format!("cannot compare '{a}' as boolean"))?;
+
+            eval_compare(op, Value::Bool(parsed), Value::Bool(b))
+        }
+        (Value::Bool(a), Value::Str(b) | Value::IntText(b)) => {
+            let parsed = b
+                .parse::<bool>()
+                .map_err(|_| format!("cannot compare '{b}' as boolean"))?;
+
+            eval_compare(op, Value::Bool(a), Value::Bool(parsed))
+        }
+        (Value::Str(a) | Value::IntText(a), Value::Str(b) | Value::IntText(b)) => Ok(apply_ord(op, a.cmp(&b))),
+        (left, right) => Err(format!("cannot compare '{left:?}' with '{right:?}'")),
+    }
+}
+
+fn apply_ord(op: CmpOp, ord: std::cmp::Ordering) -> bool {
+    match op {
+        CmpOp::Eq => ord.is_eq(),
+        CmpOp::NotEq => ord.is_ne(),
+        CmpOp::Lt => ord.is_lt(),
+        CmpOp::LtEq => ord.is_le(),
+        CmpOp::Gt => ord.is_gt(),
+        CmpOp::GtEq => ord.is_ge(),
+    }
+}
