@@ -253,8 +253,7 @@ fn resolve_text<'a>(
             continue;
         }
 
-        if rest.starts_with(open) {
-            let after_open = &rest[open.len()..];
+        if let Some(after_open) = rest.strip_prefix(open) {
             let Some(end_rel) = after_open.find(close) else {
                 output.push_str(rest);
                 break;

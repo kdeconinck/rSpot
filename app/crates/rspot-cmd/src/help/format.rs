@@ -10,27 +10,57 @@ use crate::{ArgSpec, CommandSpec, FlagKind, FlagSpec};
 
 /// Renders help text for `command` at `command_path`, applying ANSI colors when `color` is `true`.
 pub fn format_help(command: &CommandSpec, command_path: &[&str], color: bool) -> String {
-    let heading_style = Style::new().bold().fg(Color::Cyan);
-    let item_style = Style::new().fg(Color::Green);
+    let style = HelpStyle::new(color);
     let mut sections = vec![
-        format_header(command, command_path, heading_style, color),
+        format_header(command, command_path, style),
         format_usage(command, command_path, color),
     ];
 
     if !command.subcommands.is_empty() {
-        sections.push(format_commands(command, heading_style, item_style, color));
+        sections.push(format_commands(command, style));
     }
 
     if !command.args.is_empty() {
-        sections.push(format_args(&command.args, heading_style, item_style, color));
+        sections.push(format_args(&command.args, style));
     }
 
-    sections.push(format_flags(&command.flags, heading_style, item_style, color));
+    sections.push(format_flags(&command.flags, style));
     sections.join("\n\n")
 }
 
-fn format_header(command: &CommandSpec, command_path: &[&str], heading: Style, color: bool) -> String {
-    let path = heading.paint(&command_path.join(" "), color);
+#[derive(Clone, Copy)]
+struct HelpStyle {
+    heading: Style,
+    item: Style,
+    color: bool,
+}
+
+impl HelpStyle {
+    fn new(color: bool) -> Self {
+        Self {
+            heading: Style::new().bold().fg(Color::Cyan),
+            item: Style::new().fg(Color::Green),
+            color,
+        }
+    }
+
+    fn paint_heading(self, text: &str) -> String {
+        self.heading.paint(text, self.color)
+    }
+
+    fn paint_item(self, text: &str) -> String {
+        self.item.paint(text, self.color)
+    }
+
+    fn section(self, title: &str, body: &str) -> String {
+        let lines: Vec<&str> = body.lines().collect();
+
+        render_indented(&self.paint_heading(title), &lines, 2)
+    }
+}
+
+fn format_header(command: &CommandSpec, command_path: &[&str], style: HelpStyle) -> String {
+    let path = style.paint_heading(&command_path.join(" "));
 
     format!("{path} - {}", command.summary)
 }
@@ -61,36 +91,36 @@ fn format_arg_placeholder(arg: &ArgSpec) -> String {
     }
 }
 
-fn format_commands(command: &CommandSpec, heading: Style, item: Style, color: bool) -> String {
+fn format_commands(command: &CommandSpec, style: HelpStyle) -> String {
     let mut table = Table::new();
 
     for sub in &command.subcommands {
-        table.row([item.paint(sub.name, color), sub.summary.to_string()]);
+        table.row([style.paint_item(sub.name), sub.summary.to_string()]);
     }
 
-    render_section("Commands:", &table.render(), heading, color)
+    style.section("Commands:", &table.render())
 }
 
-fn format_args(args: &[ArgSpec], heading: Style, item: Style, color: bool) -> String {
+fn format_args(args: &[ArgSpec], style: HelpStyle) -> String {
     let mut table = Table::new();
 
     for arg in args {
-        table.row([item.paint(&format_arg_placeholder(arg), color), arg.summary.to_string()]);
+        table.row([style.paint_item(&format_arg_placeholder(arg)), arg.summary.to_string()]);
     }
 
-    render_section("Arguments:", &table.render(), heading, color)
+    style.section("Arguments:", &table.render())
 }
 
-fn format_flags(flags: &[FlagSpec], heading: Style, item: Style, color: bool) -> String {
+fn format_flags(flags: &[FlagSpec], style: HelpStyle) -> String {
     let mut table = Table::new();
 
     for flag in flags {
-        table.row([item.paint(&format_flag_label(flag), color), flag.summary.to_string()]);
+        table.row([style.paint_item(&format_flag_label(flag)), flag.summary.to_string()]);
     }
 
-    table.row([item.paint("-h, --help", color), "Show help.".to_string()]);
+    table.row([style.paint_item("-h, --help"), "Show help.".to_string()]);
 
-    render_section("Options:", &table.render(), heading, color)
+    style.section("Options:", &table.render())
 }
 
 fn format_flag_label(flag: &FlagSpec) -> String {
@@ -103,12 +133,6 @@ fn format_flag_label(flag: &FlagSpec) -> String {
         FlagKind::Bool => prefix,
         FlagKind::Value => format!("{prefix} <VALUE>"),
     }
-}
-
-fn render_section(title: &str, body: &str, heading: Style, color: bool) -> String {
-    let lines: Vec<&str> = body.lines().collect();
-
-    render_indented(&heading.paint(title, color), &lines, 2)
 }
 
 #[cfg(test)]

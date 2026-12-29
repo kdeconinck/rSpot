@@ -34,13 +34,13 @@ pub fn lower_source_with_defines(
     defines: &DefineEnv,
     interner: &mut Interner,
 ) -> Result<SourcePlan, LowerError> {
-    if let Some(set_ref) = &ast.file_set {
-        if ast.includes.is_empty() {
-            return Err(LowerError::new(
-                format!("unknown file set '{}'", set_ref.value),
-                set_ref.span,
-            ));
-        }
+    if let Some(set_ref) = &ast.file_set
+        && ast.includes.is_empty()
+    {
+        return Err(LowerError::new(
+            format!("unknown file set '{}'", set_ref.value),
+            set_ref.span,
+        ));
     }
     let name = interner.intern(&ast.name);
     let comments = lower_comments(&ast.comments)?;
@@ -778,13 +778,7 @@ pub(super) fn lower_expr(
             pattern,
             negated,
         } => {
-            if !allowed.contains(target) {
-                return Err(LowerError::new(
-                    format!("unknown capture '{target}' in where clause"),
-                    *target_span,
-                ));
-            }
-
+            check_capture_allowed(target, *target_span, allowed)?;
             let sub = lower_subpattern(pattern, ctx)?;
 
             Ok(WhereExpr::Contains {
@@ -800,13 +794,7 @@ pub(super) fn lower_expr(
             target_span,
             pattern,
         } => {
-            if !allowed.contains(target) {
-                return Err(LowerError::new(
-                    format!("unknown capture '{target}' in where clause"),
-                    *target_span,
-                ));
-            }
-
+            check_capture_allowed(target, *target_span, allowed)?;
             let sub = lower_subpattern(pattern, ctx)?;
 
             Ok(WhereExpr::Count {
@@ -914,20 +902,8 @@ pub(super) fn lower_expr(
             open,
             close,
         } => {
-            let open_str = match open {
-                Some(lit) if lit.value.is_empty() => {
-                    return Err(LowerError::new("resolve requires a non-empty delimiter", lit.span));
-                }
-                Some(lit) => lit.value.clone(),
-                None => "{".to_string(),
-            };
-            let close_str = match close {
-                Some(lit) if lit.value.is_empty() => {
-                    return Err(LowerError::new("resolve requires a non-empty delimiter", lit.span));
-                }
-                Some(lit) => lit.value.clone(),
-                None => "}".to_string(),
-            };
+            let open_str = resolve_delimiter(open.as_ref(), "{")?;
+            let close_str = resolve_delimiter(close.as_ref(), "}")?;
 
             Ok(WhereExpr::Resolve {
                 text: Box::new(lower_expr(text, allowed, ctx)?),
@@ -944,6 +920,14 @@ pub(super) fn lower_expr(
                 },
             })
         }
+    }
+}
+
+fn resolve_delimiter(delimiter: Option<&LiteralAst>, default: &str) -> Result<String, LowerError> {
+    match delimiter {
+        Some(lit) if lit.value.is_empty() => Err(LowerError::new("resolve requires a non-empty delimiter", lit.span)),
+        Some(lit) => Ok(lit.value.clone()),
+        None => Ok(default.to_string()),
     }
 }
 
@@ -2726,9 +2710,14 @@ warn G group S.Item by (file.dir) where is_high(count()) message "m"
 
         // Act.
         let plan = super::lower_source_with_defines(parsed.source.as_ref().unwrap(), &defines, &mut interner).unwrap();
-        let joins =
-            super::lower_join_rules_with_defines(&parsed.join_rules, &[plan.clone()], &[], &defines, &mut interner)
-                .unwrap();
+        let joins = super::lower_join_rules_with_defines(
+            &parsed.join_rules,
+            std::slice::from_ref(&plan),
+            &[],
+            &defines,
+            &mut interner,
+        )
+        .unwrap();
         let groups =
             crate::lower_group_rules_with_defines(&parsed.group_rules, &[plan], &[], &defines, &mut interner).unwrap();
 

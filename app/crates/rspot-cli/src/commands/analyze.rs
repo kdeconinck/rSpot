@@ -77,190 +77,60 @@ impl Command for AnalyzeCommand {
     }
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
-        let format = match OutputFormat::parse(args.option("format")) {
-            Ok(format) => format,
+        let opts = match AnalyzeOptions::parse(args, io) {
+            Ok(opts) => opts,
             Err(message) => {
                 io.write_error(&message);
                 return ExitCode::FAILURE;
             }
         };
-        let color = io.color && !args.has_flag("no-color");
-        io.color = color;
-        let group_by = match parse_group_by(args.option("group-by")) {
-            Ok(mode) => mode,
-            Err(message) => {
-                io.write_error(&message);
+        io.color = opts.color;
 
-                return ExitCode::FAILURE;
-            }
-        };
-        let rule_filter = match RuleFilter::parse(args.option("select"), args.option("ignore"), args.option("severity"))
-        {
-            Ok(filter) => filter,
-            Err(message) => {
-                io.write_error(&message);
-
-                return ExitCode::FAILURE;
-            }
-        };
-        let baseline_path = args.option("baseline").map(Path::new);
-        let write_baseline_path = args.option("write-baseline").map(Path::new);
-        if baseline_path.is_some() && write_baseline_path.is_some() {
-            io.write_error("Cannot combine '--baseline' and '--write-baseline'.");
-
-            return ExitCode::FAILURE;
-        }
-        let baseline = match baseline_path {
-            Some(path) => match Baseline::load(path) {
-                Ok(loaded) => Some(loaded),
-                Err(message) => {
-                    io.write_error(&message);
-
-                    return ExitCode::FAILURE;
-                }
-            },
-            None => None,
-        };
         let def_path = Path::new(&args.positionals()[0]);
         let target_dir = Path::new(&args.positionals()[1]);
-
         let started = Instant::now();
         let loaded = match load_definition(def_path) {
             Ok(loaded) => loaded,
             Err(message) => {
                 io.write_error(&message);
-
                 return ExitCode::FAILURE;
             }
         };
 
-        let cache = (!args.has_flag("no-cache")).then(|| AnalysisCache::new(target_dir, &loaded.text));
+        let cache = opts.use_cache.then(|| AnalysisCache::new(target_dir, &loaded.text));
         let suite = &loaded.suite;
+        let (files, mut diagnostics, suppressed_entries) =
+            match run_analysis(suite, target_dir, cache.as_ref(), &opts.rule_filter, io) {
+                Some(outcome) => outcome,
+                None => return ExitCode::FAILURE,
+            };
 
-        let (files, mut diagnostics, suppressed_entries) = match cache.as_ref() {
-            Some(cache) => {
-                let discovered = match discover_sources(&suite, target_dir) {
-                    Ok(items) => items,
-                    Err(message) => {
-                        io.write_error(&message);
-
-                        return ExitCode::FAILURE;
-                    }
-                };
-                match run_suite_cached(suite, &discovered, cache, &rule_filter) {
-                    Ok(outcome) => outcome,
-                    Err(RunFailure::Io(message)) => {
-                        io.write_error(&message);
-
-                        return ExitCode::FAILURE;
-                    }
-                    Err(RunFailure::Eval { files, errors }) => {
-                        write_eval_errors(&errors, &files, &suite.interner, io);
-
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            None => {
-                let files = match load_sources(&suite, target_dir) {
-                    Ok(table) => table,
-                    Err(message) => {
-                        io.write_error(&message);
-
-                        return ExitCode::FAILURE;
-                    }
-                };
-                match run_suite_detailed(suite, &files, None, None, &rule_filter) {
-                    Ok((diagnostics, suppressed)) => (files, diagnostics, suppressed),
-                    Err(errors) => {
-                        write_eval_errors(&errors, &files, &suite.interner, io);
-
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-        };
-        let suppressed = suppressed_entries.len();
-
-        if let Some(path) = write_baseline_path {
-            let snapshot = Baseline::from_diagnostics(&diagnostics, &files, &suite.interner);
-            if let Err(message) = snapshot.save(path) {
-                io.write_error(&message);
-
-                return ExitCode::FAILURE;
-            }
-            if format == OutputFormat::Text {
-                let _ = writeln!(
-                    io.stdout,
-                    "Wrote baseline with {} finding(s) to '{}'.",
-                    diagnostics.len(),
-                    path.display()
-                );
-            }
-
-            return ExitCode::SUCCESS;
+        if let Some(path) = opts.write_baseline_path {
+            return save_baseline(path, opts.format, &diagnostics, &files, &suite.interner, io);
         }
 
-        let baselined = baseline
-            .as_ref()
-            .map_or(0, |b| b.filter_diagnostics(&mut diagnostics, &files, &suite.interner));
+        let notes = SummaryNotes {
+            suppressed: suppressed_entries.len(),
+            baselined: opts
+                .baseline
+                .as_ref()
+                .map_or(0, |b| b.filter_diagnostics(&mut diagnostics, &files, &suite.interner)),
+        };
         let counts = count_severities(&diagnostics);
         let elapsed = started.elapsed();
 
-        if format == OutputFormat::Text {
-            render_output(
-                &diagnostics,
-                &files,
-                &suite.interner,
-                &counts,
-                SummaryNotes { suppressed, baselined },
-                elapsed,
-                group_by,
-                FindingOptions {
-                    color,
-                    show_snippets: args.has_flag("show-snippets"),
-                },
-                io,
-            );
-            if args.has_flag("show-suppressed") && !suppressed_entries.is_empty() {
-                render_suppressed(&suppressed_entries, &files, &suite.interner, color, io);
-            }
-        } else if format == OutputFormat::Github {
-            let workspace = std::env::var_os("GITHUB_WORKSPACE");
-            let prefix = github_path_prefix(workspace.as_deref().map(Path::new), target_dir);
-            let report = format_github(&diagnostics, &files, &suite.interner, prefix.as_deref());
-            if !report.is_empty() {
-                let _ = writeln!(io.stdout, "{report}");
-            }
-            let _ = writeln!(
-                io.stdout,
-                "{}",
-                format_summary(
-                    files.len(),
-                    &counts,
-                    SummaryNotes { suppressed, baselined },
-                    elapsed,
-                    false
-                )
-            );
-        } else {
-            let rule_tags =
-                matches!(format, OutputFormat::Sarif | OutputFormat::Html).then(|| collect_rule_tags(suite));
-            let playground_json = (format == OutputFormat::Html)
-                .then(|| build_playground_bundles(&loaded, &diagnostics, &files, Some(target_dir)).to_json());
-            let options = ReportOptions {
-                show_snippets: args.has_flag("show-snippets"),
-                rule_tags: rule_tags.as_ref(),
-                playground_bundles: playground_json.as_deref(),
-            };
-            let report = match format {
-                OutputFormat::Json => format_json(&diagnostics, &files, &suite.interner),
-                OutputFormat::Sarif => format_sarif(&diagnostics, &files, &suite.interner, options),
-                OutputFormat::Html => format_html(&diagnostics, &files, &suite.interner, options),
-                OutputFormat::Text | OutputFormat::Github => unreachable!(),
-            };
-            let _ = writeln!(io.stdout, "{report}");
-        }
+        emit_analysis_report(
+            &loaded,
+            &diagnostics,
+            &suppressed_entries,
+            &files,
+            target_dir,
+            &counts,
+            notes,
+            elapsed,
+            &opts,
+            io,
+        );
 
         if counts.errors > 0 {
             ExitCode::FAILURE
@@ -268,6 +138,182 @@ impl Command for AnalyzeCommand {
             ExitCode::SUCCESS
         }
     }
+}
+
+struct AnalyzeOptions<'a> {
+    format: OutputFormat,
+    color: bool,
+    group_by: GroupBy,
+    show_snippets: bool,
+    show_suppressed: bool,
+    use_cache: bool,
+    rule_filter: RuleFilter,
+    baseline: Option<Baseline>,
+    write_baseline_path: Option<&'a Path>,
+}
+
+impl<'a> AnalyzeOptions<'a> {
+    fn parse(args: &'a ParsedArgs, io: &CommandIo<'_>) -> Result<Self, String> {
+        let format = OutputFormat::parse(args.option("format"))?;
+        let group_by = parse_group_by(args.option("group-by"))?;
+        let rule_filter = RuleFilter::parse(args.option("select"), args.option("ignore"), args.option("severity"))?;
+        let baseline_path = args.option("baseline").map(Path::new);
+        let write_baseline_path = args.option("write-baseline").map(Path::new);
+
+        if baseline_path.is_some() && write_baseline_path.is_some() {
+            return Err("Cannot combine '--baseline' and '--write-baseline'.".to_string());
+        }
+
+        let baseline = baseline_path.map(Baseline::load).transpose()?;
+
+        Ok(Self {
+            format,
+            color: io.color && !args.has_flag("no-color"),
+            group_by,
+            show_snippets: args.has_flag("show-snippets"),
+            show_suppressed: args.has_flag("show-suppressed"),
+            use_cache: !args.has_flag("no-cache"),
+            rule_filter,
+            baseline,
+            write_baseline_path,
+        })
+    }
+}
+
+fn run_analysis(
+    suite: &CompiledSuite,
+    target_dir: &Path,
+    cache: Option<&AnalysisCache>,
+    rule_filter: &RuleFilter,
+    io: &mut CommandIo<'_>,
+) -> Option<(SourceTable, Vec<Diagnostic>, Vec<SuppressedDiagnostic>)> {
+    if let Some(cache) = cache {
+        let discovered = match discover_sources(suite, target_dir) {
+            Ok(items) => items,
+            Err(message) => {
+                io.write_error(&message);
+                return None;
+            }
+        };
+        match run_suite_cached(suite, &discovered, cache, rule_filter) {
+            Ok(outcome) => return Some(outcome),
+            Err(RunFailure::Io(message)) => {
+                io.write_error(&message);
+                return None;
+            }
+            Err(RunFailure::Eval { files, errors }) => {
+                write_eval_errors(&errors, &files, &suite.interner, io);
+                return None;
+            }
+        }
+    }
+
+    let files = match load_sources(suite, target_dir) {
+        Ok(table) => table,
+        Err(message) => {
+            io.write_error(&message);
+            return None;
+        }
+    };
+    match run_suite_detailed(suite, &files, None, None, rule_filter) {
+        Ok((diagnostics, suppressed)) => Some((files, diagnostics, suppressed)),
+        Err(errors) => {
+            write_eval_errors(&errors, &files, &suite.interner, io);
+            None
+        }
+    }
+}
+
+fn save_baseline(
+    path: &Path,
+    format: OutputFormat,
+    diagnostics: &[Diagnostic],
+    files: &SourceTable,
+    interner: &Interner,
+    io: &mut CommandIo<'_>,
+) -> ExitCode {
+    let snapshot = Baseline::from_diagnostics(diagnostics, files, interner);
+    if let Err(message) = snapshot.save(path) {
+        io.write_error(&message);
+        return ExitCode::FAILURE;
+    }
+    if format == OutputFormat::Text {
+        let _ = writeln!(
+            io.stdout,
+            "Wrote baseline with {} finding(s) to '{}'.",
+            diagnostics.len(),
+            path.display()
+        );
+    }
+
+    ExitCode::SUCCESS
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_analysis_report(
+    loaded: &crate::definition::LoadedDefinition,
+    diagnostics: &[Diagnostic],
+    suppressed_entries: &[SuppressedDiagnostic],
+    files: &SourceTable,
+    target_dir: &Path,
+    counts: &SeverityCounts,
+    notes: SummaryNotes,
+    elapsed: Duration,
+    opts: &AnalyzeOptions<'_>,
+    io: &mut CommandIo<'_>,
+) {
+    let suite = &loaded.suite;
+    if opts.format == OutputFormat::Text {
+        render_output(
+            diagnostics,
+            files,
+            &suite.interner,
+            counts,
+            notes,
+            elapsed,
+            opts.group_by,
+            FindingOptions {
+                color: opts.color,
+                show_snippets: opts.show_snippets,
+            },
+            io,
+        );
+        if opts.show_suppressed && !suppressed_entries.is_empty() {
+            render_suppressed(suppressed_entries, files, &suite.interner, opts.color, io);
+        }
+        return;
+    }
+
+    if opts.format == OutputFormat::Github {
+        let workspace = std::env::var_os("GITHUB_WORKSPACE");
+        let prefix = github_path_prefix(workspace.as_deref().map(Path::new), target_dir);
+        let report = format_github(diagnostics, files, &suite.interner, prefix.as_deref());
+        if !report.is_empty() {
+            let _ = writeln!(io.stdout, "{report}");
+        }
+        let _ = writeln!(
+            io.stdout,
+            "{}",
+            format_summary(files.len(), counts, notes, elapsed, false)
+        );
+        return;
+    }
+
+    let rule_tags = matches!(opts.format, OutputFormat::Sarif | OutputFormat::Html).then(|| collect_rule_tags(suite));
+    let playground_json = (opts.format == OutputFormat::Html)
+        .then(|| build_playground_bundles(loaded, diagnostics, files, Some(target_dir)).to_json());
+    let options = ReportOptions {
+        show_snippets: opts.show_snippets,
+        rule_tags: rule_tags.as_ref(),
+        playground_bundles: playground_json.as_deref(),
+    };
+    let report = match opts.format {
+        OutputFormat::Json => format_json(diagnostics, files, &suite.interner),
+        OutputFormat::Sarif => format_sarif(diagnostics, files, &suite.interner, options),
+        OutputFormat::Html => format_html(diagnostics, files, &suite.interner, options),
+        OutputFormat::Text | OutputFormat::Github => unreachable!(),
+    };
+    let _ = writeln!(io.stdout, "{report}");
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

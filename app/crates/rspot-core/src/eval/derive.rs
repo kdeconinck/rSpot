@@ -540,20 +540,103 @@ fn finalize_derived_instance(
 ) -> Option<FactInstance> {
     let need_filter = !filter_passed && rule.filter.is_some();
     if !need_filter && rule.computed.is_empty() {
-        return Some(FactInstance {
-            fact_name: rule.output_fact.clone(),
-            source_id: left.source_id,
-            file_path: left.file_path.clone(),
-            file_dir: left.file_dir.clone(),
-            file_name: left.file_name.clone(),
-            file_ext: left.file_ext.clone(),
-            line: left.line,
-            end_line: left.end_line,
-            span: left.span,
-            fields: fields.into_iter().collect(),
-        });
+        return Some(build_fact_instance(&rule.output_fact, left, fields));
     }
 
+    let mut eval_values = with_left_meta_fields(&fields, left);
+    let empty_caps = BTreeMap::new();
+    let env = DerivedEvalEnv {
+        rule,
+        current_source,
+        left,
+        facts_by_source,
+        cache,
+        empty_caps: &empty_caps,
+    };
+
+    if need_filter
+        && let Some(filter) = &rule.filter
+        && !env.eval_filter(filter, &eval_values, errors)
+    {
+        return None;
+    }
+
+    for computed in &rule.computed {
+        let val = env.eval_computed(&computed.expr, &eval_values, errors)?;
+        eval_values.insert(computed.name.clone(), val.clone());
+        fields.insert(computed.name.clone(), val);
+    }
+
+    Some(build_fact_instance(&rule.output_fact, left, fields))
+}
+
+struct DerivedEvalEnv<'a> {
+    rule: &'a DerivedRule,
+    current_source: &'a str,
+    left: &'a FactInstance,
+    facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+    cache: &'a CrossFactCache,
+    empty_caps: &'a BTreeMap<String, crate::Span>,
+}
+
+impl<'a> DerivedEvalEnv<'a> {
+    fn ctx(&self, eval_values: &'a BTreeMap<String, Value>) -> EvalCtx<'a> {
+        EvalCtx {
+            captures: self.empty_caps,
+            values: Some(eval_values),
+            source: "",
+            ignore: IgnoreRules::default(),
+            patterns: &[],
+            cross_facts: Some(CrossFactCtx {
+                facts_by_source: self.facts_by_source,
+                current_source: self.current_source,
+                current_fact: self.left,
+                cache: self.cache,
+            }),
+        }
+    }
+
+    fn eval_filter(
+        &self,
+        filter: &WhereExpr,
+        eval_values: &BTreeMap<String, Value>,
+        errors: &mut Vec<EvalError>,
+    ) -> bool {
+        match filter.try_matches_with(self.ctx(eval_values)) {
+            Ok(passed) => passed,
+            Err(message) => {
+                self.push_error(message, errors);
+                false
+            }
+        }
+    }
+
+    fn eval_computed(
+        &self,
+        expr: &WhereExpr,
+        eval_values: &BTreeMap<String, Value>,
+        errors: &mut Vec<EvalError>,
+    ) -> Option<Value> {
+        match expr.eval_with(self.ctx(eval_values)) {
+            Ok(val) => Some(val),
+            Err(message) => {
+                self.push_error(message, errors);
+                None
+            }
+        }
+    }
+
+    fn push_error(&self, message: String, errors: &mut Vec<EvalError>) {
+        errors.push(EvalError::for_subject(
+            self.left.file_path.to_string(),
+            self.left.span,
+            format!("{}.{}", self.rule.output_source, self.rule.output_fact),
+            message,
+        ));
+    }
+}
+
+fn with_left_meta_fields(fields: &BTreeMap<String, Value>, left: &FactInstance) -> BTreeMap<String, Value> {
     let mut eval_values = fields.clone();
     for meta in META_FIELDS {
         if let Some(val) = left.get(meta) {
@@ -561,70 +644,12 @@ fn finalize_derived_instance(
         }
     }
 
-    if need_filter && let Some(filter) = &rule.filter {
-        let empty_caps = BTreeMap::new();
-        let ctx = EvalCtx {
-            captures: &empty_caps,
-            values: Some(&eval_values),
-            source: "",
-            ignore: IgnoreRules::default(),
-            patterns: &[],
-            cross_facts: Some(CrossFactCtx {
-                facts_by_source,
-                current_source,
-                current_fact: left,
-                cache,
-            }),
-        };
-        match filter.try_matches_with(ctx) {
-            Ok(true) => {}
-            Ok(false) => return None,
-            Err(message) => {
-                errors.push(EvalError::for_subject(
-                    left.file_path.to_string(),
-                    left.span,
-                    format!("{}.{}", rule.output_source, rule.output_fact),
-                    message,
-                ));
-                return None;
-            }
-        }
-    }
+    eval_values
+}
 
-    for computed in &rule.computed {
-        let empty_caps = BTreeMap::new();
-        let ctx = EvalCtx {
-            captures: &empty_caps,
-            values: Some(&eval_values),
-            source: "",
-            ignore: IgnoreRules::default(),
-            patterns: &[],
-            cross_facts: Some(CrossFactCtx {
-                facts_by_source,
-                current_source,
-                current_fact: left,
-                cache,
-            }),
-        };
-        match computed.expr.eval_with(ctx) {
-            Ok(val) => {
-                eval_values.insert(computed.name.clone(), val.clone());
-                fields.insert(computed.name.clone(), val);
-            }
-            Err(message) => {
-                errors.push(EvalError::for_subject(
-                    left.file_path.to_string(),
-                    left.span,
-                    format!("{}.{}", rule.output_source, rule.output_fact),
-                    message,
-                ));
-                return None;
-            }
-        }
-    }
-
-    Some(FactInstance {
-        fact_name: rule.output_fact.clone(),
+fn build_fact_instance(output_fact: &str, left: &FactInstance, fields: BTreeMap<String, Value>) -> FactInstance {
+    FactInstance {
+        fact_name: output_fact.to_string(),
         source_id: left.source_id,
         file_path: left.file_path.clone(),
         file_dir: left.file_dir.clone(),
@@ -634,7 +659,7 @@ fn finalize_derived_instance(
         end_line: left.end_line,
         span: left.span,
         fields: fields.into_iter().collect(),
-    })
+    }
 }
 
 fn extract_key_values(

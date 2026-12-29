@@ -78,122 +78,21 @@ fn evaluate_multi_outcome(
     interner: &Interner,
 ) -> TestOutcome {
     let mut sources = SourceTable::new();
-    let mut file_ids = Vec::with_capacity(test.files.len());
-
-    for file in &test.files {
-        file_ids.push(sources.add(file.path.as_str(), file.input.as_str()));
-    }
-
-    let mut diagnostics = Vec::new();
-    let mut errors = Vec::new();
-    let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
-    let has_cross_computed = plans.iter().any(SourcePlan::has_cross_computed);
-    let has_deferred_rules = plans
+    let file_ids: Vec<_> = test
+        .files
         .iter()
-        .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
-    let has_cross_source = has_cross_computed
-        || has_deferred_rules
-        || !rules.derives.is_empty()
-        || !rules.joins.is_empty()
-        || !rules.groups.is_empty()
-        || !rules.queries.is_empty()
-        || !rules.require_any.is_empty();
+        .map(|file| sources.add(file.path.as_str(), file.input.as_str()))
+        .collect();
 
-    for plan in plans {
-        let source_name = interner.resolve(plan.name).to_string();
-        let need_facts = !plan.unique_rules.is_empty() || has_cross_source;
-        let mut plan_facts = Vec::new();
+    let mut state = MultiEvalState::default();
+    let flags = CrossSourceFlags::detect(plans, rules);
 
-        for &source_id in &file_ids {
-            let file = sources.get(source_id);
+    state.evaluate_plans(plans, &sources, &file_ids, flags, interner);
+    state.evaluate_cross_source(plans, rules, flags, interner);
 
-            if !plan.matches_path(file.path()) {
-                continue;
-            }
-
-            match evaluate_source(plan, file) {
-                Ok(found) => diagnostics.extend(found),
-                Err(found) => errors.extend(found),
-            }
-
-            if need_facts {
-                match extract_facts(plan, file) {
-                    Ok(found) => plan_facts.extend(found),
-                    Err(found) => errors.extend(found),
-                }
-            }
-        }
-
-        if !has_cross_computed && !plan.unique_rules.is_empty() {
-            match evaluate_unique(plan, &plan_facts) {
-                Ok(found) => diagnostics.extend(found),
-                Err(found) => errors.extend(found),
-            }
-        }
-
-        facts_by_source.insert(source_name, plan_facts);
-    }
-
-    if let Some(cross_plan) = rules.cross_plan {
-        if !cross_plan.is_empty()
-            && let Err(found) = evaluate_cross_plan(cross_plan, plans, rules.derives, &mut facts_by_source)
-        {
-            errors.extend(found);
-        }
-    } else if !rules.derives.is_empty()
-        && let Err(found) = evaluate_derives(rules.derives, &mut facts_by_source)
-    {
-        errors.extend(found);
-    }
-
-    if has_cross_computed {
-        for plan in plans {
-            if !plan.unique_rules.is_empty() {
-                let source_name = interner.resolve(plan.name);
-                if let Some(plan_facts) = facts_by_source.get(source_name) {
-                    match evaluate_unique(plan, plan_facts) {
-                        Ok(found) => diagnostics.extend(found),
-                        Err(found) => errors.extend(found),
-                    }
-                }
-            }
-        }
-    }
-
-    if has_deferred_rules {
-        match evaluate_deferred_fact_rules(plans, interner, &facts_by_source) {
-            Ok(found) => diagnostics.extend(found),
-            Err(found) => errors.extend(found),
-        }
-    }
-
-    if !rules.joins.is_empty() {
-        match evaluate_joins(rules.joins, &facts_by_source) {
-            Ok(found) => diagnostics.extend(found),
-            Err(found) => errors.extend(found),
-        }
-    }
-
-    if !rules.groups.is_empty() {
-        match evaluate_groups(rules.groups, &facts_by_source) {
-            Ok(found) => diagnostics.extend(found),
-            Err(found) => errors.extend(found),
-        }
-    }
-
-    if !rules.queries.is_empty() {
-        match evaluate_queries(rules.queries, &facts_by_source) {
-            Ok(found) => diagnostics.extend(found),
-            Err(found) => errors.extend(found),
-        }
-    }
-
-    if !rules.require_any.is_empty() {
-        diagnostics.extend(evaluate_require_any(rules.require_any, &facts_by_source));
-    }
-
-    if !errors.is_empty() {
-        let formatted = errors
+    if !state.errors.is_empty() {
+        let formatted = state
+            .errors
             .iter()
             .map(|err| format!("{}: {}", err.display_subject(interner), err.message))
             .collect();
@@ -201,8 +100,170 @@ fn evaluate_multi_outcome(
         return TestOutcome::Failed(super::TestFailure::EvaluationFailed { errors: formatted });
     }
 
-    filter_suppressed_diagnostics(&mut diagnostics, plans, &sources, interner);
+    filter_suppressed_diagnostics(&mut state.diagnostics, plans, &sources, interner);
+    sort_diagnostics(&mut state.diagnostics, &sources, interner);
 
+    check_expect(&state.diagnostics, &sources, interner, &test.expect)
+}
+
+#[derive(Clone, Copy)]
+struct CrossSourceFlags {
+    has_cross_computed: bool,
+    has_deferred_rules: bool,
+    has_any: bool,
+}
+
+impl CrossSourceFlags {
+    fn detect(plans: &[SourcePlan], rules: CrossSourceRules<'_>) -> Self {
+        let has_cross_computed = plans.iter().any(SourcePlan::has_cross_computed);
+        let has_deferred_rules = plans
+            .iter()
+            .any(|plan| plan.fact_rules.iter().any(|rule| rule.deferred));
+        let has_any = has_cross_computed
+            || has_deferred_rules
+            || !rules.derives.is_empty()
+            || !rules.joins.is_empty()
+            || !rules.groups.is_empty()
+            || !rules.queries.is_empty()
+            || !rules.require_any.is_empty();
+
+        Self {
+            has_cross_computed,
+            has_deferred_rules,
+            has_any,
+        }
+    }
+}
+
+#[derive(Default)]
+struct MultiEvalState {
+    diagnostics: Vec<crate::Diagnostic>,
+    errors: Vec<crate::EvalError>,
+    facts_by_source: BTreeMap<String, Vec<FactInstance>>,
+}
+
+impl MultiEvalState {
+    fn record<T>(
+        &mut self,
+        result: Result<Vec<T>, Vec<crate::EvalError>>,
+        target: impl FnOnce(&mut Self) -> &mut Vec<T>,
+    ) {
+        match result {
+            Ok(found) => target(self).extend(found),
+            Err(found) => self.errors.extend(found),
+        }
+    }
+
+    fn evaluate_plans(
+        &mut self,
+        plans: &[SourcePlan],
+        sources: &SourceTable,
+        file_ids: &[crate::SourceId],
+        flags: CrossSourceFlags,
+        interner: &Interner,
+    ) {
+        for plan in plans {
+            let source_name = interner.resolve(plan.name).to_string();
+            let need_facts = !plan.unique_rules.is_empty() || flags.has_any;
+            let mut plan_facts = Vec::new();
+
+            for &source_id in file_ids {
+                let file = sources.get(source_id);
+
+                if !plan.matches_path(file.path()) {
+                    continue;
+                }
+
+                self.record(evaluate_source(plan, file), |state| &mut state.diagnostics);
+
+                if need_facts {
+                    match extract_facts(plan, file) {
+                        Ok(found) => plan_facts.extend(found),
+                        Err(found) => self.errors.extend(found),
+                    }
+                }
+            }
+
+            if !flags.has_cross_computed && !plan.unique_rules.is_empty() {
+                self.record(evaluate_unique(plan, &plan_facts), |state| &mut state.diagnostics);
+            }
+
+            self.facts_by_source.insert(source_name, plan_facts);
+        }
+    }
+
+    fn evaluate_cross_source(
+        &mut self,
+        plans: &[SourcePlan],
+        rules: CrossSourceRules<'_>,
+        flags: CrossSourceFlags,
+        interner: &Interner,
+    ) {
+        if let Some(cross_plan) = rules.cross_plan {
+            if !cross_plan.is_empty()
+                && let Err(found) = evaluate_cross_plan(cross_plan, plans, rules.derives, &mut self.facts_by_source)
+            {
+                self.errors.extend(found);
+            }
+        } else if !rules.derives.is_empty()
+            && let Err(found) = evaluate_derives(rules.derives, &mut self.facts_by_source)
+        {
+            self.errors.extend(found);
+        }
+
+        if flags.has_cross_computed {
+            self.evaluate_deferred_unique(plans, interner);
+        }
+
+        if flags.has_deferred_rules {
+            let result = evaluate_deferred_fact_rules(plans, interner, &self.facts_by_source);
+            self.record(result, |state| &mut state.diagnostics);
+        }
+
+        if !rules.joins.is_empty() {
+            self.record(evaluate_joins(rules.joins, &self.facts_by_source), |state| {
+                &mut state.diagnostics
+            });
+        }
+
+        if !rules.groups.is_empty() {
+            self.record(evaluate_groups(rules.groups, &self.facts_by_source), |state| {
+                &mut state.diagnostics
+            });
+        }
+
+        if !rules.queries.is_empty() {
+            self.record(evaluate_queries(rules.queries, &self.facts_by_source), |state| {
+                &mut state.diagnostics
+            });
+        }
+
+        if !rules.require_any.is_empty() {
+            self.diagnostics
+                .extend(evaluate_require_any(rules.require_any, &self.facts_by_source));
+        }
+    }
+
+    fn evaluate_deferred_unique(&mut self, plans: &[SourcePlan], interner: &Interner) {
+        for plan in plans {
+            if plan.unique_rules.is_empty() {
+                continue;
+            }
+
+            let source_name = interner.resolve(plan.name);
+            let Some(plan_facts) = self.facts_by_source.get(source_name) else {
+                continue;
+            };
+
+            match evaluate_unique(plan, plan_facts) {
+                Ok(found) => self.diagnostics.extend(found),
+                Err(found) => self.errors.extend(found),
+            }
+        }
+    }
+}
+
+fn sort_diagnostics(diagnostics: &mut [crate::Diagnostic], sources: &SourceTable, interner: &Interner) {
     diagnostics.sort_by(|a, b| {
         let key_a = a.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
         let key_b = b.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
@@ -210,8 +271,6 @@ fn evaluate_multi_outcome(
             .cmp(&key_b)
             .then_with(|| interner.resolve(a.rule_id).cmp(interner.resolve(b.rule_id)))
     });
-
-    check_expect(&diagnostics, &sources, interner, &test.expect)
 }
 
 #[cfg(test)]

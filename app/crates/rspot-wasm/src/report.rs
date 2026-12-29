@@ -59,58 +59,93 @@ pub(crate) fn debug(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn plan(
-    imports: &[ImportEntry],
-    defines: &[CompiledDefine],
-    file_sets: &[CompiledFileSet],
-    expansions: &[DefineExpansion],
-    plans: &[SourcePlan],
-    derives: &[DerivedRule],
-    cross_plan: &CrossEvalPlan,
-    joins: &[JoinRule],
-    groups: &[GroupRule],
-    queries: &[QueryRule],
-    require_any: &[RequireAnyRule],
-    interner: &Interner,
-) -> String {
-    let define_rows = defines.iter().map(|def| {
+pub(crate) struct PlanReport<'a> {
+    pub imports: &'a [ImportEntry],
+    pub defines: &'a [CompiledDefine],
+    pub file_sets: &'a [CompiledFileSet],
+    pub expansions: &'a [DefineExpansion],
+    pub plans: &'a [SourcePlan],
+    pub derives: &'a [DerivedRule],
+    pub cross_plan: &'a CrossEvalPlan,
+    pub joins: &'a [JoinRule],
+    pub groups: &'a [GroupRule],
+    pub queries: &'a [QueryRule],
+    pub require_any: &'a [RequireAnyRule],
+    pub interner: &'a Interner,
+}
+
+pub(crate) fn plan(report: &PlanReport<'_>) -> String {
+    object([
+        ("imports", plan_imports(report.imports)),
+        ("defines", plan_defines(report.defines)),
+        ("fileSets", plan_file_sets(report.file_sets)),
+        ("expansions", plan_expansions(report.expansions)),
+        ("sources", plan_sources(report.plans, report.interner)),
+        (
+            "crossPlan",
+            plan_cross_steps(report.cross_plan, report.plans, report.derives),
+        ),
+        ("uniqueRules", plan_unique_rules(report.plans, report.interner)),
+        ("joins", plan_joins(report.joins, report.interner)),
+        ("groups", plan_groups(report.groups, report.interner)),
+        ("queries", plan_queries(report.queries, report.interner)),
+        ("requireAny", plan_require_any(report.require_any, report.interner)),
+    ])
+}
+
+fn opt_string(text: Option<&str>) -> String {
+    text.map_or_else(|| "null".into(), string)
+}
+
+fn plan_defines(defines: &[CompiledDefine]) -> String {
+    array(defines.iter().map(|def| {
         object([
             ("name", string(&def.name)),
             ("params", array(def.params.iter().map(|param| string(param)))),
             ("body", string(&format_expr_ast(&def.body))),
         ])
-    });
-    let file_set_rows = file_sets.iter().map(|file_set| {
+    }))
+}
+
+fn plan_file_sets(file_sets: &[CompiledFileSet]) -> String {
+    array(file_sets.iter().map(|file_set| {
         object([
             ("name", string(&file_set.name)),
             ("includes", array(file_set.includes.iter().map(|glob| string(glob)))),
             ("excludes", array(file_set.excludes.iter().map(|glob| string(glob)))),
         ])
-    });
-    let expansion_rows = expansions.iter().map(|entry| {
+    }))
+}
+
+fn plan_expansions(expansions: &[DefineExpansion]) -> String {
+    array(expansions.iter().map(|entry| {
         object([
             ("kind", string(&entry.kind)),
             ("owner", string(&entry.owner)),
-            ("source", entry.source.as_deref().map_or_else(|| "null".into(), string)),
-            ("field", entry.field.as_deref().map_or_else(|| "null".into(), string)),
+            ("source", opt_string(entry.source.as_deref())),
+            ("field", opt_string(entry.field.as_deref())),
             ("original", string(&entry.original)),
             ("expanded", string(&entry.expanded)),
         ])
-    });
-    let import_rows = imports.iter().map(|entry| {
+    }))
+}
+
+fn plan_imports(imports: &[ImportEntry]) -> String {
+    array(imports.iter().map(|entry| {
         object([
             ("path", string(&entry.path)),
             ("imports", array(entry.imports.iter().map(|target| string(target)))),
         ])
-    });
-    let source_rows = plans.iter().map(|item| {
+    }))
+}
+
+fn plan_sources(plans: &[SourcePlan], interner: &Interner) -> String {
+    array(plans.iter().map(|item| {
         let ignored = object([
             ("comments", array(comment_markers(item).into_iter().map(|m| string(&m)))),
             ("strings", array(string_markers(item).into_iter().map(|m| string(&m)))),
             ("interpolations", item.interpolations.len().to_string()),
         ]);
-        let facts = array(item.facts.iter().map(plan_fact));
         let mut rules: Vec<String> = item.rules.iter().map(|rule| plan_forbid_rule(rule, interner)).collect();
         rules.extend(item.fact_rules.iter().map(|rule| plan_fact_rule(rule, interner)));
         let internal = object([
@@ -119,20 +154,20 @@ pub(crate) fn plan(
         ]);
         object([
             ("name", string(interner.resolve(item.name))),
-            (
-                "fileSet",
-                item.file_set.as_deref().map_or_else(|| "null".into(), string),
-            ),
+            ("fileSet", opt_string(item.file_set.as_deref())),
             ("includes", array(item.includes.iter().map(|glob| string(glob)))),
             ("excludes", array(item.excludes.iter().map(|glob| string(glob)))),
             ("presets", array(item.presets.iter().map(|name| string(name)))),
             ("ignored", ignored),
-            ("facts", facts),
+            ("facts", array(item.facts.iter().map(plan_fact))),
             ("rules", array(rules)),
             ("internal", internal),
         ])
-    });
-    let unique_rows = plans.iter().flat_map(|item| {
+    }))
+}
+
+fn plan_unique_rules(plans: &[SourcePlan], interner: &Interner) -> String {
+    array(plans.iter().flat_map(|item| {
         let source_name = interner.resolve(item.name);
         item.unique_rules.iter().map(move |rule| {
             object([
@@ -146,8 +181,11 @@ pub(crate) fn plan(
                 ("why", optional_template(rule.why.as_ref())),
             ])
         })
-    });
-    let cross_rows = cross_plan.steps.iter().enumerate().map(|(idx, step)| {
+    }))
+}
+
+fn plan_cross_steps(cross_plan: &CrossEvalPlan, plans: &[SourcePlan], derives: &[DerivedRule]) -> String {
+    array(cross_plan.steps.iter().enumerate().map(|(idx, step)| {
         let (kind, label, detail) = describe_cross_step(step, plans, derives);
         let deps = cross_plan
             .dependencies
@@ -165,8 +203,11 @@ pub(crate) fn plan(
             ("reason", string(&detail.reason)),
             ("dependencies", array(deps)),
         ])
-    });
-    let join_rows = joins.iter().map(|rule| {
+    }))
+}
+
+fn plan_joins(joins: &[JoinRule], interner: &Interner) -> String {
+    array(joins.iter().map(|rule| {
         let kind = match rule.kind {
             JoinKind::Require => "require",
             JoinKind::Forbid => "forbid",
@@ -185,8 +226,11 @@ pub(crate) fn plan(
             ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
             ("why", optional_template(rule.why.as_ref())),
         ])
-    });
-    let group_rows = groups.iter().map(|rule| {
+    }))
+}
+
+fn plan_groups(groups: &[GroupRule], interner: &Interner) -> String {
+    array(groups.iter().map(|rule| {
         object([
             ("ruleId", string(interner.resolve(rule.id))),
             ("severity", string(severity_label(rule.severity))),
@@ -199,8 +243,11 @@ pub(crate) fn plan(
             ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
             ("why", optional_template(rule.why.as_ref())),
         ])
-    });
-    let query_rows = queries.iter().map(|rule| {
+    }))
+}
+
+fn plan_queries(queries: &[QueryRule], interner: &Interner) -> String {
+    array(queries.iter().map(|rule| {
         object([
             ("ruleId", string(interner.resolve(rule.id))),
             ("severity", string(severity_label(rule.severity))),
@@ -210,8 +257,11 @@ pub(crate) fn plan(
             ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
             ("why", optional_template(rule.why.as_ref())),
         ])
-    });
-    let require_any_rows = require_any.iter().map(|rule| {
+    }))
+}
+
+fn plan_require_any(require_any: &[RequireAnyRule], interner: &Interner) -> String {
+    array(require_any.iter().map(|rule| {
         object([
             ("ruleId", string(interner.resolve(rule.id))),
             ("severity", string(severity_label(rule.severity))),
@@ -219,20 +269,7 @@ pub(crate) fn plan(
             ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
             ("why", optional_template(rule.why.as_ref())),
         ])
-    });
-    object([
-        ("imports", array(import_rows)),
-        ("defines", array(define_rows)),
-        ("fileSets", array(file_set_rows)),
-        ("expansions", array(expansion_rows)),
-        ("sources", array(source_rows)),
-        ("crossPlan", array(cross_rows)),
-        ("uniqueRules", array(unique_rows)),
-        ("joins", array(join_rows)),
-        ("groups", array(group_rows)),
-        ("queries", array(query_rows)),
-        ("requireAny", array(require_any_rows)),
-    ])
+    }))
 }
 
 pub(crate) fn inspect_all(

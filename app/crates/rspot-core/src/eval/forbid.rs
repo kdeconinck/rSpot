@@ -468,9 +468,16 @@ fn collect_matches(
             let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
 
             if let Some(inner) = &rule.inner_match {
-                matches.extend(collect_inner_matches(
-                    rule, inner, &state, outer_span, patterns, ignore, file, errors,
-                ));
+                let inner_ctx = InnerMatchCtx {
+                    rule,
+                    inner,
+                    outer_state: &state,
+                    outer_span,
+                    patterns,
+                    ignore,
+                    file,
+                };
+                matches.extend(collect_inner_matches(&inner_ctx, errors));
                 index = state.tok_idx;
                 continue;
             }
@@ -521,7 +528,6 @@ fn collect_matches(
     matches
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Span the diagnostic points to: the `report` capture when declared, otherwise the whole match.
 pub(crate) fn reported_span(rule: &ForbidRule, captures: &BTreeMap<String, Span>, outer_span: Span) -> Span {
     rule.report
@@ -530,16 +536,26 @@ pub(crate) fn reported_span(rule: &ForbidRule, captures: &BTreeMap<String, Span>
         .unwrap_or(outer_span)
 }
 
-fn collect_inner_matches(
-    rule: &ForbidRule,
-    inner: &crate::InnerMatch,
-    outer_state: &MatchState,
+struct InnerMatchCtx<'a> {
+    rule: &'a ForbidRule,
+    inner: &'a crate::InnerMatch,
+    outer_state: &'a MatchState,
     outer_span: Span,
-    patterns: &[RuleStep],
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
-    errors: &mut Vec<EvalError>,
-) -> Vec<RuleMatch> {
+    patterns: &'a [RuleStep],
+    ignore: IgnoreRules<'a>,
+    file: &'a SourceFile,
+}
+
+fn collect_inner_matches(ctx: &InnerMatchCtx<'_>, errors: &mut Vec<EvalError>) -> Vec<RuleMatch> {
+    let InnerMatchCtx {
+        rule,
+        inner,
+        outer_state,
+        outer_span,
+        patterns,
+        ignore,
+        file,
+    } = *ctx;
     let source = file.text();
     let scope_span = find_inner_scope_span(&outer_state.matched, outer_span, source);
     let inner_text = scope_span.slice(source);
@@ -786,7 +802,7 @@ impl<'a> StartFilter<'a> {
             return true;
         }
 
-        let len = token.span.len() as usize;
+        let len = token.span.len();
         if (literal_len_mask & (1u64 << len.min(63))) != 0 {
             let text = token.span.slice(ctx.source);
             for &(id, lit) in literals {
@@ -1002,7 +1018,7 @@ fn token_matches(ctx: MatchCtx<'_>, token: Token, expected_id: TokenId) -> bool 
     };
 
     if let TokenPattern::Literal(lit) = &expected_def.pattern
-        && (token.span.len() as usize != lit.len() || token.span.slice(ctx.source) != lit)
+        && (token.span.len() != lit.len() || token.span.slice(ctx.source) != lit)
     {
         return false;
     }

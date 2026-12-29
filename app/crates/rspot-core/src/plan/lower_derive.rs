@@ -11,7 +11,7 @@ use super::{
     ComputedField, DefineEnv, DerivedKeyPair, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, MessageTemplate,
     QueryRule, SourcePlan,
 };
-use crate::{DeriveRuleAst, DerivedJoinKind, FactRefAst, Interner, QueryRuleAst};
+use crate::{DeriveRuleAst, DerivedJoinKind, FactRefAst, Interner, QueryRuleAst, WhereExpr};
 
 const META_FIELDS: [&str; 9] = [
     "file.path",
@@ -243,7 +243,38 @@ fn lower_single_derive(
         ));
     }
 
+    let mut row_fields = init_join_row_fields(rule, &left_fields)?;
+    let on = lower_derive_key_pairs(rule, &left_fields, &right_fields)?;
+
+    for field in &right_fields {
+        row_fields.insert(format!("{}.{field}", rule.alias));
+    }
+
+    let span_meta = BTreeSet::from(["span".to_string(), format!("{}.span", rule.alias)]);
+    let body = lower_derive_body(rule, row_fields, &span_meta, defines)?;
+
+    Ok(DerivedRule {
+        output_source: rule.output.source_name.clone(),
+        output_fact: rule.output.fact_name.clone(),
+        left_source: rule.left.source_name.clone(),
+        left_fact: rule.left.fact_name.clone(),
+        kind: rule.kind,
+        right_source: rule.right.source_name.clone(),
+        right_fact: rule.right.fact_name.clone(),
+        alias: rule.alias.clone(),
+        on,
+        max_depth: rule.max_depth,
+        unions: Vec::new(),
+        filter: body.filter,
+        computed: body.computed,
+        right_fields: right_fields.into_iter().collect(),
+        fields: body.fields,
+    })
+}
+
+fn init_join_row_fields(rule: &DeriveRuleAst, left_fields: &BTreeSet<String>) -> Result<BTreeSet<String>, LowerError> {
     let mut row_fields = left_fields.clone();
+
     if rule.kind == DerivedJoinKind::Transitive {
         if left_fields.contains("depth") {
             return Err(LowerError::new(
@@ -269,7 +300,16 @@ fn lower_single_derive(
         row_fields.insert(matched_key);
     }
 
+    Ok(row_fields)
+}
+
+fn lower_derive_key_pairs(
+    rule: &DeriveRuleAst,
+    left_fields: &BTreeSet<String>,
+    right_fields: &BTreeSet<String>,
+) -> Result<Vec<DerivedKeyPair>, LowerError> {
     let mut on = Vec::with_capacity(rule.on.len());
+
     for pair in &rule.on {
         if !left_fields.contains(&pair.left.value) {
             return Err(LowerError::new(
@@ -295,72 +335,7 @@ fn lower_single_derive(
         });
     }
 
-    for field in &right_fields {
-        row_fields.insert(format!("{}.{field}", rule.alias));
-    }
-
-    let (tokens, patterns) = (HashMap::new(), HashMap::new());
-    let ctx = LowerCtx {
-        custom_tokens: &tokens,
-        pattern_indices: &patterns,
-        pattern_decls: &[],
-    };
-
-    let span_meta = BTreeSet::from(["span".to_string(), format!("{}.span", rule.alias)]);
-    let filter = match &rule.filter {
-        Some(expr) => {
-            let expr = defines.expand_expr(expr)?;
-            reject_scoped_pattern_ops(&expr)?;
-            reject_span_ordering(&expr, &span_meta)?;
-            Some(lower_expr(&expr, &row_fields, &ctx)?)
-        }
-        None => None,
-    };
-
-    let mut computed = Vec::with_capacity(rule.computed.len());
-    let mut output_fields = row_fields.clone();
-    for field in &rule.computed {
-        if output_fields.contains(&field.name) {
-            return Err(LowerError::new(
-                format!(
-                    "duplicate field '{}' on derived fact '{}.{}'",
-                    field.name, rule.output.source_name, rule.output.fact_name
-                ),
-                field.name_span,
-            ));
-        }
-        let expanded = defines.expand_expr(&field.expr)?;
-        reject_scoped_pattern_ops(&expanded)?;
-        reject_span_ordering(&expanded, &span_meta)?;
-        let expr = lower_expr(&expanded, &output_fields, &ctx)?;
-        output_fields.insert(field.name.clone());
-        computed.push(ComputedField {
-            name: field.name.clone(),
-            expr,
-        });
-    }
-
-    for meta in META_FIELDS {
-        output_fields.remove(meta);
-    }
-
-    Ok(DerivedRule {
-        output_source: rule.output.source_name.clone(),
-        output_fact: rule.output.fact_name.clone(),
-        left_source: rule.left.source_name.clone(),
-        left_fact: rule.left.fact_name.clone(),
-        kind: rule.kind,
-        right_source: rule.right.source_name.clone(),
-        right_fact: rule.right.fact_name.clone(),
-        alias: rule.alias.clone(),
-        on,
-        max_depth: rule.max_depth,
-        unions: Vec::new(),
-        filter,
-        computed,
-        right_fields: right_fields.into_iter().collect(),
-        fields: output_fields.into_iter().collect(),
-    })
+    Ok(on)
 }
 
 fn lower_union_derive(
@@ -371,88 +346,18 @@ fn lower_union_derive(
     interner: &Interner,
 ) -> Result<DerivedRule, LowerError> {
     let base_all = find_fact_fields(plans, lowered, interner, &rule.left)?;
-    let mut base_fields = base_all.clone();
-    for meta in META_FIELDS {
-        base_fields.remove(meta);
-    }
-
+    let base_fields = without_meta_fields(&base_all);
     let mut unions = Vec::with_capacity(rule.unions.len());
+
     for union_ref in &rule.unions {
-        let mut candidate = find_fact_fields(plans, lowered, interner, union_ref)?;
-        for meta in META_FIELDS {
-            candidate.remove(meta);
-        }
-
-        let missing: Vec<&str> = base_fields.difference(&candidate).map(String::as_str).collect();
-        let extra: Vec<&str> = candidate.difference(&base_fields).map(String::as_str).collect();
-        if !missing.is_empty() || !extra.is_empty() {
-            let mut details = Vec::new();
-            if !missing.is_empty() {
-                details.push(format!("missing [{}]", missing.join(", ")));
-            }
-            if !extra.is_empty() {
-                details.push(format!("extra [{}]", extra.join(", ")));
-            }
-            return Err(LowerError::new(
-                format!(
-                    "union input '{}.{}' does not match fields of '{}.{}': {}",
-                    union_ref.source_name,
-                    union_ref.fact_name,
-                    rule.left.source_name,
-                    rule.left.fact_name,
-                    details.join(", ")
-                ),
-                union_ref.span,
-            ));
-        }
-
+        let candidate_all = find_fact_fields(plans, lowered, interner, union_ref)?;
+        let candidate = without_meta_fields(&candidate_all);
+        check_union_fields_match(rule, union_ref, &base_fields, &candidate)?;
         unions.push((union_ref.source_name.clone(), union_ref.fact_name.clone()));
     }
 
-    let (tokens, patterns) = (HashMap::new(), HashMap::new());
-    let ctx = LowerCtx {
-        custom_tokens: &tokens,
-        pattern_indices: &patterns,
-        pattern_decls: &[],
-    };
-
     let span_meta = BTreeSet::from(["span".to_string()]);
-    let filter = match &rule.filter {
-        Some(expr) => {
-            let expr = defines.expand_expr(expr)?;
-            reject_scoped_pattern_ops(&expr)?;
-            reject_span_ordering(&expr, &span_meta)?;
-            Some(lower_expr(&expr, &base_all, &ctx)?)
-        }
-        None => None,
-    };
-
-    let mut computed = Vec::with_capacity(rule.computed.len());
-    let mut output_fields = base_all;
-    for field in &rule.computed {
-        if output_fields.contains(&field.name) {
-            return Err(LowerError::new(
-                format!(
-                    "duplicate field '{}' on derived fact '{}.{}'",
-                    field.name, rule.output.source_name, rule.output.fact_name
-                ),
-                field.name_span,
-            ));
-        }
-        let expanded = defines.expand_expr(&field.expr)?;
-        reject_scoped_pattern_ops(&expanded)?;
-        reject_span_ordering(&expanded, &span_meta)?;
-        let expr = lower_expr(&expanded, &output_fields, &ctx)?;
-        output_fields.insert(field.name.clone());
-        computed.push(ComputedField {
-            name: field.name.clone(),
-            expr,
-        });
-    }
-
-    for meta in META_FIELDS {
-        output_fields.remove(meta);
-    }
+    let body = lower_derive_body(rule, base_all, &span_meta, defines)?;
 
     Ok(DerivedRule {
         output_source: rule.output.source_name.clone(),
@@ -466,9 +371,114 @@ fn lower_union_derive(
         on: Vec::new(),
         max_depth: None,
         unions,
+        filter: body.filter,
+        computed: body.computed,
+        right_fields: Vec::new(),
+        fields: body.fields,
+    })
+}
+
+struct DeriveBody {
+    filter: Option<WhereExpr>,
+    computed: Vec<ComputedField>,
+    fields: Vec<String>,
+}
+
+fn without_meta_fields(fields: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut filtered = fields.clone();
+    for meta in META_FIELDS {
+        filtered.remove(meta);
+    }
+
+    filtered
+}
+
+fn check_union_fields_match(
+    rule: &DeriveRuleAst,
+    union_ref: &FactRefAst,
+    base_fields: &BTreeSet<String>,
+    candidate: &BTreeSet<String>,
+) -> Result<(), LowerError> {
+    let missing: Vec<&str> = base_fields.difference(candidate).map(String::as_str).collect();
+    let extra: Vec<&str> = candidate.difference(base_fields).map(String::as_str).collect();
+
+    if missing.is_empty() && extra.is_empty() {
+        return Ok(());
+    }
+
+    let mut details = Vec::new();
+    if !missing.is_empty() {
+        details.push(format!("missing [{}]", missing.join(", ")));
+    }
+    if !extra.is_empty() {
+        details.push(format!("extra [{}]", extra.join(", ")));
+    }
+
+    Err(LowerError::new(
+        format!(
+            "union input '{}.{}' does not match fields of '{}.{}': {}",
+            union_ref.source_name,
+            union_ref.fact_name,
+            rule.left.source_name,
+            rule.left.fact_name,
+            details.join(", ")
+        ),
+        union_ref.span,
+    ))
+}
+
+fn lower_derive_body(
+    rule: &DeriveRuleAst,
+    mut output_fields: BTreeSet<String>,
+    span_meta: &BTreeSet<String>,
+    defines: &DefineEnv,
+) -> Result<DeriveBody, LowerError> {
+    let (tokens, patterns) = (HashMap::new(), HashMap::new());
+    let ctx = LowerCtx {
+        custom_tokens: &tokens,
+        pattern_indices: &patterns,
+        pattern_decls: &[],
+    };
+
+    let filter = match &rule.filter {
+        Some(expr) => {
+            let expr = defines.expand_expr(expr)?;
+            reject_scoped_pattern_ops(&expr)?;
+            reject_span_ordering(&expr, span_meta)?;
+            Some(lower_expr(&expr, &output_fields, &ctx)?)
+        }
+        None => None,
+    };
+
+    let mut computed = Vec::with_capacity(rule.computed.len());
+    for field in &rule.computed {
+        if output_fields.contains(&field.name) {
+            return Err(LowerError::new(
+                format!(
+                    "duplicate field '{}' on derived fact '{}.{}'",
+                    field.name, rule.output.source_name, rule.output.fact_name
+                ),
+                field.name_span,
+            ));
+        }
+        let expanded = defines.expand_expr(&field.expr)?;
+        reject_scoped_pattern_ops(&expanded)?;
+        reject_span_ordering(&expanded, span_meta)?;
+        let expr = lower_expr(&expanded, &output_fields, &ctx)?;
+        output_fields.insert(field.name.clone());
+        computed.push(ComputedField {
+            name: field.name.clone(),
+            expr,
+        });
+    }
+
+    for meta in META_FIELDS {
+        output_fields.remove(meta);
+    }
+
+    Ok(DeriveBody {
         filter,
         computed,
-        right_fields: Vec::new(),
         fields: output_fields.into_iter().collect(),
     })
 }

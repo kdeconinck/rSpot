@@ -430,7 +430,7 @@ fn expand_definition_files(
             needed.insert(idx);
         }
     }
-    for (&(ref out_src, _), &idx) in &index.derive_files {
+    for ((out_src, _), &idx) in &index.derive_files {
         if eval_sources.contains(out_src) {
             needed.insert(idx);
         }
@@ -462,7 +462,7 @@ fn expand_definition_files(
         collect_file_source_refs(ast, &mut src_refs);
         for src_name in src_refs {
             add(index.source_files.get(&src_name).copied());
-            for (&(ref out_src, _), &idx) in &index.derive_files {
+            for ((out_src, _), &idx) in &index.derive_files {
                 if out_src == &src_name {
                     add(Some(idx));
                 }
@@ -924,13 +924,9 @@ fn relative_zip_path(from_file: &str, to_file: &str) -> String {
         .zip(to_dir.iter())
         .take_while(|(a, b)| a == b)
         .count();
-    let mut parts = Vec::new();
-    for _ in common..from_dir.len() {
-        parts.push("..");
-    }
-    for part in &to_parts[common..] {
-        parts.push(part);
-    }
+    let mut parts = Vec::with_capacity((from_dir.len() - common) + (to_parts.len() - common));
+    parts.extend(std::iter::repeat_n("..", from_dir.len() - common));
+    parts.extend(to_parts[common..].iter().copied());
     parts.join("/")
 }
 

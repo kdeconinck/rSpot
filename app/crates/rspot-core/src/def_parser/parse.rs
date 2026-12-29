@@ -107,6 +107,20 @@ enum ParsedRule {
     Unique(UniqueRuleAst),
 }
 
+#[derive(Default)]
+struct SourceBody {
+    presets: Vec<String>,
+    comments: Vec<CommentSpecAst>,
+    strings: Vec<StringSpecAst>,
+    interpolations: Vec<InterpSpecAst>,
+    token_decls: Vec<TokenDeclAst>,
+    pattern_decls: Vec<PatternDeclAst>,
+    fact_decls: Vec<FactDeclAst>,
+    rules: Vec<RuleAst>,
+    fact_rules: Vec<FactRuleAst>,
+    unique_rules: Vec<UniqueRuleAst>,
+}
+
 struct Parser<'a> {
     source: &'a str,
     tokens: &'a [DefToken],
@@ -188,32 +202,12 @@ impl<'a> Parser<'a> {
         self.expect_keyword("source")?;
         let name_token = self.expect_kind(DefTokenKind::Ident, "a source name")?;
         self.expect_keyword("from")?;
-        let (file_set, includes) = if self.peek().is_some_and(|token| token.kind == DefTokenKind::Ident) {
-            let set_token = self.expect_kind(DefTokenKind::Ident, "a file set name")?;
-            (
-                Some(LiteralAst {
-                    value: set_token.span.slice(self.source).to_string(),
-                    span: set_token.span,
-                }),
-                Vec::new(),
-            )
-        } else {
-            (None, self.parse_string_list("a file glob string")?)
-        };
+        let (file_set, includes) = self.parse_source_target()?;
         let excludes = self.parse_optional_excludes()?;
         self.expect_kind(DefTokenKind::OpenBrace, "'{'")?;
 
-        let mut comments = Vec::new();
-        let mut strings = Vec::new();
-        let mut interpolations = Vec::new();
-        let mut token_decls = Vec::new();
-        let mut pattern_decls = Vec::new();
-        let mut fact_decls = Vec::new();
-        let mut rules = Vec::new();
-        let mut fact_rules = Vec::new();
-        let mut unique_rules = Vec::new();
-        let mut presets = std::collections::BTreeSet::new();
-        let mut preset_names = Vec::new();
+        let mut body = SourceBody::default();
+        let mut seen_presets = std::collections::BTreeSet::new();
 
         while let Some(token) = self.peek() {
             if token.kind == DefTokenKind::CloseBrace {
@@ -221,45 +215,34 @@ impl<'a> Parser<'a> {
             }
 
             if self.peek_is_keyword("preset") {
-                self.expect_keyword("preset")?;
-                let name = self.expect_kind(DefTokenKind::Ident, "a language preset name")?;
-                let text = name.span.slice(self.source);
-                if !presets.insert(text) {
-                    return Err(DefParseError::new(format!("duplicate preset '{text}'"), name.span));
-                }
-                preset_names.push(text.to_string());
-                let preset = super::presets::expand(text, name.span)?;
-                comments.extend(preset.comments);
-                strings.extend(preset.strings);
-                interpolations.extend(preset.interpolations);
-                pattern_decls.extend(preset.pattern_decls);
+                self.parse_preset_directive(&mut seen_presets, &mut body)?;
                 continue;
             }
 
             if self.peek_is_keyword("ignore") {
-                self.parse_ignore(&mut comments, &mut strings, &mut interpolations)?;
+                self.parse_ignore(&mut body.comments, &mut body.strings, &mut body.interpolations)?;
                 continue;
             }
 
             if self.peek_is_keyword("token") {
-                token_decls.push(self.parse_token_decl()?);
+                body.token_decls.push(self.parse_token_decl()?);
                 continue;
             }
 
             if self.peek_is_keyword("pattern") {
-                pattern_decls.push(self.parse_pattern_decl()?);
+                body.pattern_decls.push(self.parse_pattern_decl()?);
                 continue;
             }
 
             if self.peek_is_keyword("fact") {
-                fact_decls.push(self.parse_fact_decl()?);
+                body.fact_decls.push(self.parse_fact_decl()?);
                 continue;
             }
 
             match self.parse_rule()? {
-                ParsedRule::Pattern(rule) => rules.push(rule),
-                ParsedRule::Fact(rule) => fact_rules.push(rule),
-                ParsedRule::Unique(rule) => unique_rules.push(rule),
+                ParsedRule::Pattern(rule) => body.rules.push(rule),
+                ParsedRule::Fact(rule) => body.fact_rules.push(rule),
+                ParsedRule::Unique(rule) => body.unique_rules.push(rule),
             }
         }
 
@@ -271,17 +254,56 @@ impl<'a> Parser<'a> {
             file_set,
             includes,
             excludes,
-            presets: preset_names,
-            comments,
-            strings,
-            interpolations,
-            token_decls,
-            pattern_decls,
-            fact_decls,
-            rules,
-            fact_rules,
-            unique_rules,
+            presets: body.presets,
+            comments: body.comments,
+            strings: body.strings,
+            interpolations: body.interpolations,
+            token_decls: body.token_decls,
+            pattern_decls: body.pattern_decls,
+            fact_decls: body.fact_decls,
+            rules: body.rules,
+            fact_rules: body.fact_rules,
+            unique_rules: body.unique_rules,
         })
+    }
+
+    fn parse_source_target(&mut self) -> Result<(Option<LiteralAst>, Vec<String>), DefParseError> {
+        if self.peek().is_some_and(|token| token.kind == DefTokenKind::Ident) {
+            let set_token = self.expect_kind(DefTokenKind::Ident, "a file set name")?;
+            let set_ref = LiteralAst {
+                value: set_token.span.slice(self.source).to_string(),
+                span: set_token.span,
+            };
+
+            return Ok((Some(set_ref), Vec::new()));
+        }
+
+        Ok((None, self.parse_string_list("a file glob string")?))
+    }
+
+    fn parse_preset_directive<'b>(
+        &mut self,
+        seen_presets: &mut std::collections::BTreeSet<&'b str>,
+        body: &mut SourceBody,
+    ) -> Result<(), DefParseError>
+    where
+        'a: 'b,
+    {
+        self.expect_keyword("preset")?;
+        let name = self.expect_kind(DefTokenKind::Ident, "a language preset name")?;
+        let text = name.span.slice(self.source);
+        if !seen_presets.insert(text) {
+            return Err(DefParseError::new(format!("duplicate preset '{text}'"), name.span));
+        }
+
+        body.presets.push(text.to_string());
+        let preset = super::presets::expand(text, name.span)?;
+        body.comments.extend(preset.comments);
+        body.strings.extend(preset.strings);
+        body.interpolations.extend(preset.interpolations);
+        body.pattern_decls.extend(preset.pattern_decls);
+
+        Ok(())
     }
 
     fn parse_fact_decl(&mut self) -> Result<FactDeclAst, DefParseError> {

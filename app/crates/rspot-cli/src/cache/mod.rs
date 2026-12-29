@@ -441,14 +441,13 @@ pub(super) fn hash128(bytes: &[u8]) -> Digest128 {
     let mut lo = 0xcbf29ce484222325u64 ^ bytes.len() as u64;
     let mut hi = 0x517cc1b727220a95u64 ^ (bytes.len() as u64).wrapping_mul(K0);
 
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let word = u64::from_le_bytes(chunk.try_into().expect("chunk has 8 bytes"));
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_le_bytes(*chunk);
         lo = (lo ^ word).wrapping_mul(K1).rotate_left(27);
         hi = hi.wrapping_add(word.wrapping_mul(K2)).rotate_left(31);
     }
 
-    let rem = chunks.remainder();
     if !rem.is_empty() {
         let mut tail = [0u8; 8];
         tail[..rem.len()].copy_from_slice(rem);

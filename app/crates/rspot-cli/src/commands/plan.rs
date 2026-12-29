@@ -91,20 +91,14 @@ fn render_header(def_name: &str, has_cross: bool, has_rules: bool, ctx: &RenderC
     let bold = Style::new().bold();
     let dim = Style::new().fg(Color::BrightBlack);
     let mut phases = vec!["1. Scan & extract"];
-    let mut next = 2;
     if has_cross {
-        phases.push(if next == 2 {
-            "2. Derive & compute"
-        } else {
-            "3. Derive & compute"
-        });
-        next += 1;
+        phases.push("2. Derive & compute");
     }
     if has_rules {
-        phases.push(if next == 2 {
-            "2. Cross-file rules"
-        } else {
+        phases.push(if has_cross {
             "3. Cross-file rules"
+        } else {
+            "2. Cross-file rules"
         });
     }
     let _ = writeln!(io.stdout, "{}", bold.paint(&format!("Plan for {def_name}"), ctx.color));

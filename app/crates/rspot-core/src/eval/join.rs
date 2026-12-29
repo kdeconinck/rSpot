@@ -31,104 +31,7 @@ pub fn evaluate_joins(
     let mut errors = Vec::new();
 
     for rule in join_rules {
-        let Some(left_all) = facts_by_source.get(&rule.left_source) else {
-            continue;
-        };
-        let empty = Vec::new();
-        let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
-
-        let mut left_facts: Vec<&FactInstance> = left_all
-            .iter()
-            .filter(|fact| fact.fact_name == rule.left_fact)
-            .collect();
-        left_facts.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
-
-        let exemptions = Exemptions::collect(rule, facts_by_source, &mut errors);
-        let same_kind = rule.left_source == rule.right_source && rule.left_fact == rule.right_fact;
-
-        let right = if rule.relation == JoinRelation::Matching {
-            let left_keys: Vec<Option<Vec<String>>> = left_facts
-                .iter()
-                .map(|fact| extract_key(fact, &rule.on, rule.id, &mut errors))
-                .collect();
-            let needed: HashSet<&[String]> = left_keys.iter().filter_map(|key| key.as_deref()).collect();
-            let matched_keys =
-                collect_matching_right_keys(&rule.right_fact, &rule.on, rule.id, right_all, &needed, &mut errors);
-            for (fact, maybe_key) in left_facts.into_iter().zip(left_keys) {
-                let Some(key) = maybe_key else {
-                    continue;
-                };
-                let matched = matched_keys.contains(&key);
-                let violated = match rule.kind {
-                    JoinKind::Require => !matched,
-                    JoinKind::Forbid => matched,
-                };
-                if !violated || exemptions.exempts(rule, fact, None, &mut errors) {
-                    continue;
-                }
-                let values = build_template_values(fact, None);
-                diagnostics.push(Diagnostic {
-                    rule_id: rule.id,
-                    severity: rule.severity,
-                    location: Some(crate::DiagnosticLocation {
-                        source: fact.source_id,
-                        span: fact.span,
-                    }),
-                    message: rule.message.render_values(&values),
-                    why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
-                });
-            }
-            continue;
-        } else {
-            RightFacts::collect(
-                rule.relation,
-                &rule.right_fact,
-                &rule.on,
-                rule.id,
-                right_all,
-                &mut errors,
-            )
-        };
-
-        for fact in left_facts {
-            let Some((matched, parent)) =
-                right.match_fact(rule.relation, &rule.on, rule.id, fact, same_kind, &mut errors)
-            else {
-                continue;
-            };
-            let violated = match rule.kind {
-                JoinKind::Require => !matched,
-                JoinKind::Forbid => matched,
-            };
-
-            if !violated {
-                continue;
-            }
-
-            let exposed_parent = (rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within)
-                .then_some(parent)
-                .flatten();
-
-            if exemptions.exempts(rule, fact, exposed_parent, &mut errors) {
-                continue;
-            }
-
-            let values = build_template_values(fact, exposed_parent);
-            diagnostics.push(Diagnostic {
-                rule_id: rule.id,
-                severity: rule.severity,
-                location: Some(crate::DiagnosticLocation {
-                    source: fact.source_id,
-                    span: fact.span,
-                }),
-                message: rule.message.render_values(&values),
-                why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
-            });
-        }
+        evaluate_join_rule(rule, facts_by_source, &mut diagnostics, &mut errors);
     }
 
     if !errors.is_empty() {
@@ -136,6 +39,130 @@ pub fn evaluate_joins(
     }
 
     Ok(diagnostics)
+}
+
+fn evaluate_join_rule(
+    rule: &JoinRule,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) {
+    let Some(left_all) = facts_by_source.get(&rule.left_source) else {
+        return;
+    };
+    let empty = Vec::new();
+    let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
+    let left_facts = sorted_left_facts(left_all, &rule.left_fact);
+    let exemptions = Exemptions::collect(rule, facts_by_source, errors);
+    let ctx = JoinRuleCtx {
+        rule,
+        right_all,
+        exemptions: &exemptions,
+    };
+
+    if rule.relation == JoinRelation::Matching {
+        evaluate_matching_join(&ctx, left_facts, diagnostics, errors);
+    } else {
+        evaluate_positional_join(&ctx, left_facts, diagnostics, errors);
+    }
+}
+
+struct JoinRuleCtx<'a> {
+    rule: &'a JoinRule,
+    right_all: &'a [FactInstance],
+    exemptions: &'a Exemptions<'a>,
+}
+
+fn sorted_left_facts<'a>(left_all: &'a [FactInstance], fact_name: &str) -> Vec<&'a FactInstance> {
+    let mut left_facts: Vec<&FactInstance> = left_all
+        .iter()
+        .filter(|fact| fact.fact_name == fact_name)
+        .collect();
+    left_facts.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
+
+    left_facts
+}
+
+fn evaluate_matching_join(
+    ctx: &JoinRuleCtx<'_>,
+    left_facts: Vec<&FactInstance>,
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) {
+    let rule = ctx.rule;
+    let left_keys: Vec<Option<Vec<String>>> = left_facts
+        .iter()
+        .map(|fact| extract_key(fact, &rule.on, rule.id, errors))
+        .collect();
+    let needed: HashSet<&[String]> = left_keys.iter().filter_map(|key| key.as_deref()).collect();
+    let matched_keys =
+        collect_matching_right_keys(&rule.right_fact, &rule.on, rule.id, ctx.right_all, &needed, errors);
+
+    for (fact, maybe_key) in left_facts.into_iter().zip(left_keys) {
+        let Some(key) = maybe_key else {
+            continue;
+        };
+        let matched = matched_keys.contains(&key);
+        if is_join_violated(rule.kind, matched) && !ctx.exemptions.exempts(rule, fact, None, errors) {
+            diagnostics.push(build_join_diagnostic(rule, fact, None));
+        }
+    }
+}
+
+fn evaluate_positional_join(
+    ctx: &JoinRuleCtx<'_>,
+    left_facts: Vec<&FactInstance>,
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) {
+    let rule = ctx.rule;
+    let same_kind = rule.left_source == rule.right_source && rule.left_fact == rule.right_fact;
+    let right = RightFacts::collect(rule.relation, &rule.right_fact, &rule.on, rule.id, ctx.right_all, errors);
+
+    for fact in left_facts {
+        let Some((matched, parent)) =
+            right.match_fact(rule.relation, &rule.on, rule.id, fact, same_kind, errors)
+        else {
+            continue;
+        };
+        if !is_join_violated(rule.kind, matched) {
+            continue;
+        }
+
+        let exposed_parent = (rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within)
+            .then_some(parent)
+            .flatten();
+
+        if !ctx.exemptions.exempts(rule, fact, exposed_parent, errors) {
+            diagnostics.push(build_join_diagnostic(rule, fact, exposed_parent));
+        }
+    }
+}
+
+fn is_join_violated(kind: JoinKind, matched: bool) -> bool {
+    match kind {
+        JoinKind::Require => !matched,
+        JoinKind::Forbid => matched,
+    }
+}
+
+fn build_join_diagnostic(rule: &JoinRule, fact: &FactInstance, parent: Option<&FactInstance>) -> Diagnostic {
+    let values = build_template_values(fact, parent);
+
+    Diagnostic {
+        rule_id: rule.id,
+        severity: rule.severity,
+        location: Some(crate::DiagnosticLocation {
+            source: fact.source_id,
+            span: fact.span,
+        }),
+        message: rule.message.render_values(&values),
+        why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+    }
 }
 
 /// Right-hand facts indexed for the relation a join rule or exemption uses.

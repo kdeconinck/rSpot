@@ -435,37 +435,12 @@ impl WhereExpr {
             Self::String(text) => Ok(Value::Str(text.clone())),
             Self::Int(num) => Ok(Value::Int(*num)),
             Self::Bool(flag) => Ok(Value::Bool(*flag)),
-            Self::Capture(name) => {
-                if let Some(val) = ctx.values.and_then(|map| map.get(name)) {
-                    return Ok(val.clone());
-                }
-
-                ctx.captures
-                    .get(name)
-                    .map(|span| Value::Str(span.slice(ctx.source).to_string()))
-                    .ok_or_else(|| format!("unbound capture '{name}'"))
-            }
+            Self::Capture(name) => eval_capture(name, ctx),
             Self::Not(inner) => Ok(Value::Bool(!inner.eval_with(ctx)?.into_bool()?)),
             Self::Compare { op, left, right } => {
-                let lhs = left.eval_with(ctx)?;
-                let rhs = right.eval_with(ctx)?;
-
-                eval_compare(*op, lhs, rhs).map(Value::Bool)
+                eval_compare(*op, left.eval_with(ctx)?, right.eval_with(ctx)?).map(Value::Bool)
             }
-            Self::In { value, items, negated } => {
-                let needle = value.eval_with(ctx)?;
-                let mut found = false;
-
-                for item in items {
-                    if eval_compare(CmpOp::Eq, needle.clone(), item.eval_with(ctx)?)? {
-                        found = true;
-
-                        break;
-                    }
-                }
-
-                Ok(Value::Bool(found != *negated))
-            }
+            Self::In { value, items, negated } => eval_in(value, items, *negated, ctx),
             Self::And(left, right) => {
                 if !left.eval_with(ctx)?.into_bool()? {
                     return Ok(Value::Bool(false));
@@ -498,107 +473,25 @@ impl WhereExpr {
                 tokens,
                 patterns,
                 negated,
-            } => {
-                let text = contains_target_text(&ctx, target)?;
-                let inner = strip_outer_delimiters(&text);
-                let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
-                let found = (0..stream.len()).any(|start| {
-                    let match_ctx = crate::eval::MatchCtx {
-                        tokens: stream.tokens(),
-                        token_defs: tokens,
-                        patterns,
-                        ignore: ctx.ignore,
-                        source: inner,
-                    };
-
-                    crate::eval::match_from(match_ctx, start, steps).is_some_and(|state| state.tok_idx > start)
-                });
-
-                Ok(Value::Bool(if *negated { !found } else { found }))
-            }
+            } => eval_contains(target, steps, tokens, patterns, *negated, ctx),
             Self::Count {
                 target,
                 steps,
                 tokens,
                 patterns,
-            } => {
-                let text = contains_target_text(&ctx, target)?;
-                let inner = strip_outer_delimiters(&text);
-                let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
-                let match_ctx = crate::eval::MatchCtx {
-                    tokens: stream.tokens(),
-                    token_defs: tokens,
-                    patterns,
-                    ignore: ctx.ignore,
-                    source: inner,
-                };
-                let mut count = 0i64;
-                let mut idx = 0;
-
-                while idx < stream.len() {
-                    if let Some(state) = crate::eval::match_from(match_ctx, idx, steps)
-                        && state.tok_idx > idx
-                    {
-                        count += 1;
-                        idx = state.tok_idx;
-                        continue;
-                    }
-
-                    idx += 1;
-                }
-
-                Ok(Value::Int(count))
-            }
+            } => eval_count(target, steps, tokens, patterns, ctx),
             Self::Quantify {
                 kind,
                 var,
                 target,
                 separator,
                 predicate,
-            } => {
-                let text = contains_target_text(&ctx, target)?;
-                let items = split_top_level(&text, separator, ctx.ignore);
-                let mut scoped_values = ctx.values.cloned().unwrap_or_default();
-
-                for item in items {
-                    scoped_values.insert(var.clone(), Value::Str(item.to_string()));
-                    let item_ctx = EvalCtx {
-                        captures: ctx.captures,
-                        values: Some(&scoped_values),
-                        source: ctx.source,
-                        ignore: ctx.ignore,
-                        patterns: ctx.patterns,
-                        cross_facts: ctx.cross_facts,
-                    };
-                    let matched = predicate.eval_with(item_ctx)?.into_bool()?;
-
-                    match kind {
-                        QuantifierKind::All if !matched => return Ok(Value::Bool(false)),
-                        QuantifierKind::Any if matched => return Ok(Value::Bool(true)),
-                        QuantifierKind::None if matched => return Ok(Value::Bool(false)),
-                        _ => {}
-                    }
-                }
-
-                Ok(Value::Bool(!matches!(kind, QuantifierKind::Any)))
-            }
+            } => eval_quantify(*kind, var, target, separator, predicate, ctx),
             Self::Item {
                 target,
                 separator,
                 index,
-            } => {
-                let text = contains_target_text(&ctx, target)?;
-                let idx = match index.eval_with(ctx)? {
-                    Value::Int(num) => num,
-                    Value::IntText(raw) => parse_int_value(&raw)?,
-                    other => return Err(format!("item requires an integer index, got '{other:?}'")),
-                };
-                let items = split_top_level(&text, separator, ctx.ignore);
-                let resolved = if idx < 0 { idx + items.len() as i64 } else { idx };
-                let item = usize::try_from(resolved).ok().and_then(|pos| items.get(pos)).copied();
-
-                Ok(Value::Str(item.unwrap_or_default().to_string()))
-            }
+            } => eval_item(target, separator, index, ctx),
             Self::ItemCount { target, separator } => {
                 let text = contains_target_text(&ctx, target)?;
                 let count = split_top_level(&text, separator, ctx.ignore).len() as i64;
@@ -609,27 +502,8 @@ impl WhereExpr {
             Self::CountFact { query } => crate::eval::eval_cross_fact_count(query, &ctx),
             Self::SumFact { query, field, .. } => crate::eval::eval_cross_fact_sum(query, field, &ctx),
             Self::LookupFact { query, field, .. } => crate::eval::eval_cross_fact_lookup(query, field, &ctx),
-            Self::Concat(left, right) => match (left.eval_with(ctx)?, right.eval_with(ctx)?) {
-                (Value::Str(lhs), Value::Str(rhs))
-                | (Value::IntText(lhs), Value::Str(rhs))
-                | (Value::Str(lhs), Value::IntText(rhs)) => Ok(Value::Str(format!("{lhs}{rhs}"))),
-                (Value::Int(lhs), Value::Int(rhs)) => checked_add(lhs, rhs),
-                (Value::IntText(lhs), Value::Int(rhs)) => checked_add(parse_int_value(&lhs)?, rhs),
-                (Value::Int(lhs), Value::IntText(rhs)) => checked_add(lhs, parse_int_value(&rhs)?),
-                (Value::IntText(lhs), Value::IntText(rhs)) => {
-                    checked_add(parse_int_value(&lhs)?, parse_int_value(&rhs)?)
-                }
-                (lhs, rhs) => Err(format!("cannot apply '+' to '{lhs:?}' and '{rhs:?}'")),
-            },
-            Self::Sub(left, right) => match (left.eval_with(ctx)?, right.eval_with(ctx)?) {
-                (Value::Int(lhs), Value::Int(rhs)) => checked_sub(lhs, rhs),
-                (Value::IntText(lhs), Value::Int(rhs)) => checked_sub(parse_int_value(&lhs)?, rhs),
-                (Value::Int(lhs), Value::IntText(rhs)) => checked_sub(lhs, parse_int_value(&rhs)?),
-                (Value::IntText(lhs), Value::IntText(rhs)) => {
-                    checked_sub(parse_int_value(&lhs)?, parse_int_value(&rhs)?)
-                }
-                (lhs, rhs) => Err(format!("cannot apply '-' to '{lhs:?}' and '{rhs:?}'")),
-            },
+            Self::Concat(left, right) => eval_concat(left.eval_with(ctx)?, right.eval_with(ctx)?),
+            Self::Sub(left, right) => eval_sub(left.eval_with(ctx)?, right.eval_with(ctx)?),
             Self::Format(template) => {
                 let values = template_values(&ctx);
                 template.try_render_values(&values).map(Value::Str)
@@ -642,6 +516,164 @@ impl WhereExpr {
                 crate::eval::eval_resolve(&input, query, &ctx)
             }
         }
+    }
+}
+
+fn eval_capture(name: &str, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    if let Some(val) = ctx.values.and_then(|map| map.get(name)) {
+        return Ok(val.clone());
+    }
+
+    ctx.captures
+        .get(name)
+        .map(|span| Value::Str(span.slice(ctx.source).to_string()))
+        .ok_or_else(|| format!("unbound capture '{name}'"))
+}
+
+fn eval_in(value: &WhereExpr, items: &[WhereExpr], negated: bool, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let needle = value.eval_with(ctx)?;
+    let mut found = false;
+
+    for item in items {
+        if eval_compare(CmpOp::Eq, needle.clone(), item.eval_with(ctx)?)? {
+            found = true;
+            break;
+        }
+    }
+
+    Ok(Value::Bool(found != negated))
+}
+
+fn eval_contains(
+    target: &str,
+    steps: &[RuleStep],
+    tokens: &[TokenDef],
+    patterns: &[RuleStep],
+    negated: bool,
+    ctx: EvalCtx<'_>,
+) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let inner = strip_outer_delimiters(&text);
+    let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
+    let found = (0..stream.len()).any(|start| {
+        let match_ctx = crate::eval::MatchCtx {
+            tokens: stream.tokens(),
+            token_defs: tokens,
+            patterns,
+            ignore: ctx.ignore,
+            source: inner,
+        };
+
+        crate::eval::match_from(match_ctx, start, steps).is_some_and(|state| state.tok_idx > start)
+    });
+
+    Ok(Value::Bool(if negated { !found } else { found }))
+}
+
+fn eval_count(
+    target: &str,
+    steps: &[RuleStep],
+    tokens: &[TokenDef],
+    patterns: &[RuleStep],
+    ctx: EvalCtx<'_>,
+) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let inner = strip_outer_delimiters(&text);
+    let stream = lex_literals_ignoring(inner, tokens, ctx.ignore);
+    let match_ctx = crate::eval::MatchCtx {
+        tokens: stream.tokens(),
+        token_defs: tokens,
+        patterns,
+        ignore: ctx.ignore,
+        source: inner,
+    };
+    let mut count = 0i64;
+    let mut idx = 0;
+
+    while idx < stream.len() {
+        if let Some(state) = crate::eval::match_from(match_ctx, idx, steps)
+            && state.tok_idx > idx
+        {
+            count += 1;
+            idx = state.tok_idx;
+            continue;
+        }
+
+        idx += 1;
+    }
+
+    Ok(Value::Int(count))
+}
+
+fn eval_quantify(
+    kind: QuantifierKind,
+    var: &str,
+    target: &str,
+    separator: &str,
+    predicate: &WhereExpr,
+    ctx: EvalCtx<'_>,
+) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let items = split_top_level(&text, separator, ctx.ignore);
+    let mut scoped_values = ctx.values.cloned().unwrap_or_default();
+
+    for item in items {
+        scoped_values.insert(var.to_string(), Value::Str(item.to_string()));
+        let item_ctx = EvalCtx {
+            captures: ctx.captures,
+            values: Some(&scoped_values),
+            source: ctx.source,
+            ignore: ctx.ignore,
+            patterns: ctx.patterns,
+            cross_facts: ctx.cross_facts,
+        };
+        let matched = predicate.eval_with(item_ctx)?.into_bool()?;
+
+        match kind {
+            QuantifierKind::All if !matched => return Ok(Value::Bool(false)),
+            QuantifierKind::Any if matched => return Ok(Value::Bool(true)),
+            QuantifierKind::None if matched => return Ok(Value::Bool(false)),
+            _ => {}
+        }
+    }
+
+    Ok(Value::Bool(!matches!(kind, QuantifierKind::Any)))
+}
+
+fn eval_item(target: &str, separator: &str, index: &WhereExpr, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let idx = match index.eval_with(ctx)? {
+        Value::Int(num) => num,
+        Value::IntText(raw) => parse_int_value(&raw)?,
+        other => return Err(format!("item requires an integer index, got '{other:?}'")),
+    };
+    let items = split_top_level(&text, separator, ctx.ignore);
+    let resolved = if idx < 0 { idx + items.len() as i64 } else { idx };
+    let item = usize::try_from(resolved).ok().and_then(|pos| items.get(pos)).copied();
+
+    Ok(Value::Str(item.unwrap_or_default().to_string()))
+}
+
+fn eval_concat(left: Value, right: Value) -> Result<Value, String> {
+    match (left, right) {
+        (Value::Str(lhs), Value::Str(rhs))
+        | (Value::IntText(lhs), Value::Str(rhs))
+        | (Value::Str(lhs), Value::IntText(rhs)) => Ok(Value::Str(format!("{lhs}{rhs}"))),
+        (Value::Int(lhs), Value::Int(rhs)) => checked_add(lhs, rhs),
+        (Value::IntText(lhs), Value::Int(rhs)) => checked_add(parse_int_value(&lhs)?, rhs),
+        (Value::Int(lhs), Value::IntText(rhs)) => checked_add(lhs, parse_int_value(&rhs)?),
+        (Value::IntText(lhs), Value::IntText(rhs)) => checked_add(parse_int_value(&lhs)?, parse_int_value(&rhs)?),
+        (lhs, rhs) => Err(format!("cannot apply '+' to '{lhs:?}' and '{rhs:?}'")),
+    }
+}
+
+fn eval_sub(left: Value, right: Value) -> Result<Value, String> {
+    match (left, right) {
+        (Value::Int(lhs), Value::Int(rhs)) => checked_sub(lhs, rhs),
+        (Value::IntText(lhs), Value::Int(rhs)) => checked_sub(parse_int_value(&lhs)?, rhs),
+        (Value::Int(lhs), Value::IntText(rhs)) => checked_sub(lhs, parse_int_value(&rhs)?),
+        (Value::IntText(lhs), Value::IntText(rhs)) => checked_sub(parse_int_value(&lhs)?, parse_int_value(&rhs)?),
+        (lhs, rhs) => Err(format!("cannot apply '-' to '{lhs:?}' and '{rhs:?}'")),
     }
 }
 
@@ -983,7 +1015,7 @@ warn LONG_BLOCK
         let parsed = parse_definition_file(def).unwrap();
         let mut interner = Interner::new();
         let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
-        let queries = lower_query_rules(&parsed.query_rules, &[plan.clone()], &[], &mut interner).unwrap();
+        let queries = lower_query_rules(&parsed.query_rules, std::slice::from_ref(&plan), &[], &mut interner).unwrap();
         let mut sources = SourceTable::new();
         let id = sources.add("a.code", "fn short {\n}\nfn long {\n  a\n  b\n}\n");
         let facts = BTreeMap::from([("Code".to_string(), extract_facts(&plan, sources.get(id)).unwrap())]);
