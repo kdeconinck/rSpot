@@ -387,7 +387,7 @@ error BAD_ROUTE_SERVICE
     out of range).
   - `item_count(<target>, "<sep>")` returns the count of non-empty top-level items as an integer.
 - Cross-fact lookup & expansion: `exists`, `count(<relation> ...)`, `lookup(...)`, and bounded `resolve(...)`
-  (see [`fact` & `for each`](#2-fact--for-each-structured-extraction--rules)). `format` and `resolve` remain valid
+  (see [`fact` & `for each`](#2-fact-for-each-structured-extraction-rules)). `format` and `resolve` remain valid
   capture names when not followed by `(`.
 - Group counting (in `group` rule `where` clauses only): `count()` and `count(Source.Fact)`.
 
