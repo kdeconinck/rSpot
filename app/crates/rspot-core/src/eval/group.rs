@@ -10,9 +10,9 @@ use super::{EvalError, FactInstance};
 use crate::{Diagnostic, EvalCtx, GroupCountRef, GroupRule, IgnoreRules, Value};
 
 /// Representative fact and member count for one composite key group.
-struct FactGroup<'a> {
-    representative: &'a FactInstance,
-    count: i64,
+pub(super) struct FactGroup<'a> {
+    pub(super) representative: &'a FactInstance,
+    pub(super) count: i64,
 }
 
 /// Evaluates all `group_rules` after every referenced source has finished extracting its facts.
@@ -80,7 +80,7 @@ pub fn evaluate_groups(
     Ok(diagnostics)
 }
 
-fn build_groups<'a>(
+pub(super) fn build_groups<'a>(
     rule: &GroupRule,
     facts: &[&'a FactInstance],
     errors: &mut Vec<EvalError>,
@@ -104,7 +104,7 @@ fn build_groups<'a>(
     groups
 }
 
-fn collect_secondary_counts(
+pub(super) fn collect_secondary_counts(
     count_refs: &[GroupCountRef],
     by: &[String],
     rule_id: crate::Symbol,
@@ -158,7 +158,7 @@ fn extract_key(
     (key.len() == fields.len()).then_some(key)
 }
 
-fn build_group_values(
+pub(super) fn build_group_values(
     rule: &GroupRule,
     representative: &FactInstance,
     left_count: i64,

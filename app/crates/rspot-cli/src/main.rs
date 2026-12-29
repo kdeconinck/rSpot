@@ -17,7 +17,7 @@ mod snippet;
 use std::io;
 use std::process::ExitCode;
 
-use commands::{AnalyzeCommand, InspectCommand, ParseCommand, TestCommand, TokenizeCommand};
+use commands::{AnalyzeCommand, InspectCommand, ParseCommand, PlanCommand, TestCommand, TokenizeCommand};
 use rspot_ansi::AnsiMode;
 use rspot_cmd::{CommandIo, Router, parse_args};
 
@@ -52,6 +52,7 @@ fn build_router() -> Router {
     Router::new("rspot", "Fast, declarative, multi-language static analysis.")
         .register(AnalyzeCommand)
         .register(TestCommand)
+        .register(PlanCommand)
         .register(TokenizeCommand)
         .register(ParseCommand)
         .register(InspectCommand)

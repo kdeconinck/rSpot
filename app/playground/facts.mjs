@@ -71,3 +71,109 @@ export function renderFactCards(container, data, context) {
   container.append(canvas);
   return facts.length;
 }
+
+function renderUniqueSection(container, buckets, query) {
+  const visible = buckets.filter(item => includesQuery(item, query));
+  if (!visible.length) return 0;
+  const section = dom("section", undefined, "plan-section");
+  const heading = dom("div", undefined, "plan-heading");
+  heading.append(dom("h3", "Unique buckets"), dom("span", String(visible.length), "count"));
+  section.append(heading);
+  for (const bucket of visible) {
+    const node = dom("div", undefined, "plan-card");
+    const key = bucket.keyFields.map((field, idx) => `${field}=${bucket.key[idx]}`).join(", ");
+    const status = bucket.duplicates.length ? `${bucket.duplicates.length} dup` : "unique";
+    const title = dom("div", undefined, "plan-title");
+    title.append(dom("span", status, `plan-badge${bucket.duplicates.length ? " warn" : ""}`),
+      dom("strong", `${bucket.ruleId} [${key}]`));
+    node.append(title);
+    const chips = dom("div", undefined, "plan-chips");
+    chips.append(dom("span", `kept: ${bucket.kept.path}:${bucket.kept.line}`, "field-chip"));
+    for (const dup of bucket.duplicates) {
+      chips.append(dom("span", `dup: ${dup.path}:${dup.line}`, "field-chip"));
+    }
+    node.append(chips);
+    section.append(node);
+  }
+  container.append(section);
+  return visible.length;
+}
+
+function renderGroupSection(container, groups, query) {
+  const visible = groups.filter(item => includesQuery(item, query));
+  if (!visible.length) return 0;
+  const section = dom("section", undefined, "plan-section");
+  const heading = dom("div", undefined, "plan-heading");
+  heading.append(dom("h3", "Group traces"), dom("span", String(visible.length), "count"));
+  section.append(heading);
+  for (const group of visible) {
+    const node = dom("div", undefined, "plan-card");
+    const key = group.by.map((field, idx) => `${field}=${group.key[idx]}`).join(", ");
+    const title = dom("div", undefined, "plan-title");
+    title.append(dom("span", group.violated ? "violated" : "ok", `plan-badge${group.violated ? " warn" : ""}`),
+      dom("strong", `${group.ruleId} [${key}] · count=${group.count}`));
+    node.append(title);
+    const chips = dom("div", undefined, "plan-chips");
+    for (const sec of group.secondaryCounts) {
+      chips.append(dom("span", `count(${sec.target})=${sec.count}`, "field-chip"));
+    }
+    chips.append(dom("span", `rep: ${group.representative.path}:${group.representative.line}`, "field-chip"));
+    node.append(chips);
+    section.append(node);
+  }
+  container.append(section);
+  return visible.length;
+}
+
+function renderJoinSection(container, joins, query) {
+  const visible = joins.filter(item => includesQuery(item, query));
+  if (!visible.length) return 0;
+  const section = dom("section", undefined, "plan-section");
+  const heading = dom("div", undefined, "plan-heading");
+  heading.append(dom("h3", "Join traces"), dom("span", String(visible.length), "count"));
+  section.append(heading);
+  for (const trace of visible) {
+    const node = dom("div", undefined, "plan-card");
+    const title = dom("div", undefined, "plan-title");
+    title.append(dom("span", trace.kind, "plan-badge"),
+      dom("strong", `${trace.ruleId}: ${trace.left} ${trace.relation} ${trace.right}`));
+    node.append(title);
+    const chips = dom("div", undefined, "plan-chips");
+    for (const entry of trace.entries) {
+      const outcome = entry.exemptedBy ? `exempted (${entry.exemptedBy})` : entry.violated ? "violated" : "ok";
+      const parent = entry.parent ? ` parent=${entry.parent.name}:${entry.parent.line}` : "";
+      chips.append(dom("span", `${entry.left.path}:${entry.left.line} matched=${entry.matched} ${outcome}${parent}`,
+        "field-chip"));
+    }
+    node.append(chips);
+    section.append(node);
+  }
+  container.append(section);
+  return visible.length;
+}
+
+/** Renders workspace-wide facts (including derived and transitive facts) and cross-file rule traces. */
+export function renderWorkspaceFacts(container, data, context) {
+  if (context.mode === "raw") {
+    container.append(dom("pre", JSON.stringify(data, null, 2), "json-output"));
+    return;
+  }
+  let count = 0;
+  for (const { source, data: facts } of data.facts) {
+    const visible = facts.filter(item => includesQuery(item, context.query));
+    if (!visible.length) continue;
+    const group = dom("div", undefined, "source-group");
+    group.append(dom("strong", source), dom("span", `workspace · ${visible.length} fact(s)`));
+    container.append(group);
+    count += renderFactCards(container, visible, context);
+  }
+  count += renderUniqueSection(container, data.unique, context.query);
+  count += renderGroupSection(container, data.groups, context.query);
+  count += renderJoinSection(container, data.joins, context.query);
+  if (!count) {
+    const empty = dom("div", undefined, "empty-state");
+    empty.append(dom("div", "⌕", "empty-icon"), dom("h3", "No matching facts or traces"),
+      dom("p", "Add a fact, derive, unique, group, or join rule to inspect workspace records."));
+    container.append(empty);
+  }
+}

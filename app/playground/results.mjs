@@ -12,6 +12,9 @@ function tokenResults(container, data, context) {
   const definitions = new Map(data.definitions.map(item => [item.id, item.pattern]));
   const rows = data.tokens.map(item => ({ ...item, pattern: definitions.get(item.id) }));
   rows.push(...data.unknown.map(span => ({ span, pattern: "Unknown", text: spanText(context.file, span) })));
+  if (context.showIgnored && data.ignored?.length) {
+    rows.push(...data.ignored.map(item => ({ span: item.span, pattern: `Ignored ${item.kind}`, text: item.text })));
+  }
   rows.sort((a, b) => a.span.start - b.span.start);
   const visible = rows.filter(row => includesQuery(row, context.query));
   if (!visible.length) return 0;
@@ -37,7 +40,39 @@ function matchResults(container, data, context) {
   for (const match of matches) {
     const node = dom("details", undefined, "match-tree");
     node.open = true;
-    const summary = dom("summary", `${match.ruleId}  ·  ${byteRange(match.span)}`);
+    const tags = [];
+    if (match.isInner) tags.push("inner");
+    if (match.wherePassed === true) tags.push("where: pass");
+    if (match.wherePassed === false) tags.push("where: fail");
+    const suffix = tags.length ? `  [${tags.join(", ")}]` : "";
+    const summary = dom("summary", `${match.ruleId}  ·  ${byteRange(match.span)}${suffix}`);
+    summary.append(spanLink("↗", { path: context.file.path, span: match.span }, context));
+    node.append(summary);
+    const children = dom("div", undefined, "tree-children");
+    const target = span => ({ path: context.file.path, span });
+    if (match.reportCapture) {
+      children.append(matchLeaf(`report ${match.reportCapture}`, `outer ${byteRange(match.outerSpan)}`,
+        target(match.outerSpan), context));
+    }
+    children.append(dom("p", "Named captures", "tree-section"));
+    for (const [name, span] of Object.entries(match.captures)) {
+      children.append(matchLeaf(`capture ${name}`, spanText(context.file, span), target(span), context));
+    }
+    children.append(dom("p", "Matched token sequence", "tree-section"));
+    for (const step of match.steps) {
+      const label = step.kind === "skip" ? `skip ${step.tokenCount} token(s)` : `token #${step.id}`;
+      children.append(matchLeaf(label, spanText(context.file, step.span), target(step.span), context));
+    }
+    node.append(children);
+    container.append(node);
+  }
+  const factMatches = (data.factMatches ?? []).filter(item => includesQuery({ ...item,
+    text: spanText(context.file, item.span) }, context.query));
+  for (const match of factMatches) {
+    const node = dom("details", undefined, "match-tree");
+    node.open = true;
+    const tag = match.isInner ? "  [inner]" : "";
+    const summary = dom("summary", `fact ${match.factName}  ·  ${byteRange(match.span)}${tag}`);
     summary.append(spanLink("↗", { path: context.file.path, span: match.span }, context));
     node.append(summary);
     const children = dom("div", undefined, "tree-children");
@@ -54,7 +89,7 @@ function matchResults(container, data, context) {
     node.append(children);
     container.append(node);
   }
-  return matches.length;
+  return matches.length + factMatches.length;
 }
 
 /** Renders one or more matching source plans using the active file and engine byte spans. */

@@ -67,6 +67,7 @@ test("parse_captured_pattern_returns_match_steps_and_capture_spans", () => {
   // Assert.
   assert.deepEqual(response.result[0].data.matches, [{
     ruleId: "NO_TODO", severity: "warn", span: { start: 0, end: 4 },
+    outerSpan: { start: 0, end: 4 }, reportCapture: null, wherePassed: null, isInner: false,
     captures: { name: { start: 0, end: 4 } },
     steps: [{ kind: "token", id: 1, span: { start: 0, end: 4 } }],
   }]);

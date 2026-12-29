@@ -41,7 +41,10 @@ export async function createPlaygroundEngine(bytes) {
     worker.terminate();
     return createEngine(bytes);
   }
-  return Object.fromEntries(["analyze", "tokenize", "parse", "inspect", "test"].map(operation => [operation,
-    (definition, files) => request({ operation, definition, files }),
-  ]));
+  return Object.fromEntries(
+    ["analyze", "plan", "tokenize", "parse", "inspect", "inspectAll", "suppressed", "test"].map(operation => [
+      operation,
+      (definition, files) => request({ operation, definition, files }),
+    ]),
+  );
 }

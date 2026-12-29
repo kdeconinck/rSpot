@@ -24,6 +24,9 @@ pub struct SourceAst {
     /// Unescaped glob patterns excluding target files.
     pub excludes: Vec<String>,
 
+    /// Bundled language presets expanded into this source block, in declaration order.
+    pub presets: Vec<String>,
+
     /// Comment markers skipped during target lexing.
     pub comments: Vec<CommentSpecAst>,
 

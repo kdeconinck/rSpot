@@ -20,12 +20,22 @@ use rspot_core::{
 
 use imports::{DefinitionFile, load_files};
 
+/// Loaded import record describing one definition file and the paths it imports.
+pub struct ImportRecord {
+    /// Filesystem path of the loaded definition file.
+    pub path: String,
+    /// Raw import paths declared inside this file, in declaration order.
+    pub imports: Vec<String>,
+}
+
 /// Parsed definition AST paired with its compiled multi-source [`CompiledSuite`].
 pub struct LoadedDefinition {
     /// Length-delimited paths and contents of every definition file, used to invalidate cached analysis results.
     pub text: String,
     /// Merged definition AST including imported inline tests; spans remain local to the originating files.
     pub ast: DefinitionAst,
+    /// Loaded definition files in dependency-first evaluation order.
+    pub imports: Vec<ImportRecord>,
     /// Compiled plans for every `source` block and top-level join rule.
     pub suite: CompiledSuite,
 }
@@ -79,8 +89,20 @@ pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
     let files = load_files(path)?;
     let suite = compile_suite(&files)?;
     let text = cache_identity(&files);
+    let imports = files
+        .iter()
+        .map(|file| ImportRecord {
+            path: file.path.to_string_lossy().replace('\\', "/"),
+            imports: file.ast.imports.iter().map(|entry| entry.value.clone()).collect(),
+        })
+        .collect();
     let ast = merge_definitions(files);
-    Ok(LoadedDefinition { text, ast, suite })
+    Ok(LoadedDefinition {
+        text,
+        ast,
+        imports,
+        suite,
+    })
 }
 
 fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {

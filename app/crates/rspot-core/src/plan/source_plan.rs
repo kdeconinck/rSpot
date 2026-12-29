@@ -18,6 +18,9 @@ pub struct SourcePlan {
     /// Exclude globs filtering out target files for this source.
     pub excludes: Vec<String>,
 
+    /// Bundled language presets expanded into this source block, in declaration order.
+    pub presets: Vec<String>,
+
     /// Comment syntax skipped during target lexing.
     pub comments: Vec<CommentSpec>,
 

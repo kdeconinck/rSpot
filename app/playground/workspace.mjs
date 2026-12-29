@@ -75,6 +75,9 @@ export function addDefinition(workspace, file, link = true) {
 export function runOperation(engine, operation, workspace, selected) {
   const definition = definitionRequest(workspace);
   if (operation === "analyze") return engine.analyze(definition, workspace.files);
+  if (operation === "inspectAll") return engine.inspectAll(definition, workspace.files);
+  if (operation === "suppressed") return engine.suppressed(definition, workspace.files);
+  if (operation === "plan") return engine.plan(definition);
   if (operation === "test") return engine.test(definition);
   if (!["tokenize", "parse", "inspect"].includes(operation)) throw new Error("Unknown operation.");
   const file = workspace.files[selected];

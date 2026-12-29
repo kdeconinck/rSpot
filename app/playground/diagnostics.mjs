@@ -47,12 +47,28 @@ export function renderDiagnostics(container, items, context) {
   const priority = { error: 0, warn: 1, info: 2 };
   const visible = items.filter(item => (context.severity === "all" || context.severity === item.severity)
     && includesQuery(item, context.query)).sort((a, b) => priority[a.severity] - priority[b.severity]);
-  if (!visible.length) {
+  if (!visible.length && !(context.showSuppressed && context.suppressed?.length)) {
     emptyResults(container, items.length ? "No matching diagnostics" : "All clear. Your conventions hold.",
       items.length ? "Adjust the severity or search filter to see more results."
         : "Try changing the source or adding a rule to explore the analysis.");
   }
   for (const item of visible) container.append(diagnosticCard(item, context));
+  if (context.showSuppressed && context.suppressed?.length) {
+    const filtered = context.suppressed.filter(entry => includesQuery(entry, context.query));
+    if (filtered.length) {
+      const heading = dom("div", undefined, "plan-heading suppressed-heading");
+      heading.append(dom("h3", "Suppressed by spot:ignore"), dom("span", String(filtered.length), "count"));
+      container.append(heading);
+      for (const entry of filtered) {
+        const card = diagnosticCard(entry.diagnostic, context);
+        card.className += " suppressed";
+        const note = entry.reason ? `suppressed: ${entry.reason}` : `suppressed at line ${entry.directiveLine}`;
+        card.querySelector(".diagnostic-why")?.remove();
+        card.children[1].append(dom("p", note, "diagnostic-why"));
+        container.append(card);
+      }
+    }
+  }
 }
 
 /** Renders compile and evaluation failures with navigation to the definition or the affected source. */

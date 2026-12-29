@@ -290,7 +290,7 @@ impl<'a> StreamCache<'a> {
         self.get_or_lex(key)
     }
 
-    fn full_stream(&mut self) -> &TokenStream {
+    pub(crate) fn full_stream(&mut self) -> &TokenStream {
         let key = self.isolated_ids.clone();
 
         self.get_or_lex(key)
@@ -459,7 +459,7 @@ fn collect_matches(
 
 #[allow(clippy::too_many_arguments)]
 /// Span the diagnostic points to: the `report` capture when declared, otherwise the whole match.
-fn reported_span(rule: &ForbidRule, captures: &BTreeMap<String, Span>, outer_span: Span) -> Span {
+pub(crate) fn reported_span(rule: &ForbidRule, captures: &BTreeMap<String, Span>, outer_span: Span) -> Span {
     rule.report
         .as_ref()
         .and_then(|name| captures.get(name).copied())
@@ -578,7 +578,7 @@ pub(crate) fn find_inner_scope_span(steps: &[MatchedStep], fallback: Span, sourc
     fallback
 }
 
-fn shift_matched_step(step: MatchedStep, offset: u32) -> MatchedStep {
+pub(crate) fn shift_matched_step(step: MatchedStep, offset: u32) -> MatchedStep {
     match step {
         MatchedStep::Token { token_id, span } => MatchedStep::Token {
             token_id,

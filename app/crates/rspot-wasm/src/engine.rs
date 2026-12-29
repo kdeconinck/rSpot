@@ -9,14 +9,21 @@ use rspot_core::{
     CrossEvalPlan, CrossSourceRules, DerivedRule, ErrorOrigin, EvalError, FactInstance, GroupRule, Interner, JoinRule,
     LocatedLowerError, MultiTestAst, QueryRule, SourcePlan, SourceTable, Span, TestAst, evaluate_cross_plan,
     evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts,
-    evaluate_unique, filter_suppressed_diagnostics, lower_cross_fact_plan_located, lower_derived_rules_located,
-    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
-    parse_definition_file, run_multi_tests_with_rules, run_tests_on_plans,
+    evaluate_unique, extract_facts, filter_suppressed_diagnostics_detailed, lower_cross_fact_plan_located,
+    lower_derived_rules_located, lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules,
+    lower_source, parse_definition_file, run_multi_tests_with_rules, run_tests_on_plans, trace_groups, trace_joins,
+    trace_unique,
 };
 
 use crate::{DefinitionProject, definitions, json, report};
 
+pub(crate) struct ImportEntry {
+    pub path: String,
+    pub imports: Vec<String>,
+}
+
 pub(crate) struct Engine {
+    imports: Vec<ImportEntry>,
     tests: Vec<TestAst>,
     multi_tests: Vec<MultiTestAst>,
     plans: Vec<SourcePlan>,
@@ -45,6 +52,13 @@ impl Engine {
     }
 
     fn compile_files(files: Vec<definitions::DefinitionFile>) -> Result<Self, Vec<String>> {
+        let imports = files
+            .iter()
+            .map(|file| ImportEntry {
+                path: file.path.clone().unwrap_or_else(|| "rules.rspot".to_string()),
+                imports: file.ast.imports.iter().map(|entry| entry.value.clone()).collect(),
+            })
+            .collect();
         let mut interner = Interner::new();
         let mut plans = Vec::new();
         let mut source_files = Vec::new();
@@ -99,6 +113,7 @@ impl Engine {
             multi_tests.extend(file.ast.multi_tests);
         }
         Ok(Self {
+            imports,
             tests,
             multi_tests,
             plans,
@@ -115,7 +130,19 @@ impl Engine {
         let sources = virtual_files(files)?;
         match operation {
             "test" => Ok(self.tests()),
-            "analyze" => self.analyze(&sources),
+            "plan" => Ok(report::plan(
+                &self.imports,
+                &self.plans,
+                &self.derives,
+                &self.cross_plan,
+                &self.joins,
+                &self.groups,
+                &self.queries,
+                &self.interner,
+            )),
+            "analyze" => self.analyze(&sources).map(|(body, _)| body),
+            "suppressed" => self.analyze(&sources).map(|(_, suppressed)| suppressed),
+            "inspectAll" => self.inspect_all(&sources),
             "tokenize" | "parse" | "inspect" => self.debug(operation, &sources, files.len()),
             _ => Err(vec![report::error("request", "Unknown operation", None)]),
         }
@@ -149,6 +176,57 @@ impl Engine {
         Ok(json::array(results))
     }
 
+    fn inspect_all(&self, sources: &SourceTable) -> Result<String, Vec<String>> {
+        let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
+        let mut errors = Vec::new();
+        for plan in &self.plans {
+            let mut facts = Vec::new();
+            for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
+                match extract_facts(plan, file) {
+                    Ok(found) => facts.extend(found),
+                    Err(found) => errors.extend(found),
+                }
+            }
+            facts.sort_by(|a, b| {
+                a.file_path
+                    .cmp(&b.file_path)
+                    .then_with(|| a.span.start.cmp(&b.span.start))
+            });
+            facts_by_source.insert(self.interner.resolve(plan.name).to_string(), facts);
+        }
+        if !self.cross_plan.is_empty()
+            && let Err(found) = evaluate_cross_plan(&self.cross_plan, &self.plans, &self.derives, &mut facts_by_source)
+        {
+            errors.extend(found);
+        }
+        if !errors.is_empty() {
+            return Err(self.eval_errors(errors));
+        }
+
+        let mut unique = Vec::new();
+        for plan in &self.plans {
+            if let Some(facts) = facts_by_source.get(self.interner.resolve(plan.name)) {
+                collect(trace_unique(plan, facts), &mut unique, &mut errors);
+            }
+        }
+        let mut groups = Vec::new();
+        collect(trace_groups(&self.groups, &facts_by_source), &mut groups, &mut errors);
+        let mut joins = Vec::new();
+        collect(trace_joins(&self.joins, &facts_by_source), &mut joins, &mut errors);
+        if !errors.is_empty() {
+            return Err(self.eval_errors(errors));
+        }
+
+        Ok(report::inspect_all(
+            &facts_by_source,
+            &unique,
+            &groups,
+            &joins,
+            &self.joins,
+            &self.interner,
+        ))
+    }
+
     fn tests(&self) -> String {
         let mut results = run_tests_on_plans(&self.plans, &self.tests, &self.interner);
         let rules = CrossSourceRules {
@@ -167,7 +245,7 @@ impl Engine {
         json::array(results.iter().map(report::test))
     }
 
-    fn analyze(&self, sources: &SourceTable) -> Result<String, Vec<String>> {
+    fn analyze(&self, sources: &SourceTable) -> Result<(String, String), Vec<String>> {
         let mut diagnostics = Vec::new();
         let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
         let mut errors = Vec::new();
@@ -235,7 +313,7 @@ impl Engine {
         if !errors.is_empty() {
             return Err(self.eval_errors(errors));
         }
-        filter_suppressed_diagnostics(&mut diagnostics, &self.plans, sources, &self.interner);
+        let suppressed = filter_suppressed_diagnostics_detailed(&mut diagnostics, &self.plans, sources, &self.interner);
         diagnostics.sort_by(|a, b| {
             sources
                 .get(a.source)
@@ -244,9 +322,17 @@ impl Engine {
                 .then_with(|| a.span.start.cmp(&b.span.start))
                 .then_with(|| self.interner.resolve(a.rule_id).cmp(self.interner.resolve(b.rule_id)))
         });
-        Ok(json::array(diagnostics.iter().map(|entry| {
-            report::diagnostic(entry, sources.get(entry.source), &self.interner)
-        })))
+        let diags_json = json::array(
+            diagnostics
+                .iter()
+                .map(|entry| report::diagnostic(entry, sources.get(entry.source), &self.interner)),
+        );
+        let suppressed_json = json::array(
+            suppressed
+                .iter()
+                .map(|entry| report::suppressed(entry, sources.get(entry.diagnostic.source), &self.interner)),
+        );
+        Ok((diags_json, suppressed_json))
     }
 
     fn eval_errors(&self, errors: Vec<EvalError>) -> Vec<String> {

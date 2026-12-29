@@ -120,3 +120,30 @@ fn analyze_reversed_files_preserves_diagnostic_order() {
     // Assert.
     assert_eq!(response, execute("analyze", DEFINITION, &reversed));
 }
+
+#[test]
+fn plan_and_inspect_all_and_suppressed_return_expected_models() {
+    // Arrange.
+    let def = r#"
+source Graph from "**/*.dep" {
+  ignore comments "//"
+  fact Edge match from:ident "->" to:ident
+  warn NO_TODO forbid "TODO" message "todo"
+}
+derive Flow.Cycles from Graph.Edge
+  transitive on (to == from) as end
+  where from == end.to
+"#;
+    let files = [("a.dep", "A -> B\nB -> A\nTODO // spot:ignore NO_TODO -- later\n")];
+
+    // Act.
+    let plan = execute("plan", def, &[]);
+    let inspected = execute("inspectAll", def, &files);
+    let suppressed = execute("suppressed", def, &files);
+
+    // Assert.
+    assert!(plan.contains(r#""crossPlan":[{"index":0,"kind":"derive""#));
+    assert!(inspected.contains(r#""source":"Flow""#));
+    assert!(inspected.contains(r#""depth":2"#));
+    assert!(suppressed.contains(r#""reason":"later""#));
+}

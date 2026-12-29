@@ -25,8 +25,52 @@ pub fn lex_literals_with_comments(source: &str, tokens: &[TokenDef], comments: &
     )
 }
 
+/// Category of source text skipped due to an `ignore` directive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkippedKind {
+    /// Text skipped by `ignore comments`.
+    Comment,
+
+    /// Text skipped by `ignore strings`.
+    String,
+
+    /// Literal text skipped by `ignore strings ... except` outside expression holes.
+    Interpolation,
+}
+
+/// Byte span of source text skipped by an `ignore` directive during lexing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkippedSpan {
+    /// Category of ignore rule that skipped this span.
+    pub kind: SkippedKind,
+
+    /// Byte range covering the skipped text.
+    pub span: Span,
+}
+
 /// Scans `source` once against `tokens`, skipping comment and string ranges defined in `ignore`.
 pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRules<'_>) -> TokenStream {
+    lex_inner(source, tokens, ignore, None)
+}
+
+/// Scans `source` once against `tokens`, returning both the active token stream and skipped ignore spans.
+pub fn lex_literals_with_skipped(
+    source: &str,
+    tokens: &[TokenDef],
+    ignore: IgnoreRules<'_>,
+) -> (TokenStream, Vec<SkippedSpan>) {
+    let mut skipped = Vec::new();
+    let stream = lex_inner(source, tokens, ignore, Some(&mut skipped));
+
+    (stream, skipped)
+}
+
+fn lex_inner(
+    source: &str,
+    tokens: &[TokenDef],
+    ignore: IgnoreRules<'_>,
+    mut skipped: Option<&mut Vec<SkippedSpan>>,
+) -> TokenStream {
     let mut stream = TokenStream::new();
     let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
     let has_str_token = tokens.iter().any(|def| def.pattern == TokenPattern::Str);
@@ -43,7 +87,17 @@ pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRu
 
             if !allow_str_token {
                 push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-                cursor = apply_skip(source, cursor, skip, &mut interp_stack);
+                let kind = skip.skipped_kind();
+                let next_cursor = apply_skip(source, cursor, skip, &mut interp_stack);
+                if let Some(out) = skipped.as_deref_mut()
+                    && next_cursor > cursor
+                {
+                    out.push(SkippedSpan {
+                        kind,
+                        span: span_from_usize(cursor, next_cursor),
+                    });
+                }
+                cursor = next_cursor;
                 unknown_start = cursor;
                 continue;
             }
@@ -51,6 +105,14 @@ pub fn lex_literals_ignoring(source: &str, tokens: &[TokenDef], ignore: IgnoreRu
 
         if let Some(next_cursor) = try_step_interp(source, cursor, &mut interp_stack) {
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
+            if let Some(out) = skipped.as_deref_mut()
+                && next_cursor > cursor
+            {
+                out.push(SkippedSpan {
+                    kind: SkippedKind::Interpolation,
+                    span: span_from_usize(cursor, next_cursor),
+                });
+            }
             cursor = next_cursor;
             unknown_start = cursor;
             continue;
@@ -118,6 +180,14 @@ impl SkipMatch<'_> {
             Self::Comment(spec) => spec.start_marker(),
             Self::String(spec) => &spec.start,
             Self::Interp(spec) => &spec.prefix,
+        }
+    }
+
+    fn skipped_kind(&self) -> SkippedKind {
+        match self {
+            Self::Comment(_) => SkippedKind::Comment,
+            Self::String(_) => SkippedKind::String,
+            Self::Interp(_) => SkippedKind::Interpolation,
         }
     }
 }

@@ -124,6 +124,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         name,
         includes: ast.includes.clone(),
         excludes: ast.excludes.clone(),
+        presets: ast.presets.clone(),
         comments,
         strings,
         interpolations,

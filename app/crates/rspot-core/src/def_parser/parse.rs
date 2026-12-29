@@ -142,6 +142,7 @@ impl<'a> Parser<'a> {
         let mut fact_rules = Vec::new();
         let mut unique_rules = Vec::new();
         let mut presets = std::collections::BTreeSet::new();
+        let mut preset_names = Vec::new();
 
         while let Some(token) = self.peek() {
             if token.kind == DefTokenKind::CloseBrace {
@@ -155,6 +156,7 @@ impl<'a> Parser<'a> {
                 if !presets.insert(text) {
                     return Err(DefParseError::new(format!("duplicate preset '{text}'"), name.span));
                 }
+                preset_names.push(text.to_string());
                 let preset = super::presets::expand(text, name.span)?;
                 comments.extend(preset.comments);
                 strings.extend(preset.strings);
@@ -197,6 +199,7 @@ impl<'a> Parser<'a> {
             name_span: name_token.span,
             includes,
             excludes,
+            presets: preset_names,
             comments,
             strings,
             interpolations,

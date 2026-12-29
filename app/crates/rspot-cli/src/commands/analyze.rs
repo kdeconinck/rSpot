@@ -15,8 +15,8 @@ use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
     Diagnostic, EvalError, FactInstance, Interner, Severity, SourceEval, SourceFile, SourcePlan, SourceTable,
-    evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
-    evaluate_source_with_facts, evaluate_unique, filter_suppressed_diagnostics,
+    SuppressedDiagnostic, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins,
+    evaluate_queries, evaluate_source_with_facts, evaluate_unique, filter_suppressed_diagnostics_detailed,
 };
 use rspot_output::Table;
 
@@ -44,6 +44,10 @@ impl Command for AnalyzeCommand {
             .flag(FlagSpec::flag(
                 "show-snippets",
                 "Include source snippets in text, SARIF, or HTML reports.",
+            ))
+            .flag(FlagSpec::flag(
+                "show-suppressed",
+                "List diagnostics suppressed by inline spot:ignore directives in text output.",
             ))
             .flag(FlagSpec::option(
                 "select",
@@ -139,8 +143,8 @@ impl Command for AnalyzeCommand {
             }
         };
 
-        let (mut diagnostics, suppressed) =
-            match run_suite_with_workers(&suite, &files, None, cache.as_ref(), &rule_filter) {
+        let (mut diagnostics, suppressed_entries) =
+            match run_suite_detailed(&suite, &files, None, cache.as_ref(), &rule_filter) {
                 Ok(outcome) => outcome,
                 Err(errors) => {
                     for err in errors {
@@ -159,6 +163,7 @@ impl Command for AnalyzeCommand {
                     return ExitCode::FAILURE;
                 }
             };
+        let suppressed = suppressed_entries.len();
 
         if let Some(path) = write_baseline_path {
             let snapshot = Baseline::from_diagnostics(&diagnostics, &files, &suite.interner);
@@ -200,6 +205,9 @@ impl Command for AnalyzeCommand {
                 },
                 io,
             );
+            if args.has_flag("show-suppressed") && !suppressed_entries.is_empty() {
+                render_suppressed(&suppressed_entries, &files, &suite.interner, color, io);
+            }
         } else if format == OutputFormat::Github {
             let workspace = std::env::var_os("GITHUB_WORKSPACE");
             let prefix = github_path_prefix(workspace.as_deref().map(Path::new), target_dir);
@@ -261,7 +269,7 @@ struct SeverityCounts {
     info: usize,
 }
 
-fn load_sources(suite: &CompiledSuite, root: &Path) -> Result<SourceTable, String> {
+pub(super) fn load_sources(suite: &CompiledSuite, root: &Path) -> Result<SourceTable, String> {
     let paths = collect_files_matching(root, |path| suite.plans.iter().any(|plan| plan.matches_path(path)))
         .map_err(|err| format!("Cannot scan '{}': {err}.", root.display()))?;
 
@@ -310,6 +318,7 @@ fn default_worker_count(file_count: usize) -> usize {
         .max(1)
 }
 
+#[cfg(test)]
 fn run_suite_with_workers(
     suite: &CompiledSuite,
     sources: &SourceTable,
@@ -317,6 +326,17 @@ fn run_suite_with_workers(
     cache: Option<&AnalysisCache>,
     rule_filter: &RuleFilter,
 ) -> Result<(Vec<Diagnostic>, usize), Vec<EvalError>> {
+    run_suite_detailed(suite, sources, worker_override, cache, rule_filter)
+        .map(|(diagnostics, suppressed)| (diagnostics, suppressed.len()))
+}
+
+fn run_suite_detailed(
+    suite: &CompiledSuite,
+    sources: &SourceTable,
+    worker_override: Option<usize>,
+    cache: Option<&AnalysisCache>,
+    rule_filter: &RuleFilter,
+) -> Result<(Vec<Diagnostic>, Vec<SuppressedDiagnostic>), Vec<EvalError>> {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
     let has_cross_computed = suite.plans.iter().any(SourcePlan::has_cross_computed);
@@ -426,11 +446,42 @@ fn run_suite_with_workers(
 
     rule_filter.filter_diagnostics(&mut diagnostics, suite);
 
-    let suppressed = filter_suppressed_diagnostics(&mut diagnostics, &suite.plans, sources, &suite.interner);
+    let suppressed = filter_suppressed_diagnostics_detailed(&mut diagnostics, &suite.plans, sources, &suite.interner);
 
     sort_diagnostics(&mut diagnostics, sources, &suite.interner);
 
     Ok((diagnostics, suppressed))
+}
+
+fn render_suppressed(
+    entries: &[SuppressedDiagnostic],
+    sources: &SourceTable,
+    interner: &Interner,
+    color: bool,
+    io: &mut CommandIo<'_>,
+) {
+    let header = Style::new().bold();
+    let dim = Style::new().fg(Color::BrightBlack);
+    let mut table = Table::new().column_gap(2).headers([
+        header.paint("RULE", color),
+        header.paint("LOCATION", color),
+        header.paint("REASON", color),
+    ]);
+
+    for entry in entries {
+        let file = sources.get(entry.diagnostic.source);
+        let pos = file.position(entry.diagnostic.span.start);
+        let rule = interner.resolve(entry.diagnostic.rule_id).to_string();
+        let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
+        let reason = entry
+            .suppression
+            .reason
+            .clone()
+            .unwrap_or_else(|| format!("spot:ignore at line {}", entry.suppression.line));
+        table.row([rule, location, dim.paint(&reason, color)]);
+    }
+
+    let _ = writeln!(io.stdout, "\n{}\n{}", header.paint("Suppressed findings", color), table.render());
 }
 
 struct FileEvaluation<'a> {

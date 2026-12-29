@@ -106,6 +106,7 @@ fn lower_source_preset_and_explicit_definitions_produce_same_plan() {
         let ast = parse_definition(&format!("source {name} from \"**/*\" {{ preset {name} }}")).unwrap();
         let mut expected = parse_definition(explicit).unwrap();
         expected.includes = ast.includes.clone();
+        expected.presets = vec![name.to_string()];
         lower_source(&ast, &mut Interner::new()).unwrap() == lower_source(&expected, &mut Interner::new()).unwrap()
     });
 

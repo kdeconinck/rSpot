@@ -43,6 +43,21 @@ class BrowserEngine {
     return this.execute("analyze", definition, files);
   }
 
+  /** Returns the lowered definition plan: imports, sources, presets, cross-fact order, and rules. */
+  plan(definition) {
+    return this.execute("plan", definition, []);
+  }
+
+  /** Returns workspace facts (including cross-fact computed and derived facts) and cross-file traces. */
+  inspectAll(definition, files) {
+    return this.execute("inspectAll", definition, files);
+  }
+
+  /** Returns diagnostics suppressed by inline spot:ignore comments across the workspace. */
+  suppressed(definition, files) {
+    return this.execute("suppressed", definition, files);
+  }
+
   execute(operation, definition, files) {
     const encoder = new TextEncoder();
     let prefix;

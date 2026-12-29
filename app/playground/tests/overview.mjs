@@ -9,9 +9,10 @@ import { createOverview } from "../overview.mjs";
 
 const responses = {
   analyze: { ok: true, result: [{ ruleId: "A" }] },
+  plan: { ok: true, result: { sources: [{}], crossPlan: [] } },
   tokenize: { ok: true, result: [{ source: "txt", data: { tokens: [{}] } }] },
-  parse: { ok: true, result: [{ source: "txt", data: { matches: [{}] } }] },
-  inspect: { ok: true, result: [{ source: "txt", data: [{ name: "Item" }] }] },
+  parse: { ok: true, result: [{ source: "txt", data: { matches: [{}], factMatches: [] } }] },
+  inspectAll: { ok: true, result: { facts: [{ source: "txt", data: [{ name: "Item" }] }] } },
   test: { ok: true, result: [{ name: "inline", passed: true }] },
 };
 
@@ -36,8 +37,8 @@ test("refresh_workspace_prepares_parse_and_facts_without_selecting_views", async
   // Act.
   await overview.refresh();
   // Assert.
-  assert.deepEqual([overview.get("parse").response, overview.get("inspect").response],
-    [responses.parse, responses.inspect]);
+  assert.deepEqual([overview.get("parse").response, overview.get("inspectAll").response, overview.get("plan").response],
+    [responses.parse, responses.inspectAll, responses.plan]);
 });
 
 test("refresh_workspace_populates_parse_and_fact_counts", async () => {
@@ -88,7 +89,7 @@ test("refresh_concurrent_requests_reuses_background_work", async () => {
   // Act.
   await Promise.all([overview.refresh(), overview.refresh()]);
   // Assert.
-  assert.deepEqual(calls, ["analyze", "tokenize", "parse", "inspect", "test"]);
+  assert.deepEqual(calls, ["analyze", "plan", "inspectAll", "tokenize", "parse", "test"]);
 });
 
 test("refresh_prepared_workspace_reuses_completed_responses", async () => {
@@ -108,7 +109,7 @@ test("refresh_parse_transport_failure_still_prepares_facts", async () => {
   // Act.
   await overview.refresh();
   // Assert.
-  assert.deepEqual([overview.get("parse"), overview.get("inspect").response], [undefined, responses.inspect]);
+  assert.deepEqual([overview.get("parse"), overview.get("inspectAll").response], [undefined, responses.inspectAll]);
 });
 
 test("refresh_parse_definition_error_retains_located_response", async () => {
@@ -130,8 +131,8 @@ test("target_changed_clears_file_views_and_retains_workspace_results", async () 
   // Act.
   overview.targetChanged();
   // Assert.
-  assert.deepEqual([overview.get("parse"), overview.get("inspect"), overview.get("test").response,
-    overview.get("analyze").response], [undefined, undefined, responses.test, analysis]);
+  assert.deepEqual([overview.get("parse"), overview.get("inspectAll").response, overview.get("test").response,
+    overview.get("analyze").response], [undefined, responses.inspectAll, responses.test, analysis]);
 });
 
 test("invalidate_pending_preload_discards_obsolete_response", async () => {

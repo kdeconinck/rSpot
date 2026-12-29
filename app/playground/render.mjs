@@ -5,6 +5,8 @@
 /** Shared safe DOM primitives and result routing for the developer workbench. */
 import { renderDiagnostics, renderErrors } from "./diagnostics.mjs";
 import { renderDebugResults, renderTestResults } from "./results.mjs";
+import { renderPlanResults } from "./plan.mjs";
+import { renderWorkspaceFacts } from "./facts.mjs";
 
 /** Creates a text-only element; source text is never interpreted as HTML. */
 export function dom(tag, text, className) {
@@ -73,6 +75,8 @@ export function renderResponse(container, operation, response, context) {
   container.replaceChildren();
   if (!response.ok) return renderErrors(container, response.errors, context);
   if (operation === "analyze") return renderDiagnostics(container, response.result, context);
+  if (operation === "plan") return renderPlanResults(container, response.result, context);
+  if (operation === "inspectAll") return renderWorkspaceFacts(container, response.result, context);
   if (operation === "test") return renderTestResults(container, response.result, context);
   renderDebugResults(container, operation, response.result, context);
 }

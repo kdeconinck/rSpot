@@ -63,8 +63,8 @@ async function loadUI(overrides = {}) {
   get("example").value = "routes";
   get("severity").value = "all";
   for (const [operation, label] of [
-    ["analyze", "Diagnostics"], ["tokenize", "Tokens"], ["parse", "Parse Tree"],
-    ["inspect", "Facts"], ["test", "Tests"],
+    ["analyze", "Diagnostics"], ["plan", "Plan"], ["tokenize", "Tokens"], ["parse", "Parse Tree"],
+    ["inspectAll", "Facts"], ["test", "Tests"],
   ]) {
     const button = new Node("button");
     button.dataset.operation = operation;
@@ -97,8 +97,9 @@ test("load_bundle_offline_starter_renders_diagnostic", async () => {
 });
 
 for (const [operation, expected] of [
+  ["plan", /Sources.*api/],
   ["tokenize", /Ident.*GET/], ["parse", /ROUTE_MISSING_TAG.*capture|ROUTE_MISSING_TAG.*match/],
-  ["inspect", /Route.*verb: "GET"/], ["test", /PASS.*untagged endpoint is reported/],
+  ["inspectAll", /Route.*verb: "GET"/], ["test", /PASS.*untagged endpoint is reported/],
 ]) {
   test(`click_${operation}_renders_engine_result`, async () => {
     // Arrange.
@@ -132,7 +133,7 @@ test("edit_source_markup_is_rendered_as_text", async () => {
   assert.match(text(get("output")), /<img src=x onerror=alert\(1\)>/);
 });
 
-for (const operation of ["tokenize", "parse", "inspect", "test"]) {
+for (const operation of ["plan", "tokenize", "parse", "inspectAll", "test"]) {
   test(`edit_source_${operation}_active_refreshes_all_view_counts`, async () => {
     // Arrange.
     const { get } = await loadUI();
@@ -143,7 +144,7 @@ for (const operation of ["tokenize", "parse", "inspect", "test"]) {
     await get("run").click();
     // Assert.
     assert.deepEqual(["diagnostic-count", "token-count", "parse-count", "fact-count", "test-count"]
-      .map(id => get(id).textContent), ["1", "0", "0", "0", "3"]);
+      .map(id => get(id).textContent), ["1", "0", "0", "3", "3"]);
   });
 }
 
@@ -190,7 +191,7 @@ test("edit_imported_definition_tokens_active_refreshes_workspace_views", async (
   await get("run").click();
   // Assert.
   assert.deepEqual(["diagnostic-count", "token-count", "parse-count", "fact-count", "test-count"]
-    .map(id => get(id).textContent), ["0", "1", "0", "1", "0"]);
+    .map(id => get(id).textContent), ["0", "1", "1", "1", "0"]);
 });
 
 test("add_file_edit_and_switch_preserves_both_buffers", async () => {

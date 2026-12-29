@@ -114,6 +114,16 @@ pub(crate) fn filter_file_suppressions(
     before - diagnostics.len()
 }
 
+/// A diagnostic removed by an inline `spot:ignore` comment together with the matching directive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuppressedDiagnostic {
+    /// The diagnostic that was suppressed.
+    pub diagnostic: Diagnostic,
+
+    /// The `spot:ignore` directive that matched the diagnostic.
+    pub suppression: Suppression,
+}
+
 /// Removes diagnostics suppressed by inline `spot:ignore` comments and returns the number removed.
 pub fn filter_suppressed_diagnostics(
     diagnostics: &mut Vec<Diagnostic>,
@@ -121,8 +131,18 @@ pub fn filter_suppressed_diagnostics(
     sources: &SourceTable,
     interner: &Interner,
 ) -> usize {
+    filter_suppressed_diagnostics_detailed(diagnostics, plans, sources, interner).len()
+}
+
+/// Removes diagnostics suppressed by inline `spot:ignore` comments and returns each suppressed entry with its reason.
+pub fn filter_suppressed_diagnostics_detailed(
+    diagnostics: &mut Vec<Diagnostic>,
+    plans: &[SourcePlan],
+    sources: &SourceTable,
+    interner: &Interner,
+) -> Vec<SuppressedDiagnostic> {
     if diagnostics.is_empty() {
-        return 0;
+        return Vec::new();
     }
 
     let mut by_source: BTreeMap<SourceId, Vec<Suppression>> = BTreeMap::new();
@@ -145,25 +165,36 @@ pub fn filter_suppressed_diagnostics(
         });
     }
 
-    let before = diagnostics.len();
-    diagnostics.retain(|diagnostic| {
-        let Some(suppressions) = by_source.get(&diagnostic.source) else {
-            return true;
-        };
+    let mut suppressed = Vec::new();
+    let mut kept = Vec::with_capacity(diagnostics.len());
 
-        if suppressions.is_empty() {
-            return true;
+    for diagnostic in diagnostics.drain(..) {
+        let matched = by_source.get(&diagnostic.source).and_then(|suppressions| {
+            if suppressions.is_empty() {
+                return None;
+            }
+
+            let line = sources.get(diagnostic.source).position(diagnostic.span.start).line;
+            let rule_id = interner.resolve(diagnostic.rule_id);
+
+            suppressions
+                .iter()
+                .find(|sup| sup.line == line && sup.matches_rule(rule_id))
+                .cloned()
+        });
+
+        match matched {
+            Some(suppression) => suppressed.push(SuppressedDiagnostic {
+                diagnostic,
+                suppression,
+            }),
+            None => kept.push(diagnostic),
         }
+    }
 
-        let line = sources.get(diagnostic.source).position(diagnostic.span.start).line;
-        let rule_id = interner.resolve(diagnostic.rule_id);
+    *diagnostics = kept;
 
-        !suppressions
-            .iter()
-            .any(|sup| sup.line == line && sup.matches_rule(rule_id))
-    });
-
-    before - diagnostics.len()
+    suppressed
 }
 
 fn resolve_target_lines(file: &SourceFile, comment: CommentSpan) -> Vec<u32> {

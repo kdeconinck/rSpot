@@ -11,10 +11,12 @@ mod fact_instance;
 mod facts;
 mod forbid;
 mod group;
+mod inspect_trace;
 mod join;
 mod join_exemption;
 mod match_step;
 mod parse_report;
+mod parse_trace;
 mod rule_match;
 mod suppression;
 mod unique;
@@ -29,10 +31,15 @@ pub use facts::extract_facts;
 pub(crate) use forbid::{MatchCtx, StreamCache, match_from};
 pub use forbid::{SourceEval, evaluate_forbid, evaluate_source, evaluate_source_with_facts, parse_source};
 pub use group::evaluate_groups;
+pub use inspect_trace::{GroupTrace, JoinTrace, JoinTraceEntry, UniqueBucket, trace_groups, trace_joins, trace_unique};
 pub use join::evaluate_joins;
 pub use match_step::MatchedStep;
 pub use parse_report::ParseReport;
+pub use parse_trace::{ParseTrace, TracedFactMatch, TracedRuleMatch, parse_source_trace};
 pub use rule_match::RuleMatch;
 pub(crate) use suppression::filter_file_suppressions;
-pub use suppression::{Suppression, SuppressionTarget, collect_suppressions, filter_suppressed_diagnostics};
+pub use suppression::{
+    SuppressedDiagnostic, Suppression, SuppressionTarget, collect_suppressions, filter_suppressed_diagnostics,
+    filter_suppressed_diagnostics_detailed,
+};
 pub use unique::evaluate_unique;

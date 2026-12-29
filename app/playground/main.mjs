@@ -20,6 +20,7 @@ let operation = "analyze";
 let representation = "visual";
 let engine;
 let lastResponse = null;
+let lastSuppressed = [];
 let revision = 0;
 let debounce;
 const overview = createOverview(app, () => engine);
@@ -34,7 +35,9 @@ function renderCurrent() {
   renderResponse(get("output"), operation, lastResponse, {
     definition: app.workspace.definition, definitions: definitionFiles(app.workspace),
     files: app.workspace.files, file: app.workspace.files[app.selected],
-    severity: get("severity").value, query: get("search").value.trim(), mode: representation, navigate,
+    severity: get("severity").value, query: get("search").value.trim(), mode: representation,
+    showIgnored: get("show-ignored").checked, showSuppressed: get("show-suppressed").checked,
+    suppressed: lastSuppressed, navigate,
   });
 }
 
@@ -46,7 +49,12 @@ function resultSummary(response) {
     get("diagnostic-count").textContent = String(items.length);
     const errors = `${counts[0]} error${counts[0] === 1 ? "" : "s"}`;
     const warnings = `${counts[1]} warning${counts[1] === 1 ? "" : "s"}`;
-    return `${errors} · ${warnings} · ${counts[2]} info`;
+    const sup = lastSuppressed.length ? ` · ${lastSuppressed.length} suppressed` : "";
+    return `${errors} · ${warnings} · ${counts[2]} info${sup}`;
+  }
+  if (operation === "plan") {
+    return `${items.sources.length} source(s) · ${items.crossPlan.length} cross-fact step(s) · `
+      + `${items.joins.length} join(s) · ${items.groups.length} group(s)`;
   }
   if (operation === "test") {
     const passed = items.filter(item => item.passed).length;
@@ -55,26 +63,38 @@ function resultSummary(response) {
   if (operation === "tokenize") {
     const recognized = items.reduce((sum, item) => sum + item.data.tokens.length, 0);
     const unknown = items.reduce((sum, item) => sum + item.data.unknown.length, 0);
-    return `${recognized} tokens · ${unknown} unknown spans`;
+    const ignored = items.reduce((sum, item) => sum + (item.data.ignored?.length ?? 0), 0);
+    return `${recognized} tokens · ${unknown} unknown · ${ignored} ignored`;
   }
-  const count = items.reduce((sum, item) => sum
-    + (operation === "parse" ? item.data.matches.length : item.data.length), 0);
-  get(operation === "parse" ? "parse-count" : "fact-count").textContent = String(count);
-  return `${count} ${operation === "parse" ? "pattern matches" : "facts"}`;
+  if (operation === "parse") {
+    const rules = items.reduce((sum, item) => sum + item.data.matches.length, 0);
+    const facts = items.reduce((sum, item) => sum + (item.data.factMatches?.length ?? 0), 0);
+    get("parse-count").textContent = String(rules + facts);
+    return `${rules} rule matches · ${facts} fact matches`;
+  }
+  const count = items.facts.reduce((sum, item) => sum + item.data.length, 0);
+  get("fact-count").textContent = String(count);
+  return `${count} facts · ${items.unique.length} unique · ${items.groups.length} groups · ${items.joins.length} joins`;
 }
 
 function scope() {
-  const debug = ["tokenize", "parse", "inspect"].includes(operation);
-  get("run-label").textContent = { analyze: "Run analysis", tokenize: "Tokenize file", parse: "Parse file",
-    inspect: "Extract facts", test: "Run tests" }[operation];
+  const debug = ["tokenize", "parse"].includes(operation);
+  get("run-label").textContent = { analyze: "Run analysis", plan: "Inspect plan", tokenize: "Tokenize file",
+    parse: "Parse file", inspectAll: "Inspect facts", test: "Run tests" }[operation];
   get("result-scope").textContent = debug ? app.workspace.files[app.selected]?.path ?? "No active file"
-    : operation === "test" ? "Inline rule tests" : `Entire workspace · ${app.workspace.files.length} files`;
+    : operation === "plan" ? "Definition suite"
+      : operation === "test" ? "Inline rule tests" : `Entire workspace · ${app.workspace.files.length} files`;
   get("severity").hidden = operation !== "analyze";
-  get("representation").hidden = !["parse", "inspect"].includes(operation);
-  get("search").disabled = representation === "raw" && ["parse", "inspect"].includes(operation);
+  get("suppressed-toggle").hidden = operation !== "analyze";
+  get("ignored-toggle").hidden = operation !== "tokenize";
+  get("representation").hidden = !["parse", "inspectAll", "plan"].includes(operation);
+  get("search").disabled = representation === "raw" && ["parse", "inspectAll", "plan"].includes(operation);
   get("view-hint").textContent = { analyze: "Click a finding to jump to its source.",
-    tokenize: "Click a byte span to select the token.", parse: "Captures and tokens link to source.",
-    inspect: "Select a record to inspect its fields.", test: "Tests run against in-memory fixtures." }[operation];
+    plan: "Shows load order, presets, and cross-fact dependencies.",
+    tokenize: "Toggle Ignored to view skipped comments and strings.",
+    parse: "Captures, where checks, and fact patterns link to source.",
+    inspectAll: "Includes cross-fact fields, derive/transitive rows, and traces.",
+    test: "Tests run against in-memory fixtures." }[operation];
 }
 
 function present(response, elapsed) {
@@ -107,6 +127,10 @@ async function run() {
   scope();
   try {
     const response = await runOperation(engine, operation, app.workspace, app.selected);
+    if (operation === "analyze" && response.ok) {
+      const sup = await runOperation(engine, "suppressed", app.workspace, app.selected);
+      lastSuppressed = sup.ok ? sup.result : [];
+    }
     if (current !== revision) return;
     present(response, performance.now() - started);
     overview.refresh();
@@ -123,6 +147,7 @@ function changed() {
   revision++;
   app.dirty = true;
   lastResponse = null;
+  lastSuppressed = [];
   overview.invalidate();
   get("diagnostic-count").textContent = "·";
   get("result-summary").textContent = "";
@@ -160,7 +185,7 @@ function select(index) {
   showEditor(app, "source");
   overview.refresh();
   scope();
-  if (["tokenize", "parse", "inspect"].includes(operation)) {
+  if (["tokenize", "parse"].includes(operation)) {
     lastResponse = null;
     get("output").replaceChildren();
     openView();
@@ -199,6 +224,7 @@ function replace(workspace) {
   app.definitionPath = "rules.rspot";
   app.dirty = false;
   lastResponse = null;
+  lastSuppressed = [];
   overview.invalidate();
   get("search").value = "";
   get("severity").value = "all";
@@ -259,6 +285,8 @@ get("auto-run").addEventListener("change", () => {
 for (const event of ["input", "change"]) {
   get("search").addEventListener(event, renderCurrent);
   get("severity").addEventListener(event, renderCurrent);
+  get("show-ignored").addEventListener(event, renderCurrent);
+  get("show-suppressed").addEventListener(event, renderCurrent);
 }
 get("copy-results").addEventListener("click", copyResults);
 get("views").querySelectorAll("button").forEach(button => button.addEventListener("click", () => {

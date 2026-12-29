@@ -67,7 +67,18 @@ impl<'a> Exemptions<'a> {
         parent: Option<&FactInstance>,
         errors: &mut Vec<EvalError>,
     ) -> bool {
-        self.entries.iter().any(|entry| match entry {
+        self.exempting_index(rule, fact, parent, errors).is_some()
+    }
+
+    /// Returns the index of the first `unless` clause that exempts `fact`, if any.
+    pub(super) fn exempting_index(
+        &self,
+        rule: &JoinRule,
+        fact: &FactInstance,
+        parent: Option<&FactInstance>,
+        errors: &mut Vec<EvalError>,
+    ) -> Option<usize> {
+        self.entries.iter().position(|entry| match entry {
             Entry::Condition(expr) => condition_holds(expr, rule, fact, parent, errors),
             Entry::Related {
                 relation,

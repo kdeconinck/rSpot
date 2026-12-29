@@ -197,9 +197,10 @@
             <nav id="views" aria-label="Result view">
               <button data-operation="analyze" aria-pressed="true">Findings <span id="diagnostic-count">0</span>
                 </button>
+              <button data-operation="plan" aria-pressed="false">Plan <span id="plan-count"></span></button>
               <button data-operation="tokenize" aria-pressed="false">Tokens <span id="token-count"></span></button>
               <button data-operation="parse" aria-pressed="false">Parse tree <span id="parse-count"></span></button>
-              <button data-operation="inspect" aria-pressed="false">Facts <span id="fact-count"></span></button>
+              <button data-operation="inspectAll" aria-pressed="false">Facts <span id="fact-count"></span></button>
               <button data-operation="test" aria-pressed="false">Tests <span id="test-count"></span></button>
             </nav>
             <div class="result-actions">
@@ -214,7 +215,12 @@
               <button id="view-visual" aria-pressed="true">Visual</button>
               <button id="view-raw" aria-pressed="false">JSON</button></div>
             <div class="result-scope"><span id="result-scope">Entire workspace</span></div>
-            <div class="filter-controls"><select id="severity" aria-label="Filter severity">
+            <div class="filter-controls">
+              <label id="ignored-toggle" class="inline-toggle" hidden>
+                <input id="show-ignored" type="checkbox"> Ignored</label>
+              <label id="suppressed-toggle" class="inline-toggle">
+                <input id="show-suppressed" type="checkbox"> Suppressed</label>
+              <select id="severity" aria-label="Filter severity">
               <option value="all">All severities</option><option value="error">Errors</option>
               <option value="warn">Warnings</option><option value="info">Info</option></select>
               <input id="search" type="search" placeholder="Filter…" aria-label="Filter results"></div>

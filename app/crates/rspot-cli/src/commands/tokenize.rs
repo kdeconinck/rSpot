@@ -9,7 +9,10 @@ use std::process::ExitCode;
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{IgnoreRules, SourceFile, SourceTable, Span, TokenPattern, TokenStream, lex_literals_ignoring};
+use rspot_core::{
+    IgnoreRules, SkippedKind, SkippedSpan, SourceFile, SourceTable, Span, TokenPattern, TokenStream,
+    lex_literals_with_skipped,
+};
 use rspot_output::Table;
 
 use crate::definition::load_definition;
@@ -23,6 +26,10 @@ impl Command for TokenizeCommand {
         CommandSpec::new("tokenize", "Inspect tokens and unknown spans for a single file.")
             .arg(ArgSpec::required("def", "Path to the .rspot definition file."))
             .arg(ArgSpec::required("file", "Target file to tokenize."))
+            .flag(FlagSpec::flag(
+                "show-ignored",
+                "Include skipped comment, string, and interpolation spans.",
+            ))
             .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
     }
 
@@ -64,10 +71,11 @@ impl Command for TokenizeCommand {
             return ExitCode::FAILURE;
         }
 
+        let show_ignored = args.has_flag("show-ignored");
         let show_header = plans.len() > 1;
 
         for (index, plan) in plans.into_iter().enumerate() {
-            let stream = lex_literals_ignoring(
+            let (stream, skipped) = lex_literals_with_skipped(
                 file.text(),
                 &plan.tokens,
                 IgnoreRules {
@@ -85,7 +93,8 @@ impl Command for TokenizeCommand {
                 let _ = writeln!(io.stdout, "Source {}:", suite.interner.resolve(plan.name));
             }
 
-            render_stream(file, &stream, &plan.tokens, color, io);
+            let visible_skipped = if show_ignored { skipped.as_slice() } else { &[] };
+            render_stream(file, &stream, &plan.tokens, visible_skipped, show_ignored, color, io);
         }
 
         ExitCode::SUCCESS
@@ -94,6 +103,7 @@ impl Command for TokenizeCommand {
 
 enum EntryKind<'a> {
     Token(&'a TokenPattern),
+    Skipped(SkippedKind),
     Unknown,
 }
 
@@ -106,10 +116,12 @@ fn render_stream(
     file: &SourceFile,
     stream: &TokenStream,
     patterns: &[rspot_core::TokenDef],
+    skipped: &[SkippedSpan],
+    show_ignored: bool,
     color: bool,
     io: &mut CommandIo<'_>,
 ) {
-    let mut entries = Vec::with_capacity(stream.len() + stream.unknown_spans().len());
+    let mut entries = Vec::with_capacity(stream.len() + stream.unknown_spans().len() + skipped.len());
 
     for token in stream.tokens() {
         if let Some(def) = patterns.iter().find(|def| def.id == token.id) {
@@ -127,11 +139,19 @@ fn render_stream(
         });
     }
 
+    for item in skipped {
+        entries.push(StreamEntry {
+            span: item.span,
+            kind: EntryKind::Skipped(item.kind),
+        });
+    }
+
     entries.sort_by_key(|entry| entry.span.start);
 
     if !entries.is_empty() {
         let header_style = Style::new().bold();
         let token_style = Style::new().fg(Color::Cyan);
+        let ignored_style = Style::new().fg(Color::Yellow);
         let unknown_style = Style::new().fg(Color::BrightBlack);
         let mut table = Table::new().column_gap(2).headers([
             header_style.paint("KIND", color),
@@ -147,6 +167,9 @@ fn render_stream(
             let preview = escape_preview(entry.span.slice(file.text()));
             let kind = match entry.kind {
                 EntryKind::Token(pattern) => token_style.paint(&format_pattern(pattern), color),
+                EntryKind::Skipped(SkippedKind::Comment) => ignored_style.paint("ignored comment", color),
+                EntryKind::Skipped(SkippedKind::String) => ignored_style.paint("ignored string", color),
+                EntryKind::Skipped(SkippedKind::Interpolation) => ignored_style.paint("ignored interpolation", color),
                 EntryKind::Unknown => unknown_style.paint("unknown", color),
             };
 
@@ -156,11 +179,22 @@ fn render_stream(
         let _ = writeln!(io.stdout, "{}\n", table.render());
     }
 
-    let _ = writeln!(
-        io.stdout,
-        "Tokenized {}: {} token(s), {} unknown span(s).",
-        file.path(),
-        stream.len(),
-        stream.unknown_spans().len()
-    );
+    if show_ignored {
+        let _ = writeln!(
+            io.stdout,
+            "Tokenized {}: {} token(s), {} unknown span(s), {} ignored span(s).",
+            file.path(),
+            stream.len(),
+            stream.unknown_spans().len(),
+            skipped.len()
+        );
+    } else {
+        let _ = writeln!(
+            io.stdout,
+            "Tokenized {}: {} token(s), {} unknown span(s).",
+            file.path(),
+            stream.len(),
+            stream.unknown_spans().len()
+        );
+    }
 }

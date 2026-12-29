@@ -364,6 +364,21 @@ dialog p { color: var(--muted); font-size: 12px; line-height: 1.8; }
 #rename-form { margin-top: 20px; }
 #rename-form label { display: block; font-size: var(--font-small); color: var(--muted); margin-bottom: 6px; }
 #rename-path { width: 100%; }
+.inline-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: var(--font-small);
+  color: var(--muted); cursor: pointer; white-space: nowrap; }
+.plan-section { padding: 12px 14px 4px; }
+.plan-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plan-heading h3 { font-size: 11px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); margin: 0; }
+.suppressed-heading { padding: 14px 14px 4px; }
+.plan-card { border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 7px;
+  background: var(--surface); display: grid; gap: 6px; font-size: 12px; }
+.plan-inline { display: flex; align-items: center; gap: 8px; }
+.plan-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plan-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.plan-badge { font: 10px var(--code-font); text-transform: uppercase; padding: 2px 6px; border-radius: 4px;
+  border: 1px solid var(--border); color: var(--accent); }
+.plan-badge.warn { color: var(--negative); }
+.diagnostic.suppressed { opacity: .68; }
 #rename-error { color: var(--negative); font-size: var(--font-small); margin-top: 7px; }
 @media (min-width: 1800px) {
   .workspace-grid { grid-template-columns: 240px minmax(0, 1fr); }

@@ -3,19 +3,23 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Handler for the `rspot parse <def> <file>` subcommand.
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{Interner, MatchedStep, ParseReport, RuleMatch, SourceFile, SourcePlan, SourceTable, parse_source};
+use rspot_core::{
+    Interner, MatchedStep, ParseTrace, SourceFile, SourcePlan, SourceTable, Span, TracedFactMatch, TracedRuleMatch,
+    parse_source_trace,
+};
 use rspot_output::TreeNode;
 
 use crate::definition::load_definition;
 use crate::format::{escape_preview, format_pattern};
 
-/// Prints matched rule pattern trees and skipped counts for a target file.
+/// Prints matched `forbid` and `fact` pattern trees, captures, `where` outcomes, and skipped counts for a file.
 pub struct ParseCommand;
 
 impl Command for ParseCommand {
@@ -67,8 +71,8 @@ impl Command for ParseCommand {
         let show_header = plans.len() > 1;
 
         for (index, plan) in plans.into_iter().enumerate() {
-            let report = match parse_source(plan, file) {
-                Ok(report) => report,
+            let trace = match parse_source_trace(plan, file) {
+                Ok(trace) => trace,
                 Err(errors) => {
                     for err in errors {
                         let pos = file.position(err.span.start);
@@ -91,42 +95,62 @@ impl Command for ParseCommand {
                 let _ = writeln!(io.stdout, "Source {}:", suite.interner.resolve(plan.name));
             }
 
-            render_report(file, &report, plan, &suite.interner, color, io);
+            render_trace(file, &trace, plan, &suite.interner, color, io);
         }
 
         ExitCode::SUCCESS
     }
 }
 
-fn render_report(
+fn render_trace(
     file: &SourceFile,
-    report: &ParseReport,
+    trace: &ParseTrace,
     plan: &SourcePlan,
     interner: &Interner,
     color: bool,
     io: &mut CommandIo<'_>,
 ) {
     let mut skipped_tokens = 0usize;
+    let mut active_rules = 0usize;
 
-    for matched in &report.matches {
-        skipped_tokens += count_skipped_tokens(matched);
-        let tree = build_match_tree(file, matched, plan, interner, color);
+    for matched in &trace.rules {
+        if matched.where_passed != Some(false) {
+            active_rules += 1;
+        }
+        skipped_tokens += count_skipped_tokens(&matched.steps);
+        let tree = build_rule_tree(file, matched, plan, interner, color);
         let _ = writeln!(io.stdout, "{}\n", tree.render());
     }
 
+    for fact in &trace.facts {
+        skipped_tokens += count_skipped_tokens(&fact.steps);
+        let tree = build_fact_tree(file, fact, plan, color);
+        let _ = writeln!(io.stdout, "{}\n", tree.render());
+    }
+
+    let rejected = trace.rules.len() - active_rules;
+    let summary_suffix = if rejected > 0 {
+        format!(" ({rejected} filtered by where)")
+    } else {
+        String::new()
+    };
+    let fact_suffix = if trace.facts.is_empty() {
+        String::new()
+    } else {
+        format!(", {} fact match(es)", trace.facts.len())
+    };
+
     let _ = writeln!(
         io.stdout,
-        "Parsed {}: {} match(es), {} token(s) skipped, {} unknown span(s).",
+        "Parsed {}: {active_rules} match(es){summary_suffix}{fact_suffix}, {} token(s) skipped, {} unknown span(s).",
         file.path(),
-        report.matches.len(),
         skipped_tokens,
-        report.stream.unknown_spans().len()
+        trace.stream.unknown_spans().len()
     );
 }
 
-fn count_skipped_tokens(matched: &RuleMatch) -> usize {
-    matched
-        .steps
+fn count_skipped_tokens(steps: &[MatchedStep]) -> usize {
+    steps
         .iter()
         .map(|step| match step {
             MatchedStep::Skipped { token_count, .. } => *token_count,
@@ -135,20 +159,33 @@ fn count_skipped_tokens(matched: &RuleMatch) -> usize {
         .sum()
 }
 
-fn build_match_tree(
+fn build_rule_tree(
     file: &SourceFile,
-    matched: &RuleMatch,
+    matched: &TracedRuleMatch,
     plan: &SourcePlan,
     interner: &Interner,
     color: bool,
 ) -> TreeNode {
     let header_style = Style::new().bold();
-    let token_style = Style::new().fg(Color::Cyan);
-    let skip_style = Style::new().fg(Color::BrightBlack);
+    let dim_style = Style::new().fg(Color::BrightBlack);
     let pos = file.position(matched.span.start);
     let rule_name = interner.resolve(matched.rule_id);
+    let mut tags = Vec::new();
+    if matched.is_inner {
+        tags.push("inner");
+    }
+    match matched.where_passed {
+        Some(true) => tags.push("where: pass"),
+        Some(false) => tags.push("where: fail"),
+        None => {}
+    }
+    let tag_text = if tags.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", dim_style.paint(&format!("[{}]", tags.join(", ")), color))
+    };
     let label = format!(
-        "{} ({}) {}@{}:{} [{}..{}]",
+        "{} ({}) {}@{}:{} [{}..{}]{tag_text}",
         header_style.paint(rule_name, color),
         matched.severity,
         file.path(),
@@ -158,9 +195,67 @@ fn build_match_tree(
         matched.span.end
     );
     let mut root = TreeNode::new(label);
+
+    if let Some(capture) = &matched.report_capture {
+        root = root.child(TreeNode::new(format!(
+            "report {capture} (outer {}..{})",
+            matched.outer_span.start, matched.outer_span.end
+        )));
+    }
+
+    root = append_captures(root, file, &matched.captures, color);
+    append_steps(root, file, &matched.steps, plan, color)
+}
+
+fn build_fact_tree(file: &SourceFile, matched: &TracedFactMatch, plan: &SourcePlan, color: bool) -> TreeNode {
+    let header_style = Style::new().bold();
+    let dim_style = Style::new().fg(Color::BrightBlack);
+    let pos = file.position(matched.span.start);
+    let tag = if matched.is_inner { " (inner)" } else { "" };
+    let label = format!(
+        "{} {} {}@{}:{} [{}..{}]",
+        dim_style.paint("fact", color),
+        header_style.paint(&matched.fact_name, color),
+        format_args!("{}{tag}", file.path()),
+        pos.line,
+        pos.column,
+        matched.span.start,
+        matched.span.end
+    );
+    let root = TreeNode::new(label);
+    let root = append_captures(root, file, &matched.captures, color);
+    append_steps(root, file, &matched.steps, plan, color)
+}
+
+fn append_captures(mut root: TreeNode, file: &SourceFile, captures: &BTreeMap<String, Span>, color: bool) -> TreeNode {
+    let capture_style = Style::new().fg(Color::Green);
+
+    for (name, span) in captures {
+        let preview = escape_preview(span.slice(file.text()));
+        let text = format!(
+            "{} {}..{} \"{preview}\"",
+            capture_style.paint(&format!("capture {name}"), color),
+            span.start,
+            span.end
+        );
+        root = root.child(TreeNode::new(text));
+    }
+
+    root
+}
+
+fn append_steps(
+    mut root: TreeNode,
+    file: &SourceFile,
+    steps: &[MatchedStep],
+    plan: &SourcePlan,
+    color: bool,
+) -> TreeNode {
+    let token_style = Style::new().fg(Color::Cyan);
+    let skip_style = Style::new().fg(Color::BrightBlack);
     let defs = &plan.tokens;
 
-    for step in &matched.steps {
+    for step in steps {
         let child_label = match step {
             MatchedStep::Token { token_id, span } => {
                 let kind = defs
@@ -170,11 +265,10 @@ fn build_match_tree(
                 let preview = escape_preview(span.slice(file.text()));
 
                 format!(
-                    "{} {}..{} \"{}\"",
+                    "{} {}..{} \"{preview}\"",
                     token_style.paint(&kind, color),
                     span.start,
-                    span.end,
-                    preview
+                    span.end
                 )
             }
             MatchedStep::Skipped { token_count, span } => {

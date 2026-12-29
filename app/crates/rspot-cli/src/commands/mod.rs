@@ -6,11 +6,13 @@
 mod analyze;
 mod inspect;
 mod parse;
+mod plan;
 mod test;
 mod tokenize;
 
 pub use analyze::AnalyzeCommand;
 pub use inspect::InspectCommand;
 pub use parse::ParseCommand;
+pub use plan::PlanCommand;
 pub use test::TestCommand;
 pub use tokenize::TokenizeCommand;

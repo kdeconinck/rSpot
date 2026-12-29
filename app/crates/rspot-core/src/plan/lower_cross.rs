@@ -41,6 +41,9 @@ pub enum CrossEvalStep {
 pub struct CrossEvalPlan {
     /// Steps ordered so every dependency finishes before its consumers.
     pub steps: Vec<CrossEvalStep>,
+
+    /// For each step index in `steps`, the deduplicated indices of prerequisite steps in `steps`.
+    pub dependencies: Vec<Vec<usize>>,
 }
 
 impl CrossEvalPlan {
@@ -140,9 +143,21 @@ pub fn lower_cross_fact_plan_located(
     build_derive_deps(derives, &deferred_index, &derive_index, &mut deps);
 
     let order = topo_sort_nodes(&nodes, &deps)?;
+    let mut node_to_step = vec![0usize; nodes.len()];
+    for (step_idx, &node_idx) in order.iter().enumerate() {
+        node_to_step[node_idx] = step_idx;
+    }
+    let dependencies = order
+        .iter()
+        .map(|&node_idx| {
+            let unique: BTreeSet<usize> = deps[node_idx].iter().map(|&dep| node_to_step[dep]).collect();
+            unique.into_iter().collect()
+        })
+        .collect();
 
     Ok(CrossEvalPlan {
         steps: order.into_iter().map(|idx| nodes[idx].step.clone()).collect(),
+        dependencies,
     })
 }
 

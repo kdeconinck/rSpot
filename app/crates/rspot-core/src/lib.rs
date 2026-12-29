@@ -27,15 +27,18 @@ pub use def_parser::{
 };
 pub use diagnostic::{Diagnostic, Severity, format_diagnostic};
 pub use eval::{
-    EvalError, FactInstance, MatchedStep, ParseReport, RuleMatch, SourceEval, Suppression, SuppressionTarget,
+    EvalError, FactInstance, GroupTrace, JoinTrace, JoinTraceEntry, MatchedStep, ParseReport, ParseTrace, RuleMatch,
+    SourceEval, SuppressedDiagnostic, Suppression, SuppressionTarget, TracedFactMatch, TracedRuleMatch, UniqueBucket,
     collect_suppressions, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_forbid,
     evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source, evaluate_source_with_facts, evaluate_unique,
-    extract_facts, filter_suppressed_diagnostics, parse_source,
+    extract_facts, filter_suppressed_diagnostics, filter_suppressed_diagnostics_detailed, parse_source,
+    parse_source_trace, trace_groups, trace_joins, trace_unique,
 };
 pub use glob::{glob_match, wildcard_match};
 pub use interner::{Interner, Symbol};
 pub use lexer::{
-    IgnoreRules, lex_literal, lex_literals, lex_literals_ignoring, lex_literals_with_comments, split_top_level,
+    IgnoreRules, SkippedKind, SkippedSpan, lex_literal, lex_literals, lex_literals_ignoring,
+    lex_literals_with_comments, lex_literals_with_skipped, split_top_level,
 };
 pub use line_map::{LineCol, LineMap};
 pub use plan::{

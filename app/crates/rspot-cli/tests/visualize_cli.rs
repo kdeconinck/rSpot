@@ -1,0 +1,166 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+//! Integration tests for `rspot plan` and extended visualization flags across CLI commands.
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_dir(name: &str) -> PathBuf {
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rspot_viz_{name}_{}_{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn rspot(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_rspot"))
+        .args(args)
+        .output()
+        .expect("run rspot binary")
+}
+
+#[test]
+fn plan_command_displays_presets_topological_order_and_dependencies() {
+    // Arrange.
+    let dir = temp_dir("plan");
+    let def_path = dir.join("rules.rspot");
+    fs::write(
+        &def_path,
+        r#"
+source Code from "**/*.cs" {
+  preset csharp
+  fact Edge match from:ident "->" to:ident
+}
+derive Flow.Reach from Code.Edge
+  transitive on (to == from) as end
+  max depth 4
+error CYCLE for each r in Flow.Reach where r.from == r.end.to message "cycle"
+"#,
+    )
+    .unwrap();
+
+    // Act.
+    let out = rspot(&["plan", "--no-color", def_path.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("presets: csharp"));
+    assert!(stdout.contains("derive Flow.Reach from Code.Edge transitive as end max depth 4"));
+}
+
+#[test]
+fn tokenize_show_ignored_prints_skipped_comment_and_string() {
+    // Arrange.
+    let dir = temp_dir("tok_ign");
+    let def_path = dir.join("rules.rspot");
+    let input_path = dir.join("a.cs");
+    fs::write(
+        &def_path,
+        r#"source cs from "**/*.cs" { preset csharp warn X forbid "bad" message "m" }"#,
+    )
+    .unwrap();
+    fs::write(&input_path, "// note\n\"hi\" bad\n").unwrap();
+
+    // Act.
+    let out = rspot(&[
+        "tokenize",
+        "--no-color",
+        "--show-ignored",
+        def_path.to_str().unwrap(),
+        input_path.to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success());
+    assert!(stdout.contains("ignored comment"));
+    assert!(stdout.contains("ignored string"));
+    assert!(stdout.contains("2 ignored span(s)"));
+}
+
+#[test]
+fn inspect_directory_displays_transitive_derive_and_traces() {
+    // Arrange.
+    let dir = temp_dir("inspect_dir");
+    let def_path = dir.join("rules.rspot");
+    let src_dir = dir.join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(
+        &def_path,
+        r#"
+source Graph from "**/*.dep" {
+  fact Edge match from:ident "->" to:ident
+}
+derive Flow.Cycles from Graph.Edge
+  transitive on (to == from) as end
+  where from == end.to
+"#,
+    )
+    .unwrap();
+    fs::write(src_dir.join("a.dep"), "A -> B\nB -> A\n").unwrap();
+
+    // Act.
+    let out = rspot(&[
+        "inspect",
+        "--no-color",
+        "--fact",
+        "Flow.Cycles",
+        def_path.to_str().unwrap(),
+        src_dir.to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("Source Flow:"));
+    assert!(stdout.contains("Cycles"));
+    assert!(stdout.contains("depth: 2"));
+}
+
+#[test]
+fn analyze_show_suppressed_lists_ignored_finding_and_reason() {
+    // Arrange.
+    let dir = temp_dir("suppressed");
+    let def_path = dir.join("rules.rspot");
+    let src_dir = dir.join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(
+        &def_path,
+        r#"
+source txt from "**/*.txt" {
+  ignore comments "//"
+  warn NO_TODO forbid "TODO" message "Remove TODO."
+}
+"#,
+    )
+    .unwrap();
+    fs::write(src_dir.join("notes.txt"), "TODO // spot:ignore NO_TODO -- tracked #7\n").unwrap();
+
+    // Act.
+    let out = rspot(&[
+        "analyze",
+        "--no-color",
+        "--no-cache",
+        "--show-suppressed",
+        def_path.to_str().unwrap(),
+        src_dir.to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success());
+    assert!(stdout.contains("Suppressed findings"));
+    assert!(stdout.contains("NO_TODO"));
+    assert!(stdout.contains("tracked #7"));
+}
