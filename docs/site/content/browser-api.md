@@ -2,8 +2,9 @@
 
 `rspot-wasm` runs the core engine entirely in memory. It depends only on `rspot-core`, uses no host imports,
 and needs no backend service, JavaScript package installation, or binding generator. The
-[playground](playground-guide.md) provides editable rules and files, all five operation views,
-and ZIP import/export. Its build bundles WASM so it also opens directly from disk without a server.
+[playground](playground-guide.md) provides editable rules and files, all operation views (including **Plan**,
+workspace **Facts**, and suppressed findings), and ZIP import/export. Its build bundles WASM so it also opens directly
+from disk without a server.
 
 ## Download the browser engine
 
@@ -56,16 +57,24 @@ bytes throw `RangeError`.
 
 | Method | Result |
 | --- | --- |
-| `tokenize(definition, file)` | Array of `{ source, data: { tokens, unknown, definitions } }`. |
-| `parse(definition, file)` | Array of `{ source, data: { stream, matches } }`. |
-| `inspect(definition, file)` | Array of `{ source, data: facts }`. |
+| `tokenize(definition, file)` | Array of `{ source, data: { tokens, unknown, ignored, definitions } }`. |
+| `parse(definition, file)` | Array of `{ source, data: { stream, matches, factMatches } }`. |
+| `inspect(definition, file)` | Array of `{ source, data: facts }` (local computed fields only). |
+| `inspectAll(definition, files)` | `{ facts, unique, groups, joins }` across the full workspace. |
+| `plan(definition)` | `{ imports, sources, crossPlan, uniqueRules, joins, groups, queries }`. |
 | `test(definition)` | Array of `{ name, passed, failure }` for single-file and multi-file inline tests. |
 | `analyze(definition, files)` | Diagnostic array sorted by path, byte offset, and rule ID. |
+| `suppressed(definition, files)` | Array of `{ diagnostic, directiveLine, reason }` for `spot:ignore` hits. |
 
-Inside those payloads: `tokens` items are `{ id, span, text }`, `unknown` items are spans, and `definitions` items
-are `{ id, pattern }`. `matches` items are `{ ruleId, severity, span, captures, steps }` (where `captures` maps
-names to spans and `steps` items are `{ kind: "token", id, span }` or `{ kind: "skip", tokenCount, span }`).
-`facts` items are `{ name, path, dir, fileName, ext, line, span, fields }`.
+Inside those payloads: `tokens` items are `{ id, span, text }`, `unknown` items are spans, `ignored` items are
+`{ kind, span, text }` (`comment`, `string`, or `interpolation`), and `definitions` items are `{ id, pattern }`.
+`matches` items are `{ ruleId, severity, span, outerSpan, reportCapture, wherePassed, isInner, captures, steps }`,
+`factMatches` items are `{ factName, span, outerSpan, isInner, captures, steps }` (where `captures` maps names to
+spans and `steps` items are `{ kind: "token", id, span }` or `{ kind: "skip", tokenCount, span }`).
+`facts` items are `{ name, path, dir, fileName, ext, line, span, fields }`. `inspectAll` evaluates cross-fact
+computed fields and `derive`/`transitive` rules before returning `{ source, data }` fact groups plus `unique`,
+`groups`, and `joins` traces. `plan` returns load-ordered `imports`, lowered `sources`, topologically ordered
+`crossPlan` steps (with `on`, `maxDepth`, `reason`, and `dependencies`), and cross-file rule metadata.
 
 Files are `{ path, text }` objects with UTF-8 text and paths relative to a virtual workspace. Backslash path
 separators normalize to `/`; duplicate normalized paths are rejected. Source globs and exclusions select files for

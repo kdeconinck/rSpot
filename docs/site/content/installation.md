@@ -50,7 +50,7 @@ the CLI are relative to that directory. The mount is read-only; `--no-cache` byp
 (Add `-it` only when running interactively in a terminal; omit it in scripts and CI.)
 The first policy's tests pass, and its analysis deliberately exits `1` for the unresolved `FIXME`.
 
-Explore the [CLI reference](cli.md) for all five commands, or request command-specific help:
+Explore the [CLI reference](cli.md) for all six commands, or request command-specific help:
 
 ```sh
 docker run --rm ghcr.io/kdeconinck/rspot:v0.5.0-beta1 analyze --help
@@ -117,4 +117,4 @@ after changes to the engine binary or playground files. The bundler embeds the e
 ## Next step
 
 Create a directory outside the source checkout for [your first policy](first-policy.md), or open the
-[debugger lab](debugger.md) to learn the five inspection commands with a complete sample.
+[debugger lab](debugger.md) to learn the inspection and testing workflow with a complete sample.

@@ -22,7 +22,7 @@
 
 ## Code organization
 
-- Keep every change small enough to review in a couple of minutes; follow `ROADMAP.md` one phase at a time.
+- Keep every change small enough to review in a couple of minutes, one focused slice at a time.
 - Do not add empty placeholder structs, modules, or crates — every addition must deliver real, tested behavior.
 - Follow the single-responsibility principle: a type or module should have only one reason to change.
 - Keep functions and methods very small and easy to review.

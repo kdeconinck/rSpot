@@ -55,9 +55,8 @@ Use [02-parse.rspot](downloads/debugger/02-parse.rspot):
 rspot parse --no-color 02-parse.rspot routes.conf
 ```
 
-In the playground, open **Parse tree**, keeping the same input target. Expand the match to see its token steps,
-spans, and previews (CLI `parse` prints token pattern labels and spans without capture names). Click a source
-location to select its text in the editor.
+In the playground, open **Parse tree**, keeping the same input target. Expand the match to see its captures, token
+steps, spans, and previews. Click a source location to select its text in the editor.
 
 There is one `PUBLIC_ROUTE` match, starting at line 2. `where` filters out the private health route. The body
 capture includes the balanced `{ ... }` group, and `contains` searches inside that capture for the relevant token
@@ -74,8 +73,8 @@ A flat pattern such as `"route" ... "public" "=" "true"` does not know where one
 route and attribute the result to the wrong start. `braces` establishes a structural boundary first; `contains`
 then stays inside that boundary. The same principle applies to `parens` for calls and `brackets` for bracketed data.
 
-`parse` displays matching `forbid` rules. An empty parse tree after replacing a `forbid` with a `fact` is expected:
-inspect those records with `inspect` instead.
+`parse` displays matching `forbid` and `fact` patterns (including captures and `where` pass/fail outcomes). To see
+evaluated field values, computed booleans, and cross-file traces, inspect records with `inspect` instead.
 
 ## 3. Turn the structure into reusable records
 

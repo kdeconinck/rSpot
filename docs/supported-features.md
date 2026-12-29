@@ -7,21 +7,22 @@ not implemented yet. Every example below works with the current CLI.
 
 | Command | Usage | Exit code |
 | --- | --- | --- |
-| `analyze` | `rspot analyze [-n\|--no-color] <def> <dir>` | `1` if any `error` finding or load failure, else `0` |
+| `analyze` | `rspot analyze [options] <def> <dir>` | `1` if any `error` finding or load/eval failure, else `0` |
 | `test` | `rspot test [-n\|--no-color] <def>` | `1` if any inline test fails or load failure, else `0` |
-| `tokenize` | `rspot tokenize [-n\|--no-color] <def> <file>` | `1` on load/read failure, else `0` |
-| `parse` | `rspot parse [-n\|--no-color] <def> <file>` | `1` on load/read failure, else `0` |
-| `inspect` | `rspot inspect [-n\|--no-color] <def> <file>` | `1` on load/read failure, else `0` |
+| `plan` | `rspot plan [-v\|--verbose] [-n\|--no-color] <def>` | `1` on load/compile failure, else `0` |
+| `tokenize` | `rspot tokenize [--show-ignored] [-n\|--no-color] <def> <file>` | `1` on load/read failure, else `0` |
+| `parse` | `rspot parse [-n\|--no-color] <def> <file>` | `1` on load/read/eval failure, else `0` |
+| `inspect` | `rspot inspect [--fact <name>] [-n\|--no-color] <def> <file\|dir>` | `1` on error, else `0` |
 
 Color output is enabled automatically when stdout is a terminal, disabled when piped or when `NO_COLOR` is set to a
 non-empty value, and always disabled with `-n` / `--no-color`.
 
-`analyze --show-snippets` adds source lines, caret underlines, and rule explanations to text findings. It also embeds
-matched text and nearby context in SARIF and HTML reports; the HTML dashboard highlights source in expanded findings.
-`analyze --format text|json|sarif|html` selects text (default), versioned JSON, SARIF 2.1.0, or an offline dashboard.
-JSON, SARIF, and HTML emit one report without the banner or terminal formatting. The HTML dashboard supports local
-SARIF import, duplicate merging, filters, and saving the combined file. See the
-[CLI reference](site/content/cli.md) and [dashboard guide](site/content/ci.md#explore-an-html-dashboard).
+`analyze` supports `--format text|json|sarif|html|github`, `-g`/`--group-by file|diagnostic`, `--show-snippets`,
+`--show-suppressed`, `--select`, `--ignore`, `--severity`, `--baseline`, `--write-baseline`, and `--no-cache`.
+`--show-snippets` adds source lines, caret underlines, and rule explanations to text findings, and embeds matched text
+and nearby context in SARIF and HTML reports. JSON, SARIF, HTML, and GitHub emit reports without the terminal banner
+or color. The HTML dashboard supports local SARIF import, duplicate merging, filters, and saving the combined file.
+See the [CLI reference](site/content/cli.md) and [dashboard guide](site/content/ci.md#explore-an-html-dashboard).
 
 ## Composing Suites (`import`)
 
@@ -613,7 +614,8 @@ rspot analyze rules.rspot src --severity warn
 - **Rule `excluding` goes after `forbid`**, not before it.
 - **One `expect` per inline `test` block.** `expect RULE at <line>` requires exactly one diagnostic in total (any
   second diagnostic fails the test). Write separate tests if you want to assert different rules or lines.
-- **`rspot parse` shows `forbid` rules only.** Use `rspot inspect` to inspect `fact` records.
+- **`rspot parse` shows `forbid` and `fact` pattern matches.** Use `rspot inspect` for evaluated field values,
+  derived facts, and cross-file traces.
 - **Duplicate order is deterministic.** `unique` sorts facts by file path and byte offset, keeping the first
   occurrence and flagging subsequent duplicates.
 
@@ -645,7 +647,8 @@ See [policy language reference](site/content/language.md#lexical-presets) for de
 
 ## WebAssembly Browser Engine
 
-`rspot-wasm` exposes tokenize, parse, inspect, inline tests, and multi-file analysis through an in-memory browser API.
+`rspot-wasm` exposes `tokenize`, `parse`, `inspect`, `inspectAll`, `plan`, inline `test`, `analyze`, and
+`suppressed` through an in-memory browser API.
 It includes cross-source joins, cross-file uniqueness, and bundled presets, with no CLI or terminal dependencies.
 Definitions can be self-contained strings or virtual multi-file projects with an explicit entry path. Imports in
 projects resolve relative to the containing file, with cycle detection and original file-local error spans.
@@ -658,9 +661,6 @@ from disk with no server or network access. Workspaces stay in memory; export a 
 
 ## Not Supported Yet
 
-These features are planned in [ROADMAP.md](../ROADMAP.md) (or inspired by the .NET version of Spot) and are **not**
-available in rSpot yet:
+These features are **not** available in rSpot yet:
 
 - Numeric aggregations (`min`, `max`, `sum`)
-
-For the full list of planned phases, see [ROADMAP.md](../ROADMAP.md).

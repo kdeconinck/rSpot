@@ -73,7 +73,8 @@ reasons. `expect none` checks that all active rules stay quiet on that snippet, 
 ## Diagnose a failed test
 
 Read the named test and the unexpected diagnostic first. Reproduce the snippet as an input file and run the
-appropriate debugger stage: Tokens for recognition, Parse tree for `forbid`, Facts for extracted records.
+appropriate debugger stage: Tokens for recognition, Parse tree for `forbid` and `fact` pattern matches (including
+captures and `where` outcomes), and Facts for evaluated fields, derived facts, and cross-file traces.
 If a computed field or predicate fails to evaluate, the test fails; evaluation errors are not silently treated as
 clean inputs.
 

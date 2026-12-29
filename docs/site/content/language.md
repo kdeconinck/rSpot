@@ -350,14 +350,45 @@ error BAD_ROUTE_SERVICE
   joins). `left join` also keeps unmatched left facts.
 - `on (...)` accepts shorthand `key` or `left_key == right_key` pairs, including dotted field names.
 - `as <alias>` prefixes right-hand fields as `<alias>.<field>` (plus metadata) and sets `<alias>.matched` to `true`
-  or `false`; omitting `as` defaults the alias to `right`. Unmatched `left join` rows default missing right-hand
-  `line`/`end_line` to `0` and other fields (including booleans) to `""`.
+  or `false`; omitting `as` defaults the alias to `right`. Alias `file` is rejected because it conflicts with
+  implicit `file.*` metadata. Unmatched `left join` rows default missing right-hand `line`/`end_line` to `0` and
+  other fields (including booleans) to `""`.
 - Left-hand fields and metadata carry through unchanged, so diagnostics anchor on the originating left fact.
-- Optional `where <expr>` filters rows before optional `{ field = expr }` computed fields are evaluated.
+- Optional `where <expr>` filters rows before optional `{ field = expr }` computed fields are evaluated. Derived
+  facts cannot use scoped pattern operators (`contains`, `count(target, pattern)`, `all`/`any`/`none`, `item`,
+  `item_count`) or group `count()`.
 - `derive` rules run in topological order regardless of declaration order; cycles, duplicate outputs, conflicts with
   source facts, and colliding aliases fail at compile time.
 - Derived facts work in downstream `derive`, `require` / `forbid` joins, `unless`, `group ... by (...)`, and
   top-level `for each <var> in <Source>.<Fact>` rules.
+
+Use `transitive` to compute cycle-safe reachability (1+ hops) over a fact set for cycle detection and indirect layer
+violations:
+
+```rspot
+derive Dep.Cycles from Dep.Edge
+  transitive on (to == from) as end
+  max depth 8
+  where from == end.to
+
+error CIRCULAR_DEP
+  for each r in Dep.Cycles
+  message "Circular dependency involving '{r.from}' ({r.depth} hop(s))."
+```
+
+- `transitive` accepts either `transitive on (<keys>) [as <alias>]` or `transitive [as <alias>] on (<keys>)`
+  (default alias: `right`).
+- Optional `max depth <N>` (positive integer `>= 1`, placed before `where` / `{`) caps BFS traversal at `N` hops
+  (`max depth 1` emits only direct edges).
+- Left-hand fields and metadata (`file.*`, `line`, `end_line`, `span`) come from the starting edge; reached-edge
+  fields and metadata are exposed as `<alias>.<field>`; `depth` records the shortest hop count (`1` for direct
+  edges, `2+` for indirect paths).
+- Runs cycle-safe BFS per starting edge, deduplicating reached target keys so cycles terminate cleanly and diamond
+  graphs emit one shortest-depth path per `(start edge, reached target key)`.
+- `where` filters emitted rows without stopping intermediate edge traversal. Existing `depth` fields on the source
+  fact fail at compile time with a collision error.
+- `transitive` chains cleanly after `join`/`left join` derives (for example, enriching edges with layer metadata
+  before computing reachability).
 
 ## Expressions and templates
 
@@ -390,6 +421,15 @@ error BAD_ROUTE_SERVICE
   (see [`fact` & `for each`](#2-fact-for-each-structured-extraction-rules)). `format` and `resolve` remain valid
   capture names when not followed by `(`.
 - Group counting (in `group` rule `where` clauses only): `count()` and `count(Source.Fact)`.
+
+Precedence (highest to lowest):
+
+1. Method calls (`.method(...)`) and parenthesized sub-expressions
+2. Unary negation (`!`)
+3. String concatenation (`+`)
+4. Comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), `in` / `not in`, and `contains` / `does not contain`
+5. Logical AND (`&&`)
+6. Logical OR (`||`)
 
 ### String Helper Methods
 
@@ -481,7 +521,8 @@ FIXME(); // spot:ignore NO_FIXME
 - Directives inside strings or files without `ignore comments` are ignored; comments inside interpolated expression
   holes are still inspected.
 - Suppressions apply across `forbid`, `for each`, `unique`, joins, `group`, and `derive` rules in `analyze`, `test`,
-  and the browser engine. `rspot parse` continues to show raw pattern matches.
+  and the browser engine. Use `rspot analyze --show-suppressed` to list suppressed findings and reasons in text
+  output. `rspot parse` continues to show raw pattern matches.
 
 ## Rule tags
 
@@ -520,7 +561,8 @@ Empty tag names fail at parse time, and duplicate tags on the same rule are dedu
 - **Rule `excluding` goes after `forbid`**, not before it.
 - **One `expect` per inline `test` block.** `expect RULE at <line>` requires exactly one diagnostic in total (any
   second diagnostic fails the test). Write separate tests if you want to assert different rules or lines.
-- **`rspot parse` shows `forbid` rules only.** Use `rspot inspect` to inspect `fact` records.
+- **`rspot parse` shows `forbid` and `fact` pattern matches.** Use `rspot inspect` for evaluated field values,
+  derived facts, and cross-file traces.
 - **Duplicate order is deterministic.** `unique` sorts facts by file path and byte offset, keeping the first
   occurrence and flagging subsequent duplicates.
 

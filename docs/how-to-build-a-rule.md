@@ -250,8 +250,9 @@ When something surprises you, check these four things first:
    Use a balanced group (`parens`, `braces`, `brackets`) or an explicit repeating pattern instead.
 3. **Syntax error on `excluding`?**
    On a rule, `excluding "..."` goes **after** `forbid` (or at the source level right after `from "..."`).
-4. **Confusing `rspot parse` output with `fact` rules?**
-   `rspot parse` shows `forbid` rules only. Use `rspot inspect` for `fact` declarations.
+4. **Confusing `rspot parse` output with `rspot inspect`?**
+   `rspot parse` shows `forbid` and `fact` pattern matches (with captures and `where` outcomes). Use `rspot inspect`
+   for evaluated fact fields, derived facts, and cross-file traces.
 
 ## Next Steps
 

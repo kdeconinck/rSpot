@@ -75,7 +75,7 @@
 		"slug": "cli",
 		"title": "CLI reference",
 		"group": "Reference",
-		"description": "All five commands, their flags, scope, output, and exit codes."
+		"description": "All six commands, their flags, scope, output, and exit codes."
 	},
 	{
 		"slug": "browser-api",

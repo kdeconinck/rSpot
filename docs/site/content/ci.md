@@ -11,8 +11,8 @@ rspot analyze policies/rules.rspot . --format json --no-cache > findings.json
 ```
 
 `test` exits `1` if an expectation fails or the suite cannot load. `analyze` exits `1` for any error finding or a
-load, I/O, or evaluation failure. Warning-only and info-only results exit `0`. There is currently no CLI severity
-threshold flag: use `error` in the policy for checks that must fail the build.
+load, I/O, or evaluation failure. Warning-only and info-only results exit `0`. Use `--severity info|warn|error`,
+`--select`, and `--ignore` to filter reported findings, and `--baseline` / `--write-baseline` for gradual adoption.
 
 Machine-readable modes emit only a report to stdout; definition and runtime failures go to stderr. On error findings,
 the complete report is written before exiting `1`; a load, I/O, or evaluation failure may leave an empty report file.
@@ -49,13 +49,15 @@ scanning UI are separate integrations; generating SARIF alone does not publish i
 
 | Format | Best for | Details |
 | --- | --- | --- |
-| `text` | Terminal use | Grouping, colors, optional source snippets and explanations. |
+| `text` | Terminal use | Grouping, colors, optional source snippets, explanations, and suppressed list. |
 | `json` | Scripts and custom dashboards | Versioned schema with a diagnostic array and summary counts. |
 | `sarif` | Tools accepting SARIF | SARIF 2.1.0, encoded relative artifact URIs, and standard severity levels. |
 | `html` | Exploring and sharing findings | A single offline dashboard with local SARIF import and merging. |
+| `github` | GitHub Actions pull requests | Workflow annotations (`::error`, `::warning`, `::notice`) + summary. |
 
 ```sh
 rspot analyze policies/rules.rspot . --format sarif --no-cache > findings.sarif
+rspot analyze policies/rules.rspot . --format github --no-cache
 rspot analyze policies/rules.rspot . --group-by diagnostic --show-snippets
 ```
 
@@ -67,6 +69,44 @@ columns count Unicode characters. SARIF 2.1.0 (`$schema`, `version: "2.1.0"`, `t
 puts non-null explanations in `properties.why`. Text grouping affects text output only. `--show-snippets` does not
 change JSON, but adds `region.snippet.text` and (when it includes surrounding lines) `contextRegion` with one line
 on each side to SARIF.
+
+## Annotate GitHub pull requests
+
+Use `--format github` to emit GitHub Actions workflow commands directly to stdout. No extra upload step or
+`security-events` permission is required — GitHub turns each line into an inline annotation on pull request diffs:
+
+```yaml
+- name: Analyze the repository
+  run: >-
+    rspot analyze policies/rules.rspot src
+    --format github --no-cache
+```
+
+Each finding produces one line, followed by the plain summary line:
+
+```text
+::warning file=src/api.cs,line=12,endLine=12,title=NO_TODO::Remove TODO.%0AUse a tracked issue.
+::error file=src/auth.cs,line=4,endLine=6,title=NO_EVAL::Avoid eval.
+Analyzed 12 file(s): 1 error(s), 1 warning(s), 0 info - Analysis took 0.012 seconds.
+```
+
+How output maps to GitHub Actions:
+
+- Severities map `error` → `::error`, `warn` → `::warning`, and `info` → `::notice`.
+- `title` holds the rule ID; any `why` explanation is appended after the message (`%0A`).
+- File paths are automatically prefixed relative to `GITHUB_WORKSPACE` when `<dir>` is a subdirectory of the
+  checkout (so analyzing `src` emits `src/...`). If you run inside Docker with a different mount path (such as
+  `/work`), unset or pass `GITHUB_WORKSPACE=/work` only when the mount matches your repository root, or analyze `.`
+  so paths remain repository-relative.
+- `col` and `endColumn` are omitted because GitHub's workflow command docs do not specify whether `endColumn` is
+  inclusive or exclusive.
+- No startup banner or ANSI escape codes are emitted, and `analyze` still exits `1` after printing all annotations
+  when any `error` finding remains.
+- Combine with `--baseline`, `--severity`, `--select`, or `--ignore` to annotate only relevant or new findings.
+
+When there are no findings, only the summary line is printed and the step exits `0`. If you want persistent alerts
+in GitHub Code Scanning instead of workflow annotations, export `--format sarif` and upload the file with your
+code-scanning action.
 
 ## Explore an HTML dashboard
 

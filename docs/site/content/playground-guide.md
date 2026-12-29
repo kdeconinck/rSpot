@@ -7,8 +7,8 @@ Develop a policy with immediate feedback, inspect every stage, and export the sa
 ## Find your way around
 
 The left explorer contains **Rule definitions** and **Input files**. The editor shows the selected buffer. The
-results pane contains **Findings**, **Tokens**, **Parse tree**, **Facts**, and **Tests**. The top overview summarizes
-the most recent execution, workspace findings, selected-file tokens, and inline test results.
+results pane contains **Findings**, **Plan**, **Tokens**, **Parse tree**, **Facts**, and **Tests**. The top overview
+summarizes the most recent execution, workspace findings, selected-file tokens, and inline test results.
 
 Choose an example in the header and click **Load** to replace the workspace. If you have edited work, the playground
 asks before replacing it. The **34 built-in examples** give each rSpot feature its own focused, real-world scenario,
@@ -33,26 +33,29 @@ The header also includes a quick guide button.
 With **Auto-run** enabled, the active operation reruns after 350 ms without edits. The other result models refresh
 as well, so switching to another view shows current data and populated counters. Changing **Target** invalidates
 file-specific views and triggers a background refresh even when Auto-run is disabled. The run button label changes
-with the active view (**Run analysis**, **Tokenize file**, **Parse file**, **Extract facts**, or **Run tests**);
-clicking it or pressing **Ctrl / Cmd + Enter** explicitly reruns the active operation and refreshes invalidated
-views. Disable Auto-run when you want to make several edits before running.
+with the active view (**Run analysis**, **Inspect plan**, **Tokenize file**, **Parse file**, **Inspect facts**, or
+**Run tests**); clicking it or pressing **Ctrl / Cmd + Enter** explicitly reruns the active operation and refreshes
+invalidated views. Disable Auto-run when you want to make several edits before running.
 
-Findings covers all input files. Tokens, Parse tree, and Facts use the selected **Target** file. Tests uses the rule
-suite's inline fixtures. An `!` counter indicates an operation error; open that view for the current details.
+Findings and Facts cover all input files. Plan uses the definition suite. Tokens and Parse tree use the selected
+**Target** file. Tests uses the rule suite's inline fixtures. An `!` counter indicates an operation error; open that
+view for the current details.
 
 ## Use the debugger views
 
 | View | Read it for | Useful action |
 | --- | --- | --- |
-| Findings | Severity, rule ID, location, message, and explanation. | Click a location to open its input span. |
-| Tokens | Definitions, tokens, and unknown spans. | Check the first unexpected recognition boundary. |
-| Parse tree | Matches and captures from `forbid` rules. | Expand token steps and wildcard skips. |
-| Facts | Extracted records, computed values, and metadata. | Select a card to inspect typed fields. |
+| Findings | Severity, rule ID, location, message, and explanation. | Toggle **Suppressed** for `spot:ignore` hits. |
+| Plan | Execution phases, dependencies, and step reasons. | Check topological order for `derive` and fields. |
+| Tokens | Definitions, tokens, unknown spans, and ignored spans. | Check the first unexpected recognition boundary. |
+| Parse tree | `forbid` and `fact` matches, captures, and `where` outcomes. | Expand token steps and wildcard skips. |
+| Facts | Extracted/derived records, cross-fact fields, and traces. | Select a card to inspect typed fields. |
 | Tests | Single-file and multi-file expectations. | Fix the smallest failing case before expanding the suite. |
 
-Parse tree and Facts offer visual and JSON modes. A fact connector shows which source plan owns the record; it is
-not a cross-record relationship graph. Text and severity filters affect the visual display (search filtering is
-disabled in JSON mode). **Copy current JSON results** copies the full engine response, independent of filters.
+Plan, Parse tree, and Facts offer visual and JSON modes. A fact connector shows which source plan owns the record; it
+is not a cross-record relationship graph. Text and severity filters affect the visual display (search filtering is
+disabled in JSON mode for Plan, Parse tree, and Facts). **Copy current JSON results** copies the full engine response,
+independent of filters.
 
 Follow [the debugger lab](debugger.md) for a guided sequence with known inputs and checkpoints.
 
