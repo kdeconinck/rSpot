@@ -348,9 +348,9 @@ fn lower_unique_rule(
         "end",
         "span",
     ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+    .into_iter()
+    .map(str::to_string)
+    .collect();
     known_fields.extend(def.fields.iter().cloned());
     known_fields.extend(def.computed.iter().map(|field| field.name.clone()));
     known_fields.extend(def.deferred_computed.iter().map(|field| field.name.clone()));
@@ -901,12 +901,10 @@ pub(super) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(),
         ExprAst::ExistsFact { query }
         | ExprAst::CountFact { query }
         | ExprAst::SumFact { query, .. }
-        | ExprAst::LookupFact { query, .. } => {
-            Err(LowerError::new(
-                format!("cross-fact expressions cannot be used in {context}"),
-                query.target.span,
-            ))
-        }
+        | ExprAst::LookupFact { query, .. } => Err(LowerError::new(
+            format!("cross-fact expressions cannot be used in {context}"),
+            query.target.span,
+        )),
         ExprAst::Resolve { target, .. } => Err(LowerError::new(
             format!("cross-fact expressions cannot be used in {context}"),
             target.span,

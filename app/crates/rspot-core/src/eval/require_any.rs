@@ -128,8 +128,7 @@ test "present fails wrong expectation" {
             .map(|src| lower_source(src, &mut interner).unwrap())
             .collect();
         let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
-        let require_any =
-            lower_require_any_rules(&parsed.require_any_rules, &plans, &derives, &mut interner).unwrap();
+        let require_any = lower_require_any_rules(&parsed.require_any_rules, &plans, &derives, &mut interner).unwrap();
         let rules = CrossSourceRules {
             cross_plan: None,
             derives: &derives,

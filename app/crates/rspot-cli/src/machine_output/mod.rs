@@ -92,10 +92,7 @@ fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &In
             let end = file.position(loc.span.end);
             (
                 string(file.path()),
-                object(&[
-                    ("start", loc.span.start.to_string()),
-                    ("end", loc.span.end.to_string()),
-                ]),
+                object(&[("start", loc.span.start.to_string()), ("end", loc.span.end.to_string())]),
                 start.line.to_string(),
                 start.column.to_string(),
                 end.line.to_string(),

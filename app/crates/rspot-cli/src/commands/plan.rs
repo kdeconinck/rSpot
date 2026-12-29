@@ -21,10 +21,13 @@ pub struct PlanCommand;
 
 impl Command for PlanCommand {
     fn spec(&self) -> CommandSpec {
-        CommandSpec::new("plan", "Explain the execution plan, dependencies, and rules of a definition.")
-            .arg(ArgSpec::required("def", "Path to the .rspot definition file."))
-            .flag(FlagSpec::flag("verbose", "Include lowered internal IR counts (tokens, patterns).").short('v'))
-            .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
+        CommandSpec::new(
+            "plan",
+            "Explain the execution plan, dependencies, and rules of a definition.",
+        )
+        .arg(ArgSpec::required("def", "Path to the .rspot definition file."))
+        .flag(FlagSpec::flag("verbose", "Include lowered internal IR counts (tokens, patterns).").short('v'))
+        .flag(FlagSpec::flag("no-color", "Disable ANSI color output.").short('n'))
     }
 
     fn run(&self, args: &ParsedArgs, io: &mut CommandIo<'_>) -> ExitCode {
@@ -162,7 +165,11 @@ fn render_extract_phase(ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
         }
 
         if ctx.verbose {
-            let details = format!("internal: {} token(s), {} pattern(s)", plan.tokens.len(), plan.patterns.len());
+            let details = format!(
+                "internal: {} token(s), {} pattern(s)",
+                plan.tokens.len(),
+                plan.patterns.len()
+            );
             node = node.child(TreeNode::new(dim.paint(&details, ctx.color)));
         }
 
@@ -294,7 +301,11 @@ fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
         parts.push(plural(facts, "fact", "facts"));
     }
     if !suite.cross_plan.is_empty() {
-        parts.push(plural(suite.cross_plan.steps.len(), "derive/compute step", "derive/compute steps"));
+        parts.push(plural(
+            suite.cross_plan.steps.len(),
+            "derive/compute step",
+            "derive/compute steps",
+        ));
     }
     parts.push(format_rule_totals(total_rules, errors, warnings, infos));
     let _ = writeln!(io.stdout, "Summary: {}.", parts.join(", "));
@@ -395,7 +406,9 @@ fn attach_why(node: TreeNode, why: Option<&MessageTemplate>, color: bool) -> Tre
         return node;
     };
     let dim = Style::new().fg(Color::BrightBlack);
-    node.child(TreeNode::new(dim.paint(&format!("why: {}", template.display_text()), color)))
+    node.child(TreeNode::new(
+        dim.paint(&format!("why: {}", template.display_text()), color),
+    ))
 }
 
 fn format_ignored(plan: &SourcePlan) -> Option<String> {
@@ -428,11 +441,7 @@ fn format_ignored(plan: &SourcePlan) -> Option<String> {
     if !plan.interpolations.is_empty() {
         parts.push(plural(plan.interpolations.len(), "interpolation", "interpolations"));
     }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join(", "))
-    }
+    if parts.is_empty() { None } else { Some(parts.join(", ")) }
 }
 
 fn format_fact(fact: &FactDef) -> String {

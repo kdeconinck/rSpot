@@ -1666,7 +1666,11 @@ source cs from "**/*.cs" {
         let pos = file.position(diagnostics[0].location.unwrap().span.start);
 
         assert_eq!(
-            (diagnostics.len(), pos, diagnostics[0].location.unwrap().span.slice(file.text())),
+            (
+                diagnostics.len(),
+                pos,
+                diagnostics[0].location.unwrap().span.slice(file.text())
+            ),
             (1, LineCol { line: 3, column: 3 }, "reason = \"   \"")
         );
     }

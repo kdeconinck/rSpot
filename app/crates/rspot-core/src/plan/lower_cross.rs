@@ -362,13 +362,9 @@ fn build_derive_deps(
         // Wait for any deferred computed field on left, right, or union inputs since derive copies all fields.
         for ((src, fact, _), &dep) in deferred_index {
             let is_left = src == &rule.left_source && fact == &rule.left_fact;
-            let is_right = rule.kind != crate::DerivedJoinKind::Union
-                && src == &rule.right_source
-                && fact == &rule.right_fact;
-            let is_union = rule
-                .unions
-                .iter()
-                .any(|(u_src, u_fact)| src == u_src && fact == u_fact);
+            let is_right =
+                rule.kind != crate::DerivedJoinKind::Union && src == &rule.right_source && fact == &rule.right_fact;
+            let is_union = rule.unions.iter().any(|(u_src, u_fact)| src == u_src && fact == u_fact);
             if is_left || is_right || is_union {
                 deps[node_id].push(dep);
             }
@@ -487,9 +483,7 @@ fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
         WhereExpr::ExistsFact { query }
         | WhereExpr::CountFact { query }
         | WhereExpr::SumFact { query, .. }
-        | WhereExpr::LookupFact { query, .. } => {
-            Some(query.span)
-        }
+        | WhereExpr::LookupFact { query, .. } => Some(query.span),
         WhereExpr::Resolve { query, .. } => Some(query.span),
         WhereExpr::Not(inner) => first_cross_span(inner),
         WhereExpr::Compare { left, right, .. }

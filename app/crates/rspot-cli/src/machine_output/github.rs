@@ -75,10 +75,7 @@ fn prefixed_path(prefix: Option<&str>, path: &str) -> String {
 }
 
 fn escape_data(value: &str) -> String {
-    value
-        .replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+    value.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
 }
 
 fn escape_property(value: &str) -> String {

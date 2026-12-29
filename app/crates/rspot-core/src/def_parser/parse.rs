@@ -9,8 +9,7 @@ use super::{
     DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst,
     InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
     PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
-    TestAst,
-    TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
+    TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
 

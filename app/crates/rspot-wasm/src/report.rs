@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use rspot_core::{
     CommentSpec, CrossEvalPlan, CrossEvalStep, DerivedJoinKind, DerivedRule, Diagnostic, EvalError, FactDef,
     FactInstance, GroupRule, GroupTrace, IgnoreRules, Interner, JoinExemption, JoinKind, JoinRelation, JoinRule,
-    JoinTrace, MatchedStep, MessageTemplate, QueryRule, RequireAnyRule, Severity, SkippedKind, SkippedSpan,
-    SourceFile, SourcePlan, SourceTable, Span, SuppressedDiagnostic, TestOutcome, TestResult, TokenStream,
-    TracedFactMatch, TracedRuleMatch, UniqueBucket, extract_facts, lex_literals_with_skipped, parse_source_trace,
+    JoinTrace, MatchedStep, MessageTemplate, QueryRule, RequireAnyRule, Severity, SkippedKind, SkippedSpan, SourceFile,
+    SourcePlan, SourceTable, Span, SuppressedDiagnostic, TestOutcome, TestResult, TokenStream, TracedFactMatch,
+    TracedRuleMatch, UniqueBucket, extract_facts, lex_literals_with_skipped, parse_source_trace,
 };
 
 use crate::engine::ImportEntry;
@@ -335,10 +335,8 @@ fn describe_cross_step(
                         Some(depth) => {
                             format!("Follows linked facts up to {depth} hop(s) so rules can query reachability.")
                         }
-                        None => {
-                            "Follows linked facts transitively (cycle-safe) so rules can query reachability."
-                                .to_string()
-                        }
+                        None => "Follows linked facts transitively (cycle-safe) so rules can query reachability."
+                            .to_string(),
                     };
                     (
                         format!(
@@ -431,10 +429,7 @@ fn plan_fact(fact: &FactDef) -> String {
     object([
         ("name", string(&fact.name)),
         ("fields", array(fact.fields.iter().map(|field| string(field)))),
-        (
-            "computed",
-            array(fact.computed.iter().map(|field| string(&field.name))),
-        ),
+        ("computed", array(fact.computed.iter().map(|field| string(&field.name)))),
         (
             "deferred",
             array(fact.deferred_computed.iter().map(|field| string(&field.name))),

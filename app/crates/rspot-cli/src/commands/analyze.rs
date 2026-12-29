@@ -219,7 +219,13 @@ impl Command for AnalyzeCommand {
             let _ = writeln!(
                 io.stdout,
                 "{}",
-                format_summary(files.len(), &counts, SummaryNotes { suppressed, baselined }, elapsed, false)
+                format_summary(
+                    files.len(),
+                    &counts,
+                    SummaryNotes { suppressed, baselined },
+                    elapsed,
+                    false
+                )
             );
         } else {
             let options = ReportOptions {
@@ -495,7 +501,12 @@ fn render_suppressed(
         table.row([rule, location, dim.paint(&reason, color)]);
     }
 
-    let _ = writeln!(io.stdout, "\n{}\n{}", header.paint("Suppressed findings", color), table.render());
+    let _ = writeln!(
+        io.stdout,
+        "\n{}\n{}",
+        header.paint("Suppressed findings", color),
+        table.render()
+    );
 }
 
 struct FileEvaluation<'a> {
@@ -878,7 +889,12 @@ mod tests {
             .iter()
             .map(|d| {
                 let loc = match d.location {
-                    Some(loc) => format!("{}@{}..{}", sources.get(loc.source).path(), loc.span.start, loc.span.end),
+                    Some(loc) => format!(
+                        "{}@{}..{}",
+                        sources.get(loc.source).path(),
+                        loc.span.start,
+                        loc.span.end
+                    ),
                     None => "Repository".to_string(),
                 };
                 format!("{loc}:{:?}:{}:{}", d.severity, interner.resolve(d.rule_id), d.message)

@@ -182,12 +182,10 @@ fn lower_group_expr(
         ExprAst::ExistsFact { query }
         | ExprAst::CountFact { query }
         | ExprAst::SumFact { query, .. }
-        | ExprAst::LookupFact { query, .. } => {
-            Err(LowerError::new(
-                "cross-fact expressions cannot be used in a 'group' rule",
-                query.target.span,
-            ))
-        }
+        | ExprAst::LookupFact { query, .. } => Err(LowerError::new(
+            "cross-fact expressions cannot be used in a 'group' rule",
+            query.target.span,
+        )),
         ExprAst::Resolve { target, .. } => Err(LowerError::new(
             "cross-fact expressions cannot be used in a 'group' rule",
             target.span,

@@ -186,8 +186,8 @@ fn evaluate_union_derive(
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     errors: &mut Vec<EvalError>,
 ) -> Vec<FactInstance> {
-    let inputs = std::iter::once((&rule.left_source, &rule.left_fact))
-        .chain(rule.unions.iter().map(|(src, fact)| (src, fact)));
+    let inputs =
+        std::iter::once((&rule.left_source, &rule.left_fact)).chain(rule.unions.iter().map(|(src, fact)| (src, fact)));
 
     let mut entries: Vec<(&str, &FactInstance)> = Vec::new();
     for (source_name, fact_name) in inputs {

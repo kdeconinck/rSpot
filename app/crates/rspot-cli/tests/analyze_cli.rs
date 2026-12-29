@@ -709,12 +709,7 @@ fn analyze_machine_formats_invalid_definition_keeps_stdout_empty() {
     // Assert.
     assert_eq!(
         outputs,
-        [
-            Vec::<u8>::new(),
-            Vec::<u8>::new(),
-            Vec::<u8>::new(),
-            Vec::<u8>::new()
-        ]
+        [Vec::<u8>::new(), Vec::<u8>::new(), Vec::<u8>::new(), Vec::<u8>::new()]
     );
 }
 
@@ -1669,10 +1664,7 @@ error MISSING_LICENSE
 
     // Assert.
     assert!(write_out.status.code() == Some(0) && baseline.is_file());
-    assert!(
-        base_out.status.code() == Some(0)
-            && String::from_utf8(base_out.stdout).unwrap().contains("1 baselined")
-    );
+    assert!(base_out.status.code() == Some(0) && String::from_utf8(base_out.stdout).unwrap().contains("1 baselined"));
     assert!(ignore_out.status.code() == Some(0));
     assert!(select_out.status.code() == Some(1));
     assert!(

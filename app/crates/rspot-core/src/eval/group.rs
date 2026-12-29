@@ -194,7 +194,12 @@ pub(super) fn compute_group_sums(
             let num = match parse_strict_int(&val, &sum_ref.field) {
                 Ok(num) => num,
                 Err(message) => {
-                    errors.push(EvalError::for_rule(member.file_path.clone(), member.span, rule.id, message));
+                    errors.push(EvalError::for_rule(
+                        member.file_path.clone(),
+                        member.span,
+                        rule.id,
+                        message,
+                    ));
                     return None;
                 }
             };
@@ -504,7 +509,11 @@ error BAD_POOL_WEIGHT
 "#;
         let files = [(
             "Routing",
-            [("a.cfg", "backend api 60\nbackend api 40\nbackend web 70\nbackend web 20")].as_slice(),
+            [(
+                "a.cfg",
+                "backend api 60\nbackend api 40\nbackend web 70\nbackend web 20",
+            )]
+            .as_slice(),
         )];
 
         // Act.

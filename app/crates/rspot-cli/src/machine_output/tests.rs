@@ -38,7 +38,14 @@ fn reports() -> (Vec<Diagnostic>, SourceTable, Interner) {
 #[test]
 fn parse_supported_formats_returns_selected_mode() {
     // Arrange.
-    let values = [None, Some("text"), Some("json"), Some("sarif"), Some("html"), Some("github")];
+    let values = [
+        None,
+        Some("text"),
+        Some("json"),
+        Some("sarif"),
+        Some("html"),
+        Some("github"),
+    ];
 
     // Act.
     let formats = values.map(|value| OutputFormat::parse(value).unwrap());
@@ -295,5 +302,8 @@ fn format_github_path_prefix_normalizes_separators() {
     let output = format_github(&diagnostics, &sources, &interner, Some("src\\app/"));
 
     // Assert.
-    assert_eq!(output, "::warning file=src/app/sub/a.cs,line=1,endLine=1,title=WARN::msg");
+    assert_eq!(
+        output,
+        "::warning file=src/app/sub/a.cs,line=1,endLine=1,title=WARN::msg"
+    );
 }

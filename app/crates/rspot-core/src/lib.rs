@@ -24,8 +24,8 @@ pub use def_parser::{
     DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst,
     InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
     PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
-    TestAst,
-    TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst, parse_definition, parse_definition_file,
+    TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst, parse_definition,
+    parse_definition_file,
 };
 pub use diagnostic::{Diagnostic, DiagnosticLocation, Severity, format_diagnostic};
 pub use eval::{
@@ -33,9 +33,8 @@ pub use eval::{
     SourceEval, SuppressedDiagnostic, Suppression, SuppressionTarget, TracedFactMatch, TracedRuleMatch, UniqueBucket,
     collect_suppressions, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_forbid,
     evaluate_groups, evaluate_joins, evaluate_queries, evaluate_require_any, evaluate_source,
-    evaluate_source_with_facts, evaluate_unique,
-    extract_facts, filter_suppressed_diagnostics, filter_suppressed_diagnostics_detailed, parse_source,
-    parse_source_trace, trace_groups, trace_joins, trace_unique,
+    evaluate_source_with_facts, evaluate_unique, extract_facts, filter_suppressed_diagnostics,
+    filter_suppressed_diagnostics_detailed, parse_source, parse_source_trace, trace_groups, trace_joins, trace_unique,
 };
 pub use glob::{glob_match, wildcard_match};
 pub use interner::{Interner, Symbol};
@@ -48,12 +47,12 @@ pub use path::resolve_path;
 pub use plan::{
     CommentSpec, CompiledDefinition, ComputedField, CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery,
     DerivedKeyPair, DerivedRule, ErrorOrigin, EvalCtx, FactDef, FactRule, ForbidRule, GroupCountRef, GroupRule,
-    InnerMatch, InterpSpec, JoinExemption, JoinRule, LocatedLowerError, LowerError, MessageTemplate, QueryRule,
-    RequireAnyRule, ResolveQuery, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall, TemplatePart,
-    TokenDef, TokenExpr, GroupSumRef,
-    TokenPattern, UniqueRule, Value, WhereExpr, lower_cross_fact_plan, lower_cross_fact_plan_located,
-    lower_derived_rules, lower_derived_rules_located, lower_group_rules, lower_group_rules_with_derived,
-    lower_join_rules, lower_join_rules_with_derived, lower_query_rules, lower_require_any_rules, lower_source,
+    GroupSumRef, InnerMatch, InterpSpec, JoinExemption, JoinRule, LocatedLowerError, LowerError, MessageTemplate,
+    QueryRule, RequireAnyRule, ResolveQuery, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall,
+    TemplatePart, TokenDef, TokenExpr, TokenPattern, UniqueRule, Value, WhereExpr, lower_cross_fact_plan,
+    lower_cross_fact_plan_located, lower_derived_rules, lower_derived_rules_located, lower_group_rules,
+    lower_group_rules_with_derived, lower_join_rules, lower_join_rules_with_derived, lower_query_rules,
+    lower_require_any_rules, lower_source,
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;

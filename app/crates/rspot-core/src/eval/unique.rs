@@ -145,7 +145,10 @@ source cs from "**/*.cs" {
 
         // Assert.
         assert_eq!(
-            (diagnostics.len(), sources.get(diagnostics[0].location.unwrap().source).path()),
+            (
+                diagnostics.len(),
+                sources.get(diagnostics[0].location.unwrap().source).path()
+            ),
             (1, "B.cs")
         );
     }
