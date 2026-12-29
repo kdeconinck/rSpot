@@ -197,6 +197,44 @@ impl MessageTemplate {
     pub fn parts(&self) -> &[TemplatePart] {
         &self.parts
     }
+
+    /// Reconstructs the template text with `{name}` placeholders preserved for human-readable inspection.
+    pub fn display_text(&self) -> String {
+        let mut output = String::new();
+
+        for part in &self.parts {
+            match part {
+                TemplatePart::Literal(text) => output.push_str(text),
+                TemplatePart::Placeholder { name, calls } => {
+                    output.push('{');
+                    output.push_str(name);
+                    for call in calls {
+                        output.push('.');
+                        output.push_str(call.method.name());
+                        output.push('(');
+                        for (idx, arg) in call.args.iter().enumerate() {
+                            if idx > 0 {
+                                output.push_str(", ");
+                            }
+                            match arg {
+                                Value::Str(text) => {
+                                    output.push('"');
+                                    output.push_str(text);
+                                    output.push('"');
+                                }
+                                Value::Int(num) => output.push_str(&num.to_string()),
+                                Value::Bool(flag) => output.push_str(&flag.to_string()),
+                            }
+                        }
+                        output.push(')');
+                    }
+                    output.push('}');
+                }
+            }
+        }
+
+        output
+    }
 }
 
 /// Extracts placeholder binding names from a raw template string (best-effort for dependency detection).

@@ -366,18 +366,49 @@ dialog p { color: var(--muted); font-size: 12px; line-height: 1.8; }
 #rename-path { width: 100%; }
 .inline-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: var(--font-small);
   color: var(--muted); cursor: pointer; white-space: nowrap; }
+.plan-overview { margin: 12px 14px 4px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 9px; background: var(--surface); display: grid; gap: 9px; }
+.plan-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-stage { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--canvas); font-size: 12px; }
+.plan-stage strong { display: block; font-size: 12px; color: var(--text); }
+.plan-stage span.muted { display: block; font-size: 11px; }
+.plan-stage-num { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  font: 11px var(--code-font); font-weight: 600; color: var(--accent); background: var(--selected); }
+.plan-arrow { color: var(--faint); font-size: 14px; font-weight: 600; }
+.plan-lead { font-size: 12px; color: var(--muted); }
 .plan-section { padding: 12px 14px 4px; }
-.plan-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plan-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
 .plan-heading h3 { font-size: 11px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); margin: 0; }
+.plan-subtitle { font-size: 11.5px; color: var(--faint); margin-bottom: 8px; }
 .suppressed-heading { padding: 14px 14px 4px; }
-.plan-card { border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 7px;
-  background: var(--surface); display: grid; gap: 6px; font-size: 12px; }
-.plan-inline { display: flex; align-items: center; gap: 8px; }
+.plan-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;
+  background: var(--surface); display: grid; gap: 8px; font-size: 12px; }
+.plan-rail { border-left: 2px solid var(--border); margin-left: 9px; padding-left: 14px; display: grid; gap: 2px; }
+.plan-rail-node { position: relative; }
+.plan-rail-node::before { content: ""; position: absolute; left: -16px; top: 18px; width: 14px; height: 2px;
+  background: var(--border); }
 .plan-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plan-source-name { color: var(--blue); font-size: 13px; }
+.plan-glob { font: 11px var(--code-font); color: var(--muted); background: var(--soft);
+  padding: 2px 6px; border-radius: 4px; }
+.plan-subblock { display: grid; gap: 5px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.plan-sublabel { font-size: 10.5px; letter-spacing: .5px; text-transform: uppercase; color: var(--faint); }
+.plan-rule-row { display: grid; gap: 4px; padding: 6px 8px; border-radius: 6px; background: var(--canvas);
+  border: 1px solid var(--border); }
+.plan-rule-id { font: 12px var(--code-font); color: var(--text); }
+.plan-rule-detail { font: 11.5px var(--code-font); color: var(--muted); }
+.plan-why { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
 .plan-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.plan-chip { font: 11px/1.4 var(--code-font); color: var(--muted); background: var(--soft);
+  padding: 2px 6px; border-radius: 4px; overflow-wrap: anywhere; max-width: 100%; }
 .plan-badge { font: 10px var(--code-font); text-transform: uppercase; padding: 2px 6px; border-radius: 4px;
-  border: 1px solid var(--border); color: var(--accent); }
-.plan-badge.warn { color: var(--negative); }
+  border: 1px solid var(--border); color: var(--accent); background: var(--selected); }
+.plan-sev { font: 10px var(--code-font); text-transform: uppercase; font-weight: 600;
+  padding: 2px 6px; border-radius: 4px; border: 1px solid; }
+.plan-sev-error { color: var(--negative); background: #bd4d5910; border-color: #bd4d5935; }
+.plan-sev-warn { color: var(--warning); background: #ae781f10; border-color: #ae781f35; }
+.plan-sev-info { color: var(--blue); background: #2874ce10; border-color: #2874ce35; }
 .diagnostic.suppressed { opacity: .68; }
 #rename-error { color: var(--negative); font-size: var(--font-small); margin-top: 7px; }
 @media (min-width: 1800px) {

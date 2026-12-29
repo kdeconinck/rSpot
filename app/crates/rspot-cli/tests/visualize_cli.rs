@@ -40,7 +40,7 @@ source Code from "**/*.cs" {
 derive Flow.Reach from Code.Edge
   transitive on (to == from) as end
   max depth 4
-error CYCLE for each r in Flow.Reach where r.from == r.end.to message "cycle"
+error CYCLE for each r in Flow.Reach where r.from == r.end.to message "cycle" why "Cycles tangle modules."
 "#,
     )
     .unwrap();
@@ -52,8 +52,71 @@ error CYCLE for each r in Flow.Reach where r.from == r.end.to message "cycle"
 
     // Assert.
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("1. Scan & extract"));
     assert!(stdout.contains("presets: csharp"));
-    assert!(stdout.contains("derive Flow.Reach from Code.Edge transitive as end max depth 4"));
+    assert!(stdout.contains("Edge(from, to)"));
+    assert!(stdout.contains("derive Flow.Reach from Code.Edge transitive on (to == from) as end max depth 4"));
+    assert!(stdout.contains("why: Cycles tangle modules."));
+    assert!(stdout.contains("Summary:"));
+}
+
+#[test]
+fn plan_command_shows_names_keys_and_why_without_zero_noise() {
+    // Arrange.
+    let dir = temp_dir("plan_clean");
+    let def_path = dir.join("rules.rspot");
+    fs::write(
+        &def_path,
+        r#"
+source Policy from "**/*.policy" {
+  ignore comments "//"
+  fact Import match "import" path:str "as" alias:ident
+  fact Usage match alias:ident "." member:ident
+  error DUP_IMPORT unique Import by (file.path, alias) message "dup" why "Aliases must be unique."
+}
+warn UNUSED_IMPORT
+  require Policy.Import matching Policy.Usage on (file.path, alias)
+  message "unused"
+  why "Remove unused imports."
+"#,
+    )
+    .unwrap();
+
+    // Act.
+    let out = rspot(&["plan", "--no-color", def_path.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(!stdout.contains("Definition files (load order)"));
+    assert!(!stdout.contains("internal:"));
+    assert!(!stdout.contains("0 string"));
+    assert!(stdout.contains("DUP_IMPORT"));
+    assert!(stdout.contains("by (file.path, alias)"));
+    assert!(stdout.contains("on (file.path, alias)"));
+    assert!(stdout.contains("why: Remove unused imports."));
+}
+
+#[test]
+fn plan_command_verbose_includes_internal_ir_counts() {
+    // Arrange.
+    let dir = temp_dir("plan_verbose");
+    let def_path = dir.join("rules.rspot");
+    fs::write(
+        &def_path,
+        r#"source txt from "**/*.txt" { warn NO_TODO forbid "TODO" message "m" }"#,
+    )
+    .unwrap();
+
+    // Act.
+    let out = rspot(&["plan", "--no-color", "--verbose", def_path.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("internal: 1 token(s), 0 pattern(s)"));
 }
 
 #[test]

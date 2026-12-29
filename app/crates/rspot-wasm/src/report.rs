@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 
 use rspot_core::{
-    CrossEvalPlan, CrossEvalStep, DerivedJoinKind, DerivedRule, Diagnostic, EvalError, FactInstance, GroupRule,
-    GroupTrace, IgnoreRules, Interner, JoinExemption, JoinKind, JoinRelation, JoinRule, JoinTrace, MatchedStep,
-    QueryRule, SkippedKind, SkippedSpan, SourceFile, SourcePlan, Span, SuppressedDiagnostic, TestOutcome, TestResult,
-    TokenStream, TracedFactMatch, TracedRuleMatch, UniqueBucket, extract_facts, lex_literals_with_skipped,
-    parse_source_trace,
+    CommentSpec, CrossEvalPlan, CrossEvalStep, DerivedJoinKind, DerivedRule, Diagnostic, EvalError, FactDef,
+    FactInstance, GroupRule, GroupTrace, IgnoreRules, Interner, JoinExemption, JoinKind, JoinRelation, JoinRule,
+    JoinTrace, MatchedStep, MessageTemplate, QueryRule, Severity, SkippedKind, SkippedSpan, SourceFile, SourcePlan,
+    Span, SuppressedDiagnostic, TestOutcome, TestResult, TokenStream, TracedFactMatch, TracedRuleMatch, UniqueBucket,
+    extract_facts, lex_literals_with_skipped, parse_source_trace,
 };
 
 use crate::engine::ImportEntry;
@@ -76,24 +76,46 @@ pub(crate) fn plan(
         ])
     });
     let source_rows = plans.iter().map(|item| {
+        let ignored = object([
+            ("comments", array(comment_markers(item).into_iter().map(|m| string(&m)))),
+            ("strings", array(string_markers(item).into_iter().map(|m| string(&m)))),
+            ("interpolations", item.interpolations.len().to_string()),
+        ]);
+        let facts = array(item.facts.iter().map(plan_fact));
+        let mut rules: Vec<String> = item.rules.iter().map(|rule| plan_forbid_rule(rule, interner)).collect();
+        rules.extend(item.fact_rules.iter().map(|rule| plan_fact_rule(rule, interner)));
+        let internal = object([
+            ("tokens", item.tokens.len().to_string()),
+            ("patterns", item.patterns.len().to_string()),
+        ]);
         object([
             ("name", string(interner.resolve(item.name))),
             ("includes", array(item.includes.iter().map(|glob| string(glob)))),
             ("excludes", array(item.excludes.iter().map(|glob| string(glob)))),
             ("presets", array(item.presets.iter().map(|name| string(name)))),
-            ("comments", item.comments.len().to_string()),
-            ("strings", item.strings.len().to_string()),
-            ("interpolations", item.interpolations.len().to_string()),
-            ("tokens", item.tokens.len().to_string()),
-            ("patterns", item.patterns.len().to_string()),
-            ("facts", item.facts.len().to_string()),
-            ("forbidRules", item.rules.len().to_string()),
-            ("factRules", item.fact_rules.len().to_string()),
-            ("uniqueRules", item.unique_rules.len().to_string()),
+            ("ignored", ignored),
+            ("facts", facts),
+            ("rules", array(rules)),
+            ("internal", internal),
         ])
     });
+    let unique_rows = plans.iter().flat_map(|item| {
+        let source_name = interner.resolve(item.name);
+        item.unique_rules.iter().map(move |rule| {
+            object([
+                ("ruleId", string(interner.resolve(rule.id))),
+                ("severity", string(severity_label(rule.severity))),
+                ("source", string(source_name)),
+                ("fact", string(&rule.fact_name)),
+                ("by", array(rule.keys.iter().map(|field| string(field)))),
+                ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
+                ("excludes", array(rule.excludes.iter().map(|glob| string(glob)))),
+                ("why", optional_template(rule.why.as_ref())),
+            ])
+        })
+    });
     let cross_rows = cross_plan.steps.iter().enumerate().map(|(idx, step)| {
-        let (kind, label) = describe_cross_step(step, plans, derives);
+        let (kind, label, detail) = describe_cross_step(step, plans, derives);
         let deps = cross_plan
             .dependencies
             .get(idx)
@@ -104,6 +126,10 @@ pub(crate) fn plan(
             ("index", idx.to_string()),
             ("kind", string(kind)),
             ("label", string(&label)),
+            ("on", detail.on),
+            ("maxDepth", detail.max_depth),
+            ("hasFilter", detail.has_filter.to_string()),
+            ("reason", string(&detail.reason)),
             ("dependencies", array(deps)),
         ])
     });
@@ -112,36 +138,51 @@ pub(crate) fn plan(
             JoinKind::Require => "require",
             JoinKind::Forbid => "forbid",
         };
+        let exemption_labels = rule.exemptions.iter().map(format_exemption);
         object([
             ("ruleId", string(interner.resolve(rule.id))),
+            ("severity", string(severity_label(rule.severity))),
             ("kind", string(kind)),
             ("relation", string(relation_label(rule.relation))),
             ("left", string(&format!("{}.{}", rule.left_source, rule.left_fact))),
             ("right", string(&format!("{}.{}", rule.right_source, rule.right_fact))),
+            ("on", array(rule.on.iter().map(|field| string(field)))),
             ("exemptions", rule.exemptions.len().to_string()),
+            ("exemptionLabels", array(exemption_labels.map(|label| string(&label)))),
+            ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
+            ("why", optional_template(rule.why.as_ref())),
         ])
     });
     let group_rows = groups.iter().map(|rule| {
         object([
             ("ruleId", string(interner.resolve(rule.id))),
+            ("severity", string(severity_label(rule.severity))),
             (
                 "target",
                 string(&format!("{}.{}", rule.target_source, rule.target_fact)),
             ),
             ("by", array(rule.by.iter().map(|field| string(field)))),
+            ("counts", array(rule.counts.iter().map(|entry| string(&entry.key)))),
+            ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
+            ("why", optional_template(rule.why.as_ref())),
         ])
     });
     let query_rows = queries.iter().map(|rule| {
         object([
             ("ruleId", string(interner.resolve(rule.id))),
+            ("severity", string(severity_label(rule.severity))),
             ("var", string(&rule.var)),
             ("target", string(&format!("{}.{}", rule.source, rule.fact))),
+            ("hasFilter", rule.filter.is_some().to_string()),
+            ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
+            ("why", optional_template(rule.why.as_ref())),
         ])
     });
     object([
         ("imports", array(import_rows)),
         ("sources", array(source_rows)),
         ("crossPlan", array(cross_rows)),
+        ("uniqueRules", array(unique_rows)),
         ("joins", array(join_rows)),
         ("groups", array(group_rows)),
         ("queries", array(query_rows)),
@@ -236,7 +277,18 @@ pub(crate) fn suppressed(entry: &SuppressedDiagnostic, file: &SourceFile, intern
     ])
 }
 
-fn describe_cross_step(step: &CrossEvalStep, plans: &[SourcePlan], derives: &[DerivedRule]) -> (&'static str, String) {
+struct CrossStepDetail {
+    on: String,
+    max_depth: String,
+    has_filter: bool,
+    reason: String,
+}
+
+fn describe_cross_step(
+    step: &CrossEvalStep,
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+) -> (&'static str, String, CrossStepDetail) {
     match step {
         CrossEvalStep::FactField {
             source,
@@ -246,41 +298,162 @@ fn describe_cross_step(step: &CrossEvalStep, plans: &[SourcePlan], derives: &[De
             field_index,
         } => {
             let field = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index].name;
-            ("computed", format!("{source}.{fact}.{field}"))
+            let detail = CrossStepDetail {
+                on: "[]".to_string(),
+                max_depth: "null".to_string(),
+                has_filter: false,
+                reason: "Computes a field that references other facts before dependent rules run.".to_string(),
+            };
+            ("computed", format!("{source}.{fact}.{field}"), detail)
         }
         CrossEvalStep::Derive(idx) => {
             let rule = &derives[*idx];
-            let label = match rule.kind {
+            let on_pairs = rule.on.iter().map(|pair| format!("{} == {}", pair.left, pair.right));
+            let (label, reason) = match rule.kind {
                 DerivedJoinKind::Transitive => {
                     let limit = rule
                         .max_depth
                         .map_or_else(String::new, |depth| format!(" max depth {depth}"));
-                    format!(
-                        "{}.{} from {}.{} transitive as {}{limit}",
-                        rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
+                    let reason = match rule.max_depth {
+                        Some(depth) => {
+                            format!("Follows linked facts up to {depth} hop(s) so rules can query reachability.")
+                        }
+                        None => {
+                            "Follows linked facts transitively (cycle-safe) so rules can query reachability."
+                                .to_string()
+                        }
+                    };
+                    (
+                        format!(
+                            "{}.{} from {}.{} transitive as {}{limit}",
+                            rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
+                        ),
+                        reason,
                     )
                 }
                 DerivedJoinKind::Inner | DerivedJoinKind::Left => {
-                    let join = if rule.kind == DerivedJoinKind::Left {
-                        "left join"
+                    let (join, reason) = if rule.kind == DerivedJoinKind::Left {
+                        (
+                            "left join",
+                            "Keeps every left fact and attaches matching right facts when present.".to_string(),
+                        )
                     } else {
-                        "join"
+                        (
+                            "join",
+                            "Joins matching facts into a derived fact before downstream rules run.".to_string(),
+                        )
                     };
-                    format!(
-                        "{}.{} from {}.{} {join} {}.{} as {}",
-                        rule.output_source,
-                        rule.output_fact,
-                        rule.left_source,
-                        rule.left_fact,
-                        rule.right_source,
-                        rule.right_fact,
-                        rule.alias
+                    (
+                        format!(
+                            "{}.{} from {}.{} {join} {}.{} as {}",
+                            rule.output_source,
+                            rule.output_fact,
+                            rule.left_source,
+                            rule.left_fact,
+                            rule.right_source,
+                            rule.right_fact,
+                            rule.alias
+                        ),
+                        reason,
                     )
                 }
             };
-            ("derive", label)
+            let detail = CrossStepDetail {
+                on: array(on_pairs.map(|pair| string(&pair))),
+                max_depth: rule.max_depth.map_or_else(|| "null".into(), |d| d.to_string()),
+                has_filter: rule.filter.is_some(),
+                reason,
+            };
+            ("derive", label, detail)
         }
     }
+}
+
+fn comment_markers(plan: &SourcePlan) -> Vec<String> {
+    plan.comments
+        .iter()
+        .map(|spec| match spec {
+            CommentSpec::Line { prefix } => prefix.clone(),
+            CommentSpec::Block { start, end } => format!("{start}...{end}"),
+        })
+        .collect()
+}
+
+fn string_markers(plan: &SourcePlan) -> Vec<String> {
+    plan.strings
+        .iter()
+        .map(|spec| {
+            if spec.start == spec.end {
+                spec.start.clone()
+            } else {
+                format!("{}...{}", spec.start, spec.end)
+            }
+        })
+        .collect()
+}
+
+fn plan_fact(fact: &FactDef) -> String {
+    object([
+        ("name", string(&fact.name)),
+        ("fields", array(fact.fields.iter().map(|field| string(field)))),
+        (
+            "computed",
+            array(fact.computed.iter().map(|field| string(&field.name))),
+        ),
+        (
+            "deferred",
+            array(fact.deferred_computed.iter().map(|field| string(&field.name))),
+        ),
+    ])
+}
+
+fn plan_forbid_rule(rule: &rspot_core::ForbidRule, interner: &Interner) -> String {
+    let mut detail = "forbid pattern".to_string();
+    if rule.filter.is_some() {
+        detail.push_str(" (where)");
+    }
+    if let Some(capture) = &rule.report {
+        detail.push_str(&format!(" · report {capture}"));
+    }
+    object([
+        ("id", string(interner.resolve(rule.id))),
+        ("severity", string(severity_label(rule.severity))),
+        ("kind", string("forbid")),
+        ("detail", string(&detail)),
+        ("hasFilter", rule.filter.is_some().to_string()),
+        ("deferred", "false".to_string()),
+        ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
+        ("excludes", array(rule.excludes.iter().map(|glob| string(glob)))),
+        ("why", optional_template(rule.why.as_ref())),
+    ])
+}
+
+fn plan_fact_rule(rule: &rspot_core::FactRule, interner: &Interner) -> String {
+    let filter = if rule.filter.is_some() { " (where)" } else { "" };
+    let detail = format!("for each {} in {}{filter}", rule.var, rule.fact_name);
+    object([
+        ("id", string(interner.resolve(rule.id))),
+        ("severity", string(severity_label(rule.severity))),
+        ("kind", string("for each")),
+        ("detail", string(&detail)),
+        ("hasFilter", rule.filter.is_some().to_string()),
+        ("deferred", rule.deferred.to_string()),
+        ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
+        ("excludes", array(rule.excludes.iter().map(|glob| string(glob)))),
+        ("why", optional_template(rule.why.as_ref())),
+    ])
+}
+
+fn severity_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warn => "warn",
+        Severity::Info => "info",
+    }
+}
+
+fn optional_template(template: Option<&MessageTemplate>) -> String {
+    template.map_or_else(|| "null".into(), |item| string(&item.display_text()))
 }
 
 fn relation_label(relation: JoinRelation) -> &'static str {
@@ -296,10 +469,20 @@ fn relation_label(relation: JoinRelation) -> &'static str {
 
 fn format_exemption(exemption: &JoinExemption) -> String {
     match exemption {
-        JoinExemption::Condition(_) => "unless condition".to_string(),
+        JoinExemption::Condition(_) => "unless condition holds".to_string(),
         JoinExemption::Related {
-            relation, source, fact, ..
-        } => format!("unless {} {source}.{fact}", relation_label(*relation)),
+            relation,
+            source,
+            fact,
+            on,
+        } => {
+            let key = if on.is_empty() {
+                String::new()
+            } else {
+                format!(" on ({})", on.join(", "))
+            };
+            format!("unless {} {source}.{fact}{key}", relation_label(*relation))
+        }
     }
 }
 

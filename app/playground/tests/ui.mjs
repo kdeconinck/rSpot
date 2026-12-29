@@ -97,7 +97,7 @@ test("load_bundle_offline_starter_renders_diagnostic", async () => {
 });
 
 for (const [operation, expected] of [
-  ["plan", /Sources.*api/],
+  ["plan", /1\. Scan & extract.*api.*DUPLICATE_ROUTE/],
   ["tokenize", /Ident.*GET/], ["parse", /ROUTE_MISSING_TAG.*capture|ROUTE_MISSING_TAG.*match/],
   ["inspectAll", /Route.*verb: "GET"/], ["test", /PASS.*untagged endpoint is reported/],
 ]) {

@@ -2,27 +2,155 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-/** Definition plan renderer showing imports, sources, presets, topological cross-fact order, and rules. */
+/** Visual execution plan renderer showing phases, sources, facts, dependencies, rules, and rationale. */
 import { dom, emptyResults, includesQuery } from "./render.mjs";
 
-function planSection(title, count) {
+function plural(count, singular, many) {
+  return `${count} ${count === 1 ? singular : many}`;
+}
+
+function collectRuleCounts(plan) {
+  const counts = { error: 0, warn: 0, info: 0 };
+  const add = sev => { counts[sev] = (counts[sev] ?? 0) + 1; };
+  for (const source of plan.sources) for (const rule of source.rules ?? []) add(rule.severity);
+  for (const rule of plan.uniqueRules ?? []) add(rule.severity);
+  for (const rule of plan.joins ?? []) add(rule.severity);
+  for (const rule of plan.groups ?? []) add(rule.severity);
+  for (const rule of plan.queries ?? []) add(rule.severity);
+  return counts;
+}
+
+function collectCrossRules(plan) {
+  const items = [];
+  for (const rule of plan.uniqueRules ?? []) {
+    items.push({
+      id: rule.ruleId, severity: rule.severity, kind: "unique",
+      detail: `unique ${rule.source}.${rule.fact} by (${rule.by.join(", ")})`,
+      tags: rule.tags ?? [], excludes: rule.excludes ?? [], exemptions: [], why: rule.why, raw: rule,
+    });
+  }
+  for (const source of plan.sources) {
+    for (const rule of (source.rules ?? []).filter(entry => entry.deferred)) {
+      items.push({
+        id: rule.id, severity: rule.severity, kind: "deferred",
+        detail: `${rule.detail} [after derive/compute]`,
+        tags: rule.tags ?? [], excludes: rule.excludes ?? [], exemptions: [], why: rule.why, raw: rule,
+      });
+    }
+  }
+  for (const rule of plan.joins ?? []) {
+    const key = rule.on?.length ? ` on (${rule.on.join(", ")})` : "";
+    items.push({
+      id: rule.ruleId, severity: rule.severity, kind: rule.kind,
+      detail: `${rule.kind} ${rule.left} ${rule.relation} ${rule.right}${key}`,
+      tags: rule.tags ?? [], excludes: [], exemptions: rule.exemptionLabels ?? [], why: rule.why, raw: rule,
+    });
+  }
+  for (const rule of plan.groups ?? []) {
+    const extra = rule.counts?.length ? ` [${rule.counts.join(", ")}]` : "";
+    items.push({
+      id: rule.ruleId, severity: rule.severity, kind: "group",
+      detail: `group ${rule.target} by (${rule.by.join(", ")})${extra}`,
+      tags: rule.tags ?? [], excludes: [], exemptions: [], why: rule.why, raw: rule,
+    });
+  }
+  for (const rule of plan.queries ?? []) {
+    const where = rule.hasFilter ? " (where)" : "";
+    items.push({
+      id: rule.ruleId, severity: rule.severity, kind: "for each",
+      detail: `for each ${rule.var} in ${rule.target}${where}`,
+      tags: rule.tags ?? [], excludes: [], exemptions: [], why: rule.why, raw: rule,
+    });
+  }
+  return items;
+}
+
+function renderPipelineOverview(container, plan, crossRules) {
+  const counts = collectRuleCounts(plan);
+  const totalRules = counts.error + counts.warn + counts.info;
+  const totalFacts = plan.sources.reduce((sum, item) => sum + (item.facts?.length ?? 0), 0);
+  const stages = [
+    { step: 1, title: "Scan & extract", meta: `${plural(plan.sources.length, "source", "sources")}`
+      + (totalFacts ? ` · ${plural(totalFacts, "fact", "facts")}` : "") },
+  ];
+  if (plan.crossPlan.length) {
+    stages.push({ step: stages.length + 1, title: "Derive & compute",
+      meta: plural(plan.crossPlan.length, "step", "steps") });
+  }
+  if (crossRules.length) {
+    stages.push({ step: stages.length + 1, title: "Cross-file rules",
+      meta: plural(crossRules.length, "rule", "rules") });
+  }
+
+  const card = dom("section", undefined, "plan-overview");
+  const flow = dom("div", undefined, "plan-flow");
+  for (const [index, stage] of stages.entries()) {
+    if (index > 0) flow.append(dom("span", "→", "plan-arrow"));
+    const node = dom("div", undefined, "plan-stage");
+    node.append(dom("span", String(stage.step), "plan-stage-num"));
+    const body = dom("div");
+    body.append(dom("strong", stage.title), dom("span", stage.meta, "muted"));
+    node.append(body);
+    flow.append(node);
+  }
+  card.append(flow);
+
+  const summary = [];
+  if (counts.error) summary.push(plural(counts.error, "error", "errors"));
+  if (counts.warn) summary.push(plural(counts.warn, "warning", "warnings"));
+  if (counts.info) summary.push(plural(counts.info, "info", "info"));
+  const text = totalRules
+    ? `This suite defines ${plural(totalRules, "rule", "rules")} (${summary.join(", ")}).`
+    : "This suite defines no rules yet.";
+  card.append(dom("p", text, "plan-lead"));
+  container.append(card);
+}
+
+function planSection(title, count, subtitle) {
   const section = dom("section", undefined, "plan-section");
   const heading = dom("div", undefined, "plan-heading");
   heading.append(dom("h3", title), dom("span", String(count), "count"));
   section.append(heading);
+  if (subtitle) section.append(dom("p", subtitle, "plan-subtitle"));
   return section;
 }
 
+function severityPill(severity) {
+  const level = severity ?? "info";
+  return dom("span", level, `plan-sev plan-sev-${level}`);
+}
+
+function renderRuleRow(rule) {
+  const row = dom("div", undefined, "plan-rule-row");
+  const head = dom("div", undefined, "plan-title");
+  head.append(severityPill(rule.severity), dom("strong", rule.id, "plan-rule-id"));
+  if (rule.detail) head.append(dom("span", rule.detail, "plan-rule-detail"));
+  row.append(head);
+  const chips = [];
+  for (const tag of rule.tags ?? []) chips.push(`tag: ${tag}`);
+  for (const glob of rule.excludes ?? []) chips.push(`excluding: ${glob}`);
+  for (const ex of rule.exemptions ?? []) chips.push(ex);
+  if (chips.length) {
+    const list = dom("div", undefined, "plan-chips");
+    for (const label of chips) list.append(dom("span", label, "plan-chip"));
+    row.append(list);
+  }
+  if (rule.why) row.append(dom("p", `Why: ${rule.why}`, "plan-why"));
+  return row;
+}
+
 function renderImports(container, imports, query) {
+  if (imports.length <= 1) return 0;
   const visible = imports.filter(item => includesQuery(item, query));
   if (!visible.length) return 0;
-  const section = planSection("Imports (load order)", visible.length);
+  const section = planSection("Definition files (load order)", visible.length,
+    "Loaded in dependency-first order so imported declarations exist before dependents.");
   for (const [index, entry] of visible.entries()) {
     const node = dom("div", undefined, "plan-card");
     node.append(dom("strong", `${index + 1}. ${entry.path}`));
     if (entry.imports.length) {
       const list = dom("div", undefined, "plan-chips");
-      for (const target of entry.imports) list.append(dom("span", `import "${target}"`, "field-chip"));
+      for (const target of entry.imports) list.append(dom("span", `imports "${target}"`, "plan-chip"));
       node.append(list);
     }
     section.append(node);
@@ -31,83 +159,127 @@ function renderImports(container, imports, query) {
   return visible.length;
 }
 
+function ignoredChips(ignored) {
+  const chips = [];
+  if (ignored?.comments?.length) chips.push(`ignore comments: ${ignored.comments.join(", ")}`);
+  if (ignored?.strings?.length) chips.push(`ignore strings: ${ignored.strings.join(", ")}`);
+  if (ignored?.interpolations) chips.push(`${plural(ignored.interpolations, "interpolation", "interpolations")}`);
+  return chips;
+}
+
+function factLabel(fact) {
+  const base = fact.fields?.length ? `${fact.name}(${fact.fields.join(", ")})` : fact.name;
+  const extras = [];
+  if (fact.computed?.length) extras.push(`computed: ${fact.computed.join(", ")}`);
+  if (fact.deferred?.length) extras.push(`cross-fact: ${fact.deferred.join(", ")}`);
+  return extras.length ? `${base} [${extras.join("; ")}]` : base;
+}
+
 function renderSources(container, sources, query) {
   const visible = sources.filter(item => includesQuery(item, query));
   if (!visible.length) return 0;
-  const section = planSection("Sources", visible.length);
+  const section = planSection("1. Scan & extract", visible.length,
+    "Each source matches files by glob, skips ignored syntax, extracts facts, and runs per-file rules.");
   for (const item of visible) {
     const node = dom("div", undefined, "plan-card");
     const title = dom("div", undefined, "plan-title");
-    title.append(dom("strong", item.name), dom("span", `from: ${item.includes.join(", ")}`, "muted"));
+    title.append(dom("strong", item.name, "plan-source-name"),
+      dom("span", item.includes.join(", "), "plan-glob"));
     node.append(title);
-    const chips = dom("div", undefined, "plan-chips");
-    if (item.excludes.length) chips.append(dom("span", `excluding: ${item.excludes.join(", ")}`, "field-chip"));
-    if (item.presets.length) chips.append(dom("span", `presets: ${item.presets.join(", ")}`, "field-chip"));
-    chips.append(dom("span", `${item.comments} comment · ${item.strings} str · ${item.interpolations} interp`,
-      "field-chip"));
-    chips.append(dom("span", `${item.tokens} tokens · ${item.patterns} patterns · ${item.facts} facts`, "field-chip"));
-    chips.append(dom("span", `${item.forbidRules} forbid · ${item.factRules} for each · ${item.uniqueRules} unique`,
-      "field-chip"));
-    node.append(chips);
+
+    const meta = [];
+    if (item.excludes?.length) meta.push(`excluding: ${item.excludes.join(", ")}`);
+    if (item.presets?.length) meta.push(`presets: ${item.presets.join(", ")}`);
+    meta.push(...ignoredChips(item.ignored));
+    if (meta.length) {
+      const chips = dom("div", undefined, "plan-chips");
+      for (const label of meta) chips.append(dom("span", label, "plan-chip"));
+      node.append(chips);
+    }
+
+    if (item.facts?.length) {
+      const block = dom("div", undefined, "plan-subblock");
+      block.append(dom("span", "Facts", "plan-sublabel"));
+      const chips = dom("div", undefined, "plan-chips");
+      for (const fact of item.facts) chips.append(dom("span", factLabel(fact), "field-chip"));
+      block.append(chips);
+      node.append(block);
+    }
+
+    const perFileRules = (item.rules ?? []).filter(rule => !rule.deferred);
+    if (perFileRules.length) {
+      const block = dom("div", undefined, "plan-subblock");
+      block.append(dom("span", "Rules (per file)", "plan-sublabel"));
+      for (const rule of perFileRules) block.append(renderRuleRow(rule));
+      node.append(block);
+    }
+
     section.append(node);
   }
   container.append(section);
   return visible.length;
 }
 
-function renderCrossPlan(container, steps, query) {
+function renderCrossPlan(container, steps, stepNumber, query) {
   const visible = steps.filter(item => includesQuery(item, query));
   if (!visible.length) return 0;
   const labels = new Map(steps.map(item => [item.index, item.label]));
-  const section = planSection("Cross-fact plan (topological order)", visible.length);
+  const section = planSection(`${stepNumber}. Derive & compute (topological order)`, visible.length,
+    "Runs after extraction so derived facts and cross-fact fields are ready for dependent rules.");
+  const rail = dom("div", undefined, "plan-rail");
   for (const step of visible) {
-    const node = dom("div", undefined, "plan-card");
+    const node = dom("div", undefined, "plan-card plan-rail-node");
     const title = dom("div", undefined, "plan-title");
     title.append(dom("span", step.kind, "plan-badge"), dom("strong", `${step.index + 1}. ${step.label}`));
     node.append(title);
-    if (step.dependencies.length) {
-      const chips = dom("div", undefined, "plan-chips");
-      for (const dep of step.dependencies) {
-        chips.append(dom("span", `← ${dep + 1}. ${labels.get(dep) ?? dep}`, "field-chip"));
-      }
-      node.append(chips);
+    const chips = [];
+    if (step.on?.length) chips.push(`on (${step.on.join(", ")})`);
+    if (step.maxDepth != null) chips.push(`max depth ${step.maxDepth}`);
+    if (step.hasFilter) chips.push("filtered (where)");
+    for (const dep of step.dependencies ?? []) chips.push(`after ${dep + 1}. ${labels.get(dep) ?? dep}`);
+    if (chips.length) {
+      const list = dom("div", undefined, "plan-chips");
+      for (const label of chips) list.append(dom("span", label, "plan-chip"));
+      node.append(list);
     }
-    section.append(node);
+    if (step.reason) node.append(dom("p", `Why: ${step.reason}`, "plan-why"));
+    rail.append(node);
   }
+  section.append(rail);
   container.append(section);
   return visible.length;
 }
 
-function renderTopLevelRules(container, plan, query) {
-  const entries = [
-    ...plan.joins.map(item => ({ kind: item.kind, text: `${item.ruleId}: ${item.left} ${item.relation} ${item.right}`
-      + (item.exemptions ? ` (${item.exemptions} unless)` : ""), raw: item })),
-    ...plan.groups.map(item => ({ kind: "group", text: `${item.ruleId}: ${item.target} by (${item.by.join(", ")})`,
-      raw: item })),
-    ...plan.queries.map(item => ({ kind: "for each", text: `${item.ruleId}: ${item.var} in ${item.target}`,
-      raw: item })),
-  ].filter(item => includesQuery(item.raw, query));
-  if (!entries.length) return 0;
-  const section = planSection("Top-level rules", entries.length);
-  for (const entry of entries) {
-    const node = dom("div", undefined, "plan-card plan-inline");
-    node.append(dom("span", entry.kind, "plan-badge"), dom("span", entry.text));
-    section.append(node);
-  }
+function renderCrossRules(container, crossRules, stepNumber, query) {
+  const visible = crossRules.filter(item => includesQuery(item.raw, query));
+  if (!visible.length) return 0;
+  const section = planSection(`${stepNumber}. Cross-file & cross-source rules`, visible.length,
+    "Runs once all target files and derived facts are collected.");
+  const card = dom("div", undefined, "plan-card");
+  for (const rule of visible) card.append(renderRuleRow(rule));
+  section.append(card);
   container.append(section);
-  return entries.length;
+  return visible.length;
 }
 
-/** Renders the lowered definition plan including imports, presets, cross-fact order, and top-level rules. */
+/** Renders the visual execution plan including pipeline stages, sources, facts, dependencies, and rationale. */
 export function renderPlanResults(container, plan, context) {
   if (context.mode === "raw") {
     container.append(dom("pre", JSON.stringify(plan, null, 2), "json-output"));
     return;
   }
+  const crossRules = collectCrossRules(plan);
+  if (!context.query) renderPipelineOverview(container, plan, crossRules);
   let count = 0;
-  count += renderImports(container, plan.imports, context.query);
-  count += renderSources(container, plan.sources, context.query);
-  count += renderCrossPlan(container, plan.crossPlan, context.query);
-  count += renderTopLevelRules(container, plan, context.query);
+  count += renderImports(container, plan.imports ?? [], context.query);
+  count += renderSources(container, plan.sources ?? [], context.query);
+  let stepNumber = 2;
+  if (plan.crossPlan?.length) {
+    count += renderCrossPlan(container, plan.crossPlan, stepNumber, context.query);
+    stepNumber++;
+  }
+  if (crossRules.length) {
+    count += renderCrossRules(container, crossRules, stepNumber, context.query);
+  }
   if (!count) emptyResults(container, "No matching plan entries", "Try clearing the search filter.", "⌕");
 }

@@ -53,8 +53,14 @@ function resultSummary(response) {
     return `${errors} · ${warnings} · ${counts[2]} info${sup}`;
   }
   if (operation === "plan") {
-    return `${items.sources.length} source(s) · ${items.crossPlan.length} cross-fact step(s) · `
-      + `${items.joins.length} join(s) · ${items.groups.length} group(s)`;
+    const facts = items.sources.reduce((sum, item) => sum + (item.facts?.length ?? 0), 0);
+    const rules = items.sources.reduce((sum, item) => sum + (item.rules?.length ?? 0), 0)
+      + (items.uniqueRules?.length ?? 0) + items.joins.length + items.groups.length + (items.queries?.length ?? 0);
+    const parts = [`${items.sources.length} source${items.sources.length === 1 ? "" : "s"}`];
+    if (facts) parts.push(`${facts} fact${facts === 1 ? "" : "s"}`);
+    if (items.crossPlan.length) parts.push(`${items.crossPlan.length} derive/compute`);
+    parts.push(`${rules} rule${rules === 1 ? "" : "s"}`);
+    return parts.join(" · ");
   }
   if (operation === "test") {
     const passed = items.filter(item => item.passed).length;
@@ -90,7 +96,7 @@ function scope() {
   get("representation").hidden = !["parse", "inspectAll", "plan"].includes(operation);
   get("search").disabled = representation === "raw" && ["parse", "inspectAll", "plan"].includes(operation);
   get("view-hint").textContent = { analyze: "Click a finding to jump to its source.",
-    plan: "Shows load order, presets, and cross-fact dependencies.",
+    plan: "Shows what will run, in what order, and why.",
     tokenize: "Toggle Ignored to view skipped comments and strings.",
     parse: "Captures, where checks, and fact patterns link to source.",
     inspectAll: "Includes cross-fact fields, derive/transitive rows, and traces.",

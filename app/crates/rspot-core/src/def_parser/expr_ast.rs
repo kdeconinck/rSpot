@@ -95,6 +95,26 @@ impl StringMethod {
             _ => None,
         }
     }
+
+    /// Returns the source-language name of this string helper.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Unquote => "unquote",
+            Self::Trim => "trim",
+            Self::Lower => "lower",
+            Self::StartsWith => "startsWith",
+            Self::EndsWith => "endsWith",
+            Self::Compact => "compact",
+            Self::First => "first",
+            Self::Last => "last",
+            Self::Parts => "parts",
+            Self::Part => "part",
+            Self::Includes => "includes",
+            Self::Length => "length",
+            Self::Replace => "replace",
+            Self::Matches => "matches",
+        }
+    }
 }
 
 /// Quantifier over depth-0 items inside a balanced delimiter group.

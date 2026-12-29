@@ -128,7 +128,7 @@ fn plan_and_inspect_all_and_suppressed_return_expected_models() {
 source Graph from "**/*.dep" {
   ignore comments "//"
   fact Edge match from:ident "->" to:ident
-  warn NO_TODO forbid "TODO" message "todo"
+  warn NO_TODO forbid "TODO" message "todo" why "Finish work."
 }
 derive Flow.Cycles from Graph.Edge
   transitive on (to == from) as end
@@ -143,6 +143,10 @@ derive Flow.Cycles from Graph.Edge
 
     // Assert.
     assert!(plan.contains(r#""crossPlan":[{"index":0,"kind":"derive""#));
+    assert!(plan.contains(r#""name":"Edge","fields":["from","to"]"#));
+    assert!(plan.contains(r#""why":"Finish work.""#));
+    assert!(plan.contains(r#""on":["to == from"]"#));
+    assert!(plan.contains(r#""reason":"Follows linked facts transitively"#));
     assert!(inspected.contains(r#""source":"Flow""#));
     assert!(inspected.contains(r#""depth":2"#));
     assert!(suppressed.contains(r#""reason":"later""#));
