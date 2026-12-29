@@ -401,16 +401,21 @@ fn collect_matches(
     }
 
     let mut matches = Vec::new();
+    let start_filter = StartFilter::new(steps, token_defs, patterns);
+    let match_ctx = MatchCtx {
+        tokens,
+        token_defs,
+        patterns,
+        ignore,
+        source: file.text(),
+    };
     let mut index = 0;
 
     while index < tokens.len() {
-        let match_ctx = MatchCtx {
-            tokens,
-            token_defs,
-            patterns,
-            ignore,
-            source: file.text(),
-        };
+        if !start_filter.matches(match_ctx, tokens[index]) {
+            index += 1;
+            continue;
+        }
 
         if let Some(state) = match_from(match_ctx, index, steps)
             && state.tok_idx > index
@@ -665,6 +670,151 @@ enum Cont<'a> {
     EndAt(usize),
 }
 
+/// Precomputed first-token filter to skip non-matching positions without allocating matcher state.
+pub(crate) enum StartFilter<'a> {
+    Any,
+    Tokens {
+        id_mask: Option<u64>,
+        ids: Vec<TokenId>,
+        literal_len_mask: u64,
+        literals: Vec<(TokenId, &'a str)>,
+        other_ids: Vec<TokenId>,
+    },
+}
+
+impl<'a> StartFilter<'a> {
+    pub(crate) fn new(steps: &[RuleStep], token_defs: &'a [TokenDef], patterns: &[RuleStep]) -> Self {
+        let mut ids = BTreeSet::new();
+        let mut visited_patterns = BTreeSet::new();
+
+        if collect_start_tokens(steps, patterns, &mut visited_patterns, &mut ids) || ids.is_empty() {
+            return Self::Any;
+        }
+
+        let ids: Vec<TokenId> = ids.into_iter().collect();
+        let id_mask = ids.iter().all(|id| id.0 < 64).then(|| {
+            ids.iter().fold(0u64, |mask, id| mask | (1u64 << id.0))
+        });
+        let mut literal_len_mask = 0u64;
+        let mut literals = Vec::new();
+        let mut other_ids = Vec::new();
+
+        for &id in &ids {
+            match token_defs.iter().find(|def| def.id == id).map(|def| &def.pattern) {
+                Some(TokenPattern::Literal(lit)) => {
+                    literal_len_mask |= 1u64 << lit.len().min(63);
+                    literals.push((id, lit.as_str()));
+                }
+                Some(_) => other_ids.push(id),
+                None => {}
+            }
+        }
+
+        Self::Tokens {
+            id_mask,
+            ids,
+            literal_len_mask,
+            literals,
+            other_ids,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn matches(&self, ctx: MatchCtx<'_>, token: Token) -> bool {
+        let Self::Tokens {
+            id_mask,
+            ids,
+            literal_len_mask,
+            literals,
+            other_ids,
+        } = self
+        else {
+            return true;
+        };
+
+        let id_hit = match id_mask {
+            Some(mask) => token.id.0 < 64 && (mask & (1u64 << token.id.0)) != 0,
+            None => ids.contains(&token.id),
+        };
+        if id_hit {
+            return true;
+        }
+
+        let len = token.span.len() as usize;
+        if (literal_len_mask & (1u64 << len.min(63))) != 0 {
+            let text = token.span.slice(ctx.source);
+            for &(id, lit) in literals {
+                if lit.len() == len && text == lit && token_matches(ctx, token, id) {
+                    return true;
+                }
+            }
+        }
+
+        other_ids.iter().any(|&id| token_matches(ctx, token, id))
+    }
+}
+
+/// Collects token IDs that may appear first; returns `true` when `steps` can match without consuming tokens.
+fn collect_start_tokens(
+    steps: &[RuleStep],
+    patterns: &[RuleStep],
+    visited_patterns: &mut BTreeSet<usize>,
+    out: &mut BTreeSet<TokenId>,
+) -> bool {
+    for step in steps {
+        if !collect_step_start_tokens(step, patterns, visited_patterns, out) {
+            return false;
+        }
+    }
+
+    true
+}
+
+fn collect_step_start_tokens(
+    step: &RuleStep,
+    patterns: &[RuleStep],
+    visited_patterns: &mut BTreeSet<usize>,
+    out: &mut BTreeSet<TokenId>,
+) -> bool {
+    match step {
+        RuleStep::Token(id) => {
+            out.insert(*id);
+            false
+        }
+        RuleStep::Delim { open, .. } => {
+            out.insert(*open);
+            false
+        }
+        RuleStep::Skip | RuleStep::Lookahead { .. } | RuleStep::Lookbehind { .. } => true,
+        RuleStep::Seq(items) => collect_start_tokens(items, patterns, visited_patterns, out),
+        RuleStep::Alt(branches) => {
+            let mut nullable = false;
+            for branch in branches {
+                nullable |= collect_step_start_tokens(branch, patterns, visited_patterns, out);
+            }
+            nullable
+        }
+        RuleStep::Optional(inner) | RuleStep::ZeroOrMore(inner) => {
+            collect_step_start_tokens(inner, patterns, visited_patterns, out);
+            true
+        }
+        RuleStep::OneOrMore(inner) | RuleStep::Capture { inner, .. } => {
+            collect_step_start_tokens(inner, patterns, visited_patterns, out)
+        }
+        RuleStep::Pattern(index) => {
+            let Some(body) = patterns.get(*index) else {
+                return true;
+            };
+            if !visited_patterns.insert(*index) {
+                return true;
+            }
+            let nullable = collect_step_start_tokens(body, patterns, visited_patterns, out);
+            visited_patterns.remove(index);
+            nullable
+        }
+    }
+}
+
 pub(crate) fn match_from(ctx: MatchCtx<'_>, start: usize, steps: &[RuleStep]) -> Option<MatchState> {
     let cont: Vec<Cont<'_>> = steps.iter().rev().map(Cont::Step).collect();
     let state = MatchState {
@@ -804,6 +954,12 @@ fn token_matches(ctx: MatchCtx<'_>, token: Token, expected_id: TokenId) -> bool 
     let Some(expected_def) = ctx.token_defs.iter().find(|def| def.id == expected_id) else {
         return false;
     };
+
+    if let TokenPattern::Literal(lit) = &expected_def.pattern
+        && (token.span.len() as usize != lit.len() || token.span.slice(ctx.source) != lit)
+    {
+        return false;
+    }
 
     // Allow built-in, custom, or literal patterns to match when another rule claimed the same exact span.
     crate::lexer::match_pattern_len(ctx.source, token.span.start as usize, &expected_def.pattern, ctx.ignore)

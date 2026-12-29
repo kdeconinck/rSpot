@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::forbid::{MatchState, find_inner_scope_span};
-use super::{EvalError, FactInstance, MatchCtx, StreamCache, match_from};
+use super::{EvalError, FactInstance, MatchCtx, StartFilter, StreamCache, match_from};
 use crate::{EvalCtx, FactDef, IgnoreRules, SourceFile, SourcePlan, Span, Value, lex_literals_ignoring};
 
 /// Lexes `file` once and extracts all facts declared in `plan` in source order.
@@ -62,16 +62,21 @@ pub(crate) fn extract_facts_with_cache(
 
         let stream = cache.get_for_steps(&def.steps);
         let tokens = stream.tokens();
+        let start_filter = StartFilter::new(&def.steps, &plan.tokens, &plan.patterns);
+        let match_ctx = MatchCtx {
+            tokens,
+            token_defs: &plan.tokens,
+            patterns: &plan.patterns,
+            ignore,
+            source: file.text(),
+        };
         let mut index = 0;
 
         while index < tokens.len() {
-            let match_ctx = MatchCtx {
-                tokens,
-                token_defs: &plan.tokens,
-                patterns: &plan.patterns,
-                ignore,
-                source: file.text(),
-            };
+            if !start_filter.matches(match_ctx, tokens[index]) {
+                index += 1;
+                continue;
+            }
 
             if let Some(state) = match_from(match_ctx, index, &def.steps)
                 && state.tok_idx > index

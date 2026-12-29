@@ -31,7 +31,7 @@ pub use derive::{evaluate_derives, evaluate_queries};
 pub use error::EvalError;
 pub use fact_instance::FactInstance;
 pub use facts::extract_facts;
-pub(crate) use forbid::{MatchCtx, StreamCache, match_from};
+pub(crate) use forbid::{MatchCtx, StartFilter, StreamCache, match_from};
 pub use forbid::{SourceEval, evaluate_forbid, evaluate_source, evaluate_source_with_facts, parse_source};
 pub use group::evaluate_groups;
 pub use inspect_trace::{GroupTrace, JoinTrace, JoinTraceEntry, UniqueBucket, trace_groups, trace_joins, trace_unique};
