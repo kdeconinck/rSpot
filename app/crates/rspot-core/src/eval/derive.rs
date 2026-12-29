@@ -77,46 +77,73 @@ pub(super) fn evaluate_single_derive(
     let cache = CrossFactCache::new();
     let filter_keys = derive_filter_keys(rule);
     let mut filter_values = BTreeMap::new();
+    let mut ctx = DeriveEmitCtx {
+        rule,
+        facts_by_source,
+        cache: &cache,
+        filter_keys: &filter_keys,
+        filter_values: &mut filter_values,
+    };
 
     for (left, maybe_key) in left_facts.into_iter().zip(left_key_values) {
         let Some(key) = maybe_key else {
             continue;
         };
+        emit_join_matches(&mut ctx, left, right_index.get(key.as_slice()), &mut produced, errors);
+    }
 
-        if let Some(matches) = right_index.get(key.as_slice()) {
-            for right in matches {
-                if let Some(instance) = build_derived_instance_filtered(
-                    rule,
-                    left,
-                    Some(right),
-                    None,
-                    facts_by_source,
-                    &cache,
-                    &filter_keys,
-                    &mut filter_values,
-                    errors,
-                ) {
-                    produced.push(instance);
-                }
-            }
-        } else if rule.kind == DerivedJoinKind::Left
+    produced
+}
+
+struct DeriveEmitCtx<'a> {
+    rule: &'a DerivedRule,
+    facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+    cache: &'a CrossFactCache,
+    filter_keys: &'a Option<Vec<(String, DeriveFieldRef)>>,
+    filter_values: &'a mut BTreeMap<String, Value>,
+}
+
+fn emit_join_matches(
+    ctx: &mut DeriveEmitCtx<'_>,
+    left: &FactInstance,
+    matches: Option<&Vec<&FactInstance>>,
+    produced: &mut Vec<FactInstance>,
+    errors: &mut Vec<EvalError>,
+) {
+    let Some(rights) = matches else {
+        if ctx.rule.kind == DerivedJoinKind::Left
             && let Some(instance) = build_derived_instance_filtered(
-                rule,
+                ctx.rule,
                 left,
                 None,
                 None,
-                facts_by_source,
-                &cache,
-                &filter_keys,
-                &mut filter_values,
+                ctx.facts_by_source,
+                ctx.cache,
+                ctx.filter_keys,
+                ctx.filter_values,
                 errors,
             )
         {
             produced.push(instance);
         }
-    }
+        return;
+    };
 
-    produced
+    for right in rights {
+        if let Some(instance) = build_derived_instance_filtered(
+            ctx.rule,
+            left,
+            Some(right),
+            None,
+            ctx.facts_by_source,
+            ctx.cache,
+            ctx.filter_keys,
+            ctx.filter_values,
+            errors,
+        ) {
+            produced.push(instance);
+        }
+    }
 }
 
 fn build_filtered_right_index<'a>(
@@ -203,61 +230,92 @@ fn evaluate_transitive_derive(
     let mut produced = Vec::new();
     let cache = CrossFactCache::new();
     let filter_keys = derive_filter_keys(rule);
-    let mut filter_values = BTreeMap::new();
-    let mut visited: HashSet<&Vec<String>> = HashSet::new();
-    let mut queue: VecDeque<(usize, i64)> = VecDeque::new();
+    let mut state = TransitiveBfsState {
+        rule,
+        edges: &edges,
+        edge_out_keys: &edge_out_keys,
+        incoming: &incoming,
+        facts_by_source,
+        cache: &cache,
+        filter_keys: &filter_keys,
+        filter_values: BTreeMap::new(),
+        visited: HashSet::new(),
+        queue: VecDeque::new(),
+    };
 
     // Run cycle-safe BFS per starting edge, deduplicating reached target keys so cycles terminate
     // and diamond graphs emit one shortest-depth path per (start edge, reached target key).
-    for (start_idx, start_edge) in edges.iter().enumerate() {
-        let Some(start_target) = &edge_out_keys[start_idx] else {
-            continue;
+    for start_idx in 0..edges.len() {
+        state.expand_from(start_idx, &mut produced, errors);
+    }
+
+    produced
+}
+
+struct TransitiveBfsState<'a> {
+    rule: &'a DerivedRule,
+    edges: &'a [&'a FactInstance],
+    edge_out_keys: &'a [Option<Vec<String>>],
+    incoming: &'a HashMap<Vec<String>, Vec<usize>>,
+    facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+    cache: &'a CrossFactCache,
+    filter_keys: &'a Option<Vec<(String, DeriveFieldRef)>>,
+    filter_values: BTreeMap<String, Value>,
+    visited: HashSet<&'a Vec<String>>,
+    queue: VecDeque<(usize, i64)>,
+}
+
+impl<'a> TransitiveBfsState<'a> {
+    fn expand_from(&mut self, start_idx: usize, produced: &mut Vec<FactInstance>, errors: &mut Vec<EvalError>) {
+        let Some(start_target) = &self.edge_out_keys[start_idx] else {
+            return;
         };
+        let start_edge = self.edges[start_idx];
 
-        visited.clear();
-        visited.insert(start_target);
-        queue.clear();
-        queue.push_back((start_idx, 1));
+        self.visited.clear();
+        self.visited.insert(start_target);
+        self.queue.clear();
+        self.queue.push_back((start_idx, 1));
 
-        while let Some((curr_idx, depth)) = queue.pop_front() {
-            let curr_edge = edges[curr_idx];
+        while let Some((curr_idx, depth)) = self.queue.pop_front() {
             if let Some(instance) = build_derived_instance_filtered(
-                rule,
+                self.rule,
                 start_edge,
-                Some(curr_edge),
+                Some(self.edges[curr_idx]),
                 Some(depth),
-                facts_by_source,
-                &cache,
-                &filter_keys,
-                &mut filter_values,
+                self.facts_by_source,
+                self.cache,
+                self.filter_keys,
+                &mut self.filter_values,
                 errors,
             ) {
                 produced.push(instance);
             }
 
-            if rule.max_depth.is_some_and(|limit| depth >= i64::from(limit)) {
+            if self.rule.max_depth.is_some_and(|limit| depth >= i64::from(limit)) {
                 continue;
             }
 
-            let Some(curr_target) = &edge_out_keys[curr_idx] else {
-                continue;
-            };
-            let Some(next_indices) = incoming.get(curr_target) else {
-                continue;
-            };
-
-            for &next_idx in next_indices {
-                let Some(next_target) = &edge_out_keys[next_idx] else {
-                    continue;
-                };
-                if visited.insert(next_target) {
-                    queue.push_back((next_idx, depth + 1));
-                }
-            }
+            self.enqueue_neighbors(curr_idx, depth);
         }
     }
 
-    produced
+    fn enqueue_neighbors(&mut self, curr_idx: usize, depth: i64) {
+        let Some(curr_target) = &self.edge_out_keys[curr_idx] else {
+            return;
+        };
+        let Some(next_indices) = self.incoming.get(curr_target) else {
+            return;
+        };
+
+        for &next_idx in next_indices {
+            if let Some(next_target) = &self.edge_out_keys[next_idx]
+                && self.visited.insert(next_target)
+            {
+                self.queue.push_back((next_idx, depth + 1));
+            }
+        }
+    }
 }
 
 /// Moves inputs of a pure `union` derive out of `facts_by_source` without cloning any facts.
@@ -703,86 +761,14 @@ pub fn evaluate_queries(
     let mut errors = Vec::new();
     let empty_caps = BTreeMap::new();
     let cache = CrossFactCache::new();
+    let env = QueryEvalEnv {
+        facts_by_source,
+        cache: &cache,
+        empty_caps: &empty_caps,
+    };
 
     for rule in query_rules {
-        let Some(all_facts) = facts_by_source.get(&rule.source) else {
-            continue;
-        };
-
-        let mut facts: Vec<&FactInstance> = all_facts.iter().filter(|fact| fact.fact_name == rule.fact).collect();
-        facts.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
-
-        let filter_keys = rule
-            .filter
-            .as_ref()
-            .and_then(|filter| query_filter_keys(&rule.var, filter));
-        let mut filter_values = BTreeMap::new();
-        let mut full_values = BTreeMap::new();
-
-        for fact in facts {
-            if let Some(filter) = &rule.filter {
-                let values = match &filter_keys {
-                    Some(keys) => {
-                        filter_values.clear();
-                        for (prefixed, field) in keys {
-                            if let Some(val) = fact.get(field) {
-                                filter_values.insert(prefixed.clone(), val);
-                            }
-                        }
-                        &filter_values
-                    }
-                    None => {
-                        populate_query_values(&rule.var, fact, &mut full_values);
-                        &full_values
-                    }
-                };
-                let ctx = EvalCtx {
-                    captures: &empty_caps,
-                    values: Some(values),
-                    source: "",
-                    ignore: IgnoreRules::default(),
-                    patterns: &[],
-                    cross_facts: Some(CrossFactCtx {
-                        facts_by_source,
-                        current_source: &rule.source,
-                        current_fact: fact,
-                        cache: &cache,
-                    }),
-                };
-                match filter.try_matches_with(ctx) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(message) => {
-                        errors.push(EvalError::for_rule(
-                            fact.file_path.to_string(),
-                            fact.span,
-                            rule.id,
-                            message,
-                        ));
-                        continue;
-                    }
-                }
-            }
-
-            if rule.filter.is_none() || filter_keys.is_some() {
-                populate_query_values(&rule.var, fact, &mut full_values);
-            }
-
-            diagnostics.push(Diagnostic {
-                rule_id: rule.id,
-                severity: rule.severity,
-                location: Some(crate::DiagnosticLocation {
-                    source: fact.source_id,
-                    span: fact.span,
-                }),
-                message: rule.message.render_values(&full_values),
-                why: rule.why.as_ref().map(|tpl| tpl.render_values(&full_values)),
-            });
-        }
+        evaluate_single_query(rule, &env, &mut diagnostics, &mut errors);
     }
 
     if !errors.is_empty() {
@@ -790,6 +776,125 @@ pub fn evaluate_queries(
     }
 
     Ok(diagnostics)
+}
+
+struct QueryEvalEnv<'a> {
+    facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+    cache: &'a CrossFactCache,
+    empty_caps: &'a BTreeMap<String, crate::Span>,
+}
+
+fn evaluate_single_query(
+    rule: &QueryRule,
+    env: &QueryEvalEnv<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) {
+    let Some(all_facts) = env.facts_by_source.get(&rule.source) else {
+        return;
+    };
+
+    let mut facts: Vec<&FactInstance> = all_facts.iter().filter(|fact| fact.fact_name == rule.fact).collect();
+    facts.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
+
+    let filter_keys = rule
+        .filter
+        .as_ref()
+        .and_then(|filter| query_filter_keys(&rule.var, filter));
+    let mut filter_values = BTreeMap::new();
+    let mut full_values = BTreeMap::new();
+
+    for fact in facts {
+        if let Some(filter) = &rule.filter {
+            let values = select_query_filter_values(
+                &rule.var,
+                fact,
+                filter_keys.as_deref(),
+                &mut filter_values,
+                &mut full_values,
+            );
+            if !query_filter_matches(rule, fact, filter, values, env, errors) {
+                continue;
+            }
+        }
+
+        if rule.filter.is_none() || filter_keys.is_some() {
+            populate_query_values(&rule.var, fact, &mut full_values);
+        }
+
+        diagnostics.push(Diagnostic {
+            rule_id: rule.id,
+            severity: rule.severity,
+            location: Some(crate::DiagnosticLocation {
+                source: fact.source_id,
+                span: fact.span,
+            }),
+            message: rule.message.render_values(&full_values),
+            why: rule.why.as_ref().map(|tpl| tpl.render_values(&full_values)),
+        });
+    }
+}
+
+fn select_query_filter_values<'a>(
+    var: &str,
+    fact: &FactInstance,
+    filter_keys: Option<&[(String, String)]>,
+    filter_values: &'a mut BTreeMap<String, Value>,
+    full_values: &'a mut BTreeMap<String, Value>,
+) -> &'a BTreeMap<String, Value> {
+    let Some(keys) = filter_keys else {
+        populate_query_values(var, fact, full_values);
+        return full_values;
+    };
+
+    filter_values.clear();
+    for (prefixed, field) in keys {
+        if let Some(val) = fact.get(field) {
+            filter_values.insert(prefixed.clone(), val);
+        }
+    }
+
+    filter_values
+}
+
+fn query_filter_matches(
+    rule: &QueryRule,
+    fact: &FactInstance,
+    filter: &WhereExpr,
+    values: &BTreeMap<String, Value>,
+    env: &QueryEvalEnv<'_>,
+    errors: &mut Vec<EvalError>,
+) -> bool {
+    let ctx = EvalCtx {
+        captures: env.empty_caps,
+        values: Some(values),
+        source: "",
+        ignore: IgnoreRules::default(),
+        patterns: &[],
+        cross_facts: Some(CrossFactCtx {
+            facts_by_source: env.facts_by_source,
+            current_source: &rule.source,
+            current_fact: fact,
+            cache: env.cache,
+        }),
+    };
+
+    match filter.try_matches_with(ctx) {
+        Ok(passed) => passed,
+        Err(message) => {
+            errors.push(EvalError::for_rule(
+                fact.file_path.to_string(),
+                fact.span,
+                rule.id,
+                message,
+            ));
+            false
+        }
+    }
 }
 
 fn query_filter_keys(var: &str, filter: &WhereExpr) -> Option<Vec<(String, String)>> {

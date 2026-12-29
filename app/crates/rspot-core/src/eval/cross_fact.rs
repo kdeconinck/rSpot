@@ -12,7 +12,7 @@ use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
 use crate::{
     CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery, DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx,
-    IgnoreRules, Interner, JoinRelation, ResolveQuery, SourcePlan, Value, collect_expr_fact_refs,
+    IgnoreRules, Interner, JoinRelation, ResolveQuery, SourcePlan, Value, WhereExpr, collect_expr_fact_refs,
 };
 
 /// Maximum recursion depth allowed while expanding nested holes in `resolve(...)`.
@@ -260,37 +260,15 @@ fn resolve_text<'a>(
             };
 
             let raw_hole = &after_open[..end_rel];
-            let key = raw_hole.trim();
             cursor += open.len() + end_rel + close.len();
-
-            if key.is_empty() {
-                output.push_str(open);
-                output.push_str(raw_hole);
-                output.push_str(close);
-                continue;
+            match expand_resolve_hole(raw_hole, query, lookup, depth, active)? {
+                Some(expanded) => output.push_str(&expanded),
+                None => {
+                    output.push_str(open);
+                    output.push_str(raw_hole);
+                    output.push_str(close);
+                }
             }
-
-            if active.iter().any(|item| item == key) {
-                return Err(format!("cyclic resolve dependency involving '{key}'"));
-            }
-
-            let Some(replacement) = lookup(key) else {
-                output.push_str(open);
-                output.push_str(raw_hole);
-                output.push_str(close);
-                continue;
-            };
-
-            if depth >= MAX_RESOLVE_DEPTH {
-                return Err(format!(
-                    "resolve exceeded maximum depth of {MAX_RESOLVE_DEPTH} while expanding '{key}'"
-                ));
-            }
-
-            active.push(key.to_string());
-            let expanded = resolve_text(replacement, query, lookup, depth + 1, active)?;
-            active.pop();
-            output.push_str(&expanded);
             continue;
         }
 
@@ -302,6 +280,39 @@ fn resolve_text<'a>(
     }
 
     Ok(output)
+}
+
+fn expand_resolve_hole<'a>(
+    raw_hole: &str,
+    query: &ResolveQuery,
+    lookup: &impl Fn(&str) -> Option<&'a str>,
+    depth: usize,
+    active: &mut Vec<String>,
+) -> Result<Option<String>, String> {
+    let key = raw_hole.trim();
+    if key.is_empty() {
+        return Ok(None);
+    }
+
+    if active.iter().any(|item| item == key) {
+        return Err(format!("cyclic resolve dependency involving '{key}'"));
+    }
+
+    let Some(replacement) = lookup(key) else {
+        return Ok(None);
+    };
+
+    if depth >= MAX_RESOLVE_DEPTH {
+        return Err(format!(
+            "resolve exceeded maximum depth of {MAX_RESOLVE_DEPTH} while expanding '{key}'"
+        ));
+    }
+
+    active.push(key.to_string());
+    let expanded = resolve_text(replacement, query, lookup, depth + 1, active)?;
+    active.pop();
+
+    Ok(Some(expanded))
 }
 
 fn default_field_value(field: &str) -> Value {
@@ -556,45 +567,48 @@ fn evaluate_deferred_field(
         return;
     };
 
-    let mut updates: Vec<(usize, Value)> = Vec::new();
+    let ctx = DeferredFieldCtx {
+        source_name,
+        fact_name,
+        computed,
+        source_facts,
+        facts_by_source,
+        cache,
+    };
+    let updates = compute_deferred_updates(&ctx, errors);
+    if let Some(source_facts) = facts_by_source.get_mut(source_name) {
+        for (idx, value) in updates {
+            source_facts[idx].set_field(computed.name.clone(), value);
+        }
+    }
+}
+
+struct DeferredFieldCtx<'a> {
+    source_name: &'a str,
+    fact_name: &'a str,
+    computed: &'a crate::ComputedField,
+    source_facts: &'a [FactInstance],
+    facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+    cache: &'a CrossFactCache,
+}
+
+fn compute_deferred_updates(field_ctx: &DeferredFieldCtx<'_>, errors: &mut Vec<EvalError>) -> Vec<(usize, Value)> {
+    let mut updates = Vec::new();
     let empty_caps = BTreeMap::new();
     let mut ref_set = std::collections::BTreeSet::new();
-    let needed_refs: Option<Vec<String>> = computed
+    let needed_refs: Option<Vec<String>> = field_ctx
+        .computed
         .expr
         .collect_deferred_value_refs(&mut ref_set)
         .then(|| ref_set.into_iter().collect());
     let mut values = BTreeMap::new();
 
-    for (idx, fact) in source_facts.iter().enumerate() {
-        if fact.fact_name != fact_name {
+    for (idx, fact) in field_ctx.source_facts.iter().enumerate() {
+        if fact.fact_name != field_ctx.fact_name {
             continue;
         }
 
-        let eval_values = match &needed_refs {
-            Some(refs) if refs.is_empty() => None,
-            Some(refs) => {
-                values.clear();
-                for name in refs {
-                    if let Some(val) = fact.get(name) {
-                        values.insert(name.clone(), val);
-                    }
-                }
-                Some(&values)
-            }
-            None => {
-                values.clear();
-                for (name, val) in &fact.fields {
-                    values.insert(name.clone(), val.clone());
-                }
-                for meta in META_FIELDS {
-                    if let Some(val) = fact.get(meta) {
-                        values.insert(meta.to_string(), val);
-                    }
-                }
-                Some(&values)
-            }
-        };
-
+        let eval_values = populate_deferred_values(fact, needed_refs.as_deref(), &mut values);
         let ctx = EvalCtx {
             captures: &empty_caps,
             values: eval_values,
@@ -602,29 +616,56 @@ fn evaluate_deferred_field(
             ignore: IgnoreRules::default(),
             patterns: &[],
             cross_facts: Some(CrossFactCtx {
-                facts_by_source,
-                current_source: source_name,
+                facts_by_source: field_ctx.facts_by_source,
+                current_source: field_ctx.source_name,
                 current_fact: fact,
-                cache,
+                cache: field_ctx.cache,
             }),
         };
 
-        match computed.expr.eval_with(ctx) {
+        match field_ctx.computed.expr.eval_with(ctx) {
             Ok(value) => updates.push((idx, value)),
             Err(message) => {
                 errors.push(EvalError::for_subject(
                     fact.file_path.to_string(),
                     fact.span,
-                    format!("{fact_name}.{}", computed.name),
+                    format!("{}.{}", field_ctx.fact_name, field_ctx.computed.name),
                     message,
                 ));
             }
         }
     }
 
-    if let Some(source_facts) = facts_by_source.get_mut(source_name) {
-        for (idx, value) in updates {
-            source_facts[idx].set_field(computed.name.clone(), value);
+    updates
+}
+
+fn populate_deferred_values<'a>(
+    fact: &FactInstance,
+    needed_refs: Option<&[String]>,
+    values: &'a mut BTreeMap<String, Value>,
+) -> Option<&'a BTreeMap<String, Value>> {
+    values.clear();
+
+    match needed_refs {
+        Some([]) => None,
+        Some(refs) => {
+            for name in refs {
+                if let Some(val) = fact.get(name) {
+                    values.insert(name.clone(), val);
+                }
+            }
+            Some(values)
+        }
+        None => {
+            for (name, val) in &fact.fields {
+                values.insert(name.clone(), val.clone());
+            }
+            for meta in META_FIELDS {
+                if let Some(val) = fact.get(meta) {
+                    values.insert(meta.to_string(), val);
+                }
+            }
+            Some(values)
         }
     }
 }
@@ -639,6 +680,11 @@ pub fn evaluate_deferred_fact_rules(
     let mut errors = Vec::new();
     let empty_caps = BTreeMap::new();
     let cache = CrossFactCache::new();
+    let env = DeferredRuleEnv {
+        facts_by_source,
+        cache: &cache,
+        empty_caps: &empty_caps,
+    };
 
     for plan in plans {
         let source_name = interner.resolve(plan.name);
@@ -647,67 +693,7 @@ pub fn evaluate_deferred_fact_rules(
         };
 
         for rule in plan.fact_rules.iter().filter(|rule| rule.deferred) {
-            let mut matching: Vec<&FactInstance> = all_facts
-                .iter()
-                .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
-                .collect();
-            matching.sort_by(|a, b| {
-                a.file_path
-                    .cmp(&b.file_path)
-                    .then_with(|| a.span.start.cmp(&b.span.start))
-            });
-
-            for fact in matching {
-                let mut values = BTreeMap::new();
-                for meta in META_FIELDS {
-                    if let Some(val) = fact.get(meta) {
-                        values.insert(format!("{}.{meta}", rule.var), val);
-                    }
-                }
-                for (name, val) in &fact.fields {
-                    values.insert(format!("{}.{name}", rule.var), val.clone());
-                }
-
-                if let Some(filter) = &rule.filter {
-                    let ctx = EvalCtx {
-                        captures: &empty_caps,
-                        values: Some(&values),
-                        source: "",
-                        ignore: IgnoreRules::default(),
-                        patterns: &[],
-                        cross_facts: Some(CrossFactCtx {
-                            facts_by_source,
-                            current_source: source_name,
-                            current_fact: fact,
-                            cache: &cache,
-                        }),
-                    };
-                    match filter.try_matches_with(ctx) {
-                        Ok(true) => {}
-                        Ok(false) => continue,
-                        Err(message) => {
-                            errors.push(EvalError::for_rule(
-                                fact.file_path.to_string(),
-                                fact.span,
-                                rule.id,
-                                message,
-                            ));
-                            continue;
-                        }
-                    }
-                }
-
-                diagnostics.push(Diagnostic {
-                    rule_id: rule.id,
-                    severity: rule.severity,
-                    location: Some(crate::DiagnosticLocation {
-                        source: fact.source_id,
-                        span: fact.span,
-                    }),
-                    message: rule.message.render_values(&values),
-                    why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
-                });
-            }
+            evaluate_single_deferred_rule(source_name, rule, all_facts, &env, &mut diagnostics, &mut errors);
         }
     }
 
@@ -716,6 +702,102 @@ pub fn evaluate_deferred_fact_rules(
     }
 
     Ok(diagnostics)
+}
+
+struct DeferredRuleEnv<'a> {
+    facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+    cache: &'a CrossFactCache,
+    empty_caps: &'a BTreeMap<String, crate::Span>,
+}
+
+fn evaluate_single_deferred_rule(
+    source_name: &str,
+    rule: &crate::FactRule,
+    all_facts: &[FactInstance],
+    env: &DeferredRuleEnv<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) {
+    let mut matching: Vec<&FactInstance> = all_facts
+        .iter()
+        .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
+        .collect();
+    matching.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
+
+    for fact in matching {
+        let values = collect_deferred_rule_values(&rule.var, fact);
+        if let Some(filter) = &rule.filter
+            && !deferred_filter_matches(source_name, rule, fact, filter, &values, env, errors)
+        {
+            continue;
+        }
+
+        diagnostics.push(Diagnostic {
+            rule_id: rule.id,
+            severity: rule.severity,
+            location: Some(crate::DiagnosticLocation {
+                source: fact.source_id,
+                span: fact.span,
+            }),
+            message: rule.message.render_values(&values),
+            why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+        });
+    }
+}
+
+fn collect_deferred_rule_values(var: &str, fact: &FactInstance) -> BTreeMap<String, Value> {
+    let mut values = BTreeMap::new();
+    for meta in META_FIELDS {
+        if let Some(val) = fact.get(meta) {
+            values.insert(format!("{var}.{meta}"), val);
+        }
+    }
+    for (name, val) in &fact.fields {
+        values.insert(format!("{var}.{name}"), val.clone());
+    }
+
+    values
+}
+
+fn deferred_filter_matches(
+    source_name: &str,
+    rule: &crate::FactRule,
+    fact: &FactInstance,
+    filter: &WhereExpr,
+    values: &BTreeMap<String, Value>,
+    env: &DeferredRuleEnv<'_>,
+    errors: &mut Vec<EvalError>,
+) -> bool {
+    let ctx = EvalCtx {
+        captures: env.empty_caps,
+        values: Some(values),
+        source: "",
+        ignore: IgnoreRules::default(),
+        patterns: &[],
+        cross_facts: Some(CrossFactCtx {
+            facts_by_source: env.facts_by_source,
+            current_source: source_name,
+            current_fact: fact,
+            cache: env.cache,
+        }),
+    };
+
+    match filter.try_matches_with(ctx) {
+        Ok(passed) => passed,
+        Err(message) => {
+            errors.push(EvalError::for_rule(
+                fact.file_path.to_string(),
+                fact.span,
+                rule.id,
+                message,
+            ));
+            false
+        }
+    }
 }
 
 #[cfg(test)]

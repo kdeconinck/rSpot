@@ -98,22 +98,14 @@ impl fmt::Display for TestFailure {
                 write!(formatter, "Expected no diagnostics, got [{}].", actual.join(", "))
             }
             Self::MissingRule { rule_id, actual } => {
-                let got = if actual.is_empty() {
-                    "none".to_string()
-                } else {
-                    actual.join(", ")
-                };
-
-                write!(formatter, "Expected '{rule_id}', got {got}.")
+                write!(formatter, "Expected '{rule_id}', got {}.", format_actual(actual))
             }
             Self::UnexpectedLine { rule_id, actual_lines } => {
-                let lines = actual_lines
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<String>>()
-                    .join(", ");
-
-                write!(formatter, "Expected unlocated '{rule_id}', got line(s) [{lines}].")
+                write!(
+                    formatter,
+                    "Expected unlocated '{rule_id}', got line(s) [{}].",
+                    format_lines(actual_lines)
+                )
             }
             Self::ExtraRuleDiagnostics { rule_id, actual } => {
                 write!(formatter, "Expected only '{rule_id}', got [{}].", actual.join(", "))
@@ -122,45 +114,48 @@ impl fmt::Display for TestFailure {
                 rule_id,
                 expected_line,
                 actual,
-            } => {
-                let got = if actual.is_empty() {
-                    "none".to_string()
-                } else {
-                    actual.join(", ")
-                };
-
-                write!(formatter, "Expected '{rule_id}' at line {expected_line}, got {got}.")
-            }
+            } => write!(
+                formatter,
+                "Expected '{rule_id}' at line {expected_line}, got {}.",
+                format_actual(actual)
+            ),
             Self::WrongLine {
                 rule_id,
                 expected_line,
                 actual_lines,
-            } => {
-                let lines = actual_lines
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<String>>()
-                    .join(", ");
-
-                write!(
-                    formatter,
-                    "Expected '{rule_id}' at line {expected_line}, got line(s) [{lines}]."
-                )
-            }
+            } => write!(
+                formatter,
+                "Expected '{rule_id}' at line {expected_line}, got line(s) [{}].",
+                format_lines(actual_lines)
+            ),
             Self::ExtraDiagnostics {
                 rule_id,
                 expected_line,
                 actual,
-            } => {
-                write!(
-                    formatter,
-                    "Expected only '{rule_id}' at line {expected_line}, got [{}].",
-                    actual.join(", ")
-                )
-            }
+            } => write!(
+                formatter,
+                "Expected only '{rule_id}' at line {expected_line}, got [{}].",
+                actual.join(", ")
+            ),
             Self::EvaluationFailed { errors } => {
                 write!(formatter, "Evaluation error: {}", errors.join("; "))
             }
         }
     }
+}
+
+fn format_actual(actual: &[String]) -> String {
+    if actual.is_empty() {
+        "none".to_string()
+    } else {
+        actual.join(", ")
+    }
+}
+
+fn format_lines(actual_lines: &[u32]) -> String {
+    actual_lines
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<String>>()
+        .join(", ")
 }

@@ -271,8 +271,7 @@ test "Require any fails" {
         .all_sources()
         .map(|source| lower_source(source, &mut interner).expect("source should lower"))
         .collect();
-    let derives =
-        lower_derived_rules(&parsed.derive_rules, &plans, &interner).expect("derives should lower");
+    let derives = lower_derived_rules(&parsed.derive_rules, &plans, &interner).expect("derives should lower");
     let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).expect("cross plan should lower");
     let joins = lower_join_rules(&parsed.join_rules, &plans, &mut interner).expect("joins should lower");
     let groups = lower_group_rules(&parsed.group_rules, &plans, &mut interner).expect("groups should lower");

@@ -217,8 +217,8 @@ fn compile_cross_suite() -> Result<CompiledCross, String> {
         .map_err(|err| err.message)?;
     let queries = lower_query_rules_with_defines(&ast.query_rules, &plans, &derives, &defines, &mut interner)
         .map_err(|err| err.message)?;
-    let require_any = lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner)
-        .map_err(|err| err.message)?;
+    let require_any =
+        lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
 
     Ok(CompiledCross {
         plans,

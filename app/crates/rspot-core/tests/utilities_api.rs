@@ -37,7 +37,10 @@ fn def_lex_error_display_formats_both_variants() {
     // Assert.
     assert_eq!(
         actual,
-        ("unexpected character '@'".to_string(), "unterminated string literal".to_string())
+        (
+            "unexpected character '@'".to_string(),
+            "unterminated string literal".to_string()
+        )
     );
 }
 
@@ -59,7 +62,13 @@ fn lower_error_and_located_lower_error_display_and_error_trait() {
     // Assert.
     assert_eq!(
         summary,
-        ("bad rule".to_string(), "bad rule".to_string(), ErrorOrigin::Define(2), true, true)
+        (
+            "bad rule".to_string(),
+            "bad rule".to_string(),
+            ErrorOrigin::Define(2),
+            true,
+            true
+        )
     );
 }
 

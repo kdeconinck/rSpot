@@ -115,25 +115,14 @@ pub fn evaluate_source_with_facts(
     let mut extracted_facts = Vec::new();
 
     if need_facts {
-        match super::facts::extract_facts_with_cache(plan, file, &mut cache) {
-            Ok(facts) => {
-                for rule in active_fact_rules {
-                    diagnostics.extend(evaluate_fact_rule(
-                        rule,
-                        &facts,
-                        &plan.patterns,
-                        ignore,
-                        file,
-                        &mut errors,
-                    ));
-                }
-
-                if include_facts {
-                    extracted_facts = facts;
-                }
-            }
-            Err(fact_errors) => errors.extend(fact_errors),
-        }
+        let mut fact_eval = SourceFactEvalCtx {
+            plan,
+            file,
+            active_fact_rules: &active_fact_rules,
+            include_facts,
+            ignore,
+        };
+        extracted_facts = collect_source_facts(&mut fact_eval, &mut cache, &mut diagnostics, &mut errors);
     }
 
     if !errors.is_empty() {
@@ -148,12 +137,51 @@ pub fn evaluate_source_with_facts(
     })
 }
 
+struct SourceFactEvalCtx<'a> {
+    plan: &'a SourcePlan,
+    file: &'a SourceFile,
+    active_fact_rules: &'a [&'a crate::FactRule],
+    include_facts: bool,
+    ignore: IgnoreRules<'a>,
+}
+
+fn collect_source_facts(
+    ctx: &mut SourceFactEvalCtx<'_>,
+    cache: &mut StreamCache<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) -> Vec<crate::FactInstance> {
+    let facts = match super::facts::extract_facts_with_cache(ctx.plan, ctx.file, cache) {
+        Ok(facts) => facts,
+        Err(fact_errors) => {
+            errors.extend(fact_errors);
+            return Vec::new();
+        }
+    };
+
+    let fact_ctx = FactRuleEvalCtx {
+        facts: &facts,
+        patterns: &ctx.plan.patterns,
+        ignore: ctx.ignore,
+        file: ctx.file,
+    };
+    for rule in ctx.active_fact_rules {
+        diagnostics.extend(evaluate_fact_rule(rule, &fact_ctx, errors));
+    }
+
+    if ctx.include_facts { facts } else { Vec::new() }
+}
+
+struct FactRuleEvalCtx<'a> {
+    facts: &'a [crate::FactInstance],
+    patterns: &'a [RuleStep],
+    ignore: IgnoreRules<'a>,
+    file: &'a SourceFile,
+}
+
 fn evaluate_fact_rule(
     rule: &crate::FactRule,
-    facts: &[crate::FactInstance],
-    patterns: &[RuleStep],
-    ignore: IgnoreRules<'_>,
-    file: &SourceFile,
+    ctx: &FactRuleEvalCtx<'_>,
     errors: &mut Vec<EvalError>,
 ) -> Vec<Diagnostic> {
     let empty_caps = BTreeMap::new();
@@ -165,43 +193,17 @@ fn evaluate_fact_rule(
     let mut filter_values = BTreeMap::new();
     let mut full_values = BTreeMap::new();
 
-    for fact in facts.iter().filter(|fact| fact.fact_name == rule.fact_name) {
+    for fact in ctx.facts.iter().filter(|fact| fact.fact_name == rule.fact_name) {
         if let Some(filter) = &rule.filter {
-            let values = match &filter_keys {
-                Some(keys) => {
-                    filter_values.clear();
-                    for (prefixed, field) in keys {
-                        if let Some(val) = fact.get(field) {
-                            filter_values.insert(prefixed.clone(), val);
-                        }
-                    }
-                    &filter_values
-                }
-                None => {
-                    populate_fact_values(&rule.var, fact, &mut full_values);
-                    &full_values
-                }
-            };
-
-            match filter.try_matches_with(EvalCtx {
-                captures: &empty_caps,
-                values: Some(values),
-                source: file.text(),
-                ignore,
-                patterns,
-                cross_facts: None,
-            }) {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(message) => {
-                    errors.push(EvalError::for_rule(
-                        file.path().to_string(),
-                        fact.span,
-                        rule.id,
-                        message,
-                    ));
-                    continue;
-                }
+            let values = select_fact_filter_values(
+                &rule.var,
+                fact,
+                filter_keys.as_deref(),
+                &mut filter_values,
+                &mut full_values,
+            );
+            if !fact_filter_matches(rule, fact, filter, values, &empty_caps, ctx, errors) {
+                continue;
             }
         }
 
@@ -210,19 +212,79 @@ fn evaluate_fact_rule(
             populate_fact_values(&rule.var, fact, &mut full_values);
         }
 
-        diagnostics.push(Diagnostic {
-            rule_id: rule.id,
-            severity: rule.severity,
-            location: Some(crate::DiagnosticLocation {
-                source: file.id(),
-                span: fact.span,
-            }),
-            message: rule.message.render_values(&full_values),
-            why: rule.why.as_ref().map(|tpl| tpl.render_values(&full_values)),
-        });
+        diagnostics.push(build_fact_diagnostic(rule, ctx.file.id(), fact.span, &full_values));
     }
 
     diagnostics
+}
+
+fn select_fact_filter_values<'a>(
+    var: &str,
+    fact: &crate::FactInstance,
+    filter_keys: Option<&[(String, String)]>,
+    filter_values: &'a mut BTreeMap<String, crate::Value>,
+    full_values: &'a mut BTreeMap<String, crate::Value>,
+) -> &'a BTreeMap<String, crate::Value> {
+    let Some(keys) = filter_keys else {
+        populate_fact_values(var, fact, full_values);
+        return full_values;
+    };
+
+    filter_values.clear();
+    for (prefixed, field) in keys {
+        if let Some(val) = fact.get(field) {
+            filter_values.insert(prefixed.clone(), val);
+        }
+    }
+
+    filter_values
+}
+
+fn fact_filter_matches(
+    rule: &crate::FactRule,
+    fact: &crate::FactInstance,
+    filter: &crate::WhereExpr,
+    values: &BTreeMap<String, crate::Value>,
+    empty_caps: &BTreeMap<String, Span>,
+    ctx: &FactRuleEvalCtx<'_>,
+    errors: &mut Vec<EvalError>,
+) -> bool {
+    let eval_ctx = EvalCtx {
+        captures: empty_caps,
+        values: Some(values),
+        source: ctx.file.text(),
+        ignore: ctx.ignore,
+        patterns: ctx.patterns,
+        cross_facts: None,
+    };
+
+    match filter.try_matches_with(eval_ctx) {
+        Ok(passed) => passed,
+        Err(message) => {
+            errors.push(EvalError::for_rule(
+                ctx.file.path().to_string(),
+                fact.span,
+                rule.id,
+                message,
+            ));
+            false
+        }
+    }
+}
+
+fn build_fact_diagnostic(
+    rule: &crate::FactRule,
+    source: crate::SourceId,
+    span: Span,
+    values: &BTreeMap<String, crate::Value>,
+) -> Diagnostic {
+    Diagnostic {
+        rule_id: rule.id,
+        severity: rule.severity,
+        location: Some(crate::DiagnosticLocation { source, span }),
+        message: rule.message.render_values(values),
+        why: rule.why.as_ref().map(|tpl| tpl.render_values(values)),
+    }
 }
 
 fn fact_filter_keys(var: &str, filter: &crate::WhereExpr) -> Option<Vec<(String, String)>> {
@@ -462,70 +524,66 @@ fn collect_matches(
             continue;
         }
 
-        if let Some(state) = match_from(match_ctx, index, steps)
-            && state.tok_idx > index
-        {
-            let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
-
-            if let Some(inner) = &rule.inner_match {
-                let inner_ctx = InnerMatchCtx {
-                    rule,
-                    inner,
-                    outer_state: &state,
-                    outer_span,
-                    patterns,
-                    ignore,
-                    file,
-                };
-                matches.extend(collect_inner_matches(&inner_ctx, errors));
-                index = state.tok_idx;
-                continue;
-            }
-
-            if let Some(filter) = &rule.filter {
-                let eval_values = build_capture_values(&state.captures, &state.int_captures, file.text());
-                match filter.try_matches_with(EvalCtx {
-                    captures: &state.captures,
-                    values: eval_values.as_ref(),
-                    source: file.text(),
-                    ignore,
-                    patterns,
-                    cross_facts: None,
-                }) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        index += 1;
-                        continue;
-                    }
-                    Err(message) => {
-                        errors.push(EvalError::for_rule(
-                            file.path().to_string(),
-                            outer_span,
-                            rule.id,
-                            message,
-                        ));
-                        index = state.tok_idx;
-                        continue;
-                    }
-                }
-            }
-
-            matches.push(RuleMatch {
-                rule_id: rule.id,
-                severity: rule.severity,
-                span: reported_span(rule, &state.captures, outer_span),
-                steps: state.matched,
-                captures: state.captures,
-            });
-
-            index = state.tok_idx;
+        let Some(state) = match_from(match_ctx, index, steps) else {
+            index += 1;
+            continue;
+        };
+        if state.tok_idx <= index {
+            index += 1;
             continue;
         }
 
-        index += 1;
+        let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
+        let end_tok = state.tok_idx;
+        let filter_env = ForbidFilterEnv {
+            rule,
+            patterns,
+            ignore,
+            file,
+        };
+        index = finish_outer_match(&filter_env, state, outer_span, index, end_tok, &mut matches, errors);
     }
 
     matches
+}
+
+fn finish_outer_match(
+    env: &ForbidFilterEnv<'_>,
+    state: MatchState,
+    outer_span: Span,
+    start_tok: usize,
+    end_tok: usize,
+    matches: &mut Vec<RuleMatch>,
+    errors: &mut Vec<EvalError>,
+) -> usize {
+    if let Some(inner) = &env.rule.inner_match {
+        let inner_ctx = InnerMatchCtx {
+            rule: env.rule,
+            inner,
+            outer_state: &state,
+            outer_span,
+            patterns: env.patterns,
+            ignore: env.ignore,
+            file: env.file,
+        };
+        matches.extend(collect_inner_matches(&inner_ctx, errors));
+        return end_tok;
+    }
+
+    match eval_forbid_filter(env, &state.captures, &state.int_captures, outer_span, errors) {
+        Some(true) => {
+            matches.push(RuleMatch {
+                rule_id: env.rule.id,
+                severity: env.rule.severity,
+                span: reported_span(env.rule, &state.captures, outer_span),
+                steps: state.matched,
+                captures: state.captures,
+            });
+            end_tok
+        }
+        Some(false) => start_tok + 1,
+        None => end_tok,
+    }
 }
 
 /// Span the diagnostic points to: the `report` capture when declared, otherwise the whole match.
@@ -573,76 +631,119 @@ fn collect_inner_matches(ctx: &InnerMatchCtx<'_>, errors: &mut Vec<EvalError>) -
             source: inner_text,
         };
 
-        if let Some(inner_state) = match_from(match_ctx, idx, &inner.steps)
-            && inner_state.tok_idx > idx
-        {
-            let offset = scope_span.start;
-            let mut merged_captures = outer_state.captures.clone();
-            let mut merged_int_captures = outer_state.int_captures.clone();
-
-            for (name, cap_span) in inner_state.captures {
-                if inner_state.int_captures.contains(&name) {
-                    merged_int_captures.insert(name.clone());
-                } else {
-                    merged_int_captures.remove(&name);
-                }
-                merged_captures.insert(name, Span::new(offset + cap_span.start, offset + cap_span.end));
-            }
-
-            let match_span = Span::new(
-                offset + inner_tokens[idx].span.start,
-                offset + inner_tokens[inner_state.tok_idx - 1].span.end,
-            );
-
-            if let Some(filter) = &rule.filter {
-                let eval_values = build_capture_values(&merged_captures, &merged_int_captures, source);
-                match filter.try_matches_with(EvalCtx {
-                    captures: &merged_captures,
-                    values: eval_values.as_ref(),
-                    source,
-                    ignore,
-                    patterns,
-                    cross_facts: None,
-                }) {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        idx += 1;
-                        continue;
-                    }
-                    Err(message) => {
-                        errors.push(EvalError::for_rule(
-                            file.path().to_string(),
-                            match_span,
-                            rule.id,
-                            message,
-                        ));
-                        idx = inner_state.tok_idx;
-                        continue;
-                    }
-                }
-            }
-            let shifted_steps = inner_state
-                .matched
-                .into_iter()
-                .map(|step| shift_matched_step(step, offset))
-                .collect();
-
-            results.push(RuleMatch {
-                rule_id: rule.id,
-                severity: rule.severity,
-                span: match_span,
-                steps: shifted_steps,
-                captures: merged_captures,
-            });
-
-            idx = inner_state.tok_idx;
+        let Some(inner_state) = match_from(match_ctx, idx, &inner.steps) else {
+            idx += 1;
+            continue;
+        };
+        if inner_state.tok_idx <= idx {
+            idx += 1;
             continue;
         }
 
-        idx += 1;
+        let offset = scope_span.start;
+        let (merged_captures, merged_int_captures) =
+            merge_inner_captures(outer_state, inner_state.captures, &inner_state.int_captures, offset);
+        let match_span = Span::new(
+            offset + inner_tokens[idx].span.start,
+            offset + inner_tokens[inner_state.tok_idx - 1].span.end,
+        );
+        let filter_env = ForbidFilterEnv {
+            rule,
+            patterns,
+            ignore,
+            file,
+        };
+        match eval_forbid_filter(&filter_env, &merged_captures, &merged_int_captures, match_span, errors) {
+            Some(true) => {}
+            Some(false) => {
+                idx += 1;
+                continue;
+            }
+            None => {
+                idx = inner_state.tok_idx;
+                continue;
+            }
+        }
+        let shifted_steps = inner_state
+            .matched
+            .into_iter()
+            .map(|step| shift_matched_step(step, offset))
+            .collect();
+
+        results.push(RuleMatch {
+            rule_id: rule.id,
+            severity: rule.severity,
+            span: match_span,
+            steps: shifted_steps,
+            captures: merged_captures,
+        });
+        idx = inner_state.tok_idx;
     }
 
     results
+}
+
+fn merge_inner_captures(
+    outer_state: &MatchState,
+    inner_captures: BTreeMap<String, Span>,
+    inner_int_captures: &BTreeSet<String>,
+    offset: u32,
+) -> (BTreeMap<String, Span>, BTreeSet<String>) {
+    let mut merged_captures = outer_state.captures.clone();
+    let mut merged_int_captures = outer_state.int_captures.clone();
+
+    for (name, cap_span) in inner_captures {
+        if inner_int_captures.contains(&name) {
+            merged_int_captures.insert(name.clone());
+        } else {
+            merged_int_captures.remove(&name);
+        }
+        merged_captures.insert(name, Span::new(offset + cap_span.start, offset + cap_span.end));
+    }
+
+    (merged_captures, merged_int_captures)
+}
+
+struct ForbidFilterEnv<'a> {
+    rule: &'a ForbidRule,
+    patterns: &'a [RuleStep],
+    ignore: IgnoreRules<'a>,
+    file: &'a SourceFile,
+}
+
+fn eval_forbid_filter(
+    ctx: &ForbidFilterEnv<'_>,
+    captures: &BTreeMap<String, Span>,
+    int_captures: &BTreeSet<String>,
+    match_span: Span,
+    errors: &mut Vec<EvalError>,
+) -> Option<bool> {
+    let Some(filter) = &ctx.rule.filter else {
+        return Some(true);
+    };
+    let source = ctx.file.text();
+    let eval_values = build_capture_values(captures, int_captures, source);
+    let eval_ctx = EvalCtx {
+        captures,
+        values: eval_values.as_ref(),
+        source,
+        ignore: ctx.ignore,
+        patterns: ctx.patterns,
+        cross_facts: None,
+    };
+
+    match filter.try_matches_with(eval_ctx) {
+        Ok(passed) => Some(passed),
+        Err(message) => {
+            errors.push(EvalError::for_rule(
+                ctx.file.path().to_string(),
+                match_span,
+                ctx.rule.id,
+                message,
+            ));
+            None
+        }
+    }
 }
 
 pub(crate) fn find_inner_scope_span(steps: &[MatchedStep], fallback: Span, source: &str) -> Span {
@@ -1029,9 +1130,7 @@ fn token_matches(ctx: MatchCtx<'_>, token: Token, expected_id: TokenId) -> bool 
 }
 
 fn match_cont<'c>(ctx: MatchCtx<'c>, mut cont: Vec<Cont<'c>>, state: MatchState) -> Option<MatchState> {
-    let tokens = ctx.tokens;
     let patterns = ctx.patterns;
-    let source = ctx.source;
     let mut machine = MatchMachine::new(state);
 
     // Explicit heap stacks avoid call-stack overflows on long repetitions and sequences.
@@ -1071,33 +1170,8 @@ fn match_cont<'c>(ctx: MatchCtx<'c>, mut cont: Vec<Cont<'c>>, state: MatchState)
                 cont.push(Cont::Step(inner));
                 true
             }
-            Cont::Step(RuleStep::Pattern(pattern_id)) => {
-                let key = (*pattern_id, machine.state.tok_idx);
-
-                // Cut unguarded left-recursive cycles at the same token position.
-                if machine.state.active_patterns.contains(&key) {
-                    false
-                } else if let Some(body) = patterns.get(*pattern_id) {
-                    machine.state.active_patterns.push(key);
-                    machine.active_undo.push(ActiveUndo::Push);
-                    cont.push(Cont::ExitPattern);
-                    cont.push(Cont::Step(body));
-                    true
-                } else {
-                    false
-                }
-            }
-            Cont::Repeat { inner, min_tok } => {
-                if machine.state.tok_idx >= min_tok {
-                    machine.save_fallback(cont.clone());
-                    cont.push(Cont::Repeat {
-                        inner,
-                        min_tok: machine.state.tok_idx + 1,
-                    });
-                    cont.push(Cont::Step(inner));
-                }
-                true
-            }
+            Cont::Step(RuleStep::Pattern(pattern_id)) => step_pattern(&mut cont, &mut machine, patterns, *pattern_id),
+            Cont::Repeat { inner, min_tok } => step_repeat(&mut cont, &mut machine, inner, min_tok),
             Cont::Step(RuleStep::Capture { name, inner }) => {
                 cont.push(Cont::ExitCapture {
                     name,
@@ -1106,31 +1180,7 @@ fn match_cont<'c>(ctx: MatchCtx<'c>, mut cont: Vec<Cont<'c>>, state: MatchState)
                 cont.push(Cont::Step(inner));
                 true
             }
-            Cont::ExitCapture { name, start_tok } => {
-                let span = if machine.state.tok_idx > start_tok {
-                    Span::new(tokens[start_tok].span.start, tokens[machine.state.tok_idx - 1].span.end)
-                } else {
-                    let offset = tokens.get(start_tok).map_or(source.len() as u32, |tok| tok.span.start);
-                    Span::new(offset, offset)
-                };
-                let is_int = machine.state.tok_idx == start_tok + 1
-                    && matches!(
-                        machine.state.matched.last(),
-                        Some(MatchedStep::Token { token_id, .. })
-                            if ctx
-                                .token_defs
-                                .iter()
-                                .any(|def| def.id == *token_id && def.pattern == crate::TokenPattern::Int)
-                    );
-                let prev = machine.state.captures.insert(name.to_string(), span);
-                let prev_is_int = if is_int {
-                    !machine.state.int_captures.insert(name.to_string())
-                } else {
-                    machine.state.int_captures.remove(name)
-                };
-                machine.capture_undo.push((name, prev, prev_is_int));
-                true
-            }
+            Cont::ExitCapture { name, start_tok } => exit_capture(ctx, &mut machine, name, start_tok),
             Cont::ExitPattern => {
                 if let Some(entry) = machine.state.active_patterns.pop() {
                     machine.active_undo.push(ActiveUndo::Pop(entry));
@@ -1168,6 +1218,81 @@ fn match_cont<'c>(ctx: MatchCtx<'c>, mut cont: Vec<Cont<'c>>, state: MatchState)
             cont = machine.backtrack()?;
         }
     }
+}
+
+fn step_pattern<'c>(
+    cont: &mut Vec<Cont<'c>>,
+    machine: &mut MatchMachine<'c>,
+    patterns: &'c [RuleStep],
+    pattern_id: usize,
+) -> bool {
+    let key = (pattern_id, machine.state.tok_idx);
+    // Cut unguarded left-recursive cycles at the same token position.
+    if machine.state.active_patterns.contains(&key) {
+        return false;
+    }
+
+    let Some(body) = patterns.get(pattern_id) else {
+        return false;
+    };
+
+    machine.state.active_patterns.push(key);
+    machine.active_undo.push(ActiveUndo::Push);
+    cont.push(Cont::ExitPattern);
+    cont.push(Cont::Step(body));
+
+    true
+}
+
+fn step_repeat<'c>(
+    cont: &mut Vec<Cont<'c>>,
+    machine: &mut MatchMachine<'c>,
+    inner: &'c RuleStep,
+    min_tok: usize,
+) -> bool {
+    if machine.state.tok_idx >= min_tok {
+        machine.save_fallback(cont.clone());
+        cont.push(Cont::Repeat {
+            inner,
+            min_tok: machine.state.tok_idx + 1,
+        });
+        cont.push(Cont::Step(inner));
+    }
+
+    true
+}
+
+fn exit_capture<'c>(ctx: MatchCtx<'c>, machine: &mut MatchMachine<'c>, name: &'c str, start_tok: usize) -> bool {
+    let span = if machine.state.tok_idx > start_tok {
+        Span::new(
+            ctx.tokens[start_tok].span.start,
+            ctx.tokens[machine.state.tok_idx - 1].span.end,
+        )
+    } else {
+        let offset = ctx
+            .tokens
+            .get(start_tok)
+            .map_or(ctx.source.len() as u32, |tok| tok.span.start);
+        Span::new(offset, offset)
+    };
+    let is_int = machine.state.tok_idx == start_tok + 1
+        && matches!(
+            machine.state.matched.last(),
+            Some(MatchedStep::Token { token_id, .. })
+                if ctx
+                    .token_defs
+                    .iter()
+                    .any(|def| def.id == *token_id && def.pattern == crate::TokenPattern::Int)
+        );
+    let prev = machine.state.captures.insert(name.to_string(), span);
+    let prev_is_int = if is_int {
+        !machine.state.int_captures.insert(name.to_string())
+    } else {
+        machine.state.int_captures.remove(name)
+    };
+    machine.capture_undo.push((name, prev, prev_is_int));
+
+    true
 }
 
 fn step_token(ctx: MatchCtx<'_>, state: &mut MatchState, expected_id: &TokenId) -> bool {

@@ -159,15 +159,20 @@ fn main() -> Result<(), String> {
             SuiteRules::File(path) => path.clone(),
             SuiteRules::Generated(content) => {
                 let path = suite_root.join("rules.rspot");
-                fs::write(&path, content())
-                    .map_err(|err| format!("Cannot write '{}': {err}", path.display()))?;
+                fs::write(&path, content()).map_err(|err| format!("Cannot write '{}': {err}", path.display()))?;
                 path
             }
         };
         let generated =
             (suite.generator)(&repo_dir, config.files_per_suite).map_err(|err| format!("Generate failed: {err}"))?;
 
-        results.push(benchmark_suite(suite.name, &rules_path, &repo_dir, &generated, &config)?);
+        results.push(benchmark_suite(
+            suite.name,
+            &rules_path,
+            &repo_dir,
+            &generated,
+            &config,
+        )?);
     }
 
     println!(
@@ -492,8 +497,8 @@ fn compile_definition(path: &Path) -> Result<CompiledSuite, String> {
         .map_err(|err| err.message)?;
     let queries = lower_query_rules_with_defines(&ast.query_rules, &plans, &derives, &defines, &mut interner)
         .map_err(|err| err.message)?;
-    let require_any = lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner)
-        .map_err(|err| err.message)?;
+    let require_any =
+        lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner).map_err(|err| err.message)?;
 
     Ok(CompiledSuite {
         plans,

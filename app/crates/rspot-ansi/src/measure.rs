@@ -22,19 +22,20 @@ pub fn visible_width(input: &str) -> usize {
 fn visible_chars(input: &str) -> impl Iterator<Item = char> + '_ {
     let mut chars = input.chars().peekable();
 
-    std::iter::from_fn(move || {
-        while let Some(ch) = chars.next() {
-            if ch == '\x1b' && chars.peek() == Some(&'[') {
-                skip_csi_sequence(&mut chars);
+    std::iter::from_fn(move || next_visible_char(&mut chars))
+}
 
-                continue;
-            }
-
-            return Some(ch);
+fn next_visible_char(chars: &mut Peekable<Chars<'_>>) -> Option<char> {
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            skip_csi_sequence(chars);
+            continue;
         }
 
-        None
-    })
+        return Some(ch);
+    }
+
+    None
 }
 
 // Consumes '[' and all CSI parameter/intermediate bytes through the final byte (0x40..=0x7e).

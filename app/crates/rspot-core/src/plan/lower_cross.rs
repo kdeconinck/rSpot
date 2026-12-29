@@ -88,15 +88,38 @@ pub fn lower_cross_fact_plan_located(
     let mut deferred_index: BTreeMap<(String, String, String), usize> = BTreeMap::new();
     let mut derive_index: BTreeMap<(String, String), usize> = BTreeMap::new();
 
+    collect_source_cross_nodes(plans, derives, interner, &mut nodes, &mut deferred_index)?;
+    collect_derive_cross_nodes(plans, derives, interner, &mut nodes, &mut derive_index)?;
+
+    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    build_deferred_deps(plans, &nodes, &deferred_index, &derive_index, &mut deps);
+    build_derive_deps(derives, &deferred_index, &derive_index, &mut deps);
+
+    let order = topo_sort_nodes(&nodes, &deps)?;
+    let dependencies = remap_dependencies(&order, &deps);
+
+    Ok(CrossEvalPlan {
+        steps: order.into_iter().map(|idx| nodes[idx].step.clone()).collect(),
+        dependencies,
+    })
+}
+
+fn collect_source_cross_nodes(
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    interner: &Interner,
+    nodes: &mut Vec<NodeMeta>,
+    deferred_index: &mut BTreeMap<(String, String, String), usize>,
+) -> Result<(), LocatedLowerError> {
     for (source_index, plan) in plans.iter().enumerate() {
+        let origin = ErrorOrigin::Source(source_index);
         let source_name = interner.resolve(plan.name).to_string();
         for (fact_index, def) in plan.facts.iter().enumerate() {
             for (field_index, field) in def.deferred_computed.iter().enumerate() {
                 validate_expr_cross_refs(&field.expr, plans, derives, interner)
-                    .map_err(|err| LocatedLowerError::new(ErrorOrigin::Source(source_index), err))?;
-                let node_id = nodes.len();
+                    .map_err(|err| LocatedLowerError::new(origin, err))?;
                 let span = first_cross_span(&field.expr).unwrap_or(Span::new(0, 0));
-                deferred_index.insert((source_name.clone(), def.name.clone(), field.name.clone()), node_id);
+                deferred_index.insert((source_name.clone(), def.name.clone(), field.name.clone()), nodes.len());
                 nodes.push(NodeMeta {
                     step: CrossEvalStep::FactField {
                         source: source_name.clone(),
@@ -114,23 +137,33 @@ pub fn lower_cross_fact_plan_located(
         for rule in &plan.fact_rules {
             if let Some(filter) = &rule.filter {
                 validate_expr_cross_refs(filter, plans, derives, interner)
-                    .map_err(|err| LocatedLowerError::new(ErrorOrigin::Source(source_index), err))?;
+                    .map_err(|err| LocatedLowerError::new(origin, err))?;
             }
         }
     }
 
+    Ok(())
+}
+
+fn collect_derive_cross_nodes(
+    plans: &[SourcePlan],
+    derives: &[DerivedRule],
+    interner: &Interner,
+    nodes: &mut Vec<NodeMeta>,
+    derive_index: &mut BTreeMap<(String, String), usize>,
+) -> Result<(), LocatedLowerError> {
     for (idx, rule) in derives.iter().enumerate() {
+        let origin = ErrorOrigin::Derive(idx);
         if let Some(filter) = &rule.filter {
             validate_expr_cross_refs(filter, plans, derives, interner)
-                .map_err(|err| LocatedLowerError::new(ErrorOrigin::Derive(idx), err))?;
+                .map_err(|err| LocatedLowerError::new(origin, err))?;
         }
         for field in &rule.computed {
             validate_expr_cross_refs(&field.expr, plans, derives, interner)
-                .map_err(|err| LocatedLowerError::new(ErrorOrigin::Derive(idx), err))?;
+                .map_err(|err| LocatedLowerError::new(origin, err))?;
         }
 
-        let node_id = nodes.len();
-        derive_index.insert((rule.output_source.clone(), rule.output_fact.clone()), node_id);
+        derive_index.insert((rule.output_source.clone(), rule.output_fact.clone()), nodes.len());
         nodes.push(NodeMeta {
             step: CrossEvalStep::Derive(idx),
             label: format!("{}.{}", rule.output_source, rule.output_fact),
@@ -138,27 +171,22 @@ pub fn lower_cross_fact_plan_located(
         });
     }
 
-    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-    build_deferred_deps(plans, &nodes, &deferred_index, &derive_index, &mut deps);
-    build_derive_deps(derives, &deferred_index, &derive_index, &mut deps);
+    Ok(())
+}
 
-    let order = topo_sort_nodes(&nodes, &deps)?;
-    let mut node_to_step = vec![0usize; nodes.len()];
+fn remap_dependencies(order: &[usize], deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut node_to_step = vec![0usize; order.len()];
     for (step_idx, &node_idx) in order.iter().enumerate() {
         node_to_step[node_idx] = step_idx;
     }
-    let dependencies = order
+
+    order
         .iter()
         .map(|&node_idx| {
             let unique: BTreeSet<usize> = deps[node_idx].iter().map(|&dep| node_to_step[dep]).collect();
             unique.into_iter().collect()
         })
-        .collect();
-
-    Ok(CrossEvalPlan {
-        steps: order.into_iter().map(|idx| nodes[idx].step.clone()).collect(),
-        dependencies,
-    })
+        .collect()
 }
 
 /// Validates every [`CrossFactQuery`] inside `expr` against `plans` and `derives`.

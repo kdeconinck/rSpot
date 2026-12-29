@@ -43,56 +43,7 @@ pub fn trace_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<Uni
     let mut errors = Vec::new();
 
     for rule in &plan.unique_rules {
-        let mut candidates: Vec<&FactInstance> = facts
-            .iter()
-            .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
-            .collect();
-        candidates.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
-
-        let mut by_key: BTreeMap<Vec<String>, (FactInstance, Vec<FactInstance>)> = BTreeMap::new();
-
-        for fact in candidates {
-            let mut key = Vec::with_capacity(rule.keys.len());
-            let mut missing = false;
-
-            for field in &rule.keys {
-                let Some(value) = fact.get(field) else {
-                    errors.push(EvalError::for_rule(
-                        fact.file_path.to_string(),
-                        fact.span,
-                        rule.id,
-                        format!("missing key field '{field}' on fact '{}'", fact.fact_name),
-                    ));
-                    missing = true;
-                    continue;
-                };
-                key.push(value_key(&value));
-            }
-
-            if missing {
-                continue;
-            }
-
-            by_key
-                .entry(key)
-                .and_modify(|(_, dups)| dups.push(fact.clone()))
-                .or_insert_with(|| (fact.clone(), Vec::new()));
-        }
-
-        for (key, (kept, duplicates)) in by_key {
-            buckets.push(UniqueBucket {
-                rule_id: rule.id,
-                fact_name: rule.fact_name.clone(),
-                key_fields: rule.keys.clone(),
-                key,
-                kept,
-                duplicates,
-            });
-        }
+        trace_unique_rule(rule, facts, &mut buckets, &mut errors);
     }
 
     if !errors.is_empty() {
@@ -100,6 +51,74 @@ pub fn trace_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<Uni
     }
 
     Ok(buckets)
+}
+
+fn trace_unique_rule(
+    rule: &crate::UniqueRule,
+    facts: &[FactInstance],
+    buckets: &mut Vec<UniqueBucket>,
+    errors: &mut Vec<EvalError>,
+) {
+    let mut candidates: Vec<&FactInstance> = facts
+        .iter()
+        .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
+        .collect();
+    sort_by_location(&mut candidates);
+
+    let mut by_key: BTreeMap<Vec<String>, (FactInstance, Vec<FactInstance>)> = BTreeMap::new();
+    for fact in candidates {
+        let Some(key) = extract_trace_key(rule, fact, errors) else {
+            continue;
+        };
+        by_key
+            .entry(key)
+            .and_modify(|(_, dups)| dups.push(fact.clone()))
+            .or_insert_with(|| (fact.clone(), Vec::new()));
+    }
+
+    for (key, (kept, duplicates)) in by_key {
+        buckets.push(UniqueBucket {
+            rule_id: rule.id,
+            fact_name: rule.fact_name.clone(),
+            key_fields: rule.keys.clone(),
+            key,
+            kept,
+            duplicates,
+        });
+    }
+}
+
+fn extract_trace_key(
+    rule: &crate::UniqueRule,
+    fact: &FactInstance,
+    errors: &mut Vec<EvalError>,
+) -> Option<Vec<String>> {
+    let mut key = Vec::with_capacity(rule.keys.len());
+    let mut missing = false;
+
+    for field in &rule.keys {
+        let Some(value) = fact.get(field) else {
+            errors.push(EvalError::for_rule(
+                fact.file_path.to_string(),
+                fact.span,
+                rule.id,
+                format!("missing key field '{field}' on fact '{}'", fact.fact_name),
+            ));
+            missing = true;
+            continue;
+        };
+        key.push(value_key(&value));
+    }
+
+    (!missing).then_some(key)
+}
+
+fn sort_by_location(facts: &mut [&FactInstance]) {
+    facts.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
 }
 
 /// One composite key group evaluated by a `group ... by (...)` rule.
@@ -142,66 +161,7 @@ pub fn trace_groups(
     let mut errors = Vec::new();
 
     for rule in group_rules {
-        let Some(target_all) = facts_by_source.get(&rule.target_source) else {
-            continue;
-        };
-        let mut target_facts: Vec<&FactInstance> = target_all
-            .iter()
-            .filter(|fact| fact.fact_name == rule.target_fact)
-            .collect();
-        target_facts.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
-
-        let groups = build_groups(rule, &target_facts, &mut errors);
-        let secondary_counts = collect_secondary_counts(&rule.counts, &rule.by, rule.id, facts_by_source, &mut errors);
-        let empty_caps = BTreeMap::new();
-
-        for (key, group) in groups {
-            let Some(group_sums) = compute_group_sums(rule, &group.members, &mut errors) else {
-                continue;
-            };
-            let count = group.members.len() as i64;
-            let values = build_group_values(rule, group.representative, count, &key, &secondary_counts, &group_sums);
-            let ctx = EvalCtx {
-                captures: &empty_caps,
-                values: Some(&values),
-                source: "",
-                ignore: IgnoreRules::default(),
-                patterns: &[],
-                cross_facts: None,
-            };
-            let violated = match rule.filter.try_matches_with(ctx) {
-                Ok(flag) => flag,
-                Err(message) => {
-                    errors.push(EvalError::for_rule(
-                        group.representative.file_path.to_string(),
-                        group.representative.span,
-                        rule.id,
-                        message,
-                    ));
-                    continue;
-                }
-            };
-            let sec = secondary_counts
-                .iter()
-                .map(|(name, map)| (name.clone(), map.get(&key).copied().unwrap_or(0)))
-                .collect();
-
-            traces.push(GroupTrace {
-                rule_id: rule.id,
-                target_source: rule.target_source.clone(),
-                target_fact: rule.target_fact.clone(),
-                by: rule.by.clone(),
-                key,
-                count,
-                secondary_counts: sec,
-                representative: group.representative.clone(),
-                violated,
-            });
-        }
+        trace_group_rule(rule, facts_by_source, &mut traces, &mut errors);
     }
 
     if !errors.is_empty() {
@@ -209,6 +169,81 @@ pub fn trace_groups(
     }
 
     Ok(traces)
+}
+
+fn trace_group_rule(
+    rule: &GroupRule,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    traces: &mut Vec<GroupTrace>,
+    errors: &mut Vec<EvalError>,
+) {
+    let Some(target_all) = facts_by_source.get(&rule.target_source) else {
+        return;
+    };
+    let mut target_facts: Vec<&FactInstance> = target_all
+        .iter()
+        .filter(|fact| fact.fact_name == rule.target_fact)
+        .collect();
+    sort_by_location(&mut target_facts);
+
+    let groups = build_groups(rule, &target_facts, errors);
+    let secondary_counts = collect_secondary_counts(&rule.counts, &rule.by, rule.id, facts_by_source, errors);
+    let empty_caps = BTreeMap::new();
+
+    for (key, group) in groups {
+        if let Some(trace) = build_group_trace(rule, key, group, &secondary_counts, &empty_caps, errors) {
+            traces.push(trace);
+        }
+    }
+}
+
+fn build_group_trace(
+    rule: &GroupRule,
+    key: Vec<String>,
+    group: super::group::FactGroup<'_>,
+    secondary_counts: &[(String, std::collections::HashMap<Vec<String>, i64>)],
+    empty_caps: &BTreeMap<String, crate::Span>,
+    errors: &mut Vec<EvalError>,
+) -> Option<GroupTrace> {
+    let group_sums = compute_group_sums(rule, &group.members, errors)?;
+    let count = group.members.len() as i64;
+    let values = build_group_values(rule, group.representative, count, &key, secondary_counts, &group_sums);
+    let ctx = EvalCtx {
+        captures: empty_caps,
+        values: Some(&values),
+        source: "",
+        ignore: IgnoreRules::default(),
+        patterns: &[],
+        cross_facts: None,
+    };
+    let violated = match rule.filter.try_matches_with(ctx) {
+        Ok(flag) => flag,
+        Err(message) => {
+            errors.push(EvalError::for_rule(
+                group.representative.file_path.to_string(),
+                group.representative.span,
+                rule.id,
+                message,
+            ));
+            return None;
+        }
+    };
+    let sec = secondary_counts
+        .iter()
+        .map(|(name, map)| (name.clone(), map.get(&key).copied().unwrap_or(0)))
+        .collect();
+
+    Some(GroupTrace {
+        rule_id: rule.id,
+        target_source: rule.target_source.clone(),
+        target_fact: rule.target_fact.clone(),
+        by: rule.by.clone(),
+        key,
+        count,
+        secondary_counts: sec,
+        representative: group.representative.clone(),
+        violated,
+    })
 }
 
 /// Evaluation outcome for a single left-hand fact inside a join rule.
@@ -267,71 +302,9 @@ pub fn trace_joins(
     let mut errors = Vec::new();
 
     for rule in join_rules {
-        let Some(left_all) = facts_by_source.get(&rule.left_source) else {
-            continue;
-        };
-        let empty = Vec::new();
-        let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
-        let right = RightFacts::collect(
-            rule.relation,
-            &rule.right_fact,
-            &rule.on,
-            rule.id,
-            right_all,
-            &mut errors,
-        );
-        let mut left_facts: Vec<&FactInstance> = left_all
-            .iter()
-            .filter(|fact| fact.fact_name == rule.left_fact)
-            .collect();
-        left_facts.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
-
-        let exemptions = Exemptions::collect(rule, facts_by_source, &mut errors);
-        let same_kind = rule.left_source == rule.right_source && rule.left_fact == rule.right_fact;
-        let mut entries = Vec::with_capacity(left_facts.len());
-
-        for fact in left_facts {
-            let Some((matched, parent)) =
-                right.match_fact(rule.relation, &rule.on, rule.id, fact, same_kind, &mut errors)
-            else {
-                continue;
-            };
-            let violated = match rule.kind {
-                JoinKind::Require => !matched,
-                JoinKind::Forbid => matched,
-            };
-            let exposed_parent = (rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within)
-                .then_some(parent)
-                .flatten();
-            let exempted_by = if violated {
-                exemptions.exempting_index(rule, fact, exposed_parent, &mut errors)
-            } else {
-                None
-            };
-
-            entries.push(JoinTraceEntry {
-                left: fact.clone(),
-                matched,
-                violated,
-                parent: exposed_parent.cloned(),
-                exempted_by,
-            });
+        if let Some(trace) = trace_join_rule(rule, facts_by_source, &mut errors) {
+            traces.push(trace);
         }
-
-        traces.push(JoinTrace {
-            rule_id: rule.id,
-            kind: rule.kind,
-            relation: rule.relation,
-            left_source: rule.left_source.clone(),
-            left_fact: rule.left_fact.clone(),
-            right_source: rule.right_source.clone(),
-            right_fact: rule.right_fact.clone(),
-            entries,
-        });
     }
 
     if !errors.is_empty() {
@@ -339,6 +312,69 @@ pub fn trace_joins(
     }
 
     Ok(traces)
+}
+
+fn trace_join_rule(
+    rule: &JoinRule,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    errors: &mut Vec<EvalError>,
+) -> Option<JoinTrace> {
+    let left_all = facts_by_source.get(&rule.left_source)?;
+    let empty = Vec::new();
+    let right_all = facts_by_source.get(&rule.right_source).unwrap_or(&empty);
+    let right = RightFacts::collect(rule.relation, &rule.right_fact, &rule.on, rule.id, right_all, errors);
+    let mut left_facts: Vec<&FactInstance> = left_all
+        .iter()
+        .filter(|fact| fact.fact_name == rule.left_fact)
+        .collect();
+    sort_by_location(&mut left_facts);
+
+    let exemptions = Exemptions::collect(rule, facts_by_source, errors);
+    let same_kind = rule.left_source == rule.right_source && rule.left_fact == rule.right_fact;
+    let entries = left_facts
+        .into_iter()
+        .filter_map(|fact| trace_join_entry(rule, &right, &exemptions, fact, same_kind, errors))
+        .collect();
+
+    Some(JoinTrace {
+        rule_id: rule.id,
+        kind: rule.kind,
+        relation: rule.relation,
+        left_source: rule.left_source.clone(),
+        left_fact: rule.left_fact.clone(),
+        right_source: rule.right_source.clone(),
+        right_fact: rule.right_fact.clone(),
+        entries,
+    })
+}
+
+fn trace_join_entry(
+    rule: &JoinRule,
+    right: &RightFacts<'_>,
+    exemptions: &Exemptions<'_>,
+    fact: &FactInstance,
+    same_kind: bool,
+    errors: &mut Vec<EvalError>,
+) -> Option<JoinTraceEntry> {
+    let (matched, parent) = right.match_fact(rule.relation, &rule.on, rule.id, fact, same_kind, errors)?;
+    let violated = match rule.kind {
+        JoinKind::Require => !matched,
+        JoinKind::Forbid => matched,
+    };
+    let exposed_parent = (rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within)
+        .then_some(parent)
+        .flatten();
+    let exempted_by = violated
+        .then(|| exemptions.exempting_index(rule, fact, exposed_parent, errors))
+        .flatten();
+
+    Some(JoinTraceEntry {
+        left: fact.clone(),
+        matched,
+        violated,
+        parent: exposed_parent.cloned(),
+        exempted_by,
+    })
 }
 
 fn value_key(value: &Value) -> String {

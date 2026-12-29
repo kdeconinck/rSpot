@@ -272,18 +272,34 @@ fn plan_require_any(require_any: &[RequireAnyRule], interner: &Interner) -> Stri
     }))
 }
 
-pub(crate) fn inspect_all(
-    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
-    unique: &[UniqueBucket],
-    groups: &[GroupTrace],
-    joins: &[JoinTrace],
-    join_rules: &[JoinRule],
-    interner: &Interner,
-) -> String {
-    let source_rows = facts_by_source
-        .iter()
-        .map(|(name, items)| object([("source", string(name)), ("data", array(items.iter().map(fact)))]));
-    let unique_rows = unique.iter().map(|bucket| {
+pub(crate) struct InspectAllReport<'a> {
+    pub facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
+    pub unique: &'a [UniqueBucket],
+    pub groups: &'a [GroupTrace],
+    pub joins: &'a [JoinTrace],
+    pub join_rules: &'a [JoinRule],
+    pub interner: &'a Interner,
+}
+
+pub(crate) fn inspect_all(report: &InspectAllReport<'_>) -> String {
+    object([
+        ("facts", inspect_facts(report.facts_by_source)),
+        ("unique", inspect_unique(report.unique, report.interner)),
+        ("groups", inspect_groups(report.groups, report.interner)),
+        ("joins", inspect_joins(report.joins, report.join_rules, report.interner)),
+    ])
+}
+
+fn inspect_facts(facts_by_source: &BTreeMap<String, Vec<FactInstance>>) -> String {
+    array(
+        facts_by_source
+            .iter()
+            .map(|(name, items)| object([("source", string(name)), ("data", array(items.iter().map(fact)))])),
+    )
+}
+
+fn inspect_unique(unique: &[UniqueBucket], interner: &Interner) -> String {
+    array(unique.iter().map(|bucket| {
         object([
             ("ruleId", string(interner.resolve(bucket.rule_id))),
             ("fact", string(&bucket.fact_name)),
@@ -292,8 +308,11 @@ pub(crate) fn inspect_all(
             ("kept", fact(&bucket.kept)),
             ("duplicates", array(bucket.duplicates.iter().map(fact))),
         ])
-    });
-    let group_rows = groups.iter().map(|entry| {
+    }))
+}
+
+fn inspect_groups(groups: &[GroupTrace], interner: &Interner) -> String {
+    array(groups.iter().map(|entry| {
         let secondary = entry
             .secondary_counts
             .iter()
@@ -311,22 +330,16 @@ pub(crate) fn inspect_all(
             ("violated", entry.violated.to_string()),
             ("representative", fact(&entry.representative)),
         ])
-    });
-    let join_rows = joins.iter().zip(join_rules).map(|(trace, rule)| {
+    }))
+}
+
+fn inspect_joins(joins: &[JoinTrace], join_rules: &[JoinRule], interner: &Interner) -> String {
+    array(joins.iter().zip(join_rules).map(|(trace, rule)| {
         let kind = match trace.kind {
             JoinKind::Require => "require",
             JoinKind::Forbid => "forbid",
         };
-        let entries = trace.entries.iter().map(|entry| {
-            let exempted = entry.exempted_by.map(|idx| format_exemption(&rule.exemptions[idx]));
-            object([
-                ("left", fact(&entry.left)),
-                ("matched", entry.matched.to_string()),
-                ("violated", entry.violated.to_string()),
-                ("parent", entry.parent.as_ref().map_or_else(|| "null".into(), fact)),
-                ("exemptedBy", exempted.as_deref().map_or_else(|| "null".into(), string)),
-            ])
-        });
+        let entries = trace.entries.iter().map(|entry| inspect_join_entry(entry, rule));
         object([
             ("ruleId", string(interner.resolve(trace.rule_id))),
             ("kind", string(kind)),
@@ -335,13 +348,17 @@ pub(crate) fn inspect_all(
             ("right", string(&format!("{}.{}", trace.right_source, trace.right_fact))),
             ("entries", array(entries)),
         ])
-    });
+    }))
+}
 
+fn inspect_join_entry(entry: &rspot_core::JoinTraceEntry, rule: &JoinRule) -> String {
+    let exempted = entry.exempted_by.map(|idx| format_exemption(&rule.exemptions[idx]));
     object([
-        ("facts", array(source_rows)),
-        ("unique", array(unique_rows)),
-        ("groups", array(group_rows)),
-        ("joins", array(join_rows)),
+        ("left", fact(&entry.left)),
+        ("matched", entry.matched.to_string()),
+        ("violated", entry.violated.to_string()),
+        ("parent", entry.parent.as_ref().map_or_else(|| "null".into(), fact)),
+        ("exemptedBy", opt_string(exempted.as_deref())),
     ])
 }
 
@@ -395,83 +412,86 @@ fn describe_cross_step(
             };
             ("computed", format!("{source}.{fact}.{field}"), detail)
         }
-        CrossEvalStep::Derive(idx) => {
-            let rule = &derives[*idx];
-            let on_pairs = rule.on.iter().map(|pair| format!("{} == {}", pair.left, pair.right));
-            let (label, reason) = match rule.kind {
-                DerivedJoinKind::Transitive => {
-                    let limit = rule
-                        .max_depth
-                        .map_or_else(String::new, |depth| format!(" max depth {depth}"));
-                    let reason = match rule.max_depth {
-                        Some(depth) => {
-                            format!("Follows linked facts up to {depth} hop(s) so rules can query reachability.")
-                        }
-                        None => "Follows linked facts transitively (cycle-safe) so rules can query reachability."
-                            .to_string(),
-                    };
-                    (
-                        format!(
-                            "{}.{} from {}.{} transitive as {}{limit}",
-                            rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
-                        ),
-                        reason,
-                    )
-                }
-                DerivedJoinKind::Union => {
-                    let others: Vec<String> = rule
-                        .unions
-                        .iter()
-                        .map(|(src, fact)| format!("union {src}.{fact}"))
-                        .collect();
-                    (
-                        format!(
-                            "{}.{} from {}.{} {}",
-                            rule.output_source,
-                            rule.output_fact,
-                            rule.left_source,
-                            rule.left_fact,
-                            others.join(" ")
-                        ),
-                        "Combines facts with matching fields from all input sources without deduplication.".to_string(),
-                    )
-                }
-                DerivedJoinKind::Inner | DerivedJoinKind::Left => {
-                    let (join, reason) = if rule.kind == DerivedJoinKind::Left {
-                        (
-                            "left join",
-                            "Keeps every left fact and attaches matching right facts when present.".to_string(),
-                        )
-                    } else {
-                        (
-                            "join",
-                            "Joins matching facts into a derived fact before downstream rules run.".to_string(),
-                        )
-                    };
-                    (
-                        format!(
-                            "{}.{} from {}.{} {join} {}.{} as {}",
-                            rule.output_source,
-                            rule.output_fact,
-                            rule.left_source,
-                            rule.left_fact,
-                            rule.right_source,
-                            rule.right_fact,
-                            rule.alias
-                        ),
-                        reason,
-                    )
-                }
-            };
-            let detail = CrossStepDetail {
-                on: array(on_pairs.map(|pair| string(&pair))),
-                max_depth: rule.max_depth.map_or_else(|| "null".into(), |d| d.to_string()),
-                has_filter: rule.filter.is_some(),
-                reason,
-            };
-            ("derive", label, detail)
-        }
+        CrossEvalStep::Derive(idx) => describe_derive_step(&derives[*idx]),
     }
+}
+
+fn describe_derive_step(rule: &DerivedRule) -> (&'static str, String, CrossStepDetail) {
+    let on_pairs = rule.on.iter().map(|pair| format!("{} == {}", pair.left, pair.right));
+    let (label, reason) = match rule.kind {
+        DerivedJoinKind::Transitive => describe_transitive_derive(rule),
+        DerivedJoinKind::Union => describe_union_derive(rule),
+        DerivedJoinKind::Inner | DerivedJoinKind::Left => describe_join_derive(rule),
+    };
+    let detail = CrossStepDetail {
+        on: array(on_pairs.map(|pair| string(&pair))),
+        max_depth: rule.max_depth.map_or_else(|| "null".into(), |d| d.to_string()),
+        has_filter: rule.filter.is_some(),
+        reason,
+    };
+
+    ("derive", label, detail)
+}
+
+fn describe_transitive_derive(rule: &DerivedRule) -> (String, String) {
+    let limit = rule
+        .max_depth
+        .map_or_else(String::new, |depth| format!(" max depth {depth}"));
+    let reason = match rule.max_depth {
+        Some(depth) => format!("Follows linked facts up to {depth} hop(s) so rules can query reachability."),
+        None => "Follows linked facts transitively (cycle-safe) so rules can query reachability.".to_string(),
+    };
+    let label = format!(
+        "{}.{} from {}.{} transitive as {}{limit}",
+        rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
+    );
+
+    (label, reason)
+}
+
+fn describe_union_derive(rule: &DerivedRule) -> (String, String) {
+    let others: Vec<String> = rule
+        .unions
+        .iter()
+        .map(|(src, fact)| format!("union {src}.{fact}"))
+        .collect();
+    let label = format!(
+        "{}.{} from {}.{} {}",
+        rule.output_source,
+        rule.output_fact,
+        rule.left_source,
+        rule.left_fact,
+        others.join(" ")
+    );
+    let reason = "Combines facts with matching fields from all input sources without deduplication.".to_string();
+
+    (label, reason)
+}
+
+fn describe_join_derive(rule: &DerivedRule) -> (String, String) {
+    let (join, reason) = if rule.kind == DerivedJoinKind::Left {
+        (
+            "left join",
+            "Keeps every left fact and attaches matching right facts when present.".to_string(),
+        )
+    } else {
+        (
+            "join",
+            "Joins matching facts into a derived fact before downstream rules run.".to_string(),
+        )
+    };
+    let label = format!(
+        "{}.{} from {}.{} {join} {}.{} as {}",
+        rule.output_source,
+        rule.output_fact,
+        rule.left_source,
+        rule.left_fact,
+        rule.right_source,
+        rule.right_fact,
+        rule.alias
+    );
+
+    (label, reason)
 }
 
 fn comment_markers(plan: &SourcePlan) -> Vec<String> {

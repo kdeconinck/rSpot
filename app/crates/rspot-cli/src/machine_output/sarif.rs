@@ -65,10 +65,7 @@ fn rule_descriptors(
         .map(|(id, tags)| {
             object(&[
                 ("id", string(id)),
-                (
-                    "properties",
-                    object(&[("tags", array(tags.iter().map(|t| string(t))))]),
-                ),
+                ("properties", object(&[("tags", array(tags.iter().map(|t| string(t))))])),
             ])
         })
         .collect()

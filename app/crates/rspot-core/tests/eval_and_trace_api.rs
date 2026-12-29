@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use rspot_core::{
     IgnoreRules, Interner, SourceTable, collect_suppressions, evaluate_cross_plan_with_liveness, evaluate_derives,
     evaluate_groups, evaluate_source_with_facts, filter_suppressed_diagnostics_detailed, lower_cross_fact_plan,
-    lower_derived_rules, lower_group_rules, lower_join_rules, lower_source, parse_definition_file,
-    parse_source_trace, trace_groups, trace_joins, trace_unique,
+    lower_derived_rules, lower_group_rules, lower_join_rules, lower_source, parse_definition_file, parse_source_trace,
+    trace_groups, trace_joins, trace_unique,
 };
 
 #[test]
@@ -114,10 +114,7 @@ error HEAVY
     let group_traces = trace_groups(&groups, &facts).expect("group trace");
 
     // Assert.
-    assert_eq!(
-        (unique_traces.len(), join_traces.len(), group_traces.len()),
-        (2, 1, 2)
-    );
+    assert_eq!((unique_traces.len(), join_traces.len(), group_traces.len()), (2, 1, 2));
 }
 
 #[test]
@@ -147,10 +144,7 @@ source txt from "*.txt" {
     let suppressed = filter_suppressed_diagnostics_detailed(&mut diagnostics, &[plan], &sources, &interner);
 
     // Assert.
-    assert_eq!(
-        (suppressions.len(), suppressed.len(), diagnostics.len()),
-        (1, 1, 1)
-    );
+    assert_eq!((suppressions.len(), suppressed.len(), diagnostics.len()), (1, 1, 1));
 }
 
 #[test]
@@ -204,7 +198,11 @@ error GROUP_WITH_CROSS
     assert_eq!(
         (
             join_traces[0].entries.len(),
-            join_traces[0].entries.iter().filter(|e| e.exempted_by.is_some()).count(),
+            join_traces[0]
+                .entries
+                .iter()
+                .filter(|e| e.exempted_by.is_some())
+                .count(),
             join_traces[0].entries.iter().filter(|e| e.violated).count(),
             group_traces.iter().filter(|g| g.violated).count(),
         ),
@@ -236,10 +234,7 @@ derive D.SelfSum from S.A
         .map(|src| lower_source(src, &mut interner).expect("source"))
         .collect();
     let mut sources = SourceTable::new();
-    let id = sources.add(
-        "a.s",
-        "a alpha\na beta\nb alpha 4\nb alpha 6 foo\nc alpha \"ok\"",
-    );
+    let id = sources.add("a.s", "a alpha\na beta\nb alpha 4\nb alpha 6 foo\nc alpha \"ok\"");
     let _ = parsed;
     let _ = id;
     let _ = plans;
@@ -296,11 +291,7 @@ error E_SUM
     // Assert.
     let items: Vec<_> = facts["S"].iter().filter(|f| f.fact_name == "Item").collect();
     let reach_count = facts.get("Flow").map_or(0, Vec::len);
-    assert!(
-        items.len() == 2
-            && reach_count >= 3
-            && items[0].get("total").is_some()
-    );
+    assert!(items.len() == 2 && reach_count >= 3 && items[0].get("total").is_some());
 }
 
 #[test]
@@ -490,8 +481,7 @@ source S from "*.s" {
 }
 
 fn bare_fact(name: &str, fields: Vec<(&str, rspot_core::Value)>) -> rspot_core::FactInstance {
-    let mut sorted: Vec<(String, rspot_core::Value)> =
-        fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    let mut sorted: Vec<(String, rspot_core::Value)> = fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
     rspot_core::FactInstance {
         fact_name: name.to_string(),
@@ -591,8 +581,12 @@ derive D.Out from S.A
     // Assert.
     assert!(
         empty_join.is_empty()
-            && join_errs.iter().any(|e| e.message.contains("missing join key field 'k'"))
-            && derive_errs.iter().any(|e| e.message.contains("missing join key field 'k'"))
+            && join_errs
+                .iter()
+                .any(|e| e.message.contains("missing join key field 'k'"))
+            && derive_errs
+                .iter()
+                .any(|e| e.message.contains("missing join key field 'k'"))
     );
 }
 

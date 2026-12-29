@@ -63,20 +63,24 @@ impl<'a, 'b> ArgParser<'a, 'b> {
             }
 
             if let Some(short) = token.strip_prefix('-').filter(|value| !value.is_empty()) {
-                if short.chars().count() == 1 {
-                    let alias = short.chars().next().expect("char count checked as 1");
-                    self.parse_short_flag(alias)?;
+                self.parse_short_token(token, short)?;
 
-                    continue;
-                }
-
-                return Err(ParseError::UnknownFlag(token.to_string()));
+                continue;
             }
 
             self.push_positional(token);
         }
 
         Ok(())
+    }
+
+    fn parse_short_token(&mut self, token: &str, short: &str) -> Result<(), ParseError> {
+        let mut chars = short.chars();
+        let (Some(alias), None) = (chars.next(), chars.next()) else {
+            return Err(ParseError::UnknownFlag(token.to_string()));
+        };
+
+        self.parse_short_flag(alias)
     }
 
     fn push_positional(&mut self, token: &str) {
@@ -109,31 +113,33 @@ impl<'a, 'b> ArgParser<'a, 'b> {
 
     fn apply_flag(&mut self, spec: &FlagSpec, inline_value: Option<&str>) -> Result<(), ParseError> {
         match spec.kind {
-            FlagKind::Bool => {
-                if inline_value.is_some() {
-                    return Err(ParseError::UnexpectedFlagValue(spec.long));
-                }
-
-                self.parsed.set_flag(spec.long);
-                self.index += 1;
-            }
-
-            FlagKind::Value => {
-                if let Some(value) = inline_value {
-                    self.parsed.set_option(spec.long, value.to_string());
-                    self.index += 1;
-
-                    return Ok(());
-                }
-
-                let value = self
-                    .args
-                    .get(self.index + 1)
-                    .ok_or(ParseError::MissingValue(spec.long))?;
-                self.parsed.set_option(spec.long, value.clone());
-                self.index += 2;
-            }
+            FlagKind::Bool => self.apply_bool_flag(spec.long, inline_value),
+            FlagKind::Value => self.apply_value_flag(spec.long, inline_value),
         }
+    }
+
+    fn apply_bool_flag(&mut self, name: &'static str, inline_value: Option<&str>) -> Result<(), ParseError> {
+        if inline_value.is_some() {
+            return Err(ParseError::UnexpectedFlagValue(name));
+        }
+
+        self.parsed.set_flag(name);
+        self.index += 1;
+
+        Ok(())
+    }
+
+    fn apply_value_flag(&mut self, name: &'static str, inline_value: Option<&str>) -> Result<(), ParseError> {
+        if let Some(value) = inline_value {
+            self.parsed.set_option(name, value.to_string());
+            self.index += 1;
+
+            return Ok(());
+        }
+
+        let value = self.args.get(self.index + 1).ok_or(ParseError::MissingValue(name))?;
+        self.parsed.set_option(name, value.clone());
+        self.index += 2;
 
         Ok(())
     }

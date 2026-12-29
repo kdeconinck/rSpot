@@ -290,8 +290,7 @@ fn format_html_rule_tags_escapes_hostile_tag_names() {
 
     // Assert.
     assert!(
-        output.contains(r"\u003c/script\u003e\u003cimg src=x onerror=alert(1)\u003e")
-            && !output.contains("<img src=x")
+        output.contains(r"\u003c/script\u003e\u003cimg src=x onerror=alert(1)\u003e") && !output.contains("<img src=x")
     );
 }
 
@@ -309,10 +308,7 @@ fn format_html_playground_bundles_escapes_script_delimiters_and_placeholders() {
     let output = format_html(&diagnostics[..1], &sources, &interner, options);
 
     // Assert.
-    assert!(
-        output.contains(r"\u003c/script\u003e{{data}}{{bundles}}\u0026")
-            && !output.contains("</script>{{data}}")
-    );
+    assert!(output.contains(r"\u003c/script\u003e{{data}}{{bundles}}\u0026") && !output.contains("</script>{{data}}"));
 }
 
 #[test]

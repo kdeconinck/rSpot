@@ -25,65 +25,7 @@ pub fn evaluate_groups(
     let mut errors = Vec::new();
 
     for rule in group_rules {
-        let Some(target_all) = facts_by_source.get(&rule.target_source) else {
-            continue;
-        };
-
-        let mut target_facts: Vec<&FactInstance> = target_all
-            .iter()
-            .filter(|fact| fact.fact_name == rule.target_fact)
-            .collect();
-        target_facts.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
-
-        let groups = build_groups(rule, &target_facts, &mut errors);
-        let secondary_counts = collect_secondary_counts(&rule.counts, &rule.by, rule.id, facts_by_source, &mut errors);
-        let empty_caps = BTreeMap::new();
-
-        for (key, group) in groups {
-            let Some(group_sums) = compute_group_sums(rule, &group.members, &mut errors) else {
-                continue;
-            };
-            let values = build_group_values(
-                rule,
-                group.representative,
-                group.members.len() as i64,
-                &key,
-                &secondary_counts,
-                &group_sums,
-            );
-            let ctx = EvalCtx {
-                captures: &empty_caps,
-                values: Some(&values),
-                source: "",
-                ignore: IgnoreRules::default(),
-                patterns: &[],
-                cross_facts: None,
-            };
-
-            match rule.filter.try_matches_with(ctx) {
-                Ok(true) => diagnostics.push(Diagnostic {
-                    rule_id: rule.id,
-                    severity: rule.severity,
-                    location: Some(crate::DiagnosticLocation {
-                        source: group.representative.source_id,
-                        span: group.representative.span,
-                    }),
-                    message: rule.message.render_values(&values),
-                    why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
-                }),
-                Ok(false) => {}
-                Err(message) => errors.push(EvalError::for_rule(
-                    group.representative.file_path.to_string(),
-                    group.representative.span,
-                    rule.id,
-                    message,
-                )),
-            }
-        }
+        evaluate_group_rule(rule, facts_by_source, &mut diagnostics, &mut errors);
     }
 
     if !errors.is_empty() {
@@ -91,6 +33,95 @@ pub fn evaluate_groups(
     }
 
     Ok(diagnostics)
+}
+
+fn evaluate_group_rule(
+    rule: &GroupRule,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) {
+    let Some(target_all) = facts_by_source.get(&rule.target_source) else {
+        return;
+    };
+
+    let mut target_facts: Vec<&FactInstance> = target_all
+        .iter()
+        .filter(|fact| fact.fact_name == rule.target_fact)
+        .collect();
+    target_facts.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
+
+    let groups = build_groups(rule, &target_facts, errors);
+    let secondary_counts = collect_secondary_counts(&rule.counts, &rule.by, rule.id, facts_by_source, errors);
+    let empty_caps = BTreeMap::new();
+
+    for (key, group) in groups {
+        let Some(group_sums) = compute_group_sums(rule, &group.members, errors) else {
+            continue;
+        };
+        let values = build_group_values(
+            rule,
+            group.representative,
+            group.members.len() as i64,
+            &key,
+            &secondary_counts,
+            &group_sums,
+        );
+        if group_filter_matches(rule, group.representative, &values, &empty_caps, errors) {
+            diagnostics.push(build_group_diagnostic(rule, group.representative, &values));
+        }
+    }
+}
+
+fn group_filter_matches(
+    rule: &GroupRule,
+    representative: &FactInstance,
+    values: &BTreeMap<String, Value>,
+    empty_caps: &BTreeMap<String, crate::Span>,
+    errors: &mut Vec<EvalError>,
+) -> bool {
+    let ctx = EvalCtx {
+        captures: empty_caps,
+        values: Some(values),
+        source: "",
+        ignore: IgnoreRules::default(),
+        patterns: &[],
+        cross_facts: None,
+    };
+
+    match rule.filter.try_matches_with(ctx) {
+        Ok(passed) => passed,
+        Err(message) => {
+            errors.push(EvalError::for_rule(
+                representative.file_path.to_string(),
+                representative.span,
+                rule.id,
+                message,
+            ));
+            false
+        }
+    }
+}
+
+fn build_group_diagnostic(
+    rule: &GroupRule,
+    representative: &FactInstance,
+    values: &BTreeMap<String, Value>,
+) -> Diagnostic {
+    Diagnostic {
+        rule_id: rule.id,
+        severity: rule.severity,
+        location: Some(crate::DiagnosticLocation {
+            source: representative.source_id,
+            span: representative.span,
+        }),
+        message: rule.message.render_values(values),
+        why: rule.why.as_ref().map(|tpl| tpl.render_values(values)),
+    }
 }
 
 pub(super) fn build_groups<'a>(

@@ -6,18 +6,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
-    DefineEnv, Interner, MessageTemplate, Span, Value, lower_cross_fact_plan_located,
-    lower_derived_rules_located, lower_derived_rules_located_with_defines, lower_group_rules_with_defines,
-    lower_join_rules_with_defines, lower_query_rules_with_defines, lower_source_with_defines, parse_definition_file,
+    DefineEnv, Interner, MessageTemplate, Span, Value, lower_cross_fact_plan_located, lower_derived_rules_located,
+    lower_derived_rules_located_with_defines, lower_group_rules_with_defines, lower_join_rules_with_defines,
+    lower_query_rules_with_defines, lower_source_with_defines, parse_definition_file,
 };
 
 #[test]
 fn message_template_compile_render_and_display_cover_escapes_and_chained_methods() {
     // Arrange.
     let allowed = BTreeSet::from(["name".to_string(), "count".to_string()]);
-    let template =
-        MessageTemplate::compile("{{ {name.lower().replace(\".\", \"_\")} }} ({count})", &allowed, Span::new(0, 10))
-            .expect("template should compile");
+    let template = MessageTemplate::compile(
+        "{{ {name.lower().replace(\".\", \"_\")} }} ({count})",
+        &allowed,
+        Span::new(0, 10),
+    )
+    .expect("template should compile");
     let values = BTreeMap::from([
         ("name".to_string(), Value::Str("Foo.Bar".to_string())),
         ("count".to_string(), Value::Int(3)),
@@ -76,7 +79,9 @@ fn message_template_try_render_values_errors_on_unbound_and_non_string_receiver(
 
     // Act.
     let unbound = plain.try_render_values(&empty).expect_err("unbound should fail");
-    let non_str = method.try_render_values(&with_bool).expect_err("bool receiver should fail");
+    let non_str = method
+        .try_render_values(&with_bool)
+        .expect_err("bool receiver should fail");
     let lenient = method.render_values(&with_bool);
 
     // Assert.
@@ -112,7 +117,10 @@ fn lower_group_rules_rejects_disallowed_expressions_and_unknown_sum_field() {
         ("item(name, \",\", 0) == \"a\"", "'item(...)'"),
         ("item_count(name, \",\") > 0", "'item_count(...)'"),
         ("exists matching S.Item on (name)", "cross-fact expressions"),
-        ("resolve(name, matching S.Item on (name), name) == \"a\"", "cross-fact expressions"),
+        (
+            "resolve(name, matching S.Item on (name), name) == \"a\"",
+            "cross-fact expressions",
+        ),
         ("sum(missing) > 0", "unknown field 'missing'"),
     ];
 
@@ -176,7 +184,12 @@ error G
 
     // Assert.
     assert_eq!(
-        (groups.len(), groups[0].counts.len(), groups[0].sums.len(), groups[0].why.is_some()),
+        (
+            groups.len(),
+            groups[0].counts.len(),
+            groups[0].sums.len(),
+            groups[0].why.is_some()
+        ),
         (1, 1, 1, true)
     );
 }
@@ -214,8 +227,8 @@ error Q
         lower_derived_rules_located_with_defines(&parsed.derive_rules, &plans, &defines, &mut interner)
             .expect("derives");
     let cross = lower_cross_fact_plan_located(&plans, &derives, &interner).expect("cross");
-    let joins = lower_join_rules_with_defines(&parsed.join_rules, &plans, &derives, &defines, &mut interner)
-        .expect("joins");
+    let joins =
+        lower_join_rules_with_defines(&parsed.join_rules, &plans, &derives, &defines, &mut interner).expect("joins");
     let queries = lower_query_rules_with_defines(&parsed.query_rules, &plans, &derives, &defines, &mut interner)
         .expect("queries");
 
@@ -455,8 +468,7 @@ fn lower_cross_fact_plan_rejects_unknown_lookup_sum_and_resolve_fields() {
                 .all_sources()
                 .map(|src| lower_source_with_defines(src, &DefineEnv::empty(), &mut interner).expect("source"))
                 .collect();
-            lower_cross_fact_plan_located(&plans, &[], &interner)
-                .is_err_and(|err| err.error.message.contains(expected))
+            lower_cross_fact_plan_located(&plans, &[], &interner).is_err_and(|err| err.error.message.contains(expected))
         })
         .collect();
 
@@ -467,8 +479,8 @@ fn lower_cross_fact_plan_rejects_unknown_lookup_sum_and_resolve_fields() {
 #[test]
 fn lower_cross_fact_plan_collects_expr_fact_refs_for_union_and_resolve() {
     // Arrange.
-    use std::collections::HashSet;
     use rspot_core::collect_expr_fact_refs;
+    use std::collections::HashSet;
     let def = r#"
 source S from "*.s" {
   fact A match "a" k:ident {
@@ -486,8 +498,7 @@ derive D.U from S.A union S.A
         .all_sources()
         .map(|src| lower_source_with_defines(src, &DefineEnv::empty(), &mut interner).expect("source"))
         .collect();
-    let (derives, _) =
-        lower_derived_rules_located(&parsed.derive_rules, &plans, &mut interner).expect("derives");
+    let (derives, _) = lower_derived_rules_located(&parsed.derive_rules, &plans, &mut interner).expect("derives");
     let mut refs = HashSet::new();
 
     // Act.
@@ -502,7 +513,10 @@ derive D.U from S.A union S.A
 fn lower_source_rejects_unresolved_file_set_duplicate_fact_and_cross_fact_in_forbid() {
     // Arrange.
     let cases = [
-        ("source S from Unresolved { warn R forbid \"x\" message \"m\" }", "unknown file set 'Unresolved'"),
+        (
+            "source S from Unresolved { warn R forbid \"x\" message \"m\" }",
+            "unknown file set 'Unresolved'",
+        ),
         (
             "source S from \"*.s\" { fact A match \"a\" k:ident\n  fact A match \"b\" k:ident }",
             "duplicate fact 'A'",
@@ -541,7 +555,9 @@ fn where_expr_eval_and_matches_cover_errors_and_arithmetic_branches() {
     use rspot_core::WhereExpr;
     let empty_caps = BTreeMap::new();
     let exprs = [
-        WhereExpr::Capture("missing".to_string()).eval(&empty_caps, "").expect_err("unbound"),
+        WhereExpr::Capture("missing".to_string())
+            .eval(&empty_caps, "")
+            .expect_err("unbound"),
         WhereExpr::Call {
             receiver: Box::new(WhereExpr::Bool(true)),
             method: rspot_core::StringMethod::Lower,
@@ -552,9 +568,12 @@ fn where_expr_eval_and_matches_cover_errors_and_arithmetic_branches() {
         WhereExpr::Concat(Box::new(WhereExpr::Bool(true)), Box::new(WhereExpr::Int(1)))
             .eval(&empty_caps, "")
             .expect_err("bad concat"),
-        WhereExpr::Sub(Box::new(WhereExpr::String("a".to_string())), Box::new(WhereExpr::Int(1)))
-            .eval(&empty_caps, "")
-            .expect_err("bad sub"),
+        WhereExpr::Sub(
+            Box::new(WhereExpr::String("a".to_string())),
+            Box::new(WhereExpr::Int(1)),
+        )
+        .eval(&empty_caps, "")
+        .expect_err("bad sub"),
         WhereExpr::Item {
             target: "t".to_string(),
             separator: ",".to_string(),
@@ -563,10 +582,16 @@ fn where_expr_eval_and_matches_cover_errors_and_arithmetic_branches() {
         .eval(&BTreeMap::from([("t".to_string(), Span::new(0, 3))]), "a,b")
         .expect_err("non-int item index"),
     ];
-    let ok_bool = WhereExpr::And(Box::new(WhereExpr::Bool(false)), Box::new(WhereExpr::Capture("x".to_string())))
-        .matches(&empty_caps, "");
-    let ok_or = WhereExpr::Or(Box::new(WhereExpr::Bool(true)), Box::new(WhereExpr::Capture("x".to_string())))
-        .matches(&empty_caps, "");
+    let ok_bool = WhereExpr::And(
+        Box::new(WhereExpr::Bool(false)),
+        Box::new(WhereExpr::Capture("x".to_string())),
+    )
+    .matches(&empty_caps, "");
+    let ok_or = WhereExpr::Or(
+        Box::new(WhereExpr::Bool(true)),
+        Box::new(WhereExpr::Capture("x".to_string())),
+    )
+    .matches(&empty_caps, "");
 
     // Assert.
     assert!(
@@ -637,9 +662,8 @@ error Q
         .collect();
 
     // Act.
-    let queries =
-        lower_query_rules_with_defines(&parsed.query_rules, &plans, &[], &DefineEnv::empty(), &mut interner)
-            .expect("queries should lower");
+    let queries = lower_query_rules_with_defines(&parsed.query_rules, &plans, &[], &DefineEnv::empty(), &mut interner)
+        .expect("queries should lower");
 
     // Assert.
     assert_eq!((queries.len(), queries[0].why.is_some()), (1, true));

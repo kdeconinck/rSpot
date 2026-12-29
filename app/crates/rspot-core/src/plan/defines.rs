@@ -188,70 +188,21 @@ impl DefineEnv {
         let mut index = BTreeMap::new();
 
         for (idx, decl) in decls.iter().enumerate() {
-            if BUILTIN_FUNCTIONS.contains(&decl.name.as_str()) {
-                return Err(LocatedLowerError::new(
-                    ErrorOrigin::Define(idx),
-                    LowerError::new(
-                        format!(
-                            "definition name '{}' conflicts with built-in function '{}'",
-                            decl.name, decl.name
-                        ),
-                        decl.name_span,
-                    ),
-                ));
-            }
-            if RESERVED_NAMES.contains(&decl.name.as_str()) {
-                return Err(LocatedLowerError::new(
-                    ErrorOrigin::Define(idx),
-                    LowerError::new(format!("definition name '{}' is reserved", decl.name), decl.name_span),
-                ));
-            }
-            if index.contains_key(&decl.name) {
-                return Err(LocatedLowerError::new(
-                    ErrorOrigin::Define(idx),
-                    LowerError::new(format!("duplicate definition '{}'", decl.name), decl.name_span),
-                ));
-            }
-
-            let mut seen_params = BTreeSet::new();
-            let mut params = Vec::with_capacity(decl.params.len());
-            for param in &decl.params {
-                if RESERVED_NAMES.contains(&param.value.as_str()) {
-                    return Err(LocatedLowerError::new(
-                        ErrorOrigin::Define(idx),
-                        LowerError::new(
-                            format!(
-                                "parameter name '{}' in definition '{}' is reserved",
-                                param.value, decl.name
-                            ),
-                            param.span,
-                        ),
-                    ));
-                }
-                if !seen_params.insert(param.value.as_str()) {
-                    return Err(LocatedLowerError::new(
-                        ErrorOrigin::Define(idx),
-                        LowerError::new(
-                            format!("duplicate parameter '{}' in definition '{}'", param.value, decl.name),
-                            param.span,
-                        ),
-                    ));
-                }
-                params.push(param.value.clone());
-            }
-
-            index.insert(decl.name.clone(), idx);
-            defs.push(CompiledDefine {
-                name: decl.name.clone(),
-                params,
-                body: decl.body.clone(),
-            });
+            let compiled = compile_single_define(decl, &index)
+                .map_err(|err| LocatedLowerError::new(ErrorOrigin::Define(idx), err))?;
+            index.insert(compiled.name.clone(), idx);
+            defs.push(compiled);
         }
 
         for (idx, def) in defs.iter().enumerate() {
             let params: BTreeSet<&str> = def.params.iter().map(String::as_str).collect();
-            validate_body(&def.body, &def.name, &params, &defs, &index)
-                .map_err(|err| LocatedLowerError::new(ErrorOrigin::Define(idx), err))?;
+            let ctx = BodyCheckCtx {
+                def_name: &def.name,
+                params: &params,
+                defs: &defs,
+                index: &index,
+            };
+            validate_body(&def.body, &ctx).map_err(|err| LocatedLowerError::new(ErrorOrigin::Define(idx), err))?;
         }
 
         reject_cycles(&defs, &index)?;
@@ -403,69 +354,107 @@ impl DefineEnv {
     }
 }
 
-fn validate_body(
-    expr: &ExprAst,
-    def_name: &str,
-    params: &BTreeSet<&str>,
-    defs: &[CompiledDefine],
-    index: &BTreeMap<String, usize>,
-) -> Result<(), LowerError> {
+fn compile_single_define(decl: &DefineDeclAst, index: &BTreeMap<String, usize>) -> Result<CompiledDefine, LowerError> {
+    if BUILTIN_FUNCTIONS.contains(&decl.name.as_str()) {
+        return Err(LowerError::new(
+            format!(
+                "definition name '{}' conflicts with built-in function '{}'",
+                decl.name, decl.name
+            ),
+            decl.name_span,
+        ));
+    }
+    if RESERVED_NAMES.contains(&decl.name.as_str()) {
+        return Err(LowerError::new(
+            format!("definition name '{}' is reserved", decl.name),
+            decl.name_span,
+        ));
+    }
+    if index.contains_key(&decl.name) {
+        return Err(LowerError::new(
+            format!("duplicate definition '{}'", decl.name),
+            decl.name_span,
+        ));
+    }
+
+    let params = validate_define_params(&decl.name, &decl.params)?;
+    Ok(CompiledDefine {
+        name: decl.name.clone(),
+        params,
+        body: decl.body.clone(),
+    })
+}
+
+fn validate_define_params(def_name: &str, raw_params: &[crate::LiteralAst]) -> Result<Vec<String>, LowerError> {
+    let mut seen_params = BTreeSet::new();
+    let mut params = Vec::with_capacity(raw_params.len());
+
+    for param in raw_params {
+        if RESERVED_NAMES.contains(&param.value.as_str()) {
+            return Err(LowerError::new(
+                format!(
+                    "parameter name '{}' in definition '{def_name}' is reserved",
+                    param.value
+                ),
+                param.span,
+            ));
+        }
+        if !seen_params.insert(param.value.as_str()) {
+            return Err(LowerError::new(
+                format!("duplicate parameter '{}' in definition '{def_name}'", param.value),
+                param.span,
+            ));
+        }
+        params.push(param.value.clone());
+    }
+
+    Ok(params)
+}
+
+struct BodyCheckCtx<'a> {
+    def_name: &'a str,
+    params: &'a BTreeSet<&'a str>,
+    defs: &'a [CompiledDefine],
+    index: &'a BTreeMap<String, usize>,
+}
+
+fn validate_body(expr: &ExprAst, ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
     match expr {
         ExprAst::String(_) | ExprAst::Int(_) | ExprAst::Bool(_) => Ok(()),
         ExprAst::Capture { name, span } => {
-            if params.contains(name.as_str()) {
+            if ctx.params.contains(name.as_str()) {
                 Ok(())
             } else {
                 Err(LowerError::new(
-                    format!("unknown name '{name}' in definition '{def_name}'"),
+                    format!("unknown name '{name}' in definition '{}'", ctx.def_name),
                     *span,
                 ))
             }
         }
-        ExprAst::Not(inner) => validate_body(inner, def_name, params, defs, index),
+        ExprAst::Not(inner) => validate_body(inner, ctx),
         ExprAst::Compare { left, right, .. }
         | ExprAst::And(left, right)
         | ExprAst::Or(left, right)
         | ExprAst::Concat(left, right)
         | ExprAst::Sub(left, right) => {
-            validate_body(left, def_name, params, defs, index)?;
-            validate_body(right, def_name, params, defs, index)
+            validate_body(left, ctx)?;
+            validate_body(right, ctx)
         }
         ExprAst::In { value, items, .. } => {
-            validate_body(value, def_name, params, defs, index)?;
+            validate_body(value, ctx)?;
             for item in items {
-                validate_body(item, def_name, params, defs, index)?;
+                validate_body(item, ctx)?;
             }
             Ok(())
         }
         ExprAst::Call { receiver, args, .. } => {
-            validate_body(receiver, def_name, params, defs, index)?;
+            validate_body(receiver, ctx)?;
             for arg in args {
-                validate_body(arg, def_name, params, defs, index)?;
+                validate_body(arg, ctx)?;
             }
             Ok(())
         }
-        ExprAst::CallDefine { name, span, args } => {
-            let Some(&callee_idx) = index.get(name) else {
-                return Err(LowerError::new(format!("unknown definition '{name}'"), *span));
-            };
-            let callee = &defs[callee_idx];
-            if args.len() != callee.params.len() {
-                return Err(LowerError::new(
-                    format!(
-                        "definition '{}' expects {} argument(s), got {}",
-                        callee.name,
-                        callee.params.len(),
-                        args.len()
-                    ),
-                    *span,
-                ));
-            }
-            for arg in args {
-                validate_body(arg, def_name, params, defs, index)?;
-            }
-            Ok(())
-        }
+        ExprAst::CallDefine { name, span, args } => validate_define_call(name, *span, args, ctx),
         ExprAst::Contains { target_span, .. } => Err(disallowed_body_op("contains", *target_span)),
         ExprAst::Count { target_span, .. } => Err(disallowed_body_op("count", *target_span)),
         ExprAst::GroupCount { span, .. } => Err(disallowed_body_op("count", *span)),
@@ -480,6 +469,29 @@ fn validate_body(
         ExprAst::Format { template } => Err(disallowed_body_op("format", template.span)),
         ExprAst::Resolve { target, .. } => Err(disallowed_body_op("resolve", target.span)),
     }
+}
+
+fn validate_define_call(name: &str, span: Span, args: &[ExprAst], ctx: &BodyCheckCtx<'_>) -> Result<(), LowerError> {
+    let Some(&callee_idx) = ctx.index.get(name) else {
+        return Err(LowerError::new(format!("unknown definition '{name}'"), span));
+    };
+    let callee = &ctx.defs[callee_idx];
+    if args.len() != callee.params.len() {
+        return Err(LowerError::new(
+            format!(
+                "definition '{}' expects {} argument(s), got {}",
+                callee.name,
+                callee.params.len(),
+                args.len()
+            ),
+            span,
+        ));
+    }
+    for arg in args {
+        validate_body(arg, ctx)?;
+    }
+
+    Ok(())
 }
 
 fn disallowed_body_op(kind: &str, span: Span) -> LowerError {

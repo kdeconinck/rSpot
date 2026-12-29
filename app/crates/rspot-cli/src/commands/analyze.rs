@@ -117,20 +117,18 @@ impl Command for AnalyzeCommand {
                 .map_or(0, |b| b.filter_diagnostics(&mut diagnostics, &files, &suite.interner)),
         };
         let counts = count_severities(&diagnostics);
-        let elapsed = started.elapsed();
-
-        emit_analysis_report(
-            &loaded,
-            &diagnostics,
-            &suppressed_entries,
-            &files,
+        let report = AnalysisReport {
+            loaded: &loaded,
+            diagnostics: &diagnostics,
+            suppressed_entries: &suppressed_entries,
+            files: &files,
             target_dir,
-            &counts,
+            counts: &counts,
             notes,
-            elapsed,
-            &opts,
-            io,
-        );
+            elapsed: started.elapsed(),
+            opts: &opts,
+        };
+        emit_analysis_report(&report, io);
 
         if counts.errors > 0 {
             ExitCode::FAILURE
@@ -249,28 +247,29 @@ fn save_baseline(
     ExitCode::SUCCESS
 }
 
-#[allow(clippy::too_many_arguments)]
-fn emit_analysis_report(
-    loaded: &crate::definition::LoadedDefinition,
-    diagnostics: &[Diagnostic],
-    suppressed_entries: &[SuppressedDiagnostic],
-    files: &SourceTable,
-    target_dir: &Path,
-    counts: &SeverityCounts,
+struct AnalysisReport<'a> {
+    loaded: &'a crate::definition::LoadedDefinition,
+    diagnostics: &'a [Diagnostic],
+    suppressed_entries: &'a [SuppressedDiagnostic],
+    files: &'a SourceTable,
+    target_dir: &'a Path,
+    counts: &'a SeverityCounts,
     notes: SummaryNotes,
     elapsed: Duration,
-    opts: &AnalyzeOptions<'_>,
-    io: &mut CommandIo<'_>,
-) {
-    let suite = &loaded.suite;
+    opts: &'a AnalyzeOptions<'a>,
+}
+
+fn emit_analysis_report(report: &AnalysisReport<'_>, io: &mut CommandIo<'_>) {
+    let suite = &report.loaded.suite;
+    let opts = report.opts;
     if opts.format == OutputFormat::Text {
         render_output(
-            diagnostics,
-            files,
+            report.diagnostics,
+            report.files,
             &suite.interner,
-            counts,
-            notes,
-            elapsed,
+            report.counts,
+            report.notes,
+            report.elapsed,
             opts.group_by,
             FindingOptions {
                 color: opts.color,
@@ -278,42 +277,43 @@ fn emit_analysis_report(
             },
             io,
         );
-        if opts.show_suppressed && !suppressed_entries.is_empty() {
-            render_suppressed(suppressed_entries, files, &suite.interner, opts.color, io);
+        if opts.show_suppressed && !report.suppressed_entries.is_empty() {
+            render_suppressed(report.suppressed_entries, report.files, &suite.interner, opts.color, io);
         }
         return;
     }
 
     if opts.format == OutputFormat::Github {
         let workspace = std::env::var_os("GITHUB_WORKSPACE");
-        let prefix = github_path_prefix(workspace.as_deref().map(Path::new), target_dir);
-        let report = format_github(diagnostics, files, &suite.interner, prefix.as_deref());
-        if !report.is_empty() {
-            let _ = writeln!(io.stdout, "{report}");
+        let prefix = github_path_prefix(workspace.as_deref().map(Path::new), report.target_dir);
+        let body = format_github(report.diagnostics, report.files, &suite.interner, prefix.as_deref());
+        if !body.is_empty() {
+            let _ = writeln!(io.stdout, "{body}");
         }
         let _ = writeln!(
             io.stdout,
             "{}",
-            format_summary(files.len(), counts, notes, elapsed, false)
+            format_summary(report.files.len(), report.counts, report.notes, report.elapsed, false)
         );
         return;
     }
 
     let rule_tags = matches!(opts.format, OutputFormat::Sarif | OutputFormat::Html).then(|| collect_rule_tags(suite));
-    let playground_json = (opts.format == OutputFormat::Html)
-        .then(|| build_playground_bundles(loaded, diagnostics, files, Some(target_dir)).to_json());
+    let playground_json = (opts.format == OutputFormat::Html).then(|| {
+        build_playground_bundles(report.loaded, report.diagnostics, report.files, Some(report.target_dir)).to_json()
+    });
     let options = ReportOptions {
         show_snippets: opts.show_snippets,
         rule_tags: rule_tags.as_ref(),
         playground_bundles: playground_json.as_deref(),
     };
-    let report = match opts.format {
-        OutputFormat::Json => format_json(diagnostics, files, &suite.interner),
-        OutputFormat::Sarif => format_sarif(diagnostics, files, &suite.interner, options),
-        OutputFormat::Html => format_html(diagnostics, files, &suite.interner, options),
+    let rendered = match opts.format {
+        OutputFormat::Json => format_json(report.diagnostics, report.files, &suite.interner),
+        OutputFormat::Sarif => format_sarif(report.diagnostics, report.files, &suite.interner, options),
+        OutputFormat::Html => format_html(report.diagnostics, report.files, &suite.interner, options),
         OutputFormat::Text | OutputFormat::Github => unreachable!(),
     };
-    let _ = writeln!(io.stdout, "{report}");
+    let _ = writeln!(io.stdout, "{rendered}");
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

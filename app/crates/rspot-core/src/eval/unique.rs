@@ -18,60 +18,7 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<
     let mut errors = Vec::new();
 
     for rule in &plan.unique_rules {
-        let mut seen: HashSet<Vec<String>> = HashSet::new();
-        let mut candidates: Vec<&FactInstance> = facts
-            .iter()
-            .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
-            .collect();
-
-        candidates.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
-
-        for fact in candidates {
-            let mut key = Vec::with_capacity(rule.keys.len());
-            let mut missing_key = false;
-
-            for field in &rule.keys {
-                let Some(value) = fact.get(field) else {
-                    errors.push(EvalError::for_rule(
-                        fact.file_path.to_string(),
-                        fact.span,
-                        rule.id,
-                        format!("missing key field '{field}' on fact '{}'", fact.fact_name),
-                    ));
-                    missing_key = true;
-                    continue;
-                };
-
-                key.push(value_key(&value));
-            }
-
-            if missing_key {
-                continue;
-            }
-
-            if !seen.insert(key) {
-                let mut values = BTreeMap::new();
-                for field in &rule.keys {
-                    if let Some(value) = fact.get(field) {
-                        values.insert(field.clone(), value);
-                    }
-                }
-                diagnostics.push(Diagnostic {
-                    rule_id: rule.id,
-                    severity: rule.severity,
-                    location: Some(crate::DiagnosticLocation {
-                        source: fact.source_id,
-                        span: fact.span,
-                    }),
-                    message: rule.message.render_values(&values),
-                    why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
-                });
-            }
-        }
+        evaluate_unique_rule(rule, facts, &mut diagnostics, &mut errors);
     }
 
     if !errors.is_empty() {
@@ -79,6 +26,78 @@ pub fn evaluate_unique(plan: &SourcePlan, facts: &[FactInstance]) -> Result<Vec<
     }
 
     Ok(diagnostics)
+}
+
+fn evaluate_unique_rule(
+    rule: &crate::UniqueRule,
+    facts: &[FactInstance],
+    diagnostics: &mut Vec<Diagnostic>,
+    errors: &mut Vec<EvalError>,
+) {
+    let mut seen: HashSet<Vec<String>> = HashSet::new();
+    let mut candidates: Vec<&FactInstance> = facts
+        .iter()
+        .filter(|fact| fact.fact_name == rule.fact_name && !rule.is_excluded(&fact.file_path))
+        .collect();
+    candidates.sort_by(|a, b| {
+        a.file_path
+            .cmp(&b.file_path)
+            .then_with(|| a.span.start.cmp(&b.span.start))
+    });
+
+    for fact in candidates {
+        let Some(key) = extract_unique_key(rule, fact, errors) else {
+            continue;
+        };
+        if !seen.insert(key) {
+            diagnostics.push(build_duplicate_diagnostic(rule, fact));
+        }
+    }
+}
+
+fn extract_unique_key(
+    rule: &crate::UniqueRule,
+    fact: &FactInstance,
+    errors: &mut Vec<EvalError>,
+) -> Option<Vec<String>> {
+    let mut key = Vec::with_capacity(rule.keys.len());
+    let mut missing = false;
+
+    for field in &rule.keys {
+        let Some(value) = fact.get(field) else {
+            errors.push(EvalError::for_rule(
+                fact.file_path.to_string(),
+                fact.span,
+                rule.id,
+                format!("missing key field '{field}' on fact '{}'", fact.fact_name),
+            ));
+            missing = true;
+            continue;
+        };
+        key.push(value_key(&value));
+    }
+
+    (!missing).then_some(key)
+}
+
+fn build_duplicate_diagnostic(rule: &crate::UniqueRule, fact: &FactInstance) -> Diagnostic {
+    let mut values = BTreeMap::new();
+    for field in &rule.keys {
+        if let Some(value) = fact.get(field) {
+            values.insert(field.clone(), value);
+        }
+    }
+
+    Diagnostic {
+        rule_id: rule.id,
+        severity: rule.severity,
+        location: Some(crate::DiagnosticLocation {
+            source: fact.source_id,
+            span: fact.span,
+        }),
+        message: rule.message.render_values(&values),
+        why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+    }
 }
 
 fn value_key(value: &Value) -> String {

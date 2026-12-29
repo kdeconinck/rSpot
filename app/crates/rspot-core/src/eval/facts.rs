@@ -60,50 +60,15 @@ pub(crate) fn extract_facts_with_cache(
         ext: &shared_ext,
     };
 
+    let env = FactBuildEnv {
+        plan,
+        file,
+        file_meta,
+        ignore,
+    };
+
     for def in &plan.facts {
-        if def.per_file {
-            let hit = FactHit {
-                captures: BTreeMap::new(),
-                int_captures: BTreeSet::new(),
-                span: Span::new(0, 0),
-            };
-            facts.push(build_instance(plan, def, file, file_meta, ignore, hit, &mut errors));
-            continue;
-        }
-
-        let stream = cache.get_for_steps(&def.steps);
-        let tokens = stream.tokens();
-        let start_filter = StartFilter::new(&def.steps, &plan.tokens, &plan.patterns);
-        let match_ctx = MatchCtx {
-            tokens,
-            token_defs: &plan.tokens,
-            patterns: &plan.patterns,
-            ignore,
-            source: file.text(),
-        };
-        let mut index = 0;
-
-        while index < tokens.len() {
-            if !start_filter.matches(match_ctx, tokens[index]) {
-                index += 1;
-                continue;
-            }
-
-            if let Some(state) = match_from(match_ctx, index, &def.steps)
-                && state.tok_idx > index
-            {
-                let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
-
-                for hit in fact_hits(def, &state, outer_span, file, ignore) {
-                    facts.push(build_instance(plan, def, file, file_meta, ignore, hit, &mut errors));
-                }
-
-                index = state.tok_idx;
-                continue;
-            }
-
-            index += 1;
-        }
+        extract_fact_def(&env, def, cache, &mut facts, &mut errors);
     }
 
     if !errors.is_empty() {
@@ -113,6 +78,59 @@ pub(crate) fn extract_facts_with_cache(
     facts.sort_by_key(|fact| fact.span.start);
 
     Ok(facts)
+}
+
+fn extract_fact_def(
+    env: &FactBuildEnv<'_>,
+    def: &FactDef,
+    cache: &mut StreamCache<'_>,
+    facts: &mut Vec<FactInstance>,
+    errors: &mut Vec<EvalError>,
+) {
+    if def.per_file {
+        let hit = FactHit {
+            captures: BTreeMap::new(),
+            int_captures: BTreeSet::new(),
+            span: Span::new(0, 0),
+        };
+        facts.push(build_instance(env, def, hit, errors));
+        return;
+    }
+
+    let stream = cache.get_for_steps(&def.steps);
+    let tokens = stream.tokens();
+    let start_filter = StartFilter::new(&def.steps, &env.plan.tokens, &env.plan.patterns);
+    let match_ctx = MatchCtx {
+        tokens,
+        token_defs: &env.plan.tokens,
+        patterns: &env.plan.patterns,
+        ignore: env.ignore,
+        source: env.file.text(),
+    };
+    let mut index = 0;
+
+    while index < tokens.len() {
+        if !start_filter.matches(match_ctx, tokens[index]) {
+            index += 1;
+            continue;
+        }
+
+        let Some(state) = match_from(match_ctx, index, &def.steps) else {
+            index += 1;
+            continue;
+        };
+        if state.tok_idx <= index {
+            index += 1;
+            continue;
+        }
+
+        let outer_span = Span::new(tokens[index].span.start, tokens[state.tok_idx - 1].span.end);
+        for hit in fact_hits(def, &state, outer_span, env.file, env.ignore) {
+            facts.push(build_instance(env, def, hit, errors));
+        }
+
+        index = state.tok_idx;
+    }
 }
 
 /// Resolves the occurrences produced by one outer match: itself, or one per inner match.
@@ -192,19 +210,38 @@ struct FileMetaArcs<'a> {
     ext: &'a Arc<str>,
 }
 
-fn build_instance(
-    plan: &SourcePlan,
-    def: &FactDef,
-    file: &SourceFile,
-    file_meta: FileMetaArcs<'_>,
-    ignore: IgnoreRules<'_>,
-    hit: FactHit,
-    errors: &mut Vec<EvalError>,
-) -> FactInstance {
-    let mut fields = BTreeMap::new();
+struct FactBuildEnv<'a> {
+    plan: &'a SourcePlan,
+    file: &'a SourceFile,
+    file_meta: FileMetaArcs<'a>,
+    ignore: IgnoreRules<'a>,
+}
 
+fn build_instance(env: &FactBuildEnv<'_>, def: &FactDef, hit: FactHit, errors: &mut Vec<EvalError>) -> FactInstance {
+    let mut fields = capture_fields(&hit, env.file.text());
+
+    if !def.computed.is_empty() {
+        evaluate_computed_fields(env, def, &hit, &mut fields, errors);
+    }
+
+    FactInstance {
+        fact_name: def.name.clone(),
+        source_id: env.file.id(),
+        file_path: Arc::clone(env.file_meta.path),
+        file_dir: Arc::clone(env.file_meta.dir),
+        file_name: Arc::clone(env.file_meta.name),
+        file_ext: Arc::clone(env.file_meta.ext),
+        line: env.file.position(hit.span.start).line,
+        end_line: env.file.end_line(hit.span),
+        span: hit.span,
+        fields: fields.into_iter().collect(),
+    }
+}
+
+fn capture_fields(hit: &FactHit, source: &str) -> BTreeMap<String, Value> {
+    let mut fields = BTreeMap::new();
     for (name, cap_span) in &hit.captures {
-        let raw = cap_span.slice(file.text()).to_string();
+        let raw = cap_span.slice(source).to_string();
         let value = if hit.int_captures.contains(name) {
             Value::IntText(raw)
         } else {
@@ -213,57 +250,50 @@ fn build_instance(
         fields.insert(name.clone(), value);
     }
 
-    // Computed expressions also see the implicit `file.*` metadata, which is never stored as a field.
-    if !def.computed.is_empty() {
-        let mut scope = fields.clone();
+    fields
+}
 
-        for (key, value) in [
-            ("file.path", file.path()),
-            ("file.dir", file.dir()),
-            ("file.name", file.name()),
-            ("file.ext", file.ext()),
-        ] {
-            scope.insert(key.to_string(), Value::Str(value.to_string()));
-        }
-
-        for computed in &def.computed {
-            let ctx = EvalCtx {
-                captures: &hit.captures,
-                values: Some(&scope),
-                source: file.text(),
-                ignore,
-                patterns: &plan.patterns,
-                cross_facts: None,
-            };
-
-            match computed.expr.eval_with(ctx) {
-                Ok(value) => {
-                    scope.insert(computed.name.clone(), value.clone());
-                    fields.insert(computed.name.clone(), value);
-                }
-                Err(message) => {
-                    errors.push(EvalError::for_subject(
-                        file.path().to_string(),
-                        hit.span,
-                        format!("{}.{}", def.name, computed.name),
-                        message,
-                    ));
-                }
-            }
-        }
+// Computed expressions also see the implicit `file.*` metadata, which is never stored as a field.
+fn evaluate_computed_fields(
+    env: &FactBuildEnv<'_>,
+    def: &FactDef,
+    hit: &FactHit,
+    fields: &mut BTreeMap<String, Value>,
+    errors: &mut Vec<EvalError>,
+) {
+    let mut scope = fields.clone();
+    for (key, value) in [
+        ("file.path", env.file.path()),
+        ("file.dir", env.file.dir()),
+        ("file.name", env.file.name()),
+        ("file.ext", env.file.ext()),
+    ] {
+        scope.insert(key.to_string(), Value::Str(value.to_string()));
     }
 
-    FactInstance {
-        fact_name: def.name.clone(),
-        source_id: file.id(),
-        file_path: Arc::clone(file_meta.path),
-        file_dir: Arc::clone(file_meta.dir),
-        file_name: Arc::clone(file_meta.name),
-        file_ext: Arc::clone(file_meta.ext),
-        line: file.position(hit.span.start).line,
-        end_line: file.end_line(hit.span),
-        span: hit.span,
-        fields: fields.into_iter().collect(),
+    for computed in &def.computed {
+        let ctx = EvalCtx {
+            captures: &hit.captures,
+            values: Some(&scope),
+            source: env.file.text(),
+            ignore: env.ignore,
+            patterns: &env.plan.patterns,
+            cross_facts: None,
+        };
+        match computed.expr.eval_with(ctx) {
+            Ok(value) => {
+                scope.insert(computed.name.clone(), value.clone());
+                fields.insert(computed.name.clone(), value);
+            }
+            Err(message) => {
+                errors.push(EvalError::for_subject(
+                    env.file.path().to_string(),
+                    hit.span,
+                    format!("{}.{}", def.name, computed.name),
+                    message,
+                ));
+            }
+        }
     }
 }
 

@@ -139,93 +139,22 @@ fn inspect_directory(
         }
     };
 
-    let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
-    let mut errors = Vec::new();
-
-    for plan in &suite.plans {
-        let source_name = suite.interner.resolve(plan.name).to_string();
-        let mut plan_facts = Vec::new();
-
-        for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
-            match extract_facts(plan, file) {
-                Ok(found) => plan_facts.extend(found),
-                Err(found) => errors.extend(found),
-            }
-        }
-
-        plan_facts.sort_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.span.start.cmp(&b.span.start))
-        });
-        facts_by_source.insert(source_name, plan_facts);
-    }
-
-    if !suite.cross_plan.is_empty()
-        && let Err(found) = evaluate_cross_plan(&suite.cross_plan, &suite.plans, &suite.derives, &mut facts_by_source)
-    {
-        errors.extend(found);
-    }
-
-    if !errors.is_empty() {
-        write_eval_errors(io, &sources, &suite.interner, errors);
-        return ExitCode::FAILURE;
-    }
-
-    let mut total_facts = 0usize;
-
-    for (source_name, facts) in &facts_by_source {
-        let defs = suite
-            .plans
-            .iter()
-            .find(|plan| suite.interner.resolve(plan.name) == source_name)
-            .map(|plan| plan.facts.as_slice())
-            .unwrap_or(&[]);
-        let filtered: Vec<&FactInstance> = facts
-            .iter()
-            .filter(|fact| matches_fact_filter(source_name, &fact.fact_name, fact_filter))
-            .collect();
-
-        if filtered.is_empty() {
-            continue;
-        }
-
-        let _ = writeln!(io.stdout, "Source {source_name}:");
-        render_facts(&sources, &filtered, defs, color, io);
-        total_facts += filtered.len();
-    }
-
-    let mut unique_buckets = Vec::new();
-    for plan in &suite.plans {
-        let source_name = suite.interner.resolve(plan.name);
-        if let Some(facts) = facts_by_source.get(source_name) {
-            match trace_unique(plan, facts) {
-                Ok(found) => unique_buckets.extend(found),
-                Err(found) => errors.extend(found),
-            }
-        }
-    }
-
-    let group_traces = match trace_groups(&suite.groups, &facts_by_source) {
-        Ok(found) => found,
-        Err(found) => {
-            errors.extend(found);
-            Vec::new()
+    let facts_by_source = match extract_directory_facts(suite, &sources) {
+        Ok(facts) => facts,
+        Err(errors) => {
+            write_eval_errors(io, &sources, &suite.interner, errors);
+            return ExitCode::FAILURE;
         }
     };
 
-    let join_traces = match trace_joins(&suite.joins, &facts_by_source) {
-        Ok(found) => found,
-        Err(found) => {
-            errors.extend(found);
-            Vec::new()
+    let total_facts = render_directory_facts(suite, &sources, &facts_by_source, fact_filter, color, io);
+    let (unique_buckets, group_traces, join_traces) = match trace_directory_rules(suite, &facts_by_source) {
+        Ok(traces) => traces,
+        Err(errors) => {
+            write_eval_errors(io, &sources, &suite.interner, errors);
+            return ExitCode::FAILURE;
         }
     };
-
-    if !errors.is_empty() {
-        write_eval_errors(io, &sources, &suite.interner, errors);
-        return ExitCode::FAILURE;
-    }
 
     if fact_filter.is_none() {
         render_unique_buckets(&unique_buckets, &suite.interner, color, io);
@@ -243,6 +172,113 @@ fn inspect_directory(
     );
 
     ExitCode::SUCCESS
+}
+
+fn extract_directory_facts(
+    suite: &CompiledSuite,
+    sources: &SourceTable,
+) -> Result<BTreeMap<String, Vec<FactInstance>>, Vec<EvalError>> {
+    let mut facts_by_source = BTreeMap::new();
+    let mut errors = Vec::new();
+
+    for plan in &suite.plans {
+        let source_name = suite.interner.resolve(plan.name).to_string();
+        let mut plan_facts = Vec::new();
+        for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
+            match extract_facts(plan, file) {
+                Ok(found) => plan_facts.extend(found),
+                Err(found) => errors.extend(found),
+            }
+        }
+        plan_facts.sort_by(|a, b| {
+            a.file_path
+                .cmp(&b.file_path)
+                .then_with(|| a.span.start.cmp(&b.span.start))
+        });
+        facts_by_source.insert(source_name, plan_facts);
+    }
+
+    if !suite.cross_plan.is_empty()
+        && let Err(found) = evaluate_cross_plan(&suite.cross_plan, &suite.plans, &suite.derives, &mut facts_by_source)
+    {
+        errors.extend(found);
+    }
+
+    if errors.is_empty() {
+        Ok(facts_by_source)
+    } else {
+        Err(errors)
+    }
+}
+
+fn render_directory_facts(
+    suite: &CompiledSuite,
+    sources: &SourceTable,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    fact_filter: Option<&str>,
+    color: bool,
+    io: &mut CommandIo<'_>,
+) -> usize {
+    let mut total_facts = 0usize;
+    for (source_name, facts) in facts_by_source {
+        let defs = suite
+            .plans
+            .iter()
+            .find(|plan| suite.interner.resolve(plan.name) == source_name)
+            .map(|plan| plan.facts.as_slice())
+            .unwrap_or(&[]);
+        let filtered: Vec<&FactInstance> = facts
+            .iter()
+            .filter(|fact| matches_fact_filter(source_name, &fact.fact_name, fact_filter))
+            .collect();
+        if filtered.is_empty() {
+            continue;
+        }
+
+        let _ = writeln!(io.stdout, "Source {source_name}:");
+        render_facts(sources, &filtered, defs, color, io);
+        total_facts += filtered.len();
+    }
+
+    total_facts
+}
+
+type DirectoryTraces = (
+    Vec<rspot_core::UniqueBucket>,
+    Vec<rspot_core::GroupTrace>,
+    Vec<rspot_core::JoinTrace>,
+);
+
+fn trace_directory_rules(
+    suite: &CompiledSuite,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+) -> Result<DirectoryTraces, Vec<EvalError>> {
+    let mut errors = Vec::new();
+    let mut unique_buckets = Vec::new();
+    for plan in &suite.plans {
+        let source_name = suite.interner.resolve(plan.name);
+        if let Some(facts) = facts_by_source.get(source_name) {
+            match trace_unique(plan, facts) {
+                Ok(found) => unique_buckets.extend(found),
+                Err(found) => errors.extend(found),
+            }
+        }
+    }
+
+    let group_traces = trace_groups(&suite.groups, facts_by_source).unwrap_or_else(|found| {
+        errors.extend(found);
+        Vec::new()
+    });
+    let join_traces = trace_joins(&suite.joins, facts_by_source).unwrap_or_else(|found| {
+        errors.extend(found);
+        Vec::new()
+    });
+
+    if errors.is_empty() {
+        Ok((unique_buckets, group_traces, join_traces))
+    } else {
+        Err(errors)
+    }
 }
 
 fn matches_fact_filter(source: &str, fact: &str, filter: Option<&str>) -> bool {

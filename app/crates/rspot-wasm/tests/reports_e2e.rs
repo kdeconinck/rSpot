@@ -124,10 +124,7 @@ fn plan_serializes_all_rule_kinds_cross_steps_and_metadata() {
 #[test]
 fn tokenize_parse_and_inspect_return_detailed_streams_traces_and_facts() {
     // Arrange.
-    let files = [(
-        "a.s",
-        "item alpha 1\nbad 1 end ok\n// hi\n\"str\" $\"x{bad}\"\n",
-    )];
+    let files = [("a.s", "item alpha 1\nbad 1 end ok\n// hi\n\"str\" $\"x{bad}\"\n")];
 
     // Act.
     let tok = execute("tokenize", FULL_SUITE, &files);
@@ -140,7 +137,10 @@ fn tokenize_parse_and_inspect_return_detailed_streams_traces_and_facts() {
     assert!(tok.contains(r#""definitions":[{"#), "tok: {tok}");
     assert!(parsed.contains(r#""kind":"skip""#), "parsed: {parsed}");
     assert!(parsed.contains(r#""reportCapture":"target""#), "parsed: {parsed}");
-    assert!(parsed.contains(r#""factMatches":[{"factName":"Item""#), "parsed: {parsed}");
+    assert!(
+        parsed.contains(r#""factMatches":[{"factName":"Item""#),
+        "parsed: {parsed}"
+    );
     assert!(inspected.contains(r#""name":"Item""#), "inspected: {inspected}");
 }
 
@@ -159,8 +159,14 @@ fn inspect_all_returns_facts_unique_groups_and_joins_with_exemptions() {
     assert!(resp.contains(r#""unique":[{"ruleId":"DUP_ITEM""#), "resp: {resp}");
     assert!(resp.contains(r#""duplicates":[{"name":"Item""#), "resp: {resp}");
     assert!(resp.contains(r#""groups":[{"ruleId":"G_RULE""#), "resp: {resp}");
-    assert!(resp.contains(r#""secondaryCounts":[{"target":"count(T.Cfg)""#), "resp: {resp}");
-    assert!(resp.contains(r#""exemptedBy":"unless condition holds""#), "resp: {resp}");
+    assert!(
+        resp.contains(r#""secondaryCounts":[{"target":"count(T.Cfg)""#),
+        "resp: {resp}"
+    );
+    assert!(
+        resp.contains(r#""exemptedBy":"unless condition holds""#),
+        "resp: {resp}"
+    );
 }
 
 #[test]
@@ -246,7 +252,10 @@ fn definitions_and_engine_lowering_errors_report_originating_paths() {
     };
     let cases = [
         ("files A = \"*.a\"\nfiles A = \"*.b\"", "duplicate file set 'A'"),
-        ("source S from Missing { warn R forbid \"x\" message \"m\" }", "unknown file set 'Missing'"),
+        (
+            "source S from Missing { warn R forbid \"x\" message \"m\" }",
+            "unknown file set 'Missing'",
+        ),
         (
             "source S from \"*.s\" { fact A match \"a\" k:ident }\n\
              error J require S.A matching S.Missing on (k) message \"m\"",
@@ -278,9 +287,7 @@ fn definitions_and_engine_lowering_errors_report_originating_paths() {
 
     // Assert.
     assert!(
-        bad_path.contains("Invalid definition path")
-            && empty_path.contains("Invalid definition path")
-            && lowering_ok
+        bad_path.contains("Invalid definition path") && empty_path.contains("Invalid definition path") && lowering_ok
     );
 }
 
@@ -353,5 +360,8 @@ source S from "*.s" {
     // Assert.
     assert!(group_err.contains(r#""kind":"evaluation""#), "group_err: {group_err}");
     assert!(fact_err.contains(r#""kind":"evaluation""#), "fact_err: {fact_err}");
-    assert!(analyze_fact_err.contains(r#""kind":"evaluation""#), "analyze_fact_err: {analyze_fact_err}");
+    assert!(
+        analyze_fact_err.contains(r#""kind":"evaluation""#),
+        "analyze_fact_err: {analyze_fact_err}"
+    );
 }

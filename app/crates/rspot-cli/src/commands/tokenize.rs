@@ -121,62 +121,10 @@ fn render_stream(
     color: bool,
     io: &mut CommandIo<'_>,
 ) {
-    let mut entries = Vec::with_capacity(stream.len() + stream.unknown_spans().len() + skipped.len());
-
-    for token in stream.tokens() {
-        if let Some(def) = patterns.iter().find(|def| def.id == token.id) {
-            entries.push(StreamEntry {
-                span: token.span,
-                kind: EntryKind::Token(&def.pattern),
-            });
-        }
-    }
-
-    for &span in stream.unknown_spans() {
-        entries.push(StreamEntry {
-            span,
-            kind: EntryKind::Unknown,
-        });
-    }
-
-    for item in skipped {
-        entries.push(StreamEntry {
-            span: item.span,
-            kind: EntryKind::Skipped(item.kind),
-        });
-    }
-
-    entries.sort_by_key(|entry| entry.span.start);
+    let entries = collect_stream_entries(stream, patterns, skipped);
 
     if !entries.is_empty() {
-        let header_style = Style::new().bold();
-        let token_style = Style::new().fg(Color::Cyan);
-        let ignored_style = Style::new().fg(Color::Yellow);
-        let unknown_style = Style::new().fg(Color::BrightBlack);
-        let mut table = Table::new().column_gap(2).headers([
-            header_style.paint("KIND", color),
-            header_style.paint("LOCATION", color),
-            header_style.paint("SPAN", color),
-            header_style.paint("TEXT", color),
-        ]);
-
-        for entry in &entries {
-            let pos = file.position(entry.span.start);
-            let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
-            let span_text = format!("{}..{}", entry.span.start, entry.span.end);
-            let preview = escape_preview(entry.span.slice(file.text()));
-            let kind = match entry.kind {
-                EntryKind::Token(pattern) => token_style.paint(&format_pattern(pattern), color),
-                EntryKind::Skipped(SkippedKind::Comment) => ignored_style.paint("ignored comment", color),
-                EntryKind::Skipped(SkippedKind::String) => ignored_style.paint("ignored string", color),
-                EntryKind::Skipped(SkippedKind::Interpolation) => ignored_style.paint("ignored interpolation", color),
-                EntryKind::Unknown => unknown_style.paint("unknown", color),
-            };
-
-            table.row([kind, location, span_text, preview]);
-        }
-
-        let _ = writeln!(io.stdout, "{}\n", table.render());
+        let _ = writeln!(io.stdout, "{}\n", format_stream_table(file, &entries, color));
     }
 
     if show_ignored {
@@ -197,4 +145,66 @@ fn render_stream(
             stream.unknown_spans().len()
         );
     }
+}
+
+fn collect_stream_entries<'a>(
+    stream: &TokenStream,
+    patterns: &'a [rspot_core::TokenDef],
+    skipped: &[SkippedSpan],
+) -> Vec<StreamEntry<'a>> {
+    let mut entries = Vec::with_capacity(stream.len() + stream.unknown_spans().len() + skipped.len());
+
+    for token in stream.tokens() {
+        if let Some(def) = patterns.iter().find(|def| def.id == token.id) {
+            entries.push(StreamEntry {
+                span: token.span,
+                kind: EntryKind::Token(&def.pattern),
+            });
+        }
+    }
+    for &span in stream.unknown_spans() {
+        entries.push(StreamEntry {
+            span,
+            kind: EntryKind::Unknown,
+        });
+    }
+    for item in skipped {
+        entries.push(StreamEntry {
+            span: item.span,
+            kind: EntryKind::Skipped(item.kind),
+        });
+    }
+
+    entries.sort_by_key(|entry| entry.span.start);
+    entries
+}
+
+fn format_stream_table(file: &SourceFile, entries: &[StreamEntry<'_>], color: bool) -> String {
+    let header_style = Style::new().bold();
+    let token_style = Style::new().fg(Color::Cyan);
+    let ignored_style = Style::new().fg(Color::Yellow);
+    let unknown_style = Style::new().fg(Color::BrightBlack);
+    let mut table = Table::new().column_gap(2).headers([
+        header_style.paint("KIND", color),
+        header_style.paint("LOCATION", color),
+        header_style.paint("SPAN", color),
+        header_style.paint("TEXT", color),
+    ]);
+
+    for entry in entries {
+        let pos = file.position(entry.span.start);
+        let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
+        let span_text = format!("{}..{}", entry.span.start, entry.span.end);
+        let preview = escape_preview(entry.span.slice(file.text()));
+        let kind = match entry.kind {
+            EntryKind::Token(pattern) => token_style.paint(&format_pattern(pattern), color),
+            EntryKind::Skipped(SkippedKind::Comment) => ignored_style.paint("ignored comment", color),
+            EntryKind::Skipped(SkippedKind::String) => ignored_style.paint("ignored string", color),
+            EntryKind::Skipped(SkippedKind::Interpolation) => ignored_style.paint("ignored interpolation", color),
+            EntryKind::Unknown => unknown_style.paint("unknown", color),
+        };
+        table.row([kind, location, span_text, preview]);
+    }
+
+    table.render()
 }

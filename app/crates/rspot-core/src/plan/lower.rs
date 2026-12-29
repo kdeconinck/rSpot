@@ -12,9 +12,9 @@ use super::{
     StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule, WhereExpr,
 };
 use crate::{
-    BuiltinToken, CommentSpecAst, CrossFactQueryAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, Interner,
-    InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, PatternDeclAst, PatternItemAst,
-    SourceAst, Span, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
+    BuiltinToken, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst,
+    Interner, InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, PatternDeclAst,
+    PatternItemAst, RuleAst, SourceAst, Span, StringSpecAst, TokenDeclAst, TokenExprAst, TokenId, UniqueRuleAst,
 };
 
 pub(super) struct LowerCtx<'a> {
@@ -77,51 +77,7 @@ pub fn lower_source_with_defines(
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
 
     for rule in &ast.rules {
-        let mut captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
-        let steps = lower_rule_steps(&rule.pattern, &ctx, &mut tokens, None)?;
-        let inner_match = match &rule.inner_match {
-            Some(inner_items) => {
-                captures.extend(validate_guaranteed_captures(inner_items, rule.id_span)?);
-                let sub = lower_subpattern(inner_items, &ctx)?;
-
-                Some(InnerMatch {
-                    steps: sub.steps,
-                    tokens: sub.tokens,
-                    patterns: sub.patterns,
-                })
-            }
-            None => None,
-        };
-        let filter = match &rule.filter {
-            Some(expr) => {
-                let expr = defines.expand_expr(expr)?;
-                reject_cross_fact_ops(&expr, "a 'forbid' rule")?;
-                Some(lower_expr(&expr, &captures, &ctx)?)
-            }
-            None => None,
-        };
-        let report = lower_report(rule, &captures)?;
-        let message = MessageTemplate::compile(&rule.message.value, &captures, rule.message.span)?;
-        let why = match &rule.why {
-            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &captures, why_lit.span)?),
-            None => None,
-        };
-
-        let id = interner.intern(&rule.id);
-
-        rules.push(ForbidRule {
-            id,
-            severity: rule.severity,
-            steps,
-            inner_match,
-            captures: captures.into_iter().collect(),
-            filter,
-            excludes: rule.excludes.clone(),
-            report,
-            message,
-            why,
-            tags: rule.tags.clone(),
-        });
+        rules.push(lower_forbid_rule(rule, &ctx, defines, &mut tokens, interner)?);
     }
 
     let mut fact_rules = Vec::with_capacity(ast.fact_rules.len());
@@ -156,6 +112,69 @@ pub fn lower_source_with_defines(
     })
 }
 
+fn lower_forbid_rule(
+    rule: &RuleAst,
+    ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
+    tokens: &mut Vec<TokenDef>,
+    interner: &mut Interner,
+) -> Result<ForbidRule, LowerError> {
+    let mut captures = validate_guaranteed_captures(&rule.pattern, rule.id_span)?;
+    let steps = lower_rule_steps(&rule.pattern, ctx, tokens, None)?;
+    let inner_match = match &rule.inner_match {
+        Some(inner_items) => {
+            captures.extend(validate_guaranteed_captures(inner_items, rule.id_span)?);
+            let sub = lower_subpattern(inner_items, ctx)?;
+            Some(InnerMatch {
+                steps: sub.steps,
+                tokens: sub.tokens,
+                patterns: sub.patterns,
+            })
+        }
+        None => None,
+    };
+    let filter = lower_forbid_filter(rule.filter.as_ref(), &captures, ctx, defines)?;
+    let report = lower_report(rule, &captures)?;
+    let message = MessageTemplate::compile(&rule.message.value, &captures, rule.message.span)?;
+    let why = compile_optional_why(rule.why.as_ref(), &captures)?;
+
+    Ok(ForbidRule {
+        id: interner.intern(&rule.id),
+        severity: rule.severity,
+        steps,
+        inner_match,
+        captures: captures.into_iter().collect(),
+        filter,
+        excludes: rule.excludes.clone(),
+        report,
+        message,
+        why,
+        tags: rule.tags.clone(),
+    })
+}
+
+fn lower_forbid_filter(
+    filter: Option<&ExprAst>,
+    captures: &BTreeSet<String>,
+    ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
+) -> Result<Option<WhereExpr>, LowerError> {
+    let Some(expr) = filter else {
+        return Ok(None);
+    };
+    let expr = defines.expand_expr(expr)?;
+    reject_cross_fact_ops(&expr, "a 'forbid' rule")?;
+    Ok(Some(lower_expr(&expr, captures, ctx)?))
+}
+
+fn compile_optional_why(
+    why: Option<&LiteralAst>,
+    allowed: &BTreeSet<String>,
+) -> Result<Option<MessageTemplate>, LowerError> {
+    why.map(|lit| MessageTemplate::compile(&lit.value, allowed, lit.span))
+        .transpose()
+}
+
 /// Lowers top-level cross-file and cross-source join rules against all compiled source plans.
 pub fn lower_join_rules(
     join_asts: &[JoinRuleAst],
@@ -184,73 +203,89 @@ pub fn lower_join_rules_with_defines(
     interner: &mut Interner,
 ) -> Result<Vec<JoinRule>, LowerError> {
     let mut lowered = Vec::with_capacity(join_asts.len());
+    let env = JoinLowerEnv {
+        plans,
+        derived,
+        defines,
+    };
 
     for rule in join_asts {
-        let left_fields = find_fact_fields(plans, derived, interner, &rule.left)?;
-        let right_fields = find_fact_fields(plans, derived, interner, &rule.right)?;
-        let mut on = Vec::with_capacity(rule.on.len());
-        let mut allowed: BTreeSet<String> = [
-            "file.path",
-            "file.dir",
-            "file.name",
-            "file.ext",
-            "line",
-            "end_line",
-            "start",
-            "end",
-            "span",
-        ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-
-        allowed.extend(left_fields.iter().cloned());
-
-        let has_parent = rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within;
-
-        if has_parent {
-            allowed.extend(right_fields.iter().map(|field| format!("parent.{field}")));
-        }
-
-        for key in &rule.on {
-            check_join_key(key, &rule.left, &left_fields)?;
-            check_join_key(key, &rule.right, &right_fields)?;
-            on.push(key.value.clone());
-        }
-
-        let exemptions = lower_join_exemptions(
-            rule,
-            plans,
-            derived,
-            defines,
-            interner,
-            has_parent.then_some(&right_fields),
-        )?;
-
-        let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
-        let why = match &rule.why {
-            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
-            None => None,
-        };
-
-        lowered.push(JoinRule {
-            id: interner.intern(&rule.id),
-            severity: rule.severity,
-            kind: rule.kind,
-            left_source: rule.left.source_name.clone(),
-            left_fact: rule.left.fact_name.clone(),
-            right_source: rule.right.source_name.clone(),
-            right_fact: rule.right.fact_name.clone(),
-            on,
-            relation: rule.relation,
-            exemptions,
-            message,
-            why,
-            tags: rule.tags.clone(),
-        });
+        lowered.push(lower_single_join_rule(rule, &env, interner)?);
     }
 
     Ok(lowered)
+}
+
+struct JoinLowerEnv<'a> {
+    plans: &'a [SourcePlan],
+    derived: &'a [DerivedRule],
+    defines: &'a DefineEnv,
+}
+
+fn lower_single_join_rule(
+    rule: &JoinRuleAst,
+    env: &JoinLowerEnv<'_>,
+    interner: &mut Interner,
+) -> Result<JoinRule, LowerError> {
+    let left_fields = find_fact_fields(env.plans, env.derived, interner, &rule.left)?;
+    let right_fields = find_fact_fields(env.plans, env.derived, interner, &rule.right)?;
+    let has_parent = rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within;
+    let allowed = build_join_allowed_fields(&left_fields, has_parent.then_some(&right_fields));
+    let on = validate_join_keys(rule, &left_fields, &right_fields)?;
+    let exemptions = lower_join_exemptions(
+        rule,
+        env.plans,
+        env.derived,
+        env.defines,
+        interner,
+        has_parent.then_some(&right_fields),
+    )?;
+    let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
+    let why = compile_optional_why(rule.why.as_ref(), &allowed)?;
+
+    Ok(JoinRule {
+        id: interner.intern(&rule.id),
+        severity: rule.severity,
+        kind: rule.kind,
+        left_source: rule.left.source_name.clone(),
+        left_fact: rule.left.fact_name.clone(),
+        right_source: rule.right.source_name.clone(),
+        right_fact: rule.right.fact_name.clone(),
+        on,
+        relation: rule.relation,
+        exemptions,
+        message,
+        why,
+        tags: rule.tags.clone(),
+    })
+}
+
+fn build_join_allowed_fields(
+    left_fields: &BTreeSet<String>,
+    parent_fields: Option<&BTreeSet<String>>,
+) -> BTreeSet<String> {
+    let mut allowed: BTreeSet<String> = CROSS_META_KEYS.into_iter().map(str::to_string).collect();
+    allowed.extend(left_fields.iter().cloned());
+    if let Some(right_fields) = parent_fields {
+        allowed.extend(right_fields.iter().map(|field| format!("parent.{field}")));
+    }
+
+    allowed
+}
+
+fn validate_join_keys(
+    rule: &JoinRuleAst,
+    left_fields: &BTreeSet<String>,
+    right_fields: &BTreeSet<String>,
+) -> Result<Vec<String>, LowerError> {
+    let mut on = Vec::with_capacity(rule.on.len());
+    for key in &rule.on {
+        check_join_key(key, &rule.left, left_fields)?;
+        check_join_key(key, &rule.right, right_fields)?;
+        on.push(key.value.clone());
+    }
+
+    Ok(on)
 }
 
 pub(super) fn check_join_key(key: &LiteralAst, fact: &FactRefAst, fields: &BTreeSet<String>) -> Result<(), LowerError> {
@@ -377,23 +412,7 @@ fn lower_unique_rule(
         ));
     };
 
-    let mut known_fields: BTreeSet<String> = [
-        "file.path",
-        "file.dir",
-        "file.name",
-        "file.ext",
-        "line",
-        "start",
-        "end",
-        "span",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect();
-    known_fields.extend(def.fields.iter().cloned());
-    known_fields.extend(def.computed.iter().map(|field| field.name.clone()));
-    known_fields.extend(def.deferred_computed.iter().map(|field| field.name.clone()));
-
+    let known_fields = collect_fact_rule_fields(def);
     let mut keys = Vec::with_capacity(rule.keys.len());
 
     for key in &rule.keys {
@@ -409,10 +428,7 @@ fn lower_unique_rule(
 
     let allowed: BTreeSet<String> = keys.iter().cloned().collect();
     let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
-    let why = match &rule.why {
-        Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
-        None => None,
-    };
+    let why = compile_optional_why(rule.why.as_ref(), &allowed)?;
 
     Ok(UniqueRule {
         id: interner.intern(&rule.id),
@@ -424,6 +440,27 @@ fn lower_unique_rule(
         why,
         tags: rule.tags.clone(),
     })
+}
+
+fn collect_fact_rule_fields(def: &FactDef) -> BTreeSet<String> {
+    let mut fields: BTreeSet<String> = [
+        "file.path",
+        "file.dir",
+        "file.name",
+        "file.ext",
+        "line",
+        "start",
+        "end",
+        "span",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    fields.extend(def.fields.iter().cloned());
+    fields.extend(def.computed.iter().map(|field| field.name.clone()));
+    fields.extend(def.deferred_computed.iter().map(|field| field.name.clone()));
+
+    fields
 }
 
 fn lower_fact_rule(
@@ -440,63 +477,13 @@ fn lower_fact_rule(
         ));
     };
 
-    let mut allowed = BTreeSet::new();
-
-    for meta in [
-        "file.path",
-        "file.dir",
-        "file.name",
-        "file.ext",
-        "line",
-        "start",
-        "end",
-        "span",
-    ] {
-        allowed.insert(format!("{}.{meta}", rule.var));
-    }
-
-    for field in &def.fields {
-        allowed.insert(format!("{}.{field}", rule.var));
-    }
-
-    for computed in &def.computed {
-        allowed.insert(format!("{}.{}", rule.var, computed.name));
-    }
-
-    for computed in &def.deferred_computed {
-        allowed.insert(format!("{}.{}", rule.var, computed.name));
-    }
-
-    let expanded_filter = match &rule.filter {
-        Some(expr) => Some(defines.expand_expr(expr)?),
-        None => None,
-    };
-    let filter_has_cross = expanded_filter.as_ref().is_some_and(expr_has_cross_fact);
-    if filter_has_cross {
-        allowed.insert(format!("{}.end_line", rule.var));
-        if let Some(expr) = &expanded_filter {
-            reject_scoped_pattern_ops(expr)?;
-        }
-    }
-
-    let fact_has_own_span = def.fields.iter().any(|name| name == "span")
-        || def.computed.iter().any(|field| field.name == "span")
-        || def.deferred_computed.iter().any(|field| field.name == "span");
-    let filter = match &expanded_filter {
-        Some(expr) => {
-            if !fact_has_own_span {
-                let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
-                reject_span_ordering(expr, &span_meta)?;
-            }
-            Some(lower_expr(expr, &allowed, ctx)?)
-        }
-        None => None,
-    };
+    let mut allowed: BTreeSet<String> = collect_fact_rule_fields(def)
+        .into_iter()
+        .map(|name| format!("{}.{name}", rule.var))
+        .collect();
+    let (filter, filter_has_cross) = lower_fact_rule_filter(rule, def, &mut allowed, ctx, defines)?;
     let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
-    let why = match &rule.why {
-        Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
-        None => None,
-    };
+    let why = compile_optional_why(rule.why.as_ref(), &allowed)?;
 
     Ok(FactRule {
         id: interner.intern(&rule.id),
@@ -510,6 +497,38 @@ fn lower_fact_rule(
         deferred: def.has_cross_computed() || filter_has_cross,
         tags: rule.tags.clone(),
     })
+}
+
+fn lower_fact_rule_filter(
+    rule: &FactRuleAst,
+    def: &FactDef,
+    allowed: &mut BTreeSet<String>,
+    ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
+) -> Result<(Option<WhereExpr>, bool), LowerError> {
+    let Some(raw_filter) = &rule.filter else {
+        return Ok((None, false));
+    };
+
+    let expanded = defines.expand_expr(raw_filter)?;
+    let has_cross = expr_has_cross_fact(&expanded);
+    if has_cross {
+        allowed.insert(format!("{}.end_line", rule.var));
+        reject_scoped_pattern_ops(&expanded)?;
+    }
+
+    if !fact_defines_span(def) {
+        let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
+        reject_span_ordering(&expanded, &span_meta)?;
+    }
+
+    Ok((Some(lower_expr(&expanded, allowed, ctx)?), has_cross))
+}
+
+fn fact_defines_span(def: &FactDef) -> bool {
+    def.fields.iter().any(|name| name == "span")
+        || def.computed.iter().any(|field| field.name == "span")
+        || def.deferred_computed.iter().any(|field| field.name == "span")
 }
 
 /// Implicit file metadata usable inside computed fact fields.
@@ -534,75 +553,113 @@ fn lower_fact_decl(
     defines: &DefineEnv,
     tokens: &mut Vec<TokenDef>,
 ) -> Result<FactDef, LowerError> {
-    let (mut known_fields, steps, inner_match) = if decl.per_file {
-        (BTreeSet::new(), Vec::new(), None)
-    } else {
-        let mut known = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
-        let steps = lower_rule_steps(&decl.pattern, ctx, tokens, None)?;
-        let inner_match = match &decl.inner_match {
-            Some(items) => {
-                known.extend(validate_guaranteed_captures(items, decl.name_span)?);
-                let sub = lower_subpattern(items, ctx)?;
-
-                Some(InnerMatch {
-                    steps: sub.steps,
-                    tokens: sub.tokens,
-                    patterns: sub.patterns,
-                })
-            }
-            None => None,
-        };
-        (known, steps, inner_match)
-    };
+    let shape = lower_fact_shape(decl, ctx, tokens)?;
+    let mut known_fields = shape.known_fields;
     let fields = known_fields.iter().cloned().collect();
     let mut computed = Vec::with_capacity(decl.computed.len());
     let mut deferred_computed = Vec::new();
     let mut deferred_names = BTreeSet::new();
 
     for field in &decl.computed {
-        if known_fields.contains(&field.name) {
-            return Err(LowerError::new(
-                format!("duplicate field '{}' on fact '{}'", field.name, decl.name),
-                field.name_span,
-            ));
-        }
-
-        let expanded = defines.expand_expr(&field.expr)?;
-        let is_deferred = expr_has_cross_fact(&expanded) || expr_reads_any(&expanded, &deferred_names);
-        let mut scope = known_fields.clone();
-
+        let (lowered_field, is_deferred) =
+            lower_computed_field(&decl.name, field, &known_fields, &deferred_names, ctx, defines)?;
+        known_fields.insert(lowered_field.name.clone());
         if is_deferred {
-            reject_scoped_pattern_ops(&expanded)?;
-            let span_meta = BTreeSet::from(["span".to_string()]);
-            reject_span_ordering(&expanded, &span_meta)?;
-            scope.extend(CROSS_META_KEYS.iter().map(|key| (*key).to_string()));
-            let expr = lower_expr(&expanded, &scope, ctx)?;
-            known_fields.insert(field.name.clone());
-            deferred_names.insert(field.name.clone());
-            deferred_computed.push(ComputedField {
-                name: field.name.clone(),
-                expr,
-            });
+            deferred_names.insert(lowered_field.name.clone());
+            deferred_computed.push(lowered_field);
         } else {
-            scope.extend(FILE_METADATA_KEYS.iter().map(|key| (*key).to_string()));
-            let expr = lower_expr(&expanded, &scope, ctx)?;
-            known_fields.insert(field.name.clone());
-            computed.push(ComputedField {
-                name: field.name.clone(),
-                expr,
-            });
+            computed.push(lowered_field);
         }
     }
 
     Ok(FactDef {
         name: decl.name.clone(),
         per_file: decl.per_file,
-        steps,
-        inner_match,
+        steps: shape.steps,
+        inner_match: shape.inner_match,
         fields,
         computed,
         deferred_computed,
     })
+}
+
+struct FactShape {
+    known_fields: BTreeSet<String>,
+    steps: Vec<RuleStep>,
+    inner_match: Option<InnerMatch>,
+}
+
+fn lower_fact_shape(
+    decl: &FactDeclAst,
+    ctx: &LowerCtx<'_>,
+    tokens: &mut Vec<TokenDef>,
+) -> Result<FactShape, LowerError> {
+    if decl.per_file {
+        return Ok(FactShape {
+            known_fields: BTreeSet::new(),
+            steps: Vec::new(),
+            inner_match: None,
+        });
+    }
+
+    let mut known_fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
+    let steps = lower_rule_steps(&decl.pattern, ctx, tokens, None)?;
+    let inner_match = match &decl.inner_match {
+        Some(items) => {
+            known_fields.extend(validate_guaranteed_captures(items, decl.name_span)?);
+            let sub = lower_subpattern(items, ctx)?;
+            Some(InnerMatch {
+                steps: sub.steps,
+                tokens: sub.tokens,
+                patterns: sub.patterns,
+            })
+        }
+        None => None,
+    };
+
+    Ok(FactShape {
+        known_fields,
+        steps,
+        inner_match,
+    })
+}
+
+fn lower_computed_field(
+    fact_name: &str,
+    field: &ComputedFieldAst,
+    known_fields: &BTreeSet<String>,
+    deferred_names: &BTreeSet<String>,
+    ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
+) -> Result<(ComputedField, bool), LowerError> {
+    if known_fields.contains(&field.name) {
+        return Err(LowerError::new(
+            format!("duplicate field '{}' on fact '{fact_name}'", field.name),
+            field.name_span,
+        ));
+    }
+
+    let expanded = defines.expand_expr(&field.expr)?;
+    let is_deferred = expr_has_cross_fact(&expanded) || expr_reads_any(&expanded, deferred_names);
+    let mut scope = known_fields.clone();
+
+    if is_deferred {
+        reject_scoped_pattern_ops(&expanded)?;
+        let span_meta = BTreeSet::from(["span".to_string()]);
+        reject_span_ordering(&expanded, &span_meta)?;
+        scope.extend(CROSS_META_KEYS.iter().map(|key| (*key).to_string()));
+    } else {
+        scope.extend(FILE_METADATA_KEYS.iter().map(|key| (*key).to_string()));
+    }
+
+    let expr = lower_expr(&expanded, &scope, ctx)?;
+    Ok((
+        ComputedField {
+            name: field.name.clone(),
+            expr,
+        },
+        is_deferred,
+    ))
 }
 
 fn collect_pattern_indices(
@@ -640,24 +697,7 @@ pub(super) fn reject_span_ordering(expr: &ExprAst, span_meta: &BTreeSet<String>)
 
     match expr {
         ExprAst::Compare { op, left, right } => {
-            if matches!(
-                op,
-                crate::CmpOp::Lt | crate::CmpOp::LtEq | crate::CmpOp::Gt | crate::CmpOp::GtEq
-            ) {
-                for operand in [left.as_ref(), right.as_ref()] {
-                    if let ExprAst::Capture { name, span } = operand
-                        && span_meta.contains(name)
-                    {
-                        return Err(LowerError::new(
-                            format!(
-                                "cannot use ordering comparison on '{name}' because span is text; \
-                                 use 'start' or 'end' instead"
-                            ),
-                            *span,
-                        ));
-                    }
-                }
-            }
+            check_compare_span_ordering(*op, left, right, span_meta)?;
             reject_span_ordering(left, span_meta)?;
             reject_span_ordering(right, span_meta)
         }
@@ -715,6 +755,36 @@ pub(super) fn reject_span_ordering(expr: &ExprAst, span_meta: &BTreeSet<String>)
         | ExprAst::SumFact { .. }
         | ExprAst::LookupFact { .. } => Ok(()),
     }
+}
+
+fn check_compare_span_ordering(
+    op: crate::CmpOp,
+    left: &ExprAst,
+    right: &ExprAst,
+    span_meta: &BTreeSet<String>,
+) -> Result<(), LowerError> {
+    if !matches!(
+        op,
+        crate::CmpOp::Lt | crate::CmpOp::LtEq | crate::CmpOp::Gt | crate::CmpOp::GtEq
+    ) {
+        return Ok(());
+    }
+
+    for operand in [left, right] {
+        if let ExprAst::Capture { name, span } = operand
+            && span_meta.contains(name)
+        {
+            return Err(LowerError::new(
+                format!(
+                    "cannot use ordering comparison on '{name}' because span is text; \
+                     use 'start' or 'end' instead"
+                ),
+                *span,
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 pub(super) fn lower_expr(
@@ -1424,29 +1494,9 @@ fn lower_pattern_item(
 
             TokenPattern::Literal(literal.value.clone())
         }
-        PatternItemAst::Builtin { kind, .. } => match kind {
-            BuiltinToken::Ident => TokenPattern::Ident,
-            BuiltinToken::Int => TokenPattern::Int,
-            BuiltinToken::Str => TokenPattern::Str,
-            BuiltinToken::Newline => TokenPattern::Newline,
-            BuiltinToken::Parens => {
-                return Ok(register_delim_step("(", ")", tokens));
-            }
-            BuiltinToken::Braces => {
-                return Ok(register_delim_step("{", "}", tokens));
-            }
-            BuiltinToken::Brackets => {
-                return Ok(register_delim_step("[", "]", tokens));
-            }
-        },
+        PatternItemAst::Builtin { kind, .. } => return Ok(lower_builtin_pattern(*kind, tokens)),
         PatternItemAst::Named { name, span } => {
-            if let Some(expr) = ctx.custom_tokens.get(name) {
-                TokenPattern::Custom(expr.clone())
-            } else if let Some(&idx) = ctx.pattern_indices.get(name) {
-                return lower_named_pattern(idx, ctx, tokens, local);
-            } else {
-                return Err(LowerError::new(format!("unknown token or pattern '{name}'"), *span));
-            }
+            return lower_named_token_or_pattern(name, *span, ctx, tokens, local);
         }
         PatternItemAst::Ellipsis { span } => {
             return Err(LowerError::new(
@@ -1502,6 +1552,41 @@ fn lower_pattern_item(
     };
 
     Ok(RuleStep::Token(intern_token(tokens, pattern)))
+}
+
+fn lower_builtin_pattern(kind: BuiltinToken, tokens: &mut Vec<TokenDef>) -> RuleStep {
+    let pattern = match kind {
+        BuiltinToken::Ident => TokenPattern::Ident,
+        BuiltinToken::Int => TokenPattern::Int,
+        BuiltinToken::Str => TokenPattern::Str,
+        BuiltinToken::Newline => TokenPattern::Newline,
+        BuiltinToken::Parens => return register_delim_step("(", ")", tokens),
+        BuiltinToken::Braces => return register_delim_step("{", "}", tokens),
+        BuiltinToken::Brackets => return register_delim_step("[", "]", tokens),
+    };
+
+    RuleStep::Token(intern_token(tokens, pattern))
+}
+
+fn lower_named_token_or_pattern(
+    name: &str,
+    span: Span,
+    ctx: &LowerCtx<'_>,
+    tokens: &mut Vec<TokenDef>,
+    local: Option<&mut LocalPatterns>,
+) -> Result<RuleStep, LowerError> {
+    if let Some(expr) = ctx.custom_tokens.get(name) {
+        return Ok(RuleStep::Token(intern_token(
+            tokens,
+            TokenPattern::Custom(expr.clone()),
+        )));
+    }
+
+    if let Some(&idx) = ctx.pattern_indices.get(name) {
+        return lower_named_pattern(idx, ctx, tokens, local);
+    }
+
+    Err(LowerError::new(format!("unknown token or pattern '{name}'"), span))
 }
 
 fn lower_interpolations(specs: &[InterpSpecAst]) -> Result<Vec<InterpSpec>, LowerError> {

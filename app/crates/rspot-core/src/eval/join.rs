@@ -74,10 +74,7 @@ struct JoinRuleCtx<'a> {
 }
 
 fn sorted_left_facts<'a>(left_all: &'a [FactInstance], fact_name: &str) -> Vec<&'a FactInstance> {
-    let mut left_facts: Vec<&FactInstance> = left_all
-        .iter()
-        .filter(|fact| fact.fact_name == fact_name)
-        .collect();
+    let mut left_facts: Vec<&FactInstance> = left_all.iter().filter(|fact| fact.fact_name == fact_name).collect();
     left_facts.sort_by(|a, b| {
         a.file_path
             .cmp(&b.file_path)
@@ -99,8 +96,7 @@ fn evaluate_matching_join(
         .map(|fact| extract_key(fact, &rule.on, rule.id, errors))
         .collect();
     let needed: HashSet<&[String]> = left_keys.iter().filter_map(|key| key.as_deref()).collect();
-    let matched_keys =
-        collect_matching_right_keys(&rule.right_fact, &rule.on, rule.id, ctx.right_all, &needed, errors);
+    let matched_keys = collect_matching_right_keys(&rule.right_fact, &rule.on, rule.id, ctx.right_all, &needed, errors);
 
     for (fact, maybe_key) in left_facts.into_iter().zip(left_keys) {
         let Some(key) = maybe_key else {
@@ -121,11 +117,17 @@ fn evaluate_positional_join(
 ) {
     let rule = ctx.rule;
     let same_kind = rule.left_source == rule.right_source && rule.left_fact == rule.right_fact;
-    let right = RightFacts::collect(rule.relation, &rule.right_fact, &rule.on, rule.id, ctx.right_all, errors);
+    let right = RightFacts::collect(
+        rule.relation,
+        &rule.right_fact,
+        &rule.on,
+        rule.id,
+        ctx.right_all,
+        errors,
+    );
 
     for fact in left_facts {
-        let Some((matched, parent)) =
-            right.match_fact(rule.relation, &rule.on, rule.id, fact, same_kind, errors)
+        let Some((matched, parent)) = right.match_fact(rule.relation, &rule.on, rule.id, fact, same_kind, errors)
         else {
             continue;
         };

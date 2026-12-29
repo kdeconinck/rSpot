@@ -295,64 +295,79 @@ fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut Comma
         root = root.child(build_join_node(rule, ctx));
     }
     for rule in &ctx.suite.groups {
-        let name = ctx.suite.interner.resolve(rule.id);
-        let counts = if rule.counts.is_empty() {
-            String::new()
-        } else {
-            let list: Vec<&str> = rule.counts.iter().map(|entry| entry.key.as_str()).collect();
-            format!(" [{}]", list.join(", "))
-        };
-        let label = format!(
-            "{}  {}  group {}.{} by ({}){counts}{}",
-            severity_badge(rule.severity, ctx.color),
-            name,
-            rule.target_source,
-            rule.target_fact,
-            rule.by.join(", "),
-            format_tags(&rule.tags)
-        );
-        let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
-        let group_expansions = ctx
-            .suite
-            .expansions
-            .iter()
-            .filter(|entry| entry.kind == "group" && entry.owner == name);
-        root = root.child(attach_expansions(node, group_expansions, "expanded", ctx.color));
+        root = root.child(build_group_node(rule, ctx));
     }
     for rule in &ctx.suite.queries {
-        let name = ctx.suite.interner.resolve(rule.id);
-        let filter = if rule.filter.is_some() { " (where)" } else { "" };
-        let label = format!(
-            "{}  {}  for each {} in {}.{}{filter}{}",
-            severity_badge(rule.severity, ctx.color),
-            name,
-            rule.var,
-            rule.source,
-            rule.fact,
-            format_tags(&rule.tags)
-        );
-        let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
-        let query_expansions = ctx
-            .suite
-            .expansions
-            .iter()
-            .filter(|entry| entry.kind == "query" && entry.owner == name);
-        root = root.child(attach_expansions(node, query_expansions, "expanded", ctx.color));
+        root = root.child(build_query_node(rule, ctx));
     }
     for rule in &ctx.suite.require_any {
-        let name = ctx.suite.interner.resolve(rule.id);
-        let label = format!(
-            "{}  {}  require any {}.{}{}",
-            severity_badge(rule.severity, ctx.color),
-            name,
-            rule.source,
-            rule.fact,
-            format_tags(&rule.tags)
-        );
-        root = root.child(attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color));
+        root = root.child(build_require_any_node(rule, ctx));
     }
 
     let _ = writeln!(io.stdout, "{}\n", root.render());
+}
+
+fn build_group_node(rule: &rspot_core::GroupRule, ctx: &RenderCtx<'_>) -> TreeNode {
+    let name = ctx.suite.interner.resolve(rule.id);
+    let counts = if rule.counts.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<&str> = rule.counts.iter().map(|entry| entry.key.as_str()).collect();
+        format!(" [{}]", list.join(", "))
+    };
+    let label = format!(
+        "{}  {}  group {}.{} by ({}){counts}{}",
+        severity_badge(rule.severity, ctx.color),
+        name,
+        rule.target_source,
+        rule.target_fact,
+        rule.by.join(", "),
+        format_tags(&rule.tags)
+    );
+    let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
+    let expansions = ctx
+        .suite
+        .expansions
+        .iter()
+        .filter(|entry| entry.kind == "group" && entry.owner == name);
+
+    attach_expansions(node, expansions, "expanded", ctx.color)
+}
+
+fn build_query_node(rule: &rspot_core::QueryRule, ctx: &RenderCtx<'_>) -> TreeNode {
+    let name = ctx.suite.interner.resolve(rule.id);
+    let filter = if rule.filter.is_some() { " (where)" } else { "" };
+    let label = format!(
+        "{}  {}  for each {} in {}.{}{filter}{}",
+        severity_badge(rule.severity, ctx.color),
+        name,
+        rule.var,
+        rule.source,
+        rule.fact,
+        format_tags(&rule.tags)
+    );
+    let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
+    let expansions = ctx
+        .suite
+        .expansions
+        .iter()
+        .filter(|entry| entry.kind == "query" && entry.owner == name);
+
+    attach_expansions(node, expansions, "expanded", ctx.color)
+}
+
+fn build_require_any_node(rule: &rspot_core::RequireAnyRule, ctx: &RenderCtx<'_>) -> TreeNode {
+    let name = ctx.suite.interner.resolve(rule.id);
+    let label = format!(
+        "{}  {}  require any {}.{}{}",
+        severity_badge(rule.severity, ctx.color),
+        name,
+        rule.source,
+        rule.fact,
+        format_tags(&rule.tags)
+    );
+
+    attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color)
 }
 
 fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
@@ -582,67 +597,69 @@ fn format_cross_step(step: &CrossEvalStep, plans: &[SourcePlan], derives: &[Deri
             let field = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index].name;
             format!("computed {source}.{fact}.{field}")
         }
-        CrossEvalStep::Derive(idx) => {
-            let rule = &derives[*idx];
-            let on = if rule.on.is_empty() {
-                String::new()
-            } else {
-                let pairs: Vec<String> = rule
-                    .on
-                    .iter()
-                    .map(|pair| format!("{} == {}", pair.left, pair.right))
-                    .collect();
-                format!(" on ({})", pairs.join(", "))
-            };
-            let base = match rule.kind {
-                DerivedJoinKind::Transitive => {
-                    let depth = rule
-                        .max_depth
-                        .map_or_else(String::new, |limit| format!(" max depth {limit}"));
-                    format!(
-                        "derive {}.{} from {}.{} transitive{on} as {}{depth}",
-                        rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
-                    )
-                }
-                DerivedJoinKind::Union => {
-                    let others: Vec<String> = rule
-                        .unions
-                        .iter()
-                        .map(|(src, fact)| format!("union {src}.{fact}"))
-                        .collect();
-                    format!(
-                        "derive {}.{} from {}.{} {}",
-                        rule.output_source,
-                        rule.output_fact,
-                        rule.left_source,
-                        rule.left_fact,
-                        others.join(" ")
-                    )
-                }
-                DerivedJoinKind::Inner | DerivedJoinKind::Left => {
-                    let join = if rule.kind == DerivedJoinKind::Left {
-                        "left join"
-                    } else {
-                        "join"
-                    };
-                    format!(
-                        "derive {}.{} from {}.{} {join} {}.{}{on} as {}",
-                        rule.output_source,
-                        rule.output_fact,
-                        rule.left_source,
-                        rule.left_fact,
-                        rule.right_source,
-                        rule.right_fact,
-                        rule.alias
-                    )
-                }
-            };
-            if rule.filter.is_some() {
-                format!("{base} (where)")
-            } else {
-                base
-            }
+        CrossEvalStep::Derive(idx) => format_derive_step(&derives[*idx]),
+    }
+}
+
+fn format_derive_step(rule: &DerivedRule) -> String {
+    let on = if rule.on.is_empty() {
+        String::new()
+    } else {
+        let pairs: Vec<String> = rule
+            .on
+            .iter()
+            .map(|pair| format!("{} == {}", pair.left, pair.right))
+            .collect();
+        format!(" on ({})", pairs.join(", "))
+    };
+    let base = match rule.kind {
+        DerivedJoinKind::Transitive => {
+            let depth = rule
+                .max_depth
+                .map_or_else(String::new, |limit| format!(" max depth {limit}"));
+            format!(
+                "derive {}.{} from {}.{} transitive{on} as {}{depth}",
+                rule.output_source, rule.output_fact, rule.left_source, rule.left_fact, rule.alias
+            )
         }
+        DerivedJoinKind::Union => {
+            let others: Vec<String> = rule
+                .unions
+                .iter()
+                .map(|(src, fact)| format!("union {src}.{fact}"))
+                .collect();
+            format!(
+                "derive {}.{} from {}.{} {}",
+                rule.output_source,
+                rule.output_fact,
+                rule.left_source,
+                rule.left_fact,
+                others.join(" ")
+            )
+        }
+        DerivedJoinKind::Inner | DerivedJoinKind::Left => {
+            let join = if rule.kind == DerivedJoinKind::Left {
+                "left join"
+            } else {
+                "join"
+            };
+            format!(
+                "derive {}.{} from {}.{} {join} {}.{}{on} as {}",
+                rule.output_source,
+                rule.output_fact,
+                rule.left_source,
+                rule.left_fact,
+                rule.right_source,
+                rule.right_fact,
+                rule.alias
+            )
+        }
+    };
+
+    if rule.filter.is_some() {
+        format!("{base} (where)")
+    } else {
+        base
     }
 }
 

@@ -70,7 +70,10 @@ fn format_expr_ast_formats_boolean_comparison_in_and_arithmetic() {
             }),
             Box::new(ExprAst::In {
                 value: Box::new(cap("k")),
-                items: vec![ExprAst::String("a\"b\\c\n\r\t".to_string()), ExprAst::String("z".to_string())],
+                items: vec![
+                    ExprAst::String("a\"b\\c\n\r\t".to_string()),
+                    ExprAst::String("z".to_string()),
+                ],
                 negated: true,
             }),
         )),
@@ -80,23 +83,13 @@ fn format_expr_ast_formats_boolean_comparison_in_and_arithmetic() {
     let rendered = format_expr_ast(&expr);
 
     // Assert.
-    assert_eq!(
-        rendered,
-        r#"!false && (5 - 2 <= 3 || k not in ("a\"b\\c\n\r\t", "z"))"#
-    );
+    assert_eq!(rendered, r#"!false && (5 - 2 <= 3 || k not in ("a\"b\\c\n\r\t", "z"))"#);
 }
 
 #[test]
 fn format_expr_ast_formats_all_comparison_operators() {
     // Arrange.
-    let ops = [
-        CmpOp::Eq,
-        CmpOp::NotEq,
-        CmpOp::Lt,
-        CmpOp::LtEq,
-        CmpOp::Gt,
-        CmpOp::GtEq,
-    ];
+    let ops = [CmpOp::Eq, CmpOp::NotEq, CmpOp::Lt, CmpOp::LtEq, CmpOp::Gt, CmpOp::GtEq];
 
     // Act.
     let actual: Vec<String> = ops
@@ -111,10 +104,7 @@ fn format_expr_ast_formats_all_comparison_operators() {
         .collect();
 
     // Assert.
-    assert_eq!(
-        actual,
-        vec!["a == b", "a != b", "a < b", "a <= b", "a > b", "a >= b"]
-    );
+    assert_eq!(actual, vec!["a == b", "a != b", "a < b", "a <= b", "a > b", "a >= b"]);
 }
 
 #[test]
@@ -131,8 +121,14 @@ fn format_expr_ast_formats_contains_count_and_all_pattern_items() {
             span: sp(),
         },
         PatternItemAst::Ellipsis { span: sp() },
-        PatternItemAst::Seq(vec![PatternItemAst::Literal(lit("a")), PatternItemAst::Literal(lit("b"))]),
-        PatternItemAst::Alt(vec![PatternItemAst::Literal(lit("x")), PatternItemAst::Literal(lit("y"))]),
+        PatternItemAst::Seq(vec![
+            PatternItemAst::Literal(lit("a")),
+            PatternItemAst::Literal(lit("b")),
+        ]),
+        PatternItemAst::Alt(vec![
+            PatternItemAst::Literal(lit("x")),
+            PatternItemAst::Literal(lit("y")),
+        ]),
         PatternItemAst::Optional(Box::new(PatternItemAst::Literal(lit("?")))),
         PatternItemAst::ZeroOrMore(Box::new(PatternItemAst::Literal(lit("*")))),
         PatternItemAst::OneOrMore(Box::new(PatternItemAst::Literal(lit("+")))),
@@ -195,10 +191,7 @@ fn format_expr_ast_formats_contains_count_and_all_pattern_items() {
 fn format_expr_ast_formats_group_quantifiers_items_and_cross_fact_forms() {
     // Arrange.
     let exprs = [
-        ExprAst::GroupCount {
-            fact: None,
-            span: sp(),
-        },
+        ExprAst::GroupCount { fact: None, span: sp() },
         ExprAst::GroupCount {
             fact: Some(fact_ref("S", "F")),
             span: sp(),
@@ -404,7 +397,16 @@ error R_QUERY
     let kinds: Vec<&str> = expansions.iter().map(|e| e.kind.as_str()).collect();
     assert_eq!(
         kinds,
-        vec!["fact", "forbid", "fact_rule", "derive", "derive", "join", "group", "query"]
+        vec![
+            "fact",
+            "forbid",
+            "fact_rule",
+            "derive",
+            "derive",
+            "join",
+            "group",
+            "query"
+        ]
     );
 }
 
@@ -585,11 +587,17 @@ fn define_env_compile_rejects_disallowed_body_operations_and_wrong_arity() {
         ("define f(x) = count(x, \"a\")", "'count' cannot be used"),
         ("define f() = count()", "'count' cannot be used"),
         ("define f() = sum(x)", "'sum' cannot be used"),
-        ("define f(x) = all y in x by \",\" (true)", "'quantifier' cannot be used"),
+        (
+            "define f(x) = all y in x by \",\" (true)",
+            "'quantifier' cannot be used",
+        ),
         ("define f(x) = item(x, \",\", 0)", "'item' cannot be used"),
         ("define f(x) = item_count(x, \",\")", "'item_count' cannot be used"),
         ("define f() = format(\"{x}\")", "'format' cannot be used"),
-        ("define f(x) = resolve(x, matching S.F on (k), v)", "'resolve' cannot be used"),
+        (
+            "define f(x) = resolve(x, matching S.F on (k), v)",
+            "'resolve' cannot be used",
+        ),
         ("define g(a) = a\ndefine f() = g()", "expects 1 argument(s), got 0"),
     ];
 
@@ -617,8 +625,5 @@ fn define_env_compile_detects_direct_and_indirect_recursion_cycles() {
     let indirect_err = DefineEnv::compile(&indirect.defines).expect_err("indirect cycle");
 
     // Assert.
-    assert!(
-        direct_err.error.message.contains("a -> a")
-            && indirect_err.error.message.contains("a -> b -> a")
-    );
+    assert!(direct_err.error.message.contains("a -> a") && indirect_err.error.message.contains("a -> b -> a"));
 }

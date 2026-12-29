@@ -163,12 +163,20 @@ error G_RULE
   message "grp {name}"
 "#,
     );
-    ws.write("src/a.s", "item dup 1\nitem dup 2\nitem sys 3\nitem waived 4\nitem ok 5\n");
+    ws.write(
+        "src/a.s",
+        "item dup 1\nitem dup 2\nitem sys 3\nitem waived 4\nitem ok 5\n",
+    );
     ws.write("src/a.t", "cfg ok\nallow waived\n");
     let src_dir = ws.root.join("src");
 
     // Act.
-    let out = ws.run(&["inspect", "--no-color", def.to_str().expect("utf8"), src_dir.to_str().expect("utf8")]);
+    let out = ws.run(&[
+        "inspect",
+        "--no-color",
+        def.to_str().expect("utf8"),
+        src_dir.to_str().expect("utf8"),
+    ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     // Assert.
@@ -243,7 +251,12 @@ source S from "**/*.s" {
     let file = ws.write("a.s", "entry { a = 1 }\nrule { x = 5 y = 20 }\nflag boom\n");
 
     // Act.
-    let out = ws.run(&["parse", "--no-color", def.to_str().expect("utf8"), file.to_str().expect("utf8")]);
+    let out = ws.run(&[
+        "parse",
+        "--no-color",
+        def.to_str().expect("utf8"),
+        file.to_str().expect("utf8"),
+    ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     // Assert.
@@ -270,7 +283,12 @@ source S from "**/*.s" {
     let file = ws.write("a.s", "0x1a \"hi\"\t(1) {2} [3]\n");
 
     // Act.
-    let out = ws.run(&["tokenize", "--no-color", def.to_str().expect("utf8"), file.to_str().expect("utf8")]);
+    let out = ws.run(&[
+        "tokenize",
+        "--no-color",
+        def.to_str().expect("utf8"),
+        file.to_str().expect("utf8"),
+    ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     // Assert.
@@ -328,7 +346,11 @@ source S from "**/*.s" {
     // Assert.
     let html_stdout = String::from_utf8_lossy(&html.stdout).to_lowercase();
     assert!(html.status.code() == Some(0) || html.status.code() == Some(1));
-    assert!(html_stdout.contains("<!doctype html>"), "html: {}", String::from_utf8_lossy(&html.stderr));
+    assert!(
+        html_stdout.contains("<!doctype html>"),
+        "html: {}",
+        String::from_utf8_lossy(&html.stderr)
+    );
     let _ = html_path;
     assert_eq!(bad_plan.status.code(), Some(1));
     assert_eq!(bad_test.status.code(), Some(1));
@@ -436,9 +458,21 @@ fn analyze_baseline_rejects_malformed_schemas_and_suppresses_matching_findings()
     let bad_cases = [
         ("empty.json", "{}", "missing required 'version'"),
         ("no_entries.json", r#"{"version":1}"#, "missing required 'entries'"),
-        ("unknown.json", r#"{"version":1,"entries":[],"extra":1}"#, "Unknown baseline field"),
-        ("trailing.json", r#"{"version":1,"entries":[]} trailing"#, "Unexpected trailing content"),
-        ("version.json", r#"{"version":99,"entries":[]}"#, "Unsupported baseline version"),
+        (
+            "unknown.json",
+            r#"{"version":1,"entries":[],"extra":1}"#,
+            "Unknown baseline field",
+        ),
+        (
+            "trailing.json",
+            r#"{"version":1,"entries":[]} trailing"#,
+            "Unexpected trailing content",
+        ),
+        (
+            "version.json",
+            r#"{"version":99,"entries":[]}"#,
+            "Unsupported baseline version",
+        ),
     ];
     let good = ws.root.join("good.json");
 
@@ -586,15 +620,38 @@ error G group S.Item by (k) where sum(v) > 0 message "g"
 fn analyze_baseline_entry_parser_rejects_malformed_entries_and_accepts_escapes() {
     // Arrange.
     let ws = TempWorkspace::new("baseline_entries");
-    let def = ws.write("rules.rspot", r#"source S from "**/*.s" { warn R forbid "x" message "m" }"#);
+    let def = ws.write(
+        "rules.rspot",
+        r#"source S from "**/*.s" { warn R forbid "x" message "m" }"#,
+    );
     ws.write("src/a.s", "clean\n");
     let src_dir = ws.root.join("src");
     let bad_entries = [
-        ("bad_key.json", r#"{"version":1,"entries":[{"bad":1}]}"#, "Unknown baseline entry field"),
-        ("no_rule.json", r#"{"version":1,"entries":[{"path":"a","fingerprint":"f","count":1}]}"#, "missing 'ruleId'"),
-        ("no_path.json", r#"{"version":1,"entries":[{"ruleId":"R","fingerprint":"f","count":1}]}"#, "missing 'path'"),
-        ("no_fp.json", r#"{"version":1,"entries":[{"ruleId":"R","path":"a","count":1}]}"#, "missing 'fingerprint'"),
-        ("no_cnt.json", r#"{"version":1,"entries":[{"ruleId":"R","path":"a","fingerprint":"f"}]}"#, "missing 'count'"),
+        (
+            "bad_key.json",
+            r#"{"version":1,"entries":[{"bad":1}]}"#,
+            "Unknown baseline entry field",
+        ),
+        (
+            "no_rule.json",
+            r#"{"version":1,"entries":[{"path":"a","fingerprint":"f","count":1}]}"#,
+            "missing 'ruleId'",
+        ),
+        (
+            "no_path.json",
+            r#"{"version":1,"entries":[{"ruleId":"R","fingerprint":"f","count":1}]}"#,
+            "missing 'path'",
+        ),
+        (
+            "no_fp.json",
+            r#"{"version":1,"entries":[{"ruleId":"R","path":"a","count":1}]}"#,
+            "missing 'fingerprint'",
+        ),
+        (
+            "no_cnt.json",
+            r#"{"version":1,"entries":[{"ruleId":"R","path":"a","fingerprint":"f"}]}"#,
+            "missing 'count'",
+        ),
         (
             "bad_int.json",
             r#"{"version":1,"entries":[{"ruleId":"R","path":"a","fingerprint":"f","count":"x"}]}"#,
@@ -605,7 +662,11 @@ fn analyze_baseline_entry_parser_rejects_malformed_entries_and_accepts_escapes()
             r#"{"version":1,"entries":[{"ruleId":"R\q","path":"a","fingerprint":"f","count":1}]}"#,
             "Invalid escape",
         ),
-        ("unterm.json", r#"{"version":1,"entries":[{"ruleId":"R"#, "Unterminated string"),
+        (
+            "unterm.json",
+            r#"{"version":1,"entries":[{"ruleId":"R"#,
+            "Unterminated string",
+        ),
         (
             "short_u.json",
             r#"{"version":1,"entries":[{"ruleId":"\u12","path":"a","fingerprint":"f","count":1}]}"#,
@@ -627,9 +688,20 @@ fn analyze_baseline_entry_parser_rejects_malformed_entries_and_accepts_escapes()
     // Act.
     for (name, body, expected) in bad_entries {
         let p = ws.write(name, body);
-        let out = ws.run(&["analyze", "--no-cache", "--no-color", "--baseline", p.to_str().expect("utf8"), d, s]);
+        let out = ws.run(&[
+            "analyze",
+            "--no-cache",
+            "--no-color",
+            "--baseline",
+            p.to_str().expect("utf8"),
+            d,
+            s,
+        ]);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.code() == Some(1) && stderr.contains(expected), "{name}: {stderr}");
+        assert!(
+            out.status.code() == Some(1) && stderr.contains(expected),
+            "{name}: {stderr}"
+        );
     }
     let esc_ok = ws.run(&[
         "analyze",
@@ -665,7 +737,10 @@ fn analyze_cached_and_uncached_report_missing_dir_eval_error_and_bad_baseline_de
         "eval.rspot",
         r#"source S from "**/*.s" { warn BAD forbid "num" v:ident where v > 5 message "m" }"#,
     );
-    let simple_def = ws.write("simple.rspot", r#"source S from "**/*.s" { warn R forbid "x" message "m" }"#);
+    let simple_def = ws.write(
+        "simple.rspot",
+        r#"source S from "**/*.s" { warn R forbid "x" message "m" }"#,
+    );
     ws.write("src/a.s", "num xyz\n");
     let src_dir = ws.root.join("src");
     let missing_dir = ws.root.join("does_not_exist");
@@ -677,12 +752,24 @@ fn analyze_cached_and_uncached_report_missing_dir_eval_error_and_bad_baseline_de
     // Act.
     let codes = [
         ws.run(&["analyze", "--no-color", ed, dir_str]).status.code(),
-        ws.run(&["analyze", "--no-cache", "--no-color", ed, dir_str]).status.code(),
-        ws.run(&["analyze", "--no-color", sd, miss_str]).status.code(),
-        ws.run(&["analyze", "--no-cache", "--no-color", sd, miss_str]).status.code(),
-        ws.run(&["analyze", "--no-cache", "--no-color", "--write-baseline", dir_str, sd, dir_str])
+        ws.run(&["analyze", "--no-cache", "--no-color", ed, dir_str])
             .status
             .code(),
+        ws.run(&["analyze", "--no-color", sd, miss_str]).status.code(),
+        ws.run(&["analyze", "--no-cache", "--no-color", sd, miss_str])
+            .status
+            .code(),
+        ws.run(&[
+            "analyze",
+            "--no-cache",
+            "--no-color",
+            "--write-baseline",
+            dir_str,
+            sd,
+            dir_str,
+        ])
+        .status
+        .code(),
     ];
 
     // Assert.
@@ -745,14 +832,20 @@ error Q
     // Assert.
     let stdout = String::from_utf8_lossy(&html.stdout);
     let stderr = String::from_utf8_lossy(&html.stderr);
-    assert!(stdout.contains("R_FACT") && stdout.contains("G") && stdout.contains("Q"), "stderr: {stderr}");
+    assert!(
+        stdout.contains("R_FACT") && stdout.contains("G") && stdout.contains("Q"),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]
 fn analyze_baseline_unicode_surrogates_and_invalid_scalars() {
     // Arrange.
     let ws = TempWorkspace::new("baseline_unicode");
-    let def = ws.write("rules.rspot", r#"source S from "**/*.s" { warn R forbid "x" message "m" }"#);
+    let def = ws.write(
+        "rules.rspot",
+        r#"source S from "**/*.s" { warn R forbid "x" message "m" }"#,
+    );
     ws.write("src/a.s", "clean\n");
     let d = def.to_str().expect("utf8");
     let s = ws.root.join("src").to_str().expect("utf8").to_string();
@@ -770,11 +863,33 @@ fn analyze_baseline_unicode_surrogates_and_invalid_scalars() {
     );
 
     // Act.
-    let ok = ws.run(&["analyze", "--no-cache", "--no-color", "--baseline", valid_surr.to_str().expect("utf8"), d, &s]);
-    let hex_err =
-        ws.run(&["analyze", "--no-cache", "--no-color", "--baseline", bad_hex.to_str().expect("utf8"), d, &s]);
-    let lone_err =
-        ws.run(&["analyze", "--no-cache", "--no-color", "--baseline", lone_high.to_str().expect("utf8"), d, &s]);
+    let ok = ws.run(&[
+        "analyze",
+        "--no-cache",
+        "--no-color",
+        "--baseline",
+        valid_surr.to_str().expect("utf8"),
+        d,
+        &s,
+    ]);
+    let hex_err = ws.run(&[
+        "analyze",
+        "--no-cache",
+        "--no-color",
+        "--baseline",
+        bad_hex.to_str().expect("utf8"),
+        d,
+        &s,
+    ]);
+    let lone_err = ws.run(&[
+        "analyze",
+        "--no-cache",
+        "--no-color",
+        "--baseline",
+        lone_high.to_str().expect("utf8"),
+        d,
+        &s,
+    ]);
 
     // Assert.
     assert_eq!(ok.status.code(), Some(0));
@@ -882,8 +997,20 @@ error Q for each i in S.Item where i.total > 0 message "q"
     let d = dir.to_str().expect("utf8");
 
     // Act.
-    let g_err = ws.run(&["analyze", "--no-cache", "--no-color", group_def.to_str().expect("utf8"), d]);
-    let c_err = ws.run(&["analyze", "--no-cache", "--no-color", cross_def.to_str().expect("utf8"), d]);
+    let g_err = ws.run(&[
+        "analyze",
+        "--no-cache",
+        "--no-color",
+        group_def.to_str().expect("utf8"),
+        d,
+    ]);
+    let c_err = ws.run(&[
+        "analyze",
+        "--no-cache",
+        "--no-color",
+        cross_def.to_str().expect("utf8"),
+        d,
+    ]);
 
     // Assert.
     assert_eq!((g_err.status.code(), c_err.status.code()), (Some(1), Some(1)));

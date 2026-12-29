@@ -52,73 +52,105 @@ pub fn lower_group_rules_with_defines(
     interner: &mut Interner,
 ) -> Result<Vec<GroupRule>, LowerError> {
     let mut lowered = Vec::with_capacity(group_asts.len());
+    let env = GroupLowerEnv {
+        plans,
+        derived,
+        defines,
+    };
 
     for rule in group_asts {
-        let target_fields = find_fact_fields(plans, derived, interner, &rule.target)?;
-        let mut by = Vec::with_capacity(rule.by.len());
-        let mut allowed: BTreeSet<String> = META_FIELDS.into_iter().map(str::to_string).collect();
-
-        for key in &rule.by {
-            check_join_key(key, &rule.target, &target_fields)?;
-            allowed.insert(key.value.clone());
-            by.push(key.value.clone());
-        }
-
-        let mut counts = Vec::new();
-        let mut sums = Vec::new();
-        let expanded_filter = defines.expand_expr(&rule.filter)?;
-        if by.iter().any(|key| key == "span") {
-            let span_meta = BTreeSet::from(["span".to_string()]);
-            reject_span_ordering(&expanded_filter, &span_meta)?;
-        }
-        let filter = lower_group_expr(
-            &expanded_filter,
-            &GroupLowerCtx {
-                plans,
-                derived,
-                interner,
-                by: &rule.by,
-                target: &rule.target,
-                target_fields: &target_fields,
-                allowed: &allowed,
-            },
-            &mut counts,
-            &mut sums,
-        )?;
-
-        allowed.insert("count()".to_string());
-        if !by.iter().any(|key| key == "count") {
-            allowed.insert("count".to_string());
-        }
-        for count_ref in &counts {
-            allowed.insert(count_ref.key.clone());
-        }
-        for sum_ref in &sums {
-            allowed.insert(sum_ref.key.clone());
-        }
-
-        let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
-        let why = match &rule.why {
-            Some(why_lit) => Some(MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span)?),
-            None => None,
-        };
-
-        lowered.push(GroupRule {
-            id: interner.intern(&rule.id),
-            severity: rule.severity,
-            target_source: rule.target.source_name.clone(),
-            target_fact: rule.target.fact_name.clone(),
-            by,
-            counts,
-            sums,
-            filter,
-            message,
-            why,
-            tags: rule.tags.clone(),
-        });
+        lowered.push(lower_single_group_rule(rule, &env, interner)?);
     }
 
     Ok(lowered)
+}
+
+struct GroupLowerEnv<'a> {
+    plans: &'a [SourcePlan],
+    derived: &'a [DerivedRule],
+    defines: &'a DefineEnv,
+}
+
+fn lower_single_group_rule(
+    rule: &GroupRuleAst,
+    env: &GroupLowerEnv<'_>,
+    interner: &mut Interner,
+) -> Result<GroupRule, LowerError> {
+    let target_fields = find_fact_fields(env.plans, env.derived, interner, &rule.target)?;
+    let (by, mut allowed) = build_group_keys(rule, &target_fields)?;
+    let expanded_filter = env.defines.expand_expr(&rule.filter)?;
+    if by.iter().any(|key| key == "span") {
+        let span_meta = BTreeSet::from(["span".to_string()]);
+        reject_span_ordering(&expanded_filter, &span_meta)?;
+    }
+
+    let mut counts = Vec::new();
+    let mut sums = Vec::new();
+    let ctx = GroupLowerCtx {
+        plans: env.plans,
+        derived: env.derived,
+        interner,
+        by: &rule.by,
+        target: &rule.target,
+        target_fields: &target_fields,
+        allowed: &allowed,
+    };
+    let filter = lower_group_expr(&expanded_filter, &ctx, &mut counts, &mut sums)?;
+    extend_group_template_fields(&mut allowed, &by, &counts, &sums);
+    let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
+    let why = rule
+        .why
+        .as_ref()
+        .map(|why_lit| MessageTemplate::compile(&why_lit.value, &allowed, why_lit.span))
+        .transpose()?;
+
+    Ok(GroupRule {
+        id: interner.intern(&rule.id),
+        severity: rule.severity,
+        target_source: rule.target.source_name.clone(),
+        target_fact: rule.target.fact_name.clone(),
+        by,
+        counts,
+        sums,
+        filter,
+        message,
+        why,
+        tags: rule.tags.clone(),
+    })
+}
+
+fn build_group_keys(
+    rule: &GroupRuleAst,
+    target_fields: &BTreeSet<String>,
+) -> Result<(Vec<String>, BTreeSet<String>), LowerError> {
+    let mut by = Vec::with_capacity(rule.by.len());
+    let mut allowed: BTreeSet<String> = META_FIELDS.into_iter().map(str::to_string).collect();
+
+    for key in &rule.by {
+        check_join_key(key, &rule.target, target_fields)?;
+        allowed.insert(key.value.clone());
+        by.push(key.value.clone());
+    }
+
+    Ok((by, allowed))
+}
+
+fn extend_group_template_fields(
+    allowed: &mut BTreeSet<String>,
+    by: &[String],
+    counts: &[GroupCountRef],
+    sums: &[GroupSumRef],
+) {
+    allowed.insert("count()".to_string());
+    if !by.iter().any(|key| key == "count") {
+        allowed.insert("count".to_string());
+    }
+    for count_ref in counts {
+        allowed.insert(count_ref.key.clone());
+    }
+    for sum_ref in sums {
+        allowed.insert(sum_ref.key.clone());
+    }
 }
 
 struct GroupLowerCtx<'a> {

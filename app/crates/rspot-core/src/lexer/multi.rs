@@ -84,44 +84,20 @@ fn lex_inner(
         let cur = bytes[cursor];
 
         if skip_starts.contains(cur)
-            && let Some(skip) = find_longest_skip(source, cursor, ignore)
+            && let Some((kind, next_cursor)) = try_apply_skip(source, cursor, ignore, has_str_token, &mut interp_stack)
         {
-            let allow_str_token = has_str_token
-                && matches!(
-                    skip,
-                    SkipMatch::String(spec) if spec.start == "\"" && spec.end == "\""
-                );
-
-            if !allow_str_token {
-                push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-                let kind = skip.skipped_kind();
-                let next_cursor = apply_skip(source, cursor, skip, &mut interp_stack);
-                if let Some(out) = skipped.as_deref_mut()
-                    && next_cursor > cursor
-                {
-                    out.push(SkippedSpan {
-                        kind,
-                        span: span_from_usize(cursor, next_cursor),
-                    });
-                }
-                cursor = next_cursor;
-                unknown_start = cursor;
-                continue;
-            }
+            push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
+            record_skipped(&mut skipped, kind, cursor, next_cursor);
+            cursor = next_cursor;
+            unknown_start = cursor;
+            continue;
         }
 
         if !interp_stack.is_empty()
             && let Some(next_cursor) = try_step_interp(source, cursor, &mut interp_stack)
         {
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
-            if let Some(out) = skipped.as_deref_mut()
-                && next_cursor > cursor
-            {
-                out.push(SkippedSpan {
-                    kind: SkippedKind::Interpolation,
-                    span: span_from_usize(cursor, next_cursor),
-                });
-            }
+            record_skipped(&mut skipped, SkippedKind::Interpolation, cursor, next_cursor);
             cursor = next_cursor;
             unknown_start = cursor;
             continue;
@@ -144,6 +120,36 @@ fn lex_inner(
     push_unknown_if_non_empty(&mut stream, unknown_start, source.len());
 
     stream
+}
+
+fn try_apply_skip<'a>(
+    source: &str,
+    cursor: usize,
+    ignore: IgnoreRules<'a>,
+    has_str_token: bool,
+    interp_stack: &mut Vec<InterpFrame<'a>>,
+) -> Option<(SkippedKind, usize)> {
+    let skip = find_longest_skip(source, cursor, ignore)?;
+    let allow_str_token =
+        has_str_token && matches!(skip, SkipMatch::String(spec) if spec.start == "\"" && spec.end == "\"");
+    if allow_str_token {
+        return None;
+    }
+
+    let kind = skip.skipped_kind();
+    let next_cursor = apply_skip(source, cursor, skip, interp_stack);
+    Some((kind, next_cursor))
+}
+
+fn record_skipped(skipped: &mut Option<&mut Vec<SkippedSpan>>, kind: SkippedKind, start: usize, end: usize) {
+    if let Some(out) = skipped.as_deref_mut()
+        && end > start
+    {
+        out.push(SkippedSpan {
+            kind,
+            span: span_from_usize(start, end),
+        });
+    }
 }
 
 /// Compact 256-bit stack bitmap used to reject non-starting bytes in O(1).

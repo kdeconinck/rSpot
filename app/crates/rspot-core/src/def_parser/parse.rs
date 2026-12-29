@@ -48,15 +48,13 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
             "source" => sources.push(parser.parse_source()?),
             "derive" => derive_rules.push(parser.parse_derive_rule()?),
             "error" | "warn" | "info" => {
-                if parser.peek_at_is_keyword(2, "group") {
-                    group_rules.push(parser.parse_group_rule()?);
-                } else if parser.peek_at_is_keyword(2, "for") {
-                    query_rules.push(parser.parse_query_rule()?);
-                } else if parser.peek_at_is_keyword(2, "require") && parser.peek_at_is_keyword(3, "any") {
-                    require_any_rules.push(parser.parse_require_any_rule()?);
-                } else {
-                    join_rules.push(parser.parse_join_rule()?);
-                }
+                parse_top_level_rule(
+                    &mut parser,
+                    &mut group_rules,
+                    &mut query_rules,
+                    &mut require_any_rules,
+                    &mut join_rules,
+                )?;
             }
             "test" => match parser.parse_test()? {
                 ParsedTest::Single(test) => tests.push(test),
@@ -89,6 +87,66 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
         tests,
         multi_tests,
     })
+}
+
+fn parse_top_level_rule(
+    parser: &mut Parser<'_>,
+    group_rules: &mut Vec<GroupRuleAst>,
+    query_rules: &mut Vec<QueryRuleAst>,
+    require_any_rules: &mut Vec<RequireAnyRuleAst>,
+    join_rules: &mut Vec<JoinRuleAst>,
+) -> Result<(), DefParseError> {
+    if parser.peek_at_is_keyword(2, "group") {
+        group_rules.push(parser.parse_group_rule()?);
+    } else if parser.peek_at_is_keyword(2, "for") {
+        query_rules.push(parser.parse_query_rule()?);
+    } else if parser.peek_at_is_keyword(2, "require") && parser.peek_at_is_keyword(3, "any") {
+        require_any_rules.push(parser.parse_require_any_rule()?);
+    } else {
+        join_rules.push(parser.parse_join_rule()?);
+    }
+
+    Ok(())
+}
+
+fn is_pattern_clause_terminator(text: &str) -> bool {
+    matches!(
+        text,
+        "match"
+            | "where"
+            | "excluding"
+            | "report"
+            | "message"
+            | "why"
+            | "ignore"
+            | "preset"
+            | "token"
+            | "pattern"
+            | "fact"
+            | "warn"
+            | "error"
+            | "info"
+    )
+}
+
+fn pattern_item_from_ident(text: &str, span: Span) -> PatternItemAst {
+    let kind = match text {
+        "ident" => BuiltinToken::Ident,
+        "int" => BuiltinToken::Int,
+        "str" => BuiltinToken::Str,
+        "newline" => BuiltinToken::Newline,
+        "parens" => BuiltinToken::Parens,
+        "braces" => BuiltinToken::Braces,
+        "brackets" => BuiltinToken::Brackets,
+        _ => {
+            return PatternItemAst::Named {
+                name: text.to_string(),
+                span,
+            };
+        }
+    };
+
+    PatternItemAst::Builtin { kind, span }
 }
 
 enum ParsedTest {
@@ -637,41 +695,10 @@ impl<'a> Parser<'a> {
         let left = self.parse_fact_ref()?;
 
         if self.peek_is_keyword("union") {
-            let mut unions = Vec::new();
-            while self.peek_is_keyword("union") {
-                self.expect_keyword("union")?;
-                unions.push(self.parse_fact_ref()?);
-            }
-            let filter = self.parse_optional_where()?;
-            let computed = self.parse_optional_computed_fields()?;
-
-            return Ok(DeriveRuleAst {
-                output,
-                right: left.clone(),
-                alias: String::new(),
-                alias_span: left.span,
-                left,
-                kind: DerivedJoinKind::Union,
-                on: Vec::new(),
-                max_depth: None,
-                unions,
-                filter,
-                computed,
-            });
+            return self.parse_union_derive_rule(output, left);
         }
 
-        let (kind, right) = if self.peek_is_keyword("transitive") {
-            self.expect_keyword("transitive")?;
-            (DerivedJoinKind::Transitive, left.clone())
-        } else if self.peek_is_keyword("left") {
-            self.expect_keyword("left")?;
-            self.expect_keyword("join")?;
-            (DerivedJoinKind::Left, self.parse_fact_ref()?)
-        } else {
-            self.expect_keyword("join")?;
-            (DerivedJoinKind::Inner, self.parse_fact_ref()?)
-        };
-
+        let (kind, right) = self.parse_derive_join_target(&left)?;
         let mut alias = if self.peek_is_keyword("as") {
             Some(self.parse_derive_alias()?)
         } else {
@@ -703,6 +730,50 @@ impl<'a> Parser<'a> {
             filter,
             computed,
         })
+    }
+
+    fn parse_union_derive_rule(
+        &mut self,
+        output: FactRefAst,
+        left: FactRefAst,
+    ) -> Result<DeriveRuleAst, DefParseError> {
+        let mut unions = Vec::new();
+        while self.peek_is_keyword("union") {
+            self.expect_keyword("union")?;
+            unions.push(self.parse_fact_ref()?);
+        }
+        let filter = self.parse_optional_where()?;
+        let computed = self.parse_optional_computed_fields()?;
+
+        Ok(DeriveRuleAst {
+            output,
+            right: left.clone(),
+            alias: String::new(),
+            alias_span: left.span,
+            left,
+            kind: DerivedJoinKind::Union,
+            on: Vec::new(),
+            max_depth: None,
+            unions,
+            filter,
+            computed,
+        })
+    }
+
+    fn parse_derive_join_target(&mut self, left: &FactRefAst) -> Result<(DerivedJoinKind, FactRefAst), DefParseError> {
+        if self.peek_is_keyword("transitive") {
+            self.expect_keyword("transitive")?;
+            return Ok((DerivedJoinKind::Transitive, left.clone()));
+        }
+
+        if self.peek_is_keyword("left") {
+            self.expect_keyword("left")?;
+            self.expect_keyword("join")?;
+            return Ok((DerivedJoinKind::Left, self.parse_fact_ref()?));
+        }
+
+        self.expect_keyword("join")?;
+        Ok((DerivedJoinKind::Inner, self.parse_fact_ref()?))
     }
 
     fn parse_derive_alias(&mut self) -> Result<(String, Span), DefParseError> {
@@ -1041,54 +1112,66 @@ impl<'a> Parser<'a> {
         let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
 
         if self.peek_is_keyword("for") {
-            self.expect_keyword("for")?;
-            self.expect_keyword("each")?;
-            let var_tok = self.expect_kind(DefTokenKind::Ident, "a loop variable name")?;
-            self.expect_keyword("in")?;
-            let fact_tok = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
-            let filter = self.parse_optional_where()?;
-            let excludes = self.parse_optional_excludes()?;
-            let (message, why) = self.parse_message_and_why()?;
-            let tags = self.parse_optional_tags()?;
-
-            return Ok(ParsedRule::Fact(FactRuleAst {
-                severity,
-                id: id_token.span.slice(self.source).to_string(),
-                id_span: id_token.span,
-                var: var_tok.span.slice(self.source).to_string(),
-                fact_name: fact_tok.span.slice(self.source).to_string(),
-                fact_span: fact_tok.span,
-                filter,
-                excludes,
-                message,
-                why,
-                tags,
-            }));
+            return self.parse_fact_rule_body(severity, id_token);
         }
 
         if self.peek_is_keyword("unique") {
-            self.expect_keyword("unique")?;
-            let fact_tok = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
-            self.expect_keyword("by")?;
-            let keys = self.parse_dotted_key_list()?;
-            let excludes = self.parse_optional_excludes()?;
-            let (message, why) = self.parse_message_and_why()?;
-            let tags = self.parse_optional_tags()?;
-
-            return Ok(ParsedRule::Unique(UniqueRuleAst {
-                severity,
-                id: id_token.span.slice(self.source).to_string(),
-                id_span: id_token.span,
-                fact_name: fact_tok.span.slice(self.source).to_string(),
-                fact_span: fact_tok.span,
-                keys,
-                excludes,
-                message,
-                why,
-                tags,
-            }));
+            return self.parse_unique_rule_body(severity, id_token);
         }
 
+        self.parse_forbid_rule_body(severity, id_token)
+    }
+
+    fn parse_fact_rule_body(&mut self, severity: Severity, id_token: DefToken) -> Result<ParsedRule, DefParseError> {
+        self.expect_keyword("for")?;
+        self.expect_keyword("each")?;
+        let var_tok = self.expect_kind(DefTokenKind::Ident, "a loop variable name")?;
+        self.expect_keyword("in")?;
+        let fact_tok = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
+        let filter = self.parse_optional_where()?;
+        let excludes = self.parse_optional_excludes()?;
+        let (message, why) = self.parse_message_and_why()?;
+        let tags = self.parse_optional_tags()?;
+
+        Ok(ParsedRule::Fact(FactRuleAst {
+            severity,
+            id: id_token.span.slice(self.source).to_string(),
+            id_span: id_token.span,
+            var: var_tok.span.slice(self.source).to_string(),
+            fact_name: fact_tok.span.slice(self.source).to_string(),
+            fact_span: fact_tok.span,
+            filter,
+            excludes,
+            message,
+            why,
+            tags,
+        }))
+    }
+
+    fn parse_unique_rule_body(&mut self, severity: Severity, id_token: DefToken) -> Result<ParsedRule, DefParseError> {
+        self.expect_keyword("unique")?;
+        let fact_tok = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
+        self.expect_keyword("by")?;
+        let keys = self.parse_dotted_key_list()?;
+        let excludes = self.parse_optional_excludes()?;
+        let (message, why) = self.parse_message_and_why()?;
+        let tags = self.parse_optional_tags()?;
+
+        Ok(ParsedRule::Unique(UniqueRuleAst {
+            severity,
+            id: id_token.span.slice(self.source).to_string(),
+            id_span: id_token.span,
+            fact_name: fact_tok.span.slice(self.source).to_string(),
+            fact_span: fact_tok.span,
+            keys,
+            excludes,
+            message,
+            why,
+            tags,
+        }))
+    }
+
+    fn parse_forbid_rule_body(&mut self, severity: Severity, id_token: DefToken) -> Result<ParsedRule, DefParseError> {
         self.expect_keyword("forbid")?;
         let pattern = self.parse_forbid_pattern()?;
         let inner_match = self.parse_optional_inner_match()?;
@@ -1410,62 +1493,47 @@ impl<'a> Parser<'a> {
 
                 Ok(ExprAst::Int(num))
             }
-            DefTokenKind::Ident => {
-                self.cursor += 1;
-                let text = token.span.slice(self.source);
-
-                match text {
-                    "true" => Ok(ExprAst::Bool(true)),
-                    "false" => Ok(ExprAst::Bool(false)),
-                    "count" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
-                        self.parse_count_expr(token.span)
-                    }
-                    "sum" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
-                        self.parse_sum_expr(token.span)
-                    }
-                    "exists" if self.starts_join_relation() => Ok(ExprAst::ExistsFact {
-                        query: self.parse_cross_fact_query()?,
-                    }),
-                    "lookup" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
-                        self.parse_lookup_fact_expr()
-                    }
-                    "format" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
-                        self.parse_format_expr()
-                    }
-                    "resolve" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
-                        self.parse_resolve_expr()
-                    }
-                    "all" | "any" | "none"
-                        if self.peek_at_is_kind(0, DefTokenKind::Ident) && self.peek_at_is_keyword(1, "in") =>
-                    {
-                        let kind = match text {
-                            "all" => QuantifierKind::All,
-                            "any" => QuantifierKind::Any,
-                            _ => QuantifierKind::None,
-                        };
-                        self.parse_quantify_expr(kind)
-                    }
-                    "item" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
-                        self.parse_item_expr()
-                    }
-                    "item_count" if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) => {
-                        self.parse_item_count_expr()
-                    }
-                    _ => {
-                        if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) {
-                            self.parse_define_call(text.to_string(), token.span)
-                        } else {
-                            let (name, span) = self.read_dotted_field_suffix(text.to_string(), token.span);
-
-                            Ok(ExprAst::Capture { name, span })
-                        }
-                    }
-                }
-            }
+            DefTokenKind::Ident => self.parse_expr_ident(token),
             _ => Err(DefParseError::new(
                 format!("expected an expression, found '{}'", token.span.slice(self.source)),
                 token.span,
             )),
+        }
+    }
+
+    fn parse_expr_ident(&mut self, token: DefToken) -> Result<ExprAst, DefParseError> {
+        self.cursor += 1;
+        let text = token.span.slice(self.source);
+        let starts_call = self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen);
+
+        match text {
+            "true" => Ok(ExprAst::Bool(true)),
+            "false" => Ok(ExprAst::Bool(false)),
+            "count" if starts_call => self.parse_count_expr(token.span),
+            "sum" if starts_call => self.parse_sum_expr(token.span),
+            "exists" if self.starts_join_relation() => Ok(ExprAst::ExistsFact {
+                query: self.parse_cross_fact_query()?,
+            }),
+            "lookup" if starts_call => self.parse_lookup_fact_expr(),
+            "format" if starts_call => self.parse_format_expr(),
+            "resolve" if starts_call => self.parse_resolve_expr(),
+            "all" | "any" | "none"
+                if self.peek_at_is_kind(0, DefTokenKind::Ident) && self.peek_at_is_keyword(1, "in") =>
+            {
+                let kind = match text {
+                    "all" => QuantifierKind::All,
+                    "any" => QuantifierKind::Any,
+                    _ => QuantifierKind::None,
+                };
+                self.parse_quantify_expr(kind)
+            }
+            "item" if starts_call => self.parse_item_expr(),
+            "item_count" if starts_call => self.parse_item_count_expr(),
+            _ if starts_call => self.parse_define_call(text.to_string(), token.span),
+            _ => {
+                let (name, span) = self.read_dotted_field_suffix(text.to_string(), token.span);
+                Ok(ExprAst::Capture { name, span })
+            }
         }
     }
 
@@ -1803,94 +1871,44 @@ impl<'a> Parser<'a> {
         }
 
         if token.kind == DefTokenKind::Ident {
-            if let Some(assertion) = self.try_parse_assertion(token)? {
-                return Ok(Some(assertion));
-            }
-
-            let text = token.span.slice(self.source);
-
-            if matches!(
-                text,
-                "match"
-                    | "where"
-                    | "excluding"
-                    | "report"
-                    | "message"
-                    | "why"
-                    | "ignore"
-                    | "preset"
-                    | "token"
-                    | "pattern"
-                    | "fact"
-                    | "warn"
-                    | "error"
-                    | "info"
-            ) {
-                return Ok(None);
-            }
-
-            if self
-                .tokens
-                .get(self.cursor + 1)
-                .is_some_and(|next| next.kind == DefTokenKind::Colon)
-            {
-                self.cursor += 2;
-
-                let Some(inner) = self.try_parse_pattern_rep()? else {
-                    return Err(DefParseError::new(
-                        format!("expected a pattern item after '{text}:'"),
-                        self.peek().map_or_else(|| self.eof_span(), |tok| tok.span),
-                    ));
-                };
-
-                return Ok(Some(PatternItemAst::Capture {
-                    name: text.to_string(),
-                    name_span: token.span,
-                    inner: Box::new(inner),
-                }));
-            }
-
-            self.cursor += 1;
-
-            let item = match text {
-                "ident" => PatternItemAst::Builtin {
-                    kind: BuiltinToken::Ident,
-                    span: token.span,
-                },
-                "int" => PatternItemAst::Builtin {
-                    kind: BuiltinToken::Int,
-                    span: token.span,
-                },
-                "str" => PatternItemAst::Builtin {
-                    kind: BuiltinToken::Str,
-                    span: token.span,
-                },
-                "newline" => PatternItemAst::Builtin {
-                    kind: BuiltinToken::Newline,
-                    span: token.span,
-                },
-                "parens" => PatternItemAst::Builtin {
-                    kind: BuiltinToken::Parens,
-                    span: token.span,
-                },
-                "braces" => PatternItemAst::Builtin {
-                    kind: BuiltinToken::Braces,
-                    span: token.span,
-                },
-                "brackets" => PatternItemAst::Builtin {
-                    kind: BuiltinToken::Brackets,
-                    span: token.span,
-                },
-                _ => PatternItemAst::Named {
-                    name: text.to_string(),
-                    span: token.span,
-                },
-            };
-
-            return Ok(Some(item));
+            return self.try_parse_pattern_ident(token);
         }
 
         Ok(None)
+    }
+
+    fn try_parse_pattern_ident(&mut self, token: DefToken) -> Result<Option<PatternItemAst>, DefParseError> {
+        if let Some(assertion) = self.try_parse_assertion(token)? {
+            return Ok(Some(assertion));
+        }
+
+        let text = token.span.slice(self.source);
+        if is_pattern_clause_terminator(text) {
+            return Ok(None);
+        }
+
+        if self
+            .tokens
+            .get(self.cursor + 1)
+            .is_some_and(|next| next.kind == DefTokenKind::Colon)
+        {
+            self.cursor += 2;
+            let Some(inner) = self.try_parse_pattern_rep()? else {
+                return Err(DefParseError::new(
+                    format!("expected a pattern item after '{text}:'"),
+                    self.peek().map_or_else(|| self.eof_span(), |tok| tok.span),
+                ));
+            };
+
+            return Ok(Some(PatternItemAst::Capture {
+                name: text.to_string(),
+                name_span: token.span,
+                inner: Box::new(inner),
+            }));
+        }
+
+        self.cursor += 1;
+        Ok(Some(pattern_item_from_ident(text, token.span)))
     }
 
     /// Parses `[not] followed by <item>` and `[not] preceded by <item>` pattern assertions.

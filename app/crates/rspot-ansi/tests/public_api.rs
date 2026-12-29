@@ -271,7 +271,11 @@ fn strip_ansi_osc_sequence_is_preserved_verbatim() {
 #[test]
 fn strip_ansi_painted_text_roundtrips_to_original() {
     // Arrange.
-    let style = Style::new().bold().underline().fg(Color::Magenta).bg(Color::BrightBlack);
+    let style = Style::new()
+        .bold()
+        .underline()
+        .fg(Color::Magenta)
+        .bg(Color::BrightBlack);
     let raw = "café ✓";
     let painted = style.paint(raw, true);
 

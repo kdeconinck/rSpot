@@ -7,9 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use rspot_core::{
-    DefinitionAst, Diagnostic, ExprAst, JoinExemption, JoinExemptionAst, SourceTable, WhereExpr,
-};
+use rspot_core::{DefinitionAst, Diagnostic, ExprAst, JoinExemption, JoinExemptionAst, SourceTable, WhereExpr};
 
 use crate::definition::{CompiledSuite, DefinitionOriginFile, LoadedDefinition};
 use crate::machine_output::json::{array, object, string};
@@ -67,9 +65,11 @@ impl PlaygroundBundles {
 
 fn bundle_json(bundle: &RuleBundle) -> String {
     let entries = |items: &[BundleEntry]| {
-        array(items.iter().map(|item| {
-            object(&[("path", string(&item.path)), ("id", item.id.to_string())])
-        }))
+        array(
+            items
+                .iter()
+                .map(|item| object(&[("path", string(&item.path)), ("id", item.id.to_string())])),
+        )
     };
     object(&[
         ("definitions", entries(&bundle.definitions)),
@@ -103,67 +103,100 @@ pub fn build_playground_bundles(
         if !seen.insert(rule_name.to_string()) {
             continue;
         }
-        let Some(target) = find_rule_target(rule_name, &loaded.suite, &index) else {
-            continue;
-        };
-        let eval_sources = expand_eval_sources(&target, &loaded.suite);
-        let needed_defs = expand_definition_files(&target, &eval_sources, &loaded.origin_files, &index);
-        let def_files = build_definition_entries(&loaded.origin_files, target.owner_file, &needed_defs, &index);
-
-        let max_sources = MAX_ARCHIVE_ENTRIES.saturating_sub(def_files.len());
-        let mut used_bytes: usize = def_files.iter().map(|(_, text)| text.len()).sum();
-        let candidates = select_source_files(
-            diagnostic.rule_id,
-            target.cross_file,
-            &eval_sources,
-            &loaded.suite,
+        let Some(bundle) = build_single_rule_bundle(
+            loaded,
+            diagnostic,
             diagnostics,
             sources,
-        );
-
-        let mut file_entries = Vec::new();
-        let mut omitted = 0usize;
-
-        for source_id in candidates {
-            let file = sources.get(source_id);
-            let Some(rel_path) = portable_path(file.path()) else {
-                omitted += 1;
-                continue;
-            };
-            if file_entries.len() >= max_sources {
-                omitted += 1;
-                continue;
-            }
-            let text = read_source_text(file.path(), file.text(), target_dir);
-            if used_bytes.saturating_add(text.len()) > MAX_ARCHIVE_BYTES {
-                omitted += 1;
-                continue;
-            }
-            used_bytes += text.len();
-            let id = bundles.intern_blob(text);
-            file_entries.push(BundleEntry { path: rel_path, id });
-        }
-
-        let def_entries = def_files
-            .into_iter()
-            .map(|(path, text)| BundleEntry {
-                path,
-                id: bundles.intern_blob(text),
-            })
-            .collect();
-
-        bundles.rules.insert(
-            rule_name.to_string(),
-            RuleBundle {
-                definitions: def_entries,
-                files: file_entries,
-                cross_file: target.cross_file,
-                omitted,
-            },
-        );
+            target_dir,
+            &index,
+            &mut bundles,
+        ) else {
+            continue;
+        };
+        bundles.rules.insert(rule_name.to_string(), bundle);
     }
 
     bundles
+}
+
+fn build_single_rule_bundle(
+    loaded: &LoadedDefinition,
+    diagnostic: &Diagnostic,
+    diagnostics: &[Diagnostic],
+    sources: &SourceTable,
+    target_dir: Option<&Path>,
+    index: &OriginIndex,
+    bundles: &mut PlaygroundBundles,
+) -> Option<RuleBundle> {
+    let rule_name = loaded.suite.interner.resolve(diagnostic.rule_id);
+    let target = find_rule_target(rule_name, &loaded.suite, index)?;
+    let eval_sources = expand_eval_sources(&target, &loaded.suite);
+    let needed_defs = expand_definition_files(&target, &eval_sources, &loaded.origin_files, index);
+    let def_files = build_definition_entries(&loaded.origin_files, target.owner_file, &needed_defs, index);
+
+    let max_sources = MAX_ARCHIVE_ENTRIES.saturating_sub(def_files.len());
+    let mut used_bytes: usize = def_files.iter().map(|(_, text)| text.len()).sum();
+    let candidates = select_source_files(
+        diagnostic.rule_id,
+        target.cross_file,
+        &eval_sources,
+        &loaded.suite,
+        diagnostics,
+        sources,
+    );
+    let (file_entries, omitted) =
+        pack_source_entries(candidates, sources, target_dir, max_sources, &mut used_bytes, bundles);
+    let def_entries = def_files
+        .into_iter()
+        .map(|(path, text)| BundleEntry {
+            path,
+            id: bundles.intern_blob(text),
+        })
+        .collect();
+
+    Some(RuleBundle {
+        definitions: def_entries,
+        files: file_entries,
+        cross_file: target.cross_file,
+        omitted,
+    })
+}
+
+fn pack_source_entries(
+    candidates: Vec<rspot_core::SourceId>,
+    sources: &SourceTable,
+    target_dir: Option<&Path>,
+    max_sources: usize,
+    used_bytes: &mut usize,
+    bundles: &mut PlaygroundBundles,
+) -> (Vec<BundleEntry>, usize) {
+    let mut file_entries = Vec::new();
+    let mut omitted = 0usize;
+
+    for source_id in candidates {
+        let file = sources.get(source_id);
+        let Some(rel_path) = portable_path(file.path()) else {
+            omitted += 1;
+            continue;
+        };
+        if file_entries.len() >= max_sources {
+            omitted += 1;
+            continue;
+        }
+        let text = read_source_text(file.path(), file.text(), target_dir);
+        if used_bytes.saturating_add(text.len()) > MAX_ARCHIVE_BYTES {
+            omitted += 1;
+            continue;
+        }
+        *used_bytes += text.len();
+        file_entries.push(BundleEntry {
+            path: rel_path,
+            id: bundles.intern_blob(text),
+        });
+    }
+
+    (file_entries, omitted)
 }
 
 struct OriginIndex {
@@ -241,7 +274,11 @@ impl OriginIndex {
     }
 
     fn resolve_import(&self, importer: &DefinitionOriginFile, raw_import: &str) -> Option<usize> {
-        let joined = importer.path.parent().unwrap_or_else(|| Path::new(".")).join(raw_import);
+        let joined = importer
+            .path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(raw_import);
         let canonical = fs::canonicalize(&joined).unwrap_or(joined);
         self.path_to_idx.get(&canonical).copied()
     }
@@ -255,60 +292,59 @@ struct RuleTarget {
 
 fn find_rule_target(rule_name: &str, suite: &CompiledSuite, index: &OriginIndex) -> Option<RuleTarget> {
     let &owner_file = index.rule_files.get(rule_name)?;
-    let mut initial_sources = BTreeSet::new();
-    let mut cross_file = false;
+    find_plan_rule_target(rule_name, suite, owner_file).or_else(|| find_cross_rule_target(rule_name, suite, owner_file))
+}
 
+fn find_plan_rule_target(rule_name: &str, suite: &CompiledSuite, owner_file: usize) -> Option<RuleTarget> {
     for plan in &suite.plans {
         let plan_name = suite.interner.resolve(plan.name).to_string();
         if let Some(rule) = plan.rules.iter().find(|r| suite.interner.resolve(r.id) == rule_name) {
-            initial_sources.insert(plan_name);
-            if let Some(filter) = &rule.filter {
-                let mut refs = BTreeSet::new();
-                collect_expr_sources(filter, &mut refs);
-                if !refs.is_empty() {
-                    cross_file = true;
-                    initial_sources.extend(refs);
-                }
-            }
-            return Some(RuleTarget {
-                owner_file,
-                initial_sources,
-                cross_file,
-            });
+            return Some(local_filter_target(owner_file, plan_name, rule.filter.as_ref()));
         }
         if let Some(rule) = plan
             .fact_rules
             .iter()
             .find(|r| suite.interner.resolve(r.id) == rule_name)
         {
-            initial_sources.insert(plan_name);
-            if let Some(filter) = &rule.filter {
-                let mut refs = BTreeSet::new();
-                collect_expr_sources(filter, &mut refs);
-                if !refs.is_empty() {
-                    cross_file = true;
-                    initial_sources.extend(refs);
-                }
-            }
-            return Some(RuleTarget {
-                owner_file,
-                initial_sources,
-                cross_file,
-            });
+            return Some(local_filter_target(owner_file, plan_name, rule.filter.as_ref()));
         }
         if plan
             .unique_rules
             .iter()
             .any(|r| suite.interner.resolve(r.id) == rule_name)
         {
-            initial_sources.insert(plan_name);
             return Some(RuleTarget {
                 owner_file,
-                initial_sources,
+                initial_sources: BTreeSet::from([plan_name]),
                 cross_file: true,
             });
         }
     }
+
+    None
+}
+
+fn local_filter_target(owner_file: usize, plan_name: String, filter: Option<&WhereExpr>) -> RuleTarget {
+    let mut initial_sources = BTreeSet::from([plan_name]);
+    let mut cross_file = false;
+    if let Some(expr) = filter {
+        let mut refs = BTreeSet::new();
+        collect_expr_sources(expr, &mut refs);
+        if !refs.is_empty() {
+            cross_file = true;
+            initial_sources.extend(refs);
+        }
+    }
+
+    RuleTarget {
+        owner_file,
+        initial_sources,
+        cross_file,
+    }
+}
+
+fn find_cross_rule_target(rule_name: &str, suite: &CompiledSuite, owner_file: usize) -> Option<RuleTarget> {
+    let mut initial_sources = BTreeSet::new();
 
     if let Some(rule) = suite.joins.iter().find(|r| suite.interner.resolve(r.id) == rule_name) {
         initial_sources.insert(rule.left_source.clone());
@@ -321,24 +357,14 @@ fn find_rule_target(rule_name: &str, suite: &CompiledSuite, index: &OriginIndex)
                 JoinExemption::Condition(expr) => collect_expr_sources(expr, &mut initial_sources),
             }
         }
-        return Some(RuleTarget {
-            owner_file,
-            initial_sources,
-            cross_file: true,
-        });
+        return Some(cross_target(owner_file, initial_sources));
     }
 
     if let Some(rule) = suite.groups.iter().find(|r| suite.interner.resolve(r.id) == rule_name) {
         initial_sources.insert(rule.target_source.clone());
-        for count in &rule.counts {
-            initial_sources.insert(count.source.clone());
-        }
+        initial_sources.extend(rule.counts.iter().map(|count| count.source.clone()));
         collect_expr_sources(&rule.filter, &mut initial_sources);
-        return Some(RuleTarget {
-            owner_file,
-            initial_sources,
-            cross_file: true,
-        });
+        return Some(cross_target(owner_file, initial_sources));
     }
 
     if let Some(rule) = suite.queries.iter().find(|r| suite.interner.resolve(r.id) == rule_name) {
@@ -346,27 +372,23 @@ fn find_rule_target(rule_name: &str, suite: &CompiledSuite, index: &OriginIndex)
         if let Some(filter) = &rule.filter {
             collect_expr_sources(filter, &mut initial_sources);
         }
-        return Some(RuleTarget {
-            owner_file,
-            initial_sources,
-            cross_file: true,
-        });
+        return Some(cross_target(owner_file, initial_sources));
     }
 
-    if let Some(rule) = suite
+    let rule = suite
         .require_any
         .iter()
-        .find(|r| suite.interner.resolve(r.id) == rule_name)
-    {
-        initial_sources.insert(rule.source.clone());
-        return Some(RuleTarget {
-            owner_file,
-            initial_sources,
-            cross_file: true,
-        });
-    }
+        .find(|r| suite.interner.resolve(r.id) == rule_name)?;
+    initial_sources.insert(rule.source.clone());
+    Some(cross_target(owner_file, initial_sources))
+}
 
-    None
+fn cross_target(owner_file: usize, initial_sources: BTreeSet<String>) -> RuleTarget {
+    RuleTarget {
+        owner_file,
+        initial_sources,
+        cross_file: true,
+    }
 }
 
 fn expand_eval_sources(target: &RuleTarget, suite: &CompiledSuite) -> BTreeSet<String> {
@@ -496,10 +518,7 @@ fn collect_expr_sources(expr: &WhereExpr, out: &mut BTreeSet<String>) {
                 collect_expr_sources(arg, out);
             }
         }
-        WhereExpr::Contains { .. }
-        | WhereExpr::Count { .. }
-        | WhereExpr::ItemCount { .. }
-        | WhereExpr::Format(_) => {}
+        WhereExpr::Contains { .. } | WhereExpr::Count { .. } | WhereExpr::ItemCount { .. } | WhereExpr::Format(_) => {}
         WhereExpr::Quantify { predicate, .. } => collect_expr_sources(predicate, out),
         WhereExpr::Item { index, .. } => collect_expr_sources(index, out),
         WhereExpr::ExistsFact { query }
@@ -730,12 +749,56 @@ fn build_definition_entries(
     needed: &BTreeSet<usize>,
     index: &OriginIndex,
 ) -> Vec<(String, String)> {
+    let (raw_paths, reserved_collision) = compute_definition_paths(owner_file, needed, index);
+    let reachable_from_owner = reachable_imports(files, owner_file, needed, index);
+    let owner_is_root_rules = raw_paths[&owner_file] == "rules.rspot";
+    let need_shim = !owner_is_root_rules || reserved_collision || reachable_from_owner.len() < needed.len();
+
+    let mut used = BTreeSet::new();
+    if need_shim {
+        used.insert("rules.rspot".to_string());
+    }
+    let zip_paths: BTreeMap<usize, String> = raw_paths
+        .iter()
+        .map(|(&idx, candidate)| (idx, uniquify_rspot_path(candidate, &mut used)))
+        .collect();
+
+    let mut result = Vec::with_capacity(needed.len() + usize::from(need_shim));
+    if need_shim {
+        let roots = entry_roots(files, owner_file, needed, &reachable_from_owner, index);
+        let shim = roots
+            .into_iter()
+            .map(|idx| format!("import \"{}\"\n", zip_paths[&idx]))
+            .collect::<String>();
+        result.push(("rules.rspot".to_string(), shim));
+    }
+
+    let ordered: Vec<usize> = if need_shim {
+        needed.iter().copied().collect()
+    } else {
+        std::iter::once(owner_file)
+            .chain(needed.iter().copied().filter(|&idx| idx != owner_file))
+            .collect()
+    };
+    for idx in ordered {
+        let text = rewrite_imports(&files[idx], idx, needed, &zip_paths, index);
+        result.push((zip_paths[&idx].clone(), text));
+    }
+
+    result
+}
+
+// Preserve real relative folder paths from the common ancestor of all needed definition files.
+fn compute_definition_paths(
+    owner_file: usize,
+    needed: &BTreeSet<usize>,
+    index: &OriginIndex,
+) -> (BTreeMap<usize, String>, bool) {
     let needed_paths: Vec<PathBuf> = needed.iter().map(|&idx| index.canonical_paths[idx].clone()).collect();
     let common_dir = common_ancestor_dir(&needed_paths);
-
-    // Preserve real relative folder paths from the common ancestor of all needed definition files.
-    let mut raw_paths: BTreeMap<usize, String> = BTreeMap::new();
+    let mut raw_paths = BTreeMap::new();
     let mut reserved_collision = false;
+
     for &idx in needed {
         let path = &index.canonical_paths[idx];
         let rel = common_dir
@@ -757,43 +820,7 @@ fn build_definition_entries(
         raw_paths.insert(idx, clean);
     }
 
-    let reachable_from_owner = reachable_imports(files, owner_file, needed, index);
-    let owner_is_root_rules = raw_paths[&owner_file] == "rules.rspot";
-    let need_shim = !owner_is_root_rules || reserved_collision || reachable_from_owner.len() < needed.len();
-
-    let mut used = BTreeSet::new();
-    if need_shim {
-        used.insert("rules.rspot".to_string());
-    }
-    let mut zip_paths: BTreeMap<usize, String> = BTreeMap::new();
-    for (&idx, candidate) in &raw_paths {
-        zip_paths.insert(idx, uniquify_rspot_path(candidate, &mut used));
-    }
-
-    let mut result = Vec::with_capacity(needed.len() + usize::from(need_shim));
-    if need_shim {
-        let roots = entry_roots(files, owner_file, needed, &reachable_from_owner, index);
-        let shim = roots
-            .into_iter()
-            .map(|idx| format!("import \"{}\"\n", zip_paths[&idx]))
-            .collect::<String>();
-        result.push(("rules.rspot".to_string(), shim));
-    }
-
-    let ordered: Vec<usize> = if need_shim {
-        needed.iter().copied().collect()
-    } else {
-        std::iter::once(owner_file)
-            .chain(needed.iter().copied().filter(|&idx| idx != owner_file))
-            .collect()
-    };
-
-    for idx in ordered {
-        let text = rewrite_imports(&files[idx], idx, needed, &zip_paths, index);
-        result.push((zip_paths[&idx].clone(), text));
-    }
-
-    result
+    (raw_paths, reserved_collision)
 }
 
 fn entry_roots(
@@ -919,11 +946,7 @@ fn relative_zip_path(from_file: &str, to_file: &str) -> String {
     let to_parts: Vec<&str> = to_file.split('/').collect();
     let from_dir = &from_parts[..from_parts.len().saturating_sub(1)];
     let to_dir = &to_parts[..to_parts.len().saturating_sub(1)];
-    let common = from_dir
-        .iter()
-        .zip(to_dir.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
+    let common = from_dir.iter().zip(to_dir.iter()).take_while(|(a, b)| a == b).count();
     let mut parts = Vec::with_capacity((from_dir.len() - common) + (to_parts.len() - common));
     parts.extend(std::iter::repeat_n("..", from_dir.len() - common));
     parts.extend(to_parts[common..].iter().copied());
@@ -933,9 +956,7 @@ fn relative_zip_path(from_file: &str, to_file: &str) -> String {
 fn remove_line_containing(text: &mut String, byte_pos: usize) {
     let pos = byte_pos.min(text.len());
     let start = text[..pos].rfind('\n').map_or(0, |idx| idx + 1);
-    let end = text[pos..]
-        .find('\n')
-        .map_or(text.len(), |offset| pos + offset + 1);
+    let end = text[pos..].find('\n').map_or(text.len(), |offset| pos + offset + 1);
     text.replace_range(start..end, "");
 }
 
@@ -1143,7 +1164,10 @@ mod tests {
         let files: Vec<&str> = bundles.rules["NO_EVAL"].files.iter().map(|f| f.path.as_str()).collect();
 
         // Assert.
-        assert_eq!(paths, vec!["rules.rspot", "common/helpers.rspot", "policies/security.rspot"]);
+        assert_eq!(
+            paths,
+            vec!["rules.rspot", "common/helpers.rspot", "policies/security.rspot"]
+        );
         assert_eq!(bundles.blobs[defs[0].id], "import \"policies/security.rspot\"\n");
         assert_eq!(files, vec!["app.js"]);
     }
@@ -1176,7 +1200,10 @@ mod tests {
         let paths: Vec<&str> = defs.iter().map(|d| d.path.as_str()).collect();
 
         // Assert.
-        assert_eq!(paths, vec!["rules.rspot", "common/helpers.rspot", "policies/security.rspot"]);
+        assert_eq!(
+            paths,
+            vec!["rules.rspot", "common/helpers.rspot", "policies/security.rspot"]
+        );
         assert_eq!(
             bundles.blobs[defs[0].id],
             "import \"policies/security.rspot\"\nimport \"common/helpers.rspot\"\n"

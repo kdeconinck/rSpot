@@ -159,7 +159,10 @@ fn parse_error_display_formats_all_variants() {
             "Flag '--verbose' does not take a value.",
         ),
         (ParseError::MissingArg("def"), "Missing required argument '<def>'."),
-        (ParseError::UnexpectedArg("extra".to_string()), "Unexpected argument 'extra'."),
+        (
+            ParseError::UnexpectedArg("extra".to_string()),
+            "Unexpected argument 'extra'.",
+        ),
     ];
 
     // Act.
@@ -589,5 +592,8 @@ fn dispatch_handler_custom_exit_code_is_returned_verbatim() {
     let (code, stdout, stderr) = run_router(&router, &["fail"], false);
 
     // Assert.
-    assert_eq!((code, stdout, stderr), (ExitCode::from(2), String::new(), String::new()));
+    assert_eq!(
+        (code, stdout, stderr),
+        (ExitCode::from(2), String::new(), String::new())
+    );
 }

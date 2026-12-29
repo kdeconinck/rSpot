@@ -59,17 +59,22 @@ fn main() -> Result<(), String> {
         .collect();
 
     let mut cases = Vec::new();
-    cases.push(measure("full evaluate_source", "all rules + Route + for each", config.runs, || {
-        let mut diag_count = 0usize;
-        let mut fact_count = 0usize;
-        for file in sources.iter() {
-            let out = evaluate_source_with_facts(&full_plan, file, true)
-                .map_err(|errs| format!("Eval failed: {} error(s).", errs.len()))?;
-            diag_count += out.diagnostics.len();
-            fact_count += out.facts.len();
-        }
-        Ok((diag_count, fact_count))
-    })?);
+    cases.push(measure(
+        "full evaluate_source",
+        "all rules + Route + for each",
+        config.runs,
+        || {
+            let mut diag_count = 0usize;
+            let mut fact_count = 0usize;
+            for file in sources.iter() {
+                let out = evaluate_source_with_facts(&full_plan, file, true)
+                    .map_err(|errs| format!("Eval failed: {} error(s).", errs.len()))?;
+                diag_count += out.diagnostics.len();
+                fact_count += out.facts.len();
+            }
+            Ok((diag_count, fact_count))
+        },
+    )?);
     let baseline = cases[0].median;
 
     cases.push(measure("lex (with str)", "1 pass, all tokens", config.runs, || {
@@ -81,24 +86,34 @@ fn main() -> Result<(), String> {
         Ok((tok_count, 0))
     })?);
 
-    cases.push(measure("lex (without str)", "1 pass, isolated tokens", config.runs, || {
-        let ignore = ignore_rules(&full_plan);
-        let mut tok_count = 0usize;
-        for file in sources.iter() {
-            tok_count += lex_literals_ignoring(file.text(), &no_str_tokens, ignore).len();
-        }
-        Ok((tok_count, 0))
-    })?);
+    cases.push(measure(
+        "lex (without str)",
+        "1 pass, isolated tokens",
+        config.runs,
+        || {
+            let ignore = ignore_rules(&full_plan);
+            let mut tok_count = 0usize;
+            for file in sources.iter() {
+                tok_count += lex_literals_ignoring(file.text(), &no_str_tokens, ignore).len();
+            }
+            Ok((tok_count, 0))
+        },
+    )?);
 
-    cases.push(measure("lex (both passes)", "with str + without str", config.runs, || {
-        let ignore = ignore_rules(&full_plan);
-        let mut tok_count = 0usize;
-        for file in sources.iter() {
-            tok_count += lex_literals_ignoring(file.text(), &full_plan.tokens, ignore).len();
-            tok_count += lex_literals_ignoring(file.text(), &no_str_tokens, ignore).len();
-        }
-        Ok((tok_count, 0))
-    })?);
+    cases.push(measure(
+        "lex (both passes)",
+        "with str + without str",
+        config.runs,
+        || {
+            let ignore = ignore_rules(&full_plan);
+            let mut tok_count = 0usize;
+            for file in sources.iter() {
+                tok_count += lex_literals_ignoring(file.text(), &full_plan.tokens, ignore).len();
+                tok_count += lex_literals_ignoring(file.text(), &no_str_tokens, ignore).len();
+            }
+            Ok((tok_count, 0))
+        },
+    )?);
 
     let sub_cases = [
         CompiledCase {
@@ -165,15 +180,20 @@ fn main() -> Result<(), String> {
         cases.push(measured);
     }
 
-    cases.push(measure("extract_facts (full plan)", "Route facts only", config.runs, || {
-        let mut count = 0usize;
-        for file in sources.iter() {
-            count += extract_facts(&full_plan, file)
-                .map_err(|errs| format!("Extract failed: {} error(s).", errs.len()))?
-                .len();
-        }
-        Ok((count, 0))
-    })?);
+    cases.push(measure(
+        "extract_facts (full plan)",
+        "Route facts only",
+        config.runs,
+        || {
+            let mut count = 0usize;
+            for file in sources.iter() {
+                count += extract_facts(&full_plan, file)
+                    .map_err(|errs| format!("Extract failed: {} error(s).", errs.len()))?
+                    .len();
+            }
+            Ok((count, 0))
+        },
+    )?);
 
     println!(
         "rSpot app-code-suite Eval Breakdown (files: {}, {:.1} KiB, warmup: {WARMUP_RUNS}, runs: {})",
@@ -460,7 +480,7 @@ source CSharp from "**/*.cs" excluding "**/obj/**", "**/bin/**", "**/Generated/*
 mod tests {
     use std::time::Duration;
 
-    use super::{build_csharp_sources, compile_plan, median, RULE_NO_RAW_OUTPUT};
+    use super::{RULE_NO_RAW_OUTPUT, build_csharp_sources, compile_plan, median};
 
     #[test]
     fn median_odd_samples_returns_middle_duration() {
