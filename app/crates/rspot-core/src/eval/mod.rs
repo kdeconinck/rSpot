@@ -17,6 +17,7 @@ mod join_exemption;
 mod match_step;
 mod parse_report;
 mod parse_trace;
+mod require_any;
 mod rule_match;
 mod suppression;
 mod unique;
@@ -36,6 +37,7 @@ pub use join::evaluate_joins;
 pub use match_step::MatchedStep;
 pub use parse_report::ParseReport;
 pub use parse_trace::{ParseTrace, TracedFactMatch, TracedRuleMatch, parse_source_trace};
+pub use require_any::evaluate_require_any;
 pub use rule_match::RuleMatch;
 pub(crate) use suppression::filter_file_suppressions;
 pub use suppression::{

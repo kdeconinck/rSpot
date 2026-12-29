@@ -161,6 +161,9 @@ fn collect_rule_tags(suite: &CompiledSuite) -> BTreeMap<Symbol, Vec<String>> {
     for rule in &suite.queries {
         record(rule.id, &rule.tags);
     }
+    for rule in &suite.require_any {
+        record(rule.id, &rule.tags);
+    }
 
     map
 }
@@ -188,6 +191,8 @@ mod tests {
         let joins = lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).unwrap();
         let groups = lower_group_rules_with_derived(&ast.group_rules, &plans, &derives, &mut interner).unwrap();
         let queries = lower_query_rules(&ast.query_rules, &plans, &derives, &mut interner).unwrap();
+        let require_any =
+            rspot_core::lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner).unwrap();
 
         CompiledSuite {
             plans,
@@ -196,6 +201,7 @@ mod tests {
             joins,
             groups,
             queries,
+            require_any,
             interner,
         }
     }
@@ -214,8 +220,10 @@ mod tests {
         Diagnostic {
             rule_id,
             severity,
-            source,
-            span: Span::new(0, 1),
+            location: Some(rspot_core::DiagnosticLocation {
+                source,
+                span: Span::new(0, 1),
+            }),
             message: "m".to_string(),
             why: None,
         }

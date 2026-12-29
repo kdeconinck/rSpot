@@ -7,6 +7,6 @@ mod entry;
 mod format;
 mod severity;
 
-pub use entry::Diagnostic;
+pub use entry::{Diagnostic, DiagnosticLocation};
 pub use format::format_diagnostic;
 pub use severity::Severity;

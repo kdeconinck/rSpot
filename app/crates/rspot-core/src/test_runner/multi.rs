@@ -8,9 +8,10 @@ use std::collections::BTreeMap;
 use super::run::check_expect;
 use super::{TestOutcome, TestResult};
 use crate::{
-    CrossEvalPlan, DerivedRule, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule, SourcePlan,
-    SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_groups, evaluate_joins,
-    evaluate_queries, evaluate_source, evaluate_unique, extract_facts, filter_suppressed_diagnostics,
+    CrossEvalPlan, DerivedRule, FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule, RequireAnyRule,
+    SourcePlan, SourceTable, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_derives, evaluate_groups,
+    evaluate_joins, evaluate_queries, evaluate_require_any, evaluate_source, evaluate_unique, extract_facts,
+    filter_suppressed_diagnostics,
 };
 
 /// Cross-source rules evaluated after all sources finish extracting facts in a multi-file test.
@@ -30,6 +31,9 @@ pub struct CrossSourceRules<'a> {
 
     /// Lowered top-level `for each` query rules.
     pub queries: &'a [QueryRule],
+
+    /// Lowered top-level `require any <Source>.<Fact>` rules.
+    pub require_any: &'a [RequireAnyRule],
 }
 
 /// Executes each multi-file test in `tests` against all `plans`, `joins`, and `groups` in memory.
@@ -46,6 +50,7 @@ pub fn run_multi_tests(
         joins,
         groups,
         queries: &[],
+        require_any: &[],
     };
     run_multi_tests_with_rules(plans, rules, tests, interner)
 }
@@ -91,7 +96,8 @@ fn evaluate_multi_outcome(
         || !rules.derives.is_empty()
         || !rules.joins.is_empty()
         || !rules.groups.is_empty()
-        || !rules.queries.is_empty();
+        || !rules.queries.is_empty()
+        || !rules.require_any.is_empty();
 
     for plan in plans {
         let source_name = interner.resolve(plan.name).to_string();
@@ -182,6 +188,10 @@ fn evaluate_multi_outcome(
         }
     }
 
+    if !rules.require_any.is_empty() {
+        diagnostics.extend(evaluate_require_any(rules.require_any, &facts_by_source));
+    }
+
     if !errors.is_empty() {
         let formatted = errors
             .iter()
@@ -194,11 +204,10 @@ fn evaluate_multi_outcome(
     filter_suppressed_diagnostics(&mut diagnostics, plans, &sources, interner);
 
     diagnostics.sort_by(|a, b| {
-        sources
-            .get(a.source)
-            .path()
-            .cmp(sources.get(b.source).path())
-            .then_with(|| a.span.start.cmp(&b.span.start))
+        let key_a = a.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+        let key_b = b.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+        key_a
+            .cmp(&key_b)
             .then_with(|| interner.resolve(a.rule_id).cmp(interner.resolve(b.rule_id)))
     });
 
@@ -458,6 +467,7 @@ test "Flags route whose handler targets an unknown service" {
             joins: &joins,
             groups: &groups,
             queries: &queries,
+            require_any: &[],
         };
 
         // Act.
@@ -507,6 +517,7 @@ test "Flags route missing doc via cross-fact computed field" {
             joins: &[],
             groups: &[],
             queries: &[],
+            require_any: &[],
         };
 
         // Act.

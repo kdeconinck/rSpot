@@ -85,9 +85,32 @@ fn count(diagnostics: &[Diagnostic], severity: Severity) -> String {
 }
 
 fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner) -> String {
-    let file = sources.get(diagnostic.source);
-    let start = file.position(diagnostic.span.start);
-    let end = file.position(diagnostic.span.end);
+    let (path, span, start_line, start_col, end_line, end_col) = match diagnostic.location {
+        Some(loc) => {
+            let file = sources.get(loc.source);
+            let start = file.position(loc.span.start);
+            let end = file.position(loc.span.end);
+            (
+                string(file.path()),
+                object(&[
+                    ("start", loc.span.start.to_string()),
+                    ("end", loc.span.end.to_string()),
+                ]),
+                start.line.to_string(),
+                start.column.to_string(),
+                end.line.to_string(),
+                end.column.to_string(),
+            )
+        }
+        None => (
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+        ),
+    };
     object(&[
         ("ruleId", string(interner.resolve(diagnostic.rule_id))),
         (
@@ -97,18 +120,12 @@ fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &In
                 severity => level(severity),
             }),
         ),
-        ("path", string(file.path())),
-        (
-            "span",
-            object(&[
-                ("start", diagnostic.span.start.to_string()),
-                ("end", diagnostic.span.end.to_string()),
-            ]),
-        ),
-        ("startLine", start.line.to_string()),
-        ("startColumn", start.column.to_string()),
-        ("endLine", end.line.to_string()),
-        ("endColumn", end.column.to_string()),
+        ("path", path),
+        ("span", span),
+        ("startLine", start_line),
+        ("startColumn", start_col),
+        ("endLine", end_line),
+        ("endColumn", end_col),
         ("message", string(&diagnostic.message)),
         (
             "why",

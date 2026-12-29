@@ -69,6 +69,7 @@ For each rule, cover the cases that define its boundary:
 
 Use one `expect` per test block. Prefer separate tests over a large mixed snippet that could fail for unrelated
 reasons. `expect none` checks that all active rules stay quiet on that snippet, making it a useful regression check.
+For repository-level `require any` rules (which have no file or line), write `expect RULE` without `at <line>`.
 
 ## Diagnose a failed test
 

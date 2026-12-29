@@ -14,8 +14,9 @@ use std::path::Path;
 
 use rspot_core::{
     CrossEvalPlan, DefinitionAst, DerivedRule, ErrorOrigin, GroupRule, Interner, JoinRule, LineMap, LocatedLowerError,
-    QueryRule, SourcePlan, Span, lower_cross_fact_plan_located, lower_derived_rules_located,
-    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_source,
+    QueryRule, RequireAnyRule, SourcePlan, Span, lower_cross_fact_plan_located, lower_derived_rules_located,
+    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_require_any_rules,
+    lower_source,
 };
 
 use imports::{DefinitionFile, load_files};
@@ -54,6 +55,8 @@ pub struct CompiledSuite {
     pub groups: Vec<GroupRule>,
     /// Lowered top-level `for each` query rules over extracted and derived facts.
     pub queries: Vec<QueryRule>,
+    /// Lowered top-level `require any <Source>.<Fact>` rules.
+    pub require_any: Vec<RequireAnyRule>,
     /// Owning symbol interner shared across all plans and joins.
     pub interner: Interner,
 }
@@ -138,6 +141,7 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
     let mut joins = Vec::new();
     let mut groups = Vec::new();
     let mut queries = Vec::new();
+    let mut require_any = Vec::new();
     for file in files {
         let rules = lower_join_rules_with_derived(&file.ast.join_rules, &plans, &derives, &mut interner)
             .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
@@ -148,6 +152,9 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
         let query_rules = lower_query_rules(&file.ast.query_rules, &plans, &derives, &mut interner)
             .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
         queries.extend(query_rules);
+        let req_rules = lower_require_any_rules(&file.ast.require_any_rules, &plans, &derives, &mut interner)
+            .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+        require_any.extend(req_rules);
     }
     Ok(CompiledSuite {
         plans,
@@ -156,6 +163,7 @@ fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, String> {
         joins,
         groups,
         queries,
+        require_any,
         interner,
     })
 }
@@ -178,6 +186,7 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
         join_rules: Vec::new(),
         group_rules: Vec::new(),
         query_rules: Vec::new(),
+        require_any_rules: Vec::new(),
         tests: Vec::new(),
         multi_tests: Vec::new(),
     };
@@ -194,6 +203,7 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
         ast.join_rules.extend(local.join_rules);
         ast.group_rules.extend(local.group_rules);
         ast.query_rules.extend(local.query_rules);
+        ast.require_any_rules.extend(local.require_any_rules);
         ast.tests.extend(local.tests);
         ast.multi_tests.extend(local.multi_tests);
     }

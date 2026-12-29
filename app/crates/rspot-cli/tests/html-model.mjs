@@ -247,9 +247,18 @@ test("group_findings_file_uses_primary_location_only", () => {
   assert.deepEqual(groups, [{ label: "src/a #é.txt", findings }]);
 });
 
-test("group_findings_file_retains_results_without_locations", () => {
+test("group_findings_file_retains_rspot_results_without_locations_under_repository", () => {
   // Arrange.
   const findings = readSarif(report([result({ locations: [] })]), "one");
+  // Act.
+  const groups = groupFindings(findings, "file");
+  // Assert.
+  assert.deepEqual(groups, [{ label: "Repository", findings }]);
+});
+
+test("group_findings_file_retains_external_results_without_locations", () => {
+  // Arrange.
+  const findings = readSarif(report([result({ locations: [] })], "Other scanner"), "one");
   // Act.
   const groups = groupFindings(findings, "file");
   // Assert.

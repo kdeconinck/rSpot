@@ -29,11 +29,7 @@ fn annotation(
     interner: &Interner,
     path_prefix: Option<&str>,
 ) -> String {
-    let file = sources.get(diagnostic.source);
-    let start = file.position(diagnostic.span.start);
-    let end = file.position(diagnostic.span.end);
     let level = command_level(diagnostic.severity);
-    let path = escape_property(&prefixed_path(path_prefix, file.path()));
     let title = escape_property(interner.resolve(diagnostic.rule_id));
     let message = match &diagnostic.why {
         Some(why) => format!("{}\n{why}", diagnostic.message),
@@ -41,7 +37,19 @@ fn annotation(
     };
     let text = escape_data(&message);
 
-    format!("::{level} file={path},line={},endLine={},title={title}::{text}", start.line, end.line)
+    match diagnostic.location {
+        Some(loc) => {
+            let file = sources.get(loc.source);
+            let start = file.position(loc.span.start);
+            let end = file.position(loc.span.end);
+            let path = escape_property(&prefixed_path(path_prefix, file.path()));
+            format!(
+                "::{level} file={path},line={},endLine={},title={title}::{text}",
+                start.line, end.line
+            )
+        }
+        None => format!("::{level} title={title}::{text}"),
+    }
 }
 
 fn command_level(severity: Severity) -> &'static str {

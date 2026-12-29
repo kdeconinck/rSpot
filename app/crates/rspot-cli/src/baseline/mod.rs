@@ -121,10 +121,14 @@ impl Baseline {
 }
 
 fn diagnostic_key(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner) -> (String, String, String) {
-    let file = sources.get(diagnostic.source);
-    let path = file.path().to_string();
     let rule_id = interner.resolve(diagnostic.rule_id).to_string();
-    let snippet = diagnostic.span.slice(file.text());
+    let (path, snippet) = match diagnostic.location {
+        Some(loc) => {
+            let file = sources.get(loc.source);
+            (file.path().to_string(), loc.span.slice(file.text()))
+        }
+        None => (String::new(), ""),
+    };
     let fingerprint = fingerprint_finding(&rule_id, snippet, &diagnostic.message);
 
     (path, rule_id, fingerprint)

@@ -29,8 +29,10 @@ fn make_diag(
     Diagnostic {
         rule_id: interner.intern(rule),
         severity: Severity::Error,
-        source: file.id(),
-        span: Span::new(start as u32, end as u32),
+        location: Some(rspot_core::DiagnosticLocation {
+            source: file.id(),
+            span: Span::new(start as u32, end as u32),
+        }),
         message: message.to_string(),
         why: None,
     }
@@ -120,7 +122,8 @@ fn filter_diagnostics_reports_extra_duplicate_beyond_baseline_count() {
     // Assert.
     assert_eq!(removed, 2);
     assert_eq!(current.len(), 1);
-    assert_eq!(sources.get(current[0].source).position(current[0].span.start).line, 3);
+    let loc = current[0].location.unwrap();
+    assert_eq!(sources.get(loc.source).position(loc.span.start).line, 3);
 }
 
 #[test]

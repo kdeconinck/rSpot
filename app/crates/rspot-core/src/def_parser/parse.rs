@@ -8,7 +8,8 @@ use super::{
     BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefinitionAst,
     DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst,
     InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
-    PatternItemAst, QuantifierKind, QueryRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst, TestAst,
+    PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
+    TestAst,
     TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
 };
 use crate::{DefToken, DefTokenKind, Severity, Span, lex_definition};
@@ -30,6 +31,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     let mut join_rules = Vec::new();
     let mut group_rules = Vec::new();
     let mut query_rules = Vec::new();
+    let mut require_any_rules = Vec::new();
     let mut tests = Vec::new();
     let mut multi_tests = Vec::new();
 
@@ -47,6 +49,8 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
                     group_rules.push(parser.parse_group_rule()?);
                 } else if parser.peek_at_is_keyword(2, "for") {
                     query_rules.push(parser.parse_query_rule()?);
+                } else if parser.peek_at_is_keyword(2, "require") && parser.peek_at_is_keyword(3, "any") {
+                    require_any_rules.push(parser.parse_require_any_rule()?);
                 } else {
                     join_rules.push(parser.parse_join_rule()?);
                 }
@@ -73,6 +77,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
         join_rules,
         group_rules,
         query_rules,
+        require_any_rules,
         tests,
         multi_tests,
     })
@@ -649,6 +654,26 @@ impl<'a> Parser<'a> {
         };
 
         Ok(DerivedKeyPairAst { left, right })
+    }
+
+    fn parse_require_any_rule(&mut self) -> Result<RequireAnyRuleAst, DefParseError> {
+        let severity = self.parse_severity()?;
+        let id_token = self.expect_kind(DefTokenKind::Ident, "a rule identifier")?;
+        self.expect_keyword("require")?;
+        self.expect_keyword("any")?;
+        let target = self.parse_fact_ref()?;
+        let (message, why) = self.parse_message_and_why()?;
+        let tags = self.parse_optional_tags()?;
+
+        Ok(RequireAnyRuleAst {
+            severity,
+            id: id_token.span.slice(self.source).to_string(),
+            id_span: id_token.span,
+            target,
+            message,
+            why,
+            tags,
+        })
     }
 
     fn parse_query_rule(&mut self) -> Result<QueryRuleAst, DefParseError> {
@@ -1855,6 +1880,13 @@ impl<'a> Parser<'a> {
 
         if target_text == "none" {
             return Ok(TestExpectAst::None);
+        }
+
+        if !self.peek_is_keyword("at") {
+            return Ok(TestExpectAst::Rule {
+                rule_id: target_text.to_string(),
+                rule_span: target.span,
+            });
         }
 
         self.expect_keyword("at")?;

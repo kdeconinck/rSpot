@@ -251,6 +251,18 @@ fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut Comma
         );
         root = root.child(attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color));
     }
+    for rule in &ctx.suite.require_any {
+        let name = ctx.suite.interner.resolve(rule.id);
+        let label = format!(
+            "{}  {}  require any {}.{}{}",
+            severity_badge(rule.severity, ctx.color),
+            name,
+            rule.source,
+            rule.fact,
+            format_tags(&rule.tags)
+        );
+        root = root.child(attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color));
+    }
 
     let _ = writeln!(io.stdout, "{}\n", root.render());
 }
@@ -274,6 +286,7 @@ fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
     suite.joins.iter().for_each(|rule| count_sev(rule.severity));
     suite.groups.iter().for_each(|rule| count_sev(rule.severity));
     suite.queries.iter().for_each(|rule| count_sev(rule.severity));
+    suite.require_any.iter().for_each(|rule| count_sev(rule.severity));
     let total_rules = errors + warnings + infos;
 
     let mut parts = vec![plural(sources, "source", "sources")];
@@ -291,6 +304,7 @@ fn has_cross_phase_rules(suite: &CompiledSuite) -> bool {
     !suite.joins.is_empty()
         || !suite.groups.is_empty()
         || !suite.queries.is_empty()
+        || !suite.require_any.is_empty()
         || suite
             .plans
             .iter()

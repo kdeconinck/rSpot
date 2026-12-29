@@ -52,8 +52,10 @@ fn evaluate_forbid_with_context(
         .map(|matched| Diagnostic {
             rule_id: matched.rule_id,
             severity: matched.severity,
-            source: file.id(),
-            span: matched.span,
+            location: Some(crate::DiagnosticLocation {
+                source: file.id(),
+                span: matched.span,
+            }),
             message: rule.message.render(&matched.captures, file.text()),
             why: rule.why.as_ref().map(|tpl| tpl.render(&matched.captures, file.text())),
         })
@@ -138,7 +140,7 @@ pub fn evaluate_source_with_facts(
         return Err(errors);
     }
 
-    diagnostics.sort_by_key(|diag| diag.span.start);
+    diagnostics.sort_by_key(|diag| diag.location.map(|loc| loc.span.start));
 
     Ok(SourceEval {
         diagnostics,
@@ -196,8 +198,10 @@ fn evaluate_fact_rule(
         diagnostics.push(Diagnostic {
             rule_id: rule.id,
             severity: rule.severity,
-            source: file.id(),
-            span: fact.span,
+            location: Some(crate::DiagnosticLocation {
+                source: file.id(),
+                span: fact.span,
+            }),
             message: rule.message.render_values(&values),
             why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
         });
@@ -1138,7 +1142,7 @@ mod tests {
         let diagnostics = evaluate_forbid(&rule, sources.get(id), &stream).unwrap();
 
         // Assert.
-        let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.span).collect();
+        let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.location.unwrap().span).collect();
 
         assert_eq!(spans, vec![Span::new(0, 4), Span::new(8, 12)]);
     }
@@ -1178,7 +1182,7 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
-        let pos = file.position(diagnostics[0].span.start);
+        let pos = file.position(diagnostics[0].location.unwrap().span.start);
 
         assert_eq!(pos, LineCol { line: 2, column: 3 });
     }
@@ -1242,7 +1246,7 @@ source txt from "*.txt" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 11));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 11));
     }
 
     #[test]
@@ -1256,7 +1260,7 @@ source txt from "*.txt" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 16));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 16));
     }
 
     #[test]
@@ -1329,7 +1333,7 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
-        let pos = file.position(diagnostics[0].span.start);
+        let pos = file.position(diagnostics[0].location.unwrap().span.start);
 
         assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 3, column: 1 }));
     }
@@ -1353,7 +1357,7 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
-        let pos = file.position(diagnostics[0].span.start);
+        let pos = file.position(diagnostics[0].location.unwrap().span.start);
 
         assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 3, column: 1 }));
     }
@@ -1377,7 +1381,7 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
-        let pos = file.position(diagnostics[0].span.start);
+        let pos = file.position(diagnostics[0].location.unwrap().span.start);
 
         assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 2, column: 12 }));
     }
@@ -1393,7 +1397,7 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 17));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 17));
     }
 
     #[test]
@@ -1407,7 +1411,7 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 7));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 7));
     }
 
     #[test]
@@ -1421,7 +1425,7 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(4, 6));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(4, 6));
     }
 
     #[test]
@@ -1442,7 +1446,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(1, 9));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(1, 9));
     }
 
     #[test]
@@ -1456,7 +1460,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 5));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 5));
     }
 
     #[test]
@@ -1470,7 +1474,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.span).collect();
+        let spans: Vec<Span> = diagnostics.iter().map(|diag| diag.location.unwrap().span).collect();
 
         assert_eq!(spans, vec![Span::new(0, 8), Span::new(10, 12)]);
     }
@@ -1486,7 +1490,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 5));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 5));
     }
 
     #[test]
@@ -1500,7 +1504,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 5));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 5));
     }
 
     #[test]
@@ -1514,7 +1518,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 1));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 1));
     }
 
     #[test]
@@ -1559,7 +1563,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 11));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 11));
     }
 
     #[test]
@@ -1650,10 +1654,10 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
-        let pos = file.position(diagnostics[0].span.start);
+        let pos = file.position(diagnostics[0].location.unwrap().span.start);
 
         assert_eq!(
-            (diagnostics.len(), pos, diagnostics[0].span.slice(file.text())),
+            (diagnostics.len(), pos, diagnostics[0].location.unwrap().span.slice(file.text())),
             (1, LineCol { line: 3, column: 3 }, "reason = \"   \"")
         );
     }
@@ -1757,7 +1761,7 @@ source cs from "**/*.cs" {
         let diagnostics = evaluate_source(&plan, file).unwrap();
 
         // Assert.
-        let pos = file.position(diagnostics[0].span.start);
+        let pos = file.position(diagnostics[0].location.unwrap().span.start);
 
         assert_eq!((diagnostics.len(), pos), (1, LineCol { line: 3, column: 1 }));
     }
@@ -2555,7 +2559,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(4, 7));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(4, 7));
     }
 
     #[test]
@@ -2577,7 +2581,7 @@ source x from "*.x" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
         // Assert.
-        assert_eq!(diagnostics[0].span, Span::new(0, 7));
+        assert_eq!(diagnostics[0].location.unwrap().span, Span::new(0, 7));
     }
 
     #[test]
@@ -3155,7 +3159,7 @@ source Rego from "*.rego" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3179,7 +3183,7 @@ source s from "*.s" {
 
         // Act.
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
-        let spans: Vec<Span> = diagnostics.iter().map(|d| d.span).collect();
+        let spans: Vec<Span> = diagnostics.iter().map(|d| d.location.unwrap().span).collect();
 
         // Assert.
         assert_eq!(spans, vec![Span::new(20, 25)]);
@@ -3202,7 +3206,7 @@ source s from "*.s" {
 
         // Act.
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
-        let spans: Vec<Span> = diagnostics.iter().map(|d| d.span).collect();
+        let spans: Vec<Span> = diagnostics.iter().map(|d| d.location.unwrap().span).collect();
 
         // Assert.
         assert_eq!(spans, vec![Span::new(0, 1), Span::new(2, 3)]);
@@ -3228,7 +3232,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3254,7 +3258,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3303,7 +3307,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3329,7 +3333,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let slices: Vec<&str> = diagnostics
             .iter()
-            .map(|d| d.span.slice(sources.get(id).text()))
+            .map(|d| d.location.unwrap().span.slice(sources.get(id).text()))
             .collect();
 
         // Assert.
@@ -3355,7 +3359,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3382,7 +3386,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3408,7 +3412,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3440,7 +3444,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3472,7 +3476,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3505,7 +3509,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3559,7 +3563,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3592,7 +3596,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3621,7 +3625,7 @@ source s from "*.s" {
         let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
         let lines: Vec<u32> = diagnostics
             .iter()
-            .map(|d| sources.get(id).position(d.span.start).line)
+            .map(|d| sources.get(id).position(d.location.unwrap().span.start).line)
             .collect();
 
         // Assert.
@@ -3799,7 +3803,7 @@ source x from "*.x" {
         assert_eq!(
             diagnostics
                 .iter()
-                .map(|d| d.span.slice(sources.get(id).text()))
+                .map(|d| d.location.unwrap().span.slice(sources.get(id).text()))
                 .collect::<Vec<_>>(),
             vec!["(y)"]
         );

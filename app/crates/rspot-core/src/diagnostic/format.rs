@@ -7,10 +7,13 @@
 use super::Diagnostic;
 use crate::SourceTable;
 
-/// Formats `diagnostic` as `[Severity]: path@line:col - message`.
+/// Formats `diagnostic` as `[Severity]: path@line:col - message` (or `Repository` when unlocated).
 pub fn format_diagnostic(diagnostic: &Diagnostic, sources: &SourceTable) -> String {
-    let file = sources.get(diagnostic.source);
-    let pos = file.position(diagnostic.span.start);
+    let Some(location) = diagnostic.location else {
+        return format!("[{}]: Repository - {}", diagnostic.severity, diagnostic.message);
+    };
+    let file = sources.get(location.source);
+    let pos = file.position(location.span.start);
 
     format!(
         "[{}]: {}@{}:{} - {}",
@@ -35,8 +38,10 @@ mod tests {
         let diagnostic = Diagnostic {
             rule_id,
             severity,
-            source,
-            span: Span::new(5, 9),
+            location: Some(crate::DiagnosticLocation {
+                source,
+                span: Span::new(5, 9),
+            }),
             message: message.to_string(),
             why: None,
         };

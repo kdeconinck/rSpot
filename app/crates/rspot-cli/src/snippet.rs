@@ -8,9 +8,12 @@ use rspot_core::{Diagnostic, Severity, SourceFile, Span};
 
 /// Renders affected source lines, exclusive-span underlines, and an optional explanation.
 pub fn format_snippet(diagnostic: &Diagnostic, file: &SourceFile, color: bool) -> String {
+    let Some(location) = diagnostic.location else {
+        return String::new();
+    };
     let text = file.text();
-    let start = diagnostic.span.start as usize;
-    let end = diagnostic.span.end as usize;
+    let start = location.span.start as usize;
+    let end = location.span.end as usize;
     let line_start = text[..start].rfind('\n').map_or(0, |offset| offset + 1);
     let last = if end > start { end - 1 } else { start };
     // Search bytes because the last included byte can be inside a UTF-8 character.
@@ -18,7 +21,7 @@ pub fn format_snippet(diagnostic: &Diagnostic, file: &SourceFile, color: bool) -
         .iter()
         .position(|byte| *byte == b'\n')
         .map_or(text.len(), |offset| last + offset);
-    let first_line = file.position(diagnostic.span.start).line;
+    let first_line = file.position(location.span.start).line;
     let lines: Vec<_> = text[line_start..line_end].split('\n').collect();
     let gutter_width = (first_line as usize + lines.len() - 1).to_string().len();
     let mut offset = line_start;
@@ -97,8 +100,7 @@ mod tests {
         let diagnostic = Diagnostic {
             rule_id: Symbol(0),
             severity: Severity::Error,
-            source,
-            span,
+            location: Some(rspot_core::DiagnosticLocation { source, span }),
             message: "Remove TODO.".into(),
             why: None,
         };
@@ -112,7 +114,7 @@ mod tests {
         let (sources, diagnostic) = fixture("ok\n  TODO later\nend", Span::new(5, 9));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "2 |   TODO later\n  |   ^^^^");
@@ -124,7 +126,7 @@ mod tests {
         let (sources, diagnostic) = fixture("ignored\na b\nc d\nignored", Span::new(10, 13));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "2 | a b\n  |   ^\n3 | c d\n  | ^");
@@ -136,7 +138,7 @@ mod tests {
         let (sources, diagnostic) = fixture("TODO\nend", Span::new(0, 5));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "1 | TODO\n  | ^^^^");
@@ -148,7 +150,7 @@ mod tests {
         let (sources, diagnostic) = fixture("ok\r\nTODO\r\n", Span::new(4, 8));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "2 | TODO\n  | ^^^^");
@@ -160,7 +162,7 @@ mod tests {
         let (sources, diagnostic) = fixture("é café", Span::new(3, 8));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "1 | é café\n  |   ^^^^");
@@ -172,7 +174,7 @@ mod tests {
         let (sources, diagnostic) = fixture("a\tTODO\t", Span::new(2, 7));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "1 | a   TODO    \n  |     ^^^^^^^^");
@@ -184,7 +186,7 @@ mod tests {
         let (sources, diagnostic) = fixture("", Span::new(0, 0));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "1 | \n  | ^");
@@ -196,7 +198,7 @@ mod tests {
         let (sources, diagnostic) = fixture("ok", Span::new(2, 2));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "1 | ok\n  |   ^");
@@ -208,7 +210,7 @@ mod tests {
         let (sources, diagnostic) = fixture("ok\n", Span::new(3, 3));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "2 | \n  | ^");
@@ -220,7 +222,7 @@ mod tests {
         let (sources, diagnostic) = fixture("\n\n\n\n\n\n\n\na\nb", Span::new(8, 11));
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, " 9 | a\n   | ^\n10 | b\n   | ^");
@@ -233,7 +235,7 @@ mod tests {
         diagnostic.why = Some("Finish the work.".into());
 
         // Act.
-        let output = format_snippet(&diagnostic, sources.get(diagnostic.source), false);
+        let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), false);
 
         // Assert.
         assert_eq!(output, "1 | TODO\n  | ^^^^\nwhy: Finish the work.");
@@ -250,7 +252,7 @@ mod tests {
             diagnostic.severity = severity;
 
             // Act.
-            let output = format_snippet(&diagnostic, sources.get(diagnostic.source), true);
+            let output = format_snippet(&diagnostic, sources.get(diagnostic.location.unwrap().source), true);
 
             // Assert.
             assert_eq!(

@@ -1583,3 +1583,102 @@ source Docs from "**/*.md" {
             && github_out.contains("::error file=empty.md,line=1,endLine=1,title=EMPTY_DOC::Empty doc 'empty.md'.")
     );
 }
+
+#[test]
+fn analyze_require_any_renders_repository_findings_in_all_formats() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_require_any_formats");
+    ws.write(
+        "rules.rspot",
+        r#"
+source License from "**/LICENSE" {
+  fact File per file
+}
+error MISSING_LICENSE
+  require any License.File
+  message "The repository has no LICENSE file."
+  why "Include a license."
+  tags "compliance"
+"#,
+    );
+    ws.write("README.md", "hello\n");
+
+    // Act.
+    let text = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--no-color", "--show-snippets"]);
+    let diag_text = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--no-color", "--group-by", "diagnostic"]);
+    let json = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "json"]);
+    let sarif = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "sarif"]);
+    let html = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "html"]);
+    let github = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "github"]);
+
+    let text_out = String::from_utf8(text.stdout).unwrap();
+    let diag_out = String::from_utf8(diag_text.stdout).unwrap();
+    let json_out = String::from_utf8(json.stdout).unwrap();
+    let sarif_out = String::from_utf8(sarif.stdout).unwrap();
+    let html_out = String::from_utf8(html.stdout).unwrap();
+    let github_out = String::from_utf8(github.stdout).unwrap();
+
+    // Assert.
+    assert!(text.status.code() == Some(1) && text_out.contains("Repository (1)"));
+    assert!(
+        diag_text.status.code() == Some(1) && diag_out.contains("Repository - The repository has no LICENSE file.")
+    );
+    assert!(
+        json.status.code() == Some(1)
+            && json_out.contains(r#""path": null"#)
+            && json_out.contains(r#""span": null"#)
+            && json_out.contains(r#""startLine": null"#)
+    );
+    assert!(sarif.status.code() == Some(1) && !sarif_out.contains(r#""locations""#));
+    assert!(html.status.code() == Some(1) && html_out.contains("Repository"));
+    assert!(
+        github.status.code() == Some(1)
+            && github_out
+                .contains("::error title=MISSING_LICENSE::The repository has no LICENSE file.%0AInclude a license.")
+            && !github_out.contains("file=")
+    );
+}
+
+#[test]
+fn analyze_require_any_supports_empty_file_baseline_and_filters() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_require_any_baseline");
+    ws.write(
+        "rules.rspot",
+        r#"
+source License from "**/LICENSE" {
+  fact File per file
+}
+error MISSING_LICENSE
+  require any License.File
+  message "No LICENSE."
+  tags "compliance"
+"#,
+    );
+    ws.write("notes.txt", "hi\n");
+    let baseline = ws.root.join("baseline.json");
+    let baseline_str = baseline.to_string_lossy().to_string();
+
+    // Act.
+    let write_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--write-baseline", &baseline_str]);
+    let base_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--baseline", &baseline_str]);
+    let ignore_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--ignore", "tag:compliance"]);
+    let select_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--select", "tag:compliance"]);
+    ws.write("LICENSE", "");
+    let present_out = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+
+    // Assert.
+    assert!(write_out.status.code() == Some(0) && baseline.is_file());
+    assert!(
+        base_out.status.code() == Some(0)
+            && String::from_utf8(base_out.stdout).unwrap().contains("1 baselined")
+    );
+    assert!(ignore_out.status.code() == Some(0));
+    assert!(select_out.status.code() == Some(1));
+    assert!(
+        present_out.status.code() == Some(0)
+            && String::from_utf8(present_out.stdout)
+                .unwrap()
+                .contains("0 error(s), 0 warning(s), 0 info")
+    );
+}

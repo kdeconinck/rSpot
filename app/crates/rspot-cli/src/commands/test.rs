@@ -48,6 +48,7 @@ impl Command for TestCommand {
                 joins: &suite.joins,
                 groups: &suite.groups,
                 queries: &suite.queries,
+                require_any: &suite.require_any,
             };
             results.extend(run_multi_tests_with_rules(
                 &suite.plans,

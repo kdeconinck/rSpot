@@ -11,11 +11,14 @@ use rspot_core::{Diagnostic, FactInstance, Severity, SourceEval, SourceFile, Spa
 pub(super) fn encode(key: &str, result: &SourceEval) -> Vec<u8> {
     let mut fields = vec![key.to_string(), result.diagnostics.len().to_string()];
     for diagnostic in &result.diagnostics {
+        let Some(location) = diagnostic.location else {
+            continue;
+        };
         fields.extend([
             diagnostic.rule_id.0.to_string(),
             diagnostic.severity.to_string(),
-            diagnostic.span.start.to_string(),
-            diagnostic.span.end.to_string(),
+            location.span.start.to_string(),
+            location.span.end.to_string(),
             diagnostic.message.clone(),
             diagnostic.why.is_some().to_string(),
             diagnostic.why.clone().unwrap_or_default(),
@@ -87,8 +90,10 @@ fn read_diagnostic(reader: &mut Reader<'_>, file: &SourceFile, symbols: usize) -
     Some(Diagnostic {
         rule_id,
         severity,
-        source: file.id(),
-        span,
+        location: Some(rspot_core::DiagnosticLocation {
+            source: file.id(),
+            span,
+        }),
         message,
         why: has_why.then_some(why),
     })

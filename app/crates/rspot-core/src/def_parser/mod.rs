@@ -23,6 +23,7 @@ mod pattern_item_ast;
 #[cfg(test)]
 mod preset_tests;
 mod presets;
+mod require_any_rule_ast;
 mod rule_ast;
 mod source_ast;
 mod string_spec_ast;
@@ -43,6 +44,7 @@ pub use interp_spec_ast::InterpSpecAst;
 pub use join_rule_ast::{FactRefAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst};
 pub use multi_test_ast::{MultiTestAst, TestFileAst};
 pub use parse::{parse_definition, parse_definition_file};
+pub use require_any_rule_ast::RequireAnyRuleAst;
 pub use pattern_decl_ast::PatternDeclAst;
 pub use pattern_item_ast::{BuiltinToken, PatternItemAst};
 pub use rule_ast::{LiteralAst, RuleAst};

@@ -478,11 +478,10 @@ fn walk_dir(root: &Path, current: &Path, suite: &CompiledSuite, out: &mut Vec<Pa
 
 fn sort_diagnostics(diagnostics: &mut [Diagnostic], sources: &SourceTable, interner: &Interner) {
     diagnostics.sort_by(|a, b| {
-        sources
-            .get(a.source)
-            .path()
-            .cmp(sources.get(b.source).path())
-            .then_with(|| a.span.start.cmp(&b.span.start))
+        let key_a = a.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+        let key_b = b.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+        key_a
+            .cmp(&key_b)
             .then_with(|| interner.resolve(a.rule_id).cmp(interner.resolve(b.rule_id)))
     });
 }

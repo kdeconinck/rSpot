@@ -99,11 +99,14 @@ pub(crate) fn filter_file_suppressions(
 
     let before = diagnostics.len();
     diagnostics.retain(|diagnostic| {
-        if diagnostic.source != file.id() {
+        let Some(location) = diagnostic.location else {
+            return true;
+        };
+        if location.source != file.id() {
             return true;
         }
 
-        let line = file.position(diagnostic.span.start).line;
+        let line = file.position(location.span.start).line;
         let rule_id = interner.resolve(diagnostic.rule_id);
 
         !suppressions
@@ -148,8 +151,11 @@ pub fn filter_suppressed_diagnostics_detailed(
     let mut by_source: BTreeMap<SourceId, Vec<Suppression>> = BTreeMap::new();
 
     for diagnostic in diagnostics.iter() {
-        by_source.entry(diagnostic.source).or_insert_with(|| {
-            let file = sources.get(diagnostic.source);
+        let Some(location) = diagnostic.location else {
+            continue;
+        };
+        by_source.entry(location.source).or_insert_with(|| {
+            let file = sources.get(location.source);
             let mut collected = Vec::new();
 
             for plan in plans.iter().filter(|plan| plan.matches_path(file.path())) {
@@ -169,18 +175,20 @@ pub fn filter_suppressed_diagnostics_detailed(
     let mut kept = Vec::with_capacity(diagnostics.len());
 
     for diagnostic in diagnostics.drain(..) {
-        let matched = by_source.get(&diagnostic.source).and_then(|suppressions| {
-            if suppressions.is_empty() {
-                return None;
-            }
+        let matched = diagnostic.location.and_then(|location| {
+            by_source.get(&location.source).and_then(|suppressions| {
+                if suppressions.is_empty() {
+                    return None;
+                }
 
-            let line = sources.get(diagnostic.source).position(diagnostic.span.start).line;
-            let rule_id = interner.resolve(diagnostic.rule_id);
+                let line = sources.get(location.source).position(location.span.start).line;
+                let rule_id = interner.resolve(diagnostic.rule_id);
 
-            suppressions
-                .iter()
-                .find(|sup| sup.line == line && sup.matches_rule(rule_id))
-                .cloned()
+                suppressions
+                    .iter()
+                    .find(|sup| sup.line == line && sup.matches_rule(rule_id))
+                    .cloned()
+            })
         });
 
         match matched {
@@ -662,24 +670,30 @@ source Code from "**/*.cs" {
             Diagnostic {
                 rule_id: interner.intern("NO_TODO"),
                 severity: Severity::Warn,
-                source: id,
-                span: Span::new(23, 27),
+                location: Some(crate::DiagnosticLocation {
+                    source: id,
+                    span: Span::new(23, 27),
+                }),
                 message: "m".to_string(),
                 why: None,
             },
             Diagnostic {
                 rule_id: interner.intern("NO_FIXME"),
                 severity: Severity::Warn,
-                source: id,
-                span: Span::new(28, 33),
+                location: Some(crate::DiagnosticLocation {
+                    source: id,
+                    span: Span::new(28, 33),
+                }),
                 message: "m".to_string(),
                 why: None,
             },
             Diagnostic {
                 rule_id: interner.intern("NO_TODO"),
                 severity: Severity::Warn,
-                source: id,
-                span: Span::new(34, 38),
+                location: Some(crate::DiagnosticLocation {
+                    source: id,
+                    span: Span::new(34, 38),
+                }),
                 message: "m".to_string(),
                 why: None,
             },
@@ -692,6 +706,12 @@ source Code from "**/*.cs" {
         assert_eq!(removed, 1);
         assert_eq!(diagnostics.len(), 2);
         assert_eq!(interner.resolve(diagnostics[0].rule_id), "NO_FIXME");
-        assert_eq!(sources.get(id).position(diagnostics[1].span.start).line, 3);
+        assert_eq!(
+            sources
+                .get(id)
+                .position(diagnostics[1].location.unwrap().span.start)
+                .line,
+            3
+        );
     }
 }

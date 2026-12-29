@@ -48,8 +48,9 @@ function findingCard(item) {
   heading.append(element("span", `badge ${item.level}`, item.level === "note" ? "note" : item.level),
     element("code", "rule", item.rule), element("span", "finding-message", item.message));
   const meta = element("span", "finding-meta");
+  const fallback = item.tool === "rSpot" ? "Repository" : "No physical location";
   meta.append(element("span", "tool-name", item.tool),
-    element("code", "path", item.locations[0] ? locationLabel(item.locations[0]) : "No physical location"));
+    element("code", "path", item.locations[0] ? locationLabel(item.locations[0]) : fallback));
   summary.append(heading, meta);
   card.append(summary);
   const detail = element("div", "finding-detail");

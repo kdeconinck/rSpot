@@ -57,8 +57,10 @@ pub fn evaluate_groups(
                 Ok(true) => diagnostics.push(Diagnostic {
                     rule_id: rule.id,
                     severity: rule.severity,
-                    source: group.representative.source_id,
-                    span: group.representative.span,
+                    location: Some(crate::DiagnosticLocation {
+                        source: group.representative.source_id,
+                        span: group.representative.span,
+                    }),
                     message: rule.message.render_values(&values),
                     why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
                 }),
@@ -261,7 +263,7 @@ warn PACKAGE_NO_ALLOW
         assert_eq!(
             (
                 diagnostics.len(),
-                sources.get(diagnostics[0].source).path(),
+                sources.get(diagnostics[0].location.unwrap().source).path(),
                 diagnostics[0].message.as_str()
             ),
             (1, "empty/a.policy", "Package 'empty' has no allow rule.")
@@ -298,7 +300,7 @@ warn TOO_MANY_ALLOWS
         assert_eq!(
             (
                 diagnostics.len(),
-                sources.get(diagnostics[0].source).path(),
+                sources.get(diagnostics[0].location.unwrap().source).path(),
                 diagnostics[0].message.as_str()
             ),
             (1, "auth/a.policy", "Directory 'auth' has 3 allow rules.")

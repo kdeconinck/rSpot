@@ -27,8 +27,7 @@ fn reports() -> (Vec<Diagnostic>, SourceTable, Interner) {
         .map(|(rule, severity, span, message, why)| Diagnostic {
             rule_id: interner.intern(rule),
             severity,
-            source,
-            span,
+            location: Some(rspot_core::DiagnosticLocation { source, span }),
             message: message.into(),
             why: why.map(String::from),
         })
@@ -257,8 +256,10 @@ fn format_github_special_characters_escapes_property_delimiters() {
     let diagnostics = [Diagnostic {
         rule_id: interner.intern("R:1,2%3\r\n"),
         severity: Severity::Error,
-        source,
-        span: Span::new(0, 4),
+        location: Some(rspot_core::DiagnosticLocation {
+            source,
+            span: Span::new(0, 4),
+        }),
         message: "msg".into(),
         why: None,
     }];
@@ -282,8 +283,10 @@ fn format_github_path_prefix_normalizes_separators() {
     let diagnostics = [Diagnostic {
         rule_id: interner.intern("WARN"),
         severity: Severity::Warn,
-        source,
-        span: Span::new(0, 4),
+        location: Some(rspot_core::DiagnosticLocation {
+            source,
+            span: Span::new(0, 4),
+        }),
         message: "msg".into(),
         why: None,
     }];

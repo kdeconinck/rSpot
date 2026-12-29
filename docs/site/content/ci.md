@@ -63,7 +63,9 @@ rspot analyze policies/rules.rspot . --group-by diagnostic --show-snippets
 
 JSON has `version: 1`, `diagnostics`, and `summary` (`files`, `errors`, `warnings`, `info`). Diagnostics contain
 `ruleId`, `severity`, `path`, `span` (`start`, `end`), `startLine`, `startColumn`, `endLine`, `endColumn`, `message`,
-and nullable `why`. Spans are zero-based UTF-8 byte ranges with exclusive ends. Lines and columns are one-based;
+and nullable `why`. Unlocated repository-level findings (`require any`) set all location fields to `null` in JSON,
+omit `locations` in SARIF, omit `file`/`line`/`endLine` in GitHub output, and appear under `Repository` in text and
+HTML reports. Spans are zero-based UTF-8 byte ranges with exclusive ends. Lines and columns are one-based;
 columns count Unicode characters. SARIF 2.1.0 (`$schema`, `version: "2.1.0"`, `tool.driver.{name,version}`,
 `columnKind: "unicodeCodePoints"`) uses the same positions, maps `info` to `note`, percent-encodes artifact URIs, and
 puts non-null explanations in `properties.why`. Text grouping affects text output only. `--show-snippets` does not
@@ -121,8 +123,9 @@ and follows the documentation and playground's light/dark appearance. Error find
 and exit `1`; configure your CI artifact upload to run after failed analysis if you want to retain it.
 
 Use the search field and severity/tool filters to explore findings. **Group by** defaults to **None**; choose
-**Diagnostic** to collect findings by tool and rule ID, or **File** to group by their primary file path. Results
-without a file appear under **No physical location**. Group headings count filtered findings across all pages;
+**Diagnostic** to collect findings by tool and rule ID, or **File** to group by their primary file path. Unlocated
+rSpot findings appear under **Repository**; external SARIF results without a file appear under
+**No physical location**. Group headings count filtered findings across all pages;
 large groups continue on the next page. Resetting filters preserves the selected grouping.
 
 Expand a finding to read its full message, rule explanation, physical locations, and source report names.

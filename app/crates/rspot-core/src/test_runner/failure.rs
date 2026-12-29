@@ -20,6 +20,33 @@ pub enum TestFailure {
         actual: Vec<String>,
     },
 
+    /// Test expected a repository-level rule without a line, but it did not fire.
+    MissingRule {
+        /// Expected rule identifier.
+        rule_id: String,
+
+        /// Formatted diagnostics that actually fired.
+        actual: Vec<String>,
+    },
+
+    /// Test expected a repository-level rule without a line, but it fired at line(s).
+    UnexpectedLine {
+        /// Expected rule identifier.
+        rule_id: String,
+
+        /// Actual 1-based line numbers where `rule_id` fired.
+        actual_lines: Vec<u32>,
+    },
+
+    /// Test expected only a repository-level rule, but additional diagnostics also fired.
+    ExtraRuleDiagnostics {
+        /// Expected rule identifier.
+        rule_id: String,
+
+        /// All formatted diagnostics reported by the engine.
+        actual: Vec<String>,
+    },
+
     /// Test expected a specific rule diagnostic, but it did not fire.
     MissingDiagnostic {
         /// Expected rule identifier.
@@ -69,6 +96,27 @@ impl fmt::Display for TestFailure {
             Self::UnknownSource { name } => write!(formatter, "Unknown source '{name}'."),
             Self::UnexpectedDiagnostics { actual } => {
                 write!(formatter, "Expected no diagnostics, got [{}].", actual.join(", "))
+            }
+            Self::MissingRule { rule_id, actual } => {
+                let got = if actual.is_empty() {
+                    "none".to_string()
+                } else {
+                    actual.join(", ")
+                };
+
+                write!(formatter, "Expected '{rule_id}', got {got}.")
+            }
+            Self::UnexpectedLine { rule_id, actual_lines } => {
+                let lines = actual_lines
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<String>>()
+                    .join(", ");
+
+                write!(formatter, "Expected unlocated '{rule_id}', got line(s) [{lines}].")
+            }
+            Self::ExtraRuleDiagnostics { rule_id, actual } => {
+                write!(formatter, "Expected only '{rule_id}', got [{}].", actual.join(", "))
             }
             Self::MissingDiagnostic {
                 rule_id,

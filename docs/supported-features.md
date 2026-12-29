@@ -368,7 +368,27 @@ warn TOO_MANY_ALLOWS
   `span`), `{count}` (when no key field is named `count`), `{count()}`, and any `{count(Source.Fact)}` used in
   `where`.
 
-### 6. Derived Joins & Fact Chaining (`derive`, `left join`, top-level `for each`)
+### 6. Repository-level Presence (`require any`)
+
+Placed **outside** `source` blocks to report once when a fact has zero instances across the repository:
+
+```rspot
+error MISSING_LICENSE
+  require any License.File
+  message "The repository has no LICENSE file."
+  why "Every repository must declare a license."
+  tags "compliance"
+```
+
+- Pairs naturally with `fact File per file` so even an empty file satisfies the check. Also accepts derived facts.
+- Emits an unlocated repository-level finding: text and HTML group it under `Repository`, JSON uses `null` location
+  fields, SARIF omits `locations`, and GitHub output omits `file`/`line`/`endLine`.
+- `message` and `why` cannot reference fact fields; placeholders are rejected at compile time.
+- Baselines, tags, `--select`, `--ignore`, and `--severity` all apply. Inline `spot:ignore` suppressions cannot
+  apply because there is no source file or line.
+- Inline tests assert it with `expect RULE` (without `at <line>`).
+
+### 7. Derived Joins & Fact Chaining (`derive`, `left join`, top-level `for each`)
 
 Placed **outside** `source` blocks to materialize new facts from inner (`join`) or left outer (`left join`) joins,
 chain three or more facts together, and query any extracted or derived fact with top-level `for each`:
@@ -566,7 +586,8 @@ FIXME(); // spot:ignore NO_FIXME
 - Directives inside strings or files without `ignore comments` are ignored. Comments inside interpolated expression
   holes are inspected.
 - Suppressions apply after rule evaluation across `forbid`, `for each`, `unique`, joins, `group`, and `derive` rules
-  in `analyze`, `test`, and `rspot-wasm` (while `rspot parse` continues to show raw pattern matches).
+  in `analyze`, `test`, and `rspot-wasm` (while `rspot parse` continues to show raw pattern matches). They cannot
+  apply to unlocated `require any` findings.
 - Text summaries from `rspot analyze` append `(N suppressed)` when at least one finding is suppressed.
 
 ## Baseline Files (`--write-baseline` / `--baseline`)

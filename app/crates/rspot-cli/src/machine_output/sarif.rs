@@ -37,23 +37,25 @@ pub fn format_sarif(
 }
 
 fn result(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner, options: ReportOptions) -> String {
-    let file = sources.get(diagnostic.source);
-    let mut physical = vec![
-        ("artifactLocation", object(&[("uri", string(&path_uri(file.path())))])),
-        ("region", source_region(file, diagnostic.span, options.show_snippets)),
-    ];
-    if options.show_snippets {
-        if let Some(context) = context_region(file, diagnostic.span) {
-            physical.push(("contextRegion", context));
-        }
-    }
-    let location = object(&[("physicalLocation", object(&physical))]);
     let mut fields = vec![
         ("ruleId", string(interner.resolve(diagnostic.rule_id))),
         ("level", string(level(diagnostic.severity))),
         ("message", object(&[("text", string(&diagnostic.message))])),
-        ("locations", array(std::iter::once(location))),
     ];
+    if let Some(loc) = diagnostic.location {
+        let file = sources.get(loc.source);
+        let mut physical = vec![
+            ("artifactLocation", object(&[("uri", string(&path_uri(file.path())))])),
+            ("region", source_region(file, loc.span, options.show_snippets)),
+        ];
+        if options.show_snippets
+            && let Some(context) = context_region(file, loc.span)
+        {
+            physical.push(("contextRegion", context));
+        }
+        let location = object(&[("physicalLocation", object(&physical))]);
+        fields.push(("locations", array(std::iter::once(location))));
+    }
     if let Some(why) = &diagnostic.why {
         fields.push(("properties", object(&[("why", string(why))])));
     }

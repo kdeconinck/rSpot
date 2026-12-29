@@ -514,8 +514,10 @@ pub fn evaluate_deferred_fact_rules(
                 diagnostics.push(Diagnostic {
                     rule_id: rule.id,
                     severity: rule.severity,
-                    source: fact.source_id,
-                    span: fact.span,
+                    location: Some(crate::DiagnosticLocation {
+                        source: fact.source_id,
+                        span: fact.span,
+                    }),
                     message: rule.message.render_values(&values),
                     why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
                 });

@@ -89,6 +89,7 @@ pub(super) fn check_expect(
 
     match expect {
         TestExpectAst::None => context.check_none(),
+        TestExpectAst::Rule { rule_id, .. } => context.check_rule(rule_id),
         TestExpectAst::RuleAt { rule_id, line, .. } => context.check_rule_at(rule_id, *line),
     }
 }
@@ -110,12 +111,54 @@ impl TestContext<'_> {
         })
     }
 
+    fn check_rule(&self, expected_rule: &str) -> TestOutcome {
+        let mut has_unlocated = false;
+        let mut actual_lines = Vec::new();
+
+        for diag in self
+            .diagnostics
+            .iter()
+            .filter(|diag| self.interner.resolve(diag.rule_id) == expected_rule)
+        {
+            match diag.location {
+                None => has_unlocated = true,
+                Some(loc) => actual_lines.push(self.sources.get(loc.source).position(loc.span.start).line),
+            }
+        }
+
+        if !has_unlocated && actual_lines.is_empty() {
+            return TestOutcome::Failed(TestFailure::MissingRule {
+                rule_id: expected_rule.to_string(),
+                actual: self.format_actual(),
+            });
+        }
+
+        if !has_unlocated {
+            return TestOutcome::Failed(TestFailure::UnexpectedLine {
+                rule_id: expected_rule.to_string(),
+                actual_lines,
+            });
+        }
+
+        if self.diagnostics.len() == 1 {
+            return TestOutcome::Passed;
+        }
+
+        TestOutcome::Failed(TestFailure::ExtraRuleDiagnostics {
+            rule_id: expected_rule.to_string(),
+            actual: self.format_actual(),
+        })
+    }
+
     fn check_rule_at(&self, expected_rule: &str, expected_line: u32) -> TestOutcome {
         let actual_lines: Vec<u32> = self
             .diagnostics
             .iter()
             .filter(|diag| self.interner.resolve(diag.rule_id) == expected_rule)
-            .map(|diag| self.sources.get(diag.source).position(diag.span.start).line)
+            .filter_map(|diag| {
+                diag.location
+                    .map(|loc| self.sources.get(loc.source).position(loc.span.start).line)
+            })
             .collect();
 
         if actual_lines.is_empty() {
@@ -150,10 +193,14 @@ impl TestContext<'_> {
         self.diagnostics
             .iter()
             .map(|diag| {
-                let line = self.sources.get(diag.source).position(diag.span.start).line;
                 let rule = self.interner.resolve(diag.rule_id);
-
-                format!("{rule}@{line}")
+                match diag.location {
+                    Some(loc) => {
+                        let line = self.sources.get(loc.source).position(loc.span.start).line;
+                        format!("{rule}@{line}")
+                    }
+                    None => rule.to_string(),
+                }
             })
             .collect()
     }

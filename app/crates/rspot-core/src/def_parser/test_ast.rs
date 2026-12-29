@@ -11,6 +11,15 @@ pub enum TestExpectAst {
     /// Expects zero diagnostics to be reported.
     None,
 
+    /// Expects a specific unlocated (repository-level) rule diagnostic with no other diagnostics.
+    Rule {
+        /// Expected rule identifier.
+        rule_id: String,
+
+        /// Span covering the expected rule identifier.
+        rule_span: Span,
+    },
+
     /// Expects a specific rule diagnostic at a 1-based line number.
     RuleAt {
         /// Expected rule identifier.

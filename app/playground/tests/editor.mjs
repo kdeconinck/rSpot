@@ -55,7 +55,7 @@ const allExamples = [
   "nested_calls", "unclosed_files", "highlight_offender", "empty_justifications", "shell_true",
   "method_parameters", "async_without_await", "endpoint_naming", "route_labels", "allowed_regions",
   "duplicate_rules", "unused_imports", "deprecated_helpers", "helpers_in_allow", "declaration_order",
-  "audit_annotations", "rule_exemptions", "package_quotas", "per_file_facts",
+  "audit_annotations", "rule_exemptions", "package_quotas", "per_file_facts", "require_any",
   "route_to_service", "missing_handlers", "circular_deps", "enrich_endpoints", "expand_placeholders", "resolve_path",
   "inline_suppressions", "rule_tags",
 ];

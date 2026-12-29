@@ -381,8 +381,10 @@ pub fn evaluate_queries(
             diagnostics.push(Diagnostic {
                 rule_id: rule.id,
                 severity: rule.severity,
-                source: fact.source_id,
-                span: fact.span,
+                location: Some(crate::DiagnosticLocation {
+                    source: fact.source_id,
+                    span: fact.span,
+                }),
                 message: rule.message.render_values(&values),
                 why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
             });
@@ -1022,6 +1024,7 @@ test "Detects cross-file cycle" {
             joins: &[],
             groups: &[],
             queries: &lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap(),
+            require_any: &[],
         };
 
         // Act.

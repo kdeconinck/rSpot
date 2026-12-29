@@ -55,7 +55,7 @@ bytes throw `RangeError`.
 | `parse(definition, file)` | Array of `{ source, data: { stream, matches, factMatches } }`. |
 | `inspect(definition, file)` | Array of `{ source, data: facts }` (local computed fields only). |
 | `inspectAll(definition, files)` | `{ facts, unique, groups, joins }` across the full workspace. |
-| `plan(definition)` | `{ imports, sources, crossPlan, uniqueRules, joins, groups, queries }`. |
+| `plan(definition)` | `{ imports, sources, crossPlan, uniqueRules, joins, groups, queries, requireAny }`. |
 | `test(definition)` | Array of `{ name, passed, failure }` for single-file and multi-file inline tests. |
 | `analyze(definition, files)` | Diagnostic array sorted by path, byte offset, and rule ID. |
 | `suppressed(definition, files)` | Array of `{ diagnostic, directiveLine, reason }` for `spot:ignore` hits. |
@@ -102,7 +102,8 @@ files. No imports are fetched or loaded from the host filesystem. Legacy string 
 
 Spans contain zero-based UTF-8 byte offsets with exclusive ends. Diagnostic positions are one-based lines and
 Unicode character columns. Severities are `error`, `warn`, and `info`. Diagnostics include rule ID, file path,
-span, start/end positions, interpolated message, and nullable `why`. Parse matches retain captures and token/skip
+span, start/end positions (all `null` for unlocated `require any` findings), interpolated message, and nullable
+`why`. Parse matches retain captures and token/skip
 steps. Facts retain typed fields and file metadata. Token definitions include IDs and Rust debug labels for their
 lowered patterns; treat these labels as display text rather than a stable machine-readable grammar.
 

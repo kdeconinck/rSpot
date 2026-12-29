@@ -84,8 +84,10 @@ pub fn evaluate_joins(
             diagnostics.push(Diagnostic {
                 rule_id: rule.id,
                 severity: rule.severity,
-                source: fact.source_id,
-                span: fact.span,
+                location: Some(crate::DiagnosticLocation {
+                    source: fact.source_id,
+                    span: fact.span,
+                }),
                 message: rule.message.render_values(&values),
                 why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
             });
@@ -351,7 +353,7 @@ warn MISSING_DEV
         assert_eq!(
             (
                 diagnostics.len(),
-                sources.get(diagnostics[0].source).path(),
+                sources.get(diagnostics[0].location.unwrap().source).path(),
                 diagnostics[0].message.as_str()
             ),
             (1, "svc-b/appsettings.json", "Missing dev settings in 'svc-b'.")

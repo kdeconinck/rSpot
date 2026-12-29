@@ -4,7 +4,10 @@
 // =====================================================================================================================
 //! Top-level AST for a complete `.rspot` definition file.
 
-use super::{DeriveRuleAst, GroupRuleAst, JoinRuleAst, LiteralAst, MultiTestAst, QueryRuleAst, SourceAst, TestAst};
+use super::{
+    DeriveRuleAst, GroupRuleAst, JoinRuleAst, LiteralAst, MultiTestAst, QueryRuleAst, RequireAnyRuleAst, SourceAst,
+    TestAst,
+};
 
 /// Parsed representation of a `.rspot` file containing imports, `source` blocks, joins, and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +32,9 @@ pub struct DefinitionAst {
 
     /// Top-level `for each <var> in <Source>.<Fact>` rules over extracted or derived facts.
     pub query_rules: Vec<QueryRuleAst>,
+
+    /// Top-level `require any <Source>.<Fact>` rules emitting a finding when zero instances exist.
+    pub require_any_rules: Vec<RequireAnyRuleAst>,
 
     /// Inline single-file `test` blocks declared after the sources.
     pub tests: Vec<TestAst>,

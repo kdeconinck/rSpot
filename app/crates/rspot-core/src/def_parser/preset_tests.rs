@@ -15,7 +15,7 @@ fn matches(preset: &str, pattern: &str, input: &str) -> Vec<Span> {
     evaluate_source(&plan, sources.get(id))
         .unwrap()
         .into_iter()
-        .map(|diagnostic| diagnostic.span)
+        .map(|diagnostic| diagnostic.location.unwrap().span)
         .collect()
 }
 
@@ -175,5 +175,5 @@ fn evaluate_source_without_preset_keeps_comment_text_visible() {
     let diagnostics = evaluate_source(&plan, sources.get(id)).unwrap();
 
     // Assert.
-    assert_eq!(diagnostics[0].span, Span::new(3, 7));
+    assert_eq!(diagnostics[0].location.unwrap().span, Span::new(3, 7));
 }

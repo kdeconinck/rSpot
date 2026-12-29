@@ -16,7 +16,8 @@ use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
     Diagnostic, EvalError, FactInstance, Interner, Severity, SourceEval, SourceFile, SourcePlan, SourceTable,
     SuppressedDiagnostic, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins,
-    evaluate_queries, evaluate_source_with_facts, evaluate_unique, filter_suppressed_diagnostics_detailed,
+    evaluate_queries, evaluate_require_any, evaluate_source_with_facts, evaluate_unique,
+    filter_suppressed_diagnostics_detailed,
 };
 use rspot_output::Table;
 
@@ -348,8 +349,14 @@ fn run_suite_detailed(
     let has_joins = !suite.joins.is_empty();
     let has_groups = !suite.groups.is_empty();
     let has_queries = !suite.queries.is_empty();
-    let has_cross_source =
-        has_cross_computed || has_deferred_rules || has_cross_plan || has_joins || has_groups || has_queries;
+    let has_require_any = !suite.require_any.is_empty();
+    let has_cross_source = has_cross_computed
+        || has_deferred_rules
+        || has_cross_plan
+        || has_joins
+        || has_groups
+        || has_queries
+        || has_require_any;
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
 
     for (plan_index, plan) in suite.plans.iter().enumerate() {
@@ -440,6 +447,10 @@ fn run_suite_detailed(
         }
     }
 
+    if has_require_any {
+        diagnostics.extend(evaluate_require_any(&suite.require_any, &facts_by_source));
+    }
+
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -469,8 +480,11 @@ fn render_suppressed(
     ]);
 
     for entry in entries {
-        let file = sources.get(entry.diagnostic.source);
-        let pos = file.position(entry.diagnostic.span.start);
+        let Some(loc) = entry.diagnostic.location else {
+            continue;
+        };
+        let file = sources.get(loc.source);
+        let pos = file.position(loc.span.start);
         let rule = interner.resolve(entry.diagnostic.rule_id).to_string();
         let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
         let reason = entry
@@ -552,12 +566,14 @@ fn evaluate_plan_files(
 
 fn sort_diagnostics(diagnostics: &mut [Diagnostic], sources: &SourceTable, interner: &Interner) {
     diagnostics.sort_by(|a, b| {
-        sources
-            .get(a.source)
-            .path()
-            .cmp(sources.get(b.source).path())
-            .then_with(|| a.span.start.cmp(&b.span.start))
-            .then_with(|| a.span.end.cmp(&b.span.end))
+        let key_a = a
+            .location
+            .map(|loc| (sources.get(loc.source).path(), loc.span.start, loc.span.end));
+        let key_b = b
+            .location
+            .map(|loc| (sources.get(loc.source).path(), loc.span.start, loc.span.end));
+        key_a
+            .cmp(&key_b)
             .then_with(|| interner.resolve(a.rule_id).cmp(interner.resolve(b.rule_id)))
             .then_with(|| a.message.cmp(&b.message))
     });
@@ -624,10 +640,10 @@ fn format_grouped_by_file(
     let mut groups: BTreeMap<&str, Vec<&Diagnostic>> = BTreeMap::new();
 
     for diagnostic in diagnostics {
-        groups
-            .entry(sources.get(diagnostic.source).path())
-            .or_default()
-            .push(diagnostic);
+        let path = diagnostic
+            .location
+            .map_or("Repository", |loc| sources.get(loc.source).path());
+        groups.entry(path).or_default().push(diagnostic);
     }
 
     let bold = Style::new().bold();
@@ -643,10 +659,14 @@ fn format_grouped_by_file(
         let mut table = Table::new().column_gap(1);
 
         for diagnostic in &items {
-            let file = sources.get(diagnostic.source);
-            let pos = file.position(diagnostic.span.start);
             let badge = severity_style(diagnostic.severity).paint(&format!("[{}]", diagnostic.severity), color);
-            let location = format!("{}:{}", pos.line, pos.column);
+            let location = match diagnostic.location {
+                Some(loc) => {
+                    let pos = sources.get(loc.source).position(loc.span.start);
+                    format!("{}:{}", pos.line, pos.column)
+                }
+                None => String::new(),
+            };
             let rule = interner.resolve(diagnostic.rule_id).to_string();
             let sep = detail_style.paint("-", color);
             let message = detail_style.paint(&diagnostic.message, color);
@@ -692,9 +712,14 @@ fn format_grouped_by_diagnostic(
         let mut table = Table::new().column_gap(1);
 
         for diagnostic in &items {
-            let file = sources.get(diagnostic.source);
-            let pos = file.position(diagnostic.span.start);
-            let location = format!("{}@{}:{}", file.path(), pos.line, pos.column);
+            let location = match diagnostic.location {
+                Some(loc) => {
+                    let file = sources.get(loc.source);
+                    let pos = file.position(loc.span.start);
+                    format!("{}@{}:{}", file.path(), pos.line, pos.column)
+                }
+                None => "Repository".to_string(),
+            };
             let sep = detail_style.paint("-", color);
             let message = detail_style.paint(&diagnostic.message, color);
 
@@ -724,7 +749,11 @@ fn format_findings(table: &Table, items: &[&Diagnostic], sources: &SourceTable, 
             .take(diagnostic.message.split('\n').count())
             .collect::<Vec<_>>()
             .join("\n");
-        let snippet = format_snippet(diagnostic, sources.get(diagnostic.source), options.color);
+        let Some(location) = diagnostic.location else {
+            blocks.push(heading);
+            continue;
+        };
+        let snippet = format_snippet(diagnostic, sources.get(location.source), options.color);
         blocks.push(format!("{heading}\n\n{}", indent_lines(&snippet, "  ")));
     }
 
@@ -829,6 +858,8 @@ mod tests {
         let joins = lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).unwrap();
         let groups = lower_group_rules_with_derived(&ast.group_rules, &plans, &derives, &mut interner).unwrap();
         let queries = lower_query_rules(&ast.query_rules, &plans, &derives, &mut interner).unwrap();
+        let require_any =
+            rspot_core::lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner).unwrap();
 
         CompiledSuite {
             plans,
@@ -837,6 +868,7 @@ mod tests {
             joins,
             groups,
             queries,
+            require_any,
             interner,
         }
     }
@@ -845,15 +877,11 @@ mod tests {
         diagnostics
             .iter()
             .map(|d| {
-                format!(
-                    "{}@{}..{}:{:?}:{}:{}",
-                    sources.get(d.source).path(),
-                    d.span.start,
-                    d.span.end,
-                    d.severity,
-                    interner.resolve(d.rule_id),
-                    d.message
-                )
+                let loc = match d.location {
+                    Some(loc) => format!("{}@{}..{}", sources.get(loc.source).path(), loc.span.start, loc.span.end),
+                    None => "Repository".to_string(),
+                };
+                format!("{loc}:{:?}:{}:{}", d.severity, interner.resolve(d.rule_id), d.message)
             })
             .collect()
     }
@@ -1008,16 +1036,20 @@ source Txt from "**/*.txt" {
             Diagnostic {
                 rule_id: interner.intern("REQ"),
                 severity: Severity::Error,
-                source,
-                span: Span::new(0, 5),
+                location: Some(rspot_core::DiagnosticLocation {
+                    source,
+                    span: Span::new(0, 5),
+                }),
                 message: "Missing check.".to_string(),
                 why: None,
             },
             Diagnostic {
                 rule_id: interner.intern("HINT"),
                 severity: Severity::Warn,
-                source,
-                span: Span::new(6, 11),
+                location: Some(rspot_core::DiagnosticLocation {
+                    source,
+                    span: Span::new(6, 11),
+                }),
                 message: "Check style.".to_string(),
                 why: None,
             },
@@ -1060,16 +1092,20 @@ source Txt from "**/*.txt" {
             Diagnostic {
                 rule_id: interner.intern("STYLE"),
                 severity: Severity::Warn,
-                source: first,
-                span: Span::new(0, 1),
+                location: Some(rspot_core::DiagnosticLocation {
+                    source: first,
+                    span: Span::new(0, 1),
+                }),
                 message: "Warn msg.".to_string(),
                 why: None,
             },
             Diagnostic {
                 rule_id: interner.intern("REQ"),
                 severity: Severity::Error,
-                source: second,
-                span: Span::new(0, 1),
+                location: Some(rspot_core::DiagnosticLocation {
+                    source: second,
+                    span: Span::new(0, 1),
+                }),
                 message: "Error msg.".to_string(),
                 why: None,
             },

@@ -14,8 +14,7 @@ fn fixture(text: &str, span: Span) -> (Vec<Diagnostic>, SourceTable, Interner) {
     let diagnostics = vec![Diagnostic {
         rule_id: interner.intern("RULE"),
         severity: Severity::Error,
-        source,
-        span,
+        location: Some(rspot_core::DiagnosticLocation { source, span }),
         message: "Resolve this.".into(),
         why: None,
     }];

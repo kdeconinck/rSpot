@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use rspot_core::{
     CommentSpec, CrossEvalPlan, CrossEvalStep, DerivedJoinKind, DerivedRule, Diagnostic, EvalError, FactDef,
     FactInstance, GroupRule, GroupTrace, IgnoreRules, Interner, JoinExemption, JoinKind, JoinRelation, JoinRule,
-    JoinTrace, MatchedStep, MessageTemplate, QueryRule, Severity, SkippedKind, SkippedSpan, SourceFile, SourcePlan,
-    Span, SuppressedDiagnostic, TestOutcome, TestResult, TokenStream, TracedFactMatch, TracedRuleMatch, UniqueBucket,
-    extract_facts, lex_literals_with_skipped, parse_source_trace,
+    JoinTrace, MatchedStep, MessageTemplate, QueryRule, RequireAnyRule, Severity, SkippedKind, SkippedSpan,
+    SourceFile, SourcePlan, SourceTable, Span, SuppressedDiagnostic, TestOutcome, TestResult, TokenStream,
+    TracedFactMatch, TracedRuleMatch, UniqueBucket, extract_facts, lex_literals_with_skipped, parse_source_trace,
 };
 
 use crate::engine::ImportEntry;
@@ -67,6 +67,7 @@ pub(crate) fn plan(
     joins: &[JoinRule],
     groups: &[GroupRule],
     queries: &[QueryRule],
+    require_any: &[RequireAnyRule],
     interner: &Interner,
 ) -> String {
     let import_rows = imports.iter().map(|entry| {
@@ -178,6 +179,15 @@ pub(crate) fn plan(
             ("why", optional_template(rule.why.as_ref())),
         ])
     });
+    let require_any_rows = require_any.iter().map(|rule| {
+        object([
+            ("ruleId", string(interner.resolve(rule.id))),
+            ("severity", string(severity_label(rule.severity))),
+            ("target", string(&format!("{}.{}", rule.source, rule.fact))),
+            ("tags", array(rule.tags.iter().map(|tag| string(tag)))),
+            ("why", optional_template(rule.why.as_ref())),
+        ])
+    });
     object([
         ("imports", array(import_rows)),
         ("sources", array(source_rows)),
@@ -186,6 +196,7 @@ pub(crate) fn plan(
         ("joins", array(join_rows)),
         ("groups", array(group_rows)),
         ("queries", array(query_rows)),
+        ("requireAny", array(require_any_rows)),
     ])
 }
 
@@ -263,8 +274,14 @@ pub(crate) fn inspect_all(
 }
 
 pub(crate) fn suppressed(entry: &SuppressedDiagnostic, file: &SourceFile, interner: &Interner) -> String {
+    let mut sources = SourceTable::new();
+    sources.add(file.path(), file.text());
+    let mut diag = entry.diagnostic.clone();
+    if let Some(loc) = &mut diag.location {
+        loc.source = rspot_core::SourceId(0);
+    }
     object([
-        ("diagnostic", diagnostic(&entry.diagnostic, file, interner)),
+        ("diagnostic", diagnostic(&diag, &sources, interner)),
         ("directiveLine", entry.suppression.line.to_string()),
         (
             "reason",
@@ -607,18 +624,39 @@ fn fact(entry: &FactInstance) -> String {
     ])
 }
 
-pub(crate) fn diagnostic(entry: &Diagnostic, file: &SourceFile, interner: &Interner) -> String {
-    let start = file.position(entry.span.start);
-    let end = file.position(entry.span.end);
+pub(crate) fn diagnostic(entry: &Diagnostic, sources: &SourceTable, interner: &Interner) -> String {
+    let (path, span_json, start_line, start_col, end_line, end_col) = match entry.location {
+        Some(loc) => {
+            let file = sources.get(loc.source);
+            let start = file.position(loc.span.start);
+            let end = file.position(loc.span.end);
+            (
+                string(file.path()),
+                span(loc.span),
+                start.line.to_string(),
+                start.column.to_string(),
+                end.line.to_string(),
+                end.column.to_string(),
+            )
+        }
+        None => (
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+            "null".into(),
+        ),
+    };
     object([
         ("ruleId", string(interner.resolve(entry.rule_id))),
         ("severity", string(&entry.severity.to_string().to_lowercase())),
-        ("path", string(file.path())),
-        ("span", span(entry.span)),
-        ("startLine", start.line.to_string()),
-        ("startColumn", start.column.to_string()),
-        ("endLine", end.line.to_string()),
-        ("endColumn", end.column.to_string()),
+        ("path", path),
+        ("span", span_json),
+        ("startLine", start_line),
+        ("startColumn", start_col),
+        ("endLine", end_line),
+        ("endColumn", end_col),
         ("message", string(&entry.message)),
         ("why", entry.why.as_deref().map_or_else(|| "null".into(), string)),
     ])

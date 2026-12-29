@@ -7,10 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
     CrossEvalPlan, CrossSourceRules, DerivedRule, ErrorOrigin, EvalError, FactInstance, GroupRule, Interner, JoinRule,
-    LocatedLowerError, MultiTestAst, QueryRule, SourcePlan, SourceTable, Span, TestAst, evaluate_cross_plan,
-    evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries, evaluate_source_with_facts,
-    evaluate_unique, extract_facts, filter_suppressed_diagnostics_detailed, lower_cross_fact_plan_located,
-    lower_derived_rules_located, lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules,
+    LocatedLowerError, MultiTestAst, QueryRule, RequireAnyRule, SourcePlan, SourceTable, Span, TestAst,
+    evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
+    evaluate_require_any, evaluate_source_with_facts, evaluate_unique, extract_facts,
+    filter_suppressed_diagnostics_detailed, lower_cross_fact_plan_located, lower_derived_rules_located,
+    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_require_any_rules,
     lower_source, parse_definition_file, run_multi_tests_with_rules, run_tests_on_plans, trace_groups, trace_joins,
     trace_unique,
 };
@@ -32,6 +33,7 @@ pub(crate) struct Engine {
     joins: Vec<JoinRule>,
     groups: Vec<GroupRule>,
     queries: Vec<QueryRule>,
+    require_any: Vec<RequireAnyRule>,
     interner: Interner,
 }
 
@@ -94,6 +96,7 @@ impl Engine {
         let mut joins = Vec::new();
         let mut groups = Vec::new();
         let mut queries = Vec::new();
+        let mut require_any = Vec::new();
         let mut tests = Vec::new();
         let mut multi_tests = Vec::new();
         for file in files {
@@ -109,6 +112,10 @@ impl Engine {
                 lower_query_rules(&file.ast.query_rules, &plans, &derives, &mut interner)
                     .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?,
             );
+            require_any.extend(
+                lower_require_any_rules(&file.ast.require_any_rules, &plans, &derives, &mut interner)
+                    .map_err(|err| definitions::error(file.path.as_deref(), &err.message, Some(err.span)))?,
+            );
             tests.extend(file.ast.tests);
             multi_tests.extend(file.ast.multi_tests);
         }
@@ -122,6 +129,7 @@ impl Engine {
             joins,
             groups,
             queries,
+            require_any,
             interner,
         })
     }
@@ -138,6 +146,7 @@ impl Engine {
                 &self.joins,
                 &self.groups,
                 &self.queries,
+                &self.require_any,
                 &self.interner,
             )),
             "analyze" => self.analyze(&sources).map(|(body, _)| body),
@@ -235,6 +244,7 @@ impl Engine {
             joins: &self.joins,
             groups: &self.groups,
             queries: &self.queries,
+            require_any: &self.require_any,
         };
         results.extend(run_multi_tests_with_rules(
             &self.plans,
@@ -259,7 +269,8 @@ impl Engine {
             || !self.cross_plan.is_empty()
             || !self.joins.is_empty()
             || !self.groups.is_empty()
-            || !self.queries.is_empty();
+            || !self.queries.is_empty()
+            || !self.require_any.is_empty();
         for plan in &self.plans {
             let mut facts = Vec::new();
             for file in sources.iter().filter(|file| plan.matches_path(file.path())) {
@@ -310,28 +321,27 @@ impl Engine {
             &mut diagnostics,
             &mut errors,
         );
+        diagnostics.extend(evaluate_require_any(&self.require_any, &facts_by_source));
         if !errors.is_empty() {
             return Err(self.eval_errors(errors));
         }
         let suppressed = filter_suppressed_diagnostics_detailed(&mut diagnostics, &self.plans, sources, &self.interner);
         diagnostics.sort_by(|a, b| {
-            sources
-                .get(a.source)
-                .path()
-                .cmp(sources.get(b.source).path())
-                .then_with(|| a.span.start.cmp(&b.span.start))
+            let key_a = a.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+            let key_b = b.location.map(|loc| (sources.get(loc.source).path(), loc.span.start));
+            key_a
+                .cmp(&key_b)
                 .then_with(|| self.interner.resolve(a.rule_id).cmp(self.interner.resolve(b.rule_id)))
         });
         let diags_json = json::array(
             diagnostics
                 .iter()
-                .map(|entry| report::diagnostic(entry, sources.get(entry.source), &self.interner)),
+                .map(|entry| report::diagnostic(entry, sources, &self.interner)),
         );
-        let suppressed_json = json::array(
-            suppressed
-                .iter()
-                .map(|entry| report::suppressed(entry, sources.get(entry.diagnostic.source), &self.interner)),
-        );
+        let suppressed_json = json::array(suppressed.iter().map(|entry| {
+            let source_id = entry.diagnostic.location.expect("suppressed diagnostic has location").source;
+            report::suppressed(entry, sources.get(source_id), &self.interner)
+        }));
         Ok((diags_json, suppressed_json))
     }
 

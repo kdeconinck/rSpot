@@ -159,7 +159,8 @@ export function groupFindings(findings, mode = "") {
   for (const item of findings) {
     const path = item.locations[0]?.path || null;
     const key = mode === "file" ? JSON.stringify(path) : JSON.stringify([item.tool, item.rule]);
-    const label = mode === "file" ? path ?? "No physical location" : `${item.rule} · ${item.tool}`;
+    const fallback = item.tool === "rSpot" ? "Repository" : "No physical location";
+    const label = mode === "file" ? path ?? fallback : `${item.rule} · ${item.tool}`;
     if (!groups.has(key)) groups.set(key, { label, findings: [] });
     groups.get(key).findings.push(item);
   }

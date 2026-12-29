@@ -54,8 +54,10 @@ fn result(file: &SourceFile) -> SourceEval {
         diagnostics: vec![Diagnostic {
             rule_id: Symbol(0),
             severity: Severity::Warn,
-            source: file.id(),
-            span: Span { start: 0, end: 1 },
+            location: Some(rspot_core::DiagnosticLocation {
+                source: file.id(),
+                span: Span { start: 0, end: 1 },
+            }),
             message: "Unicode: é\nmessage".into(),
             why: Some("".into()),
         }],
