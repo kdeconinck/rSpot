@@ -362,6 +362,49 @@ impl WhereExpr {
         }
     }
 
+    /// Collects local field names needed in `ctx.values` for deferred cross-fact computed fields.
+    ///
+    /// Cross-fact query nodes (`exists`, `count`, `sum`, `lookup`) fall back to `current_fact` directly,
+    /// so they do not require pre-populating `ctx.values`.
+    pub(crate) fn collect_deferred_value_refs(&self, out: &mut BTreeSet<String>) -> bool {
+        match self {
+            Self::String(_)
+            | Self::Int(_)
+            | Self::Bool(_)
+            | Self::ExistsFact { .. }
+            | Self::CountFact { .. }
+            | Self::SumFact { .. }
+            | Self::LookupFact { .. } => true,
+            Self::Capture(name) => {
+                out.insert(name.clone());
+                true
+            }
+            Self::Not(inner) => inner.collect_deferred_value_refs(out),
+            Self::Compare { left, right, .. }
+            | Self::And(left, right)
+            | Self::Or(left, right)
+            | Self::Concat(left, right)
+            | Self::Sub(left, right) => {
+                left.collect_deferred_value_refs(out) && right.collect_deferred_value_refs(out)
+            }
+            Self::In { value, items, .. } => {
+                value.collect_deferred_value_refs(out)
+                    && items.iter().all(|item| item.collect_deferred_value_refs(out))
+            }
+            Self::Call { receiver, args, .. } => {
+                receiver.collect_deferred_value_refs(out)
+                    && args.iter().all(|arg| arg.collect_deferred_value_refs(out))
+            }
+            Self::Resolve { text, .. } => text.collect_deferred_value_refs(out),
+            Self::Contains { .. }
+            | Self::Count { .. }
+            | Self::Quantify { .. }
+            | Self::Item { .. }
+            | Self::ItemCount { .. }
+            | Self::Format(_) => false,
+        }
+    }
+
     /// Evaluates this expression as a boolean predicate, returning `false` on type errors.
     pub fn matches(&self, captures: &BTreeMap<String, Span>, source: &str) -> bool {
         self.matches_with(EvalCtx {

@@ -414,6 +414,7 @@ pub fn evaluate_cross_plan(
     facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
 ) -> Result<(), Vec<EvalError>> {
     let mut errors = Vec::new();
+    let cache = CrossFactCache::new();
 
     for step in &cross_plan.steps {
         match step {
@@ -425,7 +426,8 @@ pub fn evaluate_cross_plan(
                 field_index,
             } => {
                 let computed = &plans[*source_index].facts[*fact_index].deferred_computed[*field_index];
-                evaluate_deferred_field(source, fact, computed, facts_by_source, &mut errors);
+                evaluate_deferred_field(source, fact, computed, facts_by_source, &cache, &mut errors);
+                cache.invalidate_source(source);
             }
             CrossEvalStep::Derive(index) => {
                 let rule = &derives[*index];
@@ -434,6 +436,7 @@ pub fn evaluate_cross_plan(
                     .entry(rule.output_source.clone())
                     .or_default()
                     .extend(produced);
+                cache.invalidate_source(&rule.output_source);
             }
         }
     }
@@ -450,6 +453,7 @@ fn evaluate_deferred_field(
     fact_name: &str,
     computed: &crate::ComputedField,
     facts_by_source: &mut BTreeMap<String, Vec<FactInstance>>,
+    cache: &CrossFactCache,
     errors: &mut Vec<EvalError>,
 ) {
     let Some(source_facts) = facts_by_source.get(source_name) else {
@@ -458,23 +462,46 @@ fn evaluate_deferred_field(
 
     let mut updates: Vec<(usize, Value)> = Vec::new();
     let empty_caps = BTreeMap::new();
-    let cache = CrossFactCache::new();
+    let mut ref_set = std::collections::BTreeSet::new();
+    let needed_refs: Option<Vec<String>> = computed
+        .expr
+        .collect_deferred_value_refs(&mut ref_set)
+        .then(|| ref_set.into_iter().collect());
+    let mut values = BTreeMap::new();
 
     for (idx, fact) in source_facts.iter().enumerate() {
         if fact.fact_name != fact_name {
             continue;
         }
 
-        let mut values = fact.fields.clone();
-        for meta in META_FIELDS {
-            if let Some(val) = fact.get(meta) {
-                values.insert(meta.to_string(), val);
+        let eval_values = match &needed_refs {
+            Some(refs) if refs.is_empty() => None,
+            Some(refs) => {
+                values.clear();
+                for name in refs {
+                    if let Some(val) = fact.get(name) {
+                        values.insert(name.clone(), val);
+                    }
+                }
+                Some(&values)
             }
-        }
+            None => {
+                values.clear();
+                for (name, val) in &fact.fields {
+                    values.insert(name.clone(), val.clone());
+                }
+                for meta in META_FIELDS {
+                    if let Some(val) = fact.get(meta) {
+                        values.insert(meta.to_string(), val);
+                    }
+                }
+                Some(&values)
+            }
+        };
 
         let ctx = EvalCtx {
             captures: &empty_caps,
-            values: Some(&values),
+            values: eval_values,
             source: "",
             ignore: IgnoreRules::default(),
             patterns: &[],
@@ -482,7 +509,7 @@ fn evaluate_deferred_field(
                 facts_by_source,
                 current_source: source_name,
                 current_fact: fact,
-                cache: &cache,
+                cache,
             }),
         };
 

@@ -81,6 +81,14 @@ impl CrossFactCache {
         }
     }
 
+    /// Drops cached indexes targeting `source` after a field update or derived append mutates it.
+    pub(crate) fn invalidate_source(&self, source: &str) {
+        let mut inner = self.inner.borrow_mut();
+        inner.matching.retain(|(src, _, _), _| src != source);
+        inner.by_file.retain(|(src, _), _| src != source);
+        inner.resolve.retain(|(src, _, _, _), _| src != source);
+    }
+
     /// Passes the pre-sorted matching bucket indices for `key` to `visitor`, building the index on first use.
     pub(crate) fn with_matching_bucket<R>(
         &self,

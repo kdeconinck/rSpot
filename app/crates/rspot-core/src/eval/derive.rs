@@ -3,12 +3,12 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Evaluates top-level `derive` joins (inner and left outer) and cross-source `for each` query rules.
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::cross_fact_cache::CrossFactCache;
 use super::join::META_FIELDS;
 use super::{EvalError, FactInstance};
-use crate::{CrossFactCtx, DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx, IgnoreRules, QueryRule, Value};
+use crate::{CrossFactCtx, DerivedJoinKind, DerivedRule, Diagnostic, EvalCtx, IgnoreRules, QueryRule, Value, WhereExpr};
 
 /// Evaluates `derived_rules` in topological order, appending derived facts into `facts_by_source`.
 pub fn evaluate_derives(
@@ -72,6 +72,8 @@ pub(super) fn evaluate_single_derive(
 
     let mut produced = Vec::new();
     let cache = CrossFactCache::new();
+    let filter_keys = derive_filter_keys(rule);
+    let mut filter_values = BTreeMap::new();
 
     for left in left_facts {
         let Some(key) = extract_key_values(left, &left_keys, rule, errors) else {
@@ -80,14 +82,32 @@ pub(super) fn evaluate_single_derive(
 
         if let Some(matches) = right_index.get(&key) {
             for right in matches {
-                if let Some(instance) =
-                    build_derived_instance(rule, left, Some(right), None, facts_by_source, &cache, errors)
-                {
+                if let Some(instance) = build_derived_instance_filtered(
+                    rule,
+                    left,
+                    Some(right),
+                    None,
+                    facts_by_source,
+                    &cache,
+                    &filter_keys,
+                    &mut filter_values,
+                    errors,
+                ) {
                     produced.push(instance);
                 }
             }
         } else if rule.kind == DerivedJoinKind::Left
-            && let Some(instance) = build_derived_instance(rule, left, None, None, facts_by_source, &cache, errors)
+            && let Some(instance) = build_derived_instance_filtered(
+                rule,
+                left,
+                None,
+                None,
+                facts_by_source,
+                &cache,
+                &filter_keys,
+                &mut filter_values,
+                errors,
+            )
         {
             produced.push(instance);
         }
@@ -129,6 +149,10 @@ fn evaluate_transitive_derive(
 
     let mut produced = Vec::new();
     let cache = CrossFactCache::new();
+    let filter_keys = derive_filter_keys(rule);
+    let mut filter_values = BTreeMap::new();
+    let mut visited: HashSet<&Vec<String>> = HashSet::new();
+    let mut queue: VecDeque<(usize, i64)> = VecDeque::new();
 
     // Run cycle-safe BFS per starting edge, deduplicating reached target keys so cycles terminate
     // and diamond graphs emit one shortest-depth path per (start edge, reached target key).
@@ -137,20 +161,22 @@ fn evaluate_transitive_derive(
             continue;
         };
 
-        let mut visited: HashSet<&Vec<String>> = HashSet::new();
+        visited.clear();
         visited.insert(start_target);
-        let mut queue: VecDeque<(usize, i64)> = VecDeque::new();
+        queue.clear();
         queue.push_back((start_idx, 1));
 
         while let Some((curr_idx, depth)) = queue.pop_front() {
             let curr_edge = edges[curr_idx];
-            if let Some(instance) = build_derived_instance(
+            if let Some(instance) = build_derived_instance_filtered(
                 rule,
                 start_edge,
                 Some(curr_edge),
                 Some(depth),
                 facts_by_source,
                 &cache,
+                &filter_keys,
+                &mut filter_values,
                 errors,
             ) {
                 produced.push(instance);
@@ -214,7 +240,7 @@ fn evaluate_union_derive(
     for (source_name, fact) in entries {
         let fields = fact.fields.clone();
         if let Some(instance) =
-            finalize_derived_instance(rule, source_name, fact, fields, facts_by_source, &cache, errors)
+            finalize_derived_instance(rule, source_name, fact, fields, facts_by_source, &cache, false, errors)
         {
             produced.push(instance);
         }
@@ -223,13 +249,124 @@ fn evaluate_union_derive(
     produced
 }
 
-fn build_derived_instance(
+enum DeriveFieldRef {
+    Depth,
+    Matched,
+    Right(String),
+    Left(String),
+}
+
+fn derive_filter_keys(rule: &DerivedRule) -> Option<Vec<(String, DeriveFieldRef)>> {
+    let filter = rule.filter.as_ref()?;
+    let mut refs = BTreeSet::new();
+    if !filter.collect_referenced_captures(&mut refs) {
+        return None;
+    }
+
+    let alias_prefix = format!("{}.", rule.alias);
+    let mut keys = Vec::with_capacity(refs.len());
+
+    for name in refs {
+        let source_ref = if rule.kind == DerivedJoinKind::Transitive && name == "depth" {
+            DeriveFieldRef::Depth
+        } else if let Some(field) = name.strip_prefix(&alias_prefix) {
+            if rule.kind != DerivedJoinKind::Transitive && field == "matched" {
+                DeriveFieldRef::Matched
+            } else {
+                DeriveFieldRef::Right(field.to_string())
+            }
+        } else {
+            DeriveFieldRef::Left(name.clone())
+        };
+        keys.push((name, source_ref));
+    }
+
+    Some(keys)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_derived_instance_filtered(
     rule: &DerivedRule,
     left: &FactInstance,
     right: Option<&FactInstance>,
     depth: Option<i64>,
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     cache: &CrossFactCache,
+    filter_keys: &Option<Vec<(String, DeriveFieldRef)>>,
+    filter_values: &mut BTreeMap<String, Value>,
+    errors: &mut Vec<EvalError>,
+) -> Option<FactInstance> {
+    if let (Some(filter), Some(keys)) = (&rule.filter, filter_keys) {
+        filter_values.clear();
+        for (name, field_ref) in keys {
+            let value = match field_ref {
+                DeriveFieldRef::Depth => depth.map(Value::Int),
+                DeriveFieldRef::Matched => Some(Value::Bool(right.is_some())),
+                DeriveFieldRef::Right(field) => match right {
+                    Some(rhs) => rhs.get(field),
+                    None if rule.right_fields.iter().any(|known| known == field) => {
+                        Some(default_unmatched_value(field))
+                    }
+                    None => None,
+                },
+                DeriveFieldRef::Left(field) => left.get(field),
+            };
+            if let Some(val) = value {
+                filter_values.insert(name.clone(), val);
+            }
+        }
+
+        let empty_caps = BTreeMap::new();
+        let ctx = EvalCtx {
+            captures: &empty_caps,
+            values: Some(filter_values),
+            source: "",
+            ignore: IgnoreRules::default(),
+            patterns: &[],
+            cross_facts: Some(CrossFactCtx {
+                facts_by_source,
+                current_source: &rule.left_source,
+                current_fact: left,
+                cache,
+            }),
+        };
+        match filter.try_matches_with(ctx) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(message) => {
+                errors.push(EvalError::for_subject(
+                    left.file_path.clone(),
+                    left.span,
+                    format!("{}.{}", rule.output_source, rule.output_fact),
+                    message,
+                ));
+                return None;
+            }
+        }
+
+        return materialize_derived_instance(rule, left, right, depth, facts_by_source, cache, true, errors);
+    }
+
+    materialize_derived_instance(rule, left, right, depth, facts_by_source, cache, false, errors)
+}
+
+fn default_unmatched_value(name: &str) -> Value {
+    if matches!(name, "line" | "end_line" | "start" | "end") {
+        Value::Int(0)
+    } else {
+        Value::Str(String::new())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn materialize_derived_instance(
+    rule: &DerivedRule,
+    left: &FactInstance,
+    right: Option<&FactInstance>,
+    depth: Option<i64>,
+    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
+    cache: &CrossFactCache,
+    filter_passed: bool,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
     let mut fields = left.fields.clone();
@@ -250,18 +387,23 @@ fn build_derived_instance(
         }
     } else {
         for name in &rule.right_fields {
-            let default = if matches!(name.as_str(), "line" | "end_line" | "start" | "end") {
-                Value::Int(0)
-            } else {
-                Value::Str(String::new())
-            };
-            fields.insert(format!("{}.{name}", rule.alias), default);
+            fields.insert(format!("{}.{name}", rule.alias), default_unmatched_value(name));
         }
     }
 
-    finalize_derived_instance(rule, &rule.left_source, left, fields, facts_by_source, cache, errors)
+    finalize_derived_instance(
+        rule,
+        &rule.left_source,
+        left,
+        fields,
+        facts_by_source,
+        cache,
+        filter_passed,
+        errors,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finalize_derived_instance(
     rule: &DerivedRule,
     current_source: &str,
@@ -269,8 +411,25 @@ fn finalize_derived_instance(
     mut fields: BTreeMap<String, Value>,
     facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
     cache: &CrossFactCache,
+    filter_passed: bool,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
+    let need_filter = !filter_passed && rule.filter.is_some();
+    if !need_filter && rule.computed.is_empty() {
+        return Some(FactInstance {
+            fact_name: rule.output_fact.clone(),
+            source_id: left.source_id,
+            file_path: left.file_path.clone(),
+            file_dir: left.file_dir.clone(),
+            file_name: left.file_name.clone(),
+            file_ext: left.file_ext.clone(),
+            line: left.line,
+            end_line: left.end_line,
+            span: left.span,
+            fields,
+        });
+    }
+
     let mut eval_values = fields.clone();
     for meta in META_FIELDS {
         if let Some(val) = left.get(meta) {
@@ -278,7 +437,7 @@ fn finalize_derived_instance(
         }
     }
 
-    if let Some(filter) = &rule.filter {
+    if need_filter && let Some(filter) = &rule.filter {
         let empty_caps = BTreeMap::new();
         let ctx = EvalCtx {
             captures: &empty_caps,
@@ -408,13 +567,30 @@ pub fn evaluate_queries(
                 .then_with(|| a.span.start.cmp(&b.span.start))
         });
 
-        for fact in facts {
-            let values = build_query_values(&rule.var, fact);
+        let filter_keys = rule.filter.as_ref().and_then(|filter| query_filter_keys(&rule.var, filter));
+        let mut filter_values = BTreeMap::new();
+        let mut full_values = BTreeMap::new();
 
+        for fact in facts {
             if let Some(filter) = &rule.filter {
+                let values = match &filter_keys {
+                    Some(keys) => {
+                        filter_values.clear();
+                        for (prefixed, field) in keys {
+                            if let Some(val) = fact.get(field) {
+                                filter_values.insert(prefixed.clone(), val);
+                            }
+                        }
+                        &filter_values
+                    }
+                    None => {
+                        populate_query_values(&rule.var, fact, &mut full_values);
+                        &full_values
+                    }
+                };
                 let ctx = EvalCtx {
                     captures: &empty_caps,
-                    values: Some(&values),
+                    values: Some(values),
                     source: "",
                     ignore: IgnoreRules::default(),
                     patterns: &[],
@@ -435,6 +611,10 @@ pub fn evaluate_queries(
                 }
             }
 
+            if rule.filter.is_none() || filter_keys.is_some() {
+                populate_query_values(&rule.var, fact, &mut full_values);
+            }
+
             diagnostics.push(Diagnostic {
                 rule_id: rule.id,
                 severity: rule.severity,
@@ -442,8 +622,8 @@ pub fn evaluate_queries(
                     source: fact.source_id,
                     span: fact.span,
                 }),
-                message: rule.message.render_values(&values),
-                why: rule.why.as_ref().map(|tpl| tpl.render_values(&values)),
+                message: rule.message.render_values(&full_values),
+                why: rule.why.as_ref().map(|tpl| tpl.render_values(&full_values)),
             });
         }
     }
@@ -455,8 +635,24 @@ pub fn evaluate_queries(
     Ok(diagnostics)
 }
 
-fn build_query_values(var: &str, fact: &FactInstance) -> BTreeMap<String, Value> {
-    let mut values = BTreeMap::new();
+fn query_filter_keys(var: &str, filter: &WhereExpr) -> Option<Vec<(String, String)>> {
+    let mut refs = BTreeSet::new();
+    if !filter.collect_referenced_captures(&mut refs) {
+        return None;
+    }
+
+    let prefix = format!("{var}.");
+    let mut keys = Vec::with_capacity(refs.len());
+    for name in refs {
+        let field = name.strip_prefix(&prefix)?;
+        keys.push((name.clone(), field.to_string()));
+    }
+
+    Some(keys)
+}
+
+fn populate_query_values(var: &str, fact: &FactInstance, values: &mut BTreeMap<String, Value>) {
+    values.clear();
 
     for meta in META_FIELDS {
         if let Some(val) = fact.get(meta) {
@@ -467,8 +663,6 @@ fn build_query_values(var: &str, fact: &FactInstance) -> BTreeMap<String, Value>
     for (name, val) in &fact.fields {
         values.insert(format!("{var}.{name}"), val.clone());
     }
-
-    values
 }
 
 #[cfg(test)]
