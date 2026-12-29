@@ -7,9 +7,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::lower_derive::{find_fact_fields, reject_scoped_pattern_ops};
 use super::{
-    CommentSpec, ComputedField, CrossFactQuery, DerivedKeyPair, DerivedRule, FactDef, FactRule, ForbidRule, InnerMatch,
-    InterpSpec, JoinExemption, JoinRule, LowerError, MessageTemplate, ResolveQuery, RuleStep, SourcePlan, StringEscape,
-    StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule, WhereExpr,
+    CommentSpec, ComputedField, CrossFactQuery, DefineEnv, DerivedKeyPair, DerivedRule, FactDef, FactRule, ForbidRule,
+    InnerMatch, InterpSpec, JoinExemption, JoinRule, LowerError, MessageTemplate, ResolveQuery, RuleStep, SourcePlan,
+    StringEscape, StringSpec, TokenDef, TokenExpr, TokenPattern, UniqueRule, WhereExpr,
 };
 use crate::{
     BuiltinToken, CommentSpecAst, CrossFactQueryAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, Interner,
@@ -25,6 +25,15 @@ pub(super) struct LowerCtx<'a> {
 
 /// Lowers `ast` into a [`SourcePlan`], interning identifiers into `interner`.
 pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePlan, LowerError> {
+    lower_source_with_defines(ast, &DefineEnv::empty(), interner)
+}
+
+/// Lowers `ast` into a [`SourcePlan`], expanding `define` calls with `defines`.
+pub fn lower_source_with_defines(
+    ast: &SourceAst,
+    defines: &DefineEnv,
+    interner: &mut Interner,
+) -> Result<SourcePlan, LowerError> {
     let name = interner.intern(&ast.name);
     let comments = lower_comments(&ast.comments)?;
     let strings = lower_strings(&ast.strings)?;
@@ -54,7 +63,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
             ));
         }
 
-        facts.push(lower_fact_decl(decl, &ctx, &mut tokens)?);
+        facts.push(lower_fact_decl(decl, &ctx, defines, &mut tokens)?);
     }
 
     let mut rules: Vec<ForbidRule> = Vec::with_capacity(ast.rules.len());
@@ -77,8 +86,9 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
         };
         let filter = match &rule.filter {
             Some(expr) => {
-                reject_cross_fact_ops(expr, "a 'forbid' rule")?;
-                Some(lower_expr(expr, &captures, &ctx)?)
+                let expr = defines.expand_expr(expr)?;
+                reject_cross_fact_ops(&expr, "a 'forbid' rule")?;
+                Some(lower_expr(&expr, &captures, &ctx)?)
             }
             None => None,
         };
@@ -109,7 +119,7 @@ pub fn lower_source(ast: &SourceAst, interner: &mut Interner) -> Result<SourcePl
     let mut fact_rules = Vec::with_capacity(ast.fact_rules.len());
 
     for rule in &ast.fact_rules {
-        fact_rules.push(lower_fact_rule(rule, &facts, &ctx, interner)?);
+        fact_rules.push(lower_fact_rule(rule, &facts, &ctx, defines, interner)?);
     }
 
     let mut unique_rules = Vec::with_capacity(ast.unique_rules.len());
@@ -153,6 +163,17 @@ pub fn lower_join_rules_with_derived(
     derived: &[DerivedRule],
     interner: &mut Interner,
 ) -> Result<Vec<JoinRule>, LowerError> {
+    lower_join_rules_with_defines(join_asts, plans, derived, &DefineEnv::empty(), interner)
+}
+
+/// Lowers top-level join rules, expanding `define` calls inside `unless` conditions.
+pub fn lower_join_rules_with_defines(
+    join_asts: &[JoinRuleAst],
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    defines: &DefineEnv,
+    interner: &mut Interner,
+) -> Result<Vec<JoinRule>, LowerError> {
     let mut lowered = Vec::with_capacity(join_asts.len());
 
     for rule in join_asts {
@@ -188,7 +209,14 @@ pub fn lower_join_rules_with_derived(
             on.push(key.value.clone());
         }
 
-        let exemptions = lower_join_exemptions(rule, plans, derived, interner, has_parent.then_some(&right_fields))?;
+        let exemptions = lower_join_exemptions(
+            rule,
+            plans,
+            derived,
+            defines,
+            interner,
+            has_parent.then_some(&right_fields),
+        )?;
 
         let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
         let why = match &rule.why {
@@ -235,6 +263,7 @@ fn lower_join_exemptions(
     rule: &JoinRuleAst,
     plans: &[SourcePlan],
     derived: &[DerivedRule],
+    defines: &DefineEnv,
     interner: &mut Interner,
     parent_fields: Option<&BTreeSet<String>>,
 ) -> Result<Vec<JoinExemption>, LowerError> {
@@ -258,9 +287,10 @@ fn lower_join_exemptions(
         .iter()
         .map(|exemption| match exemption {
             JoinExemptionAst::Condition(expr) => {
-                reject_cross_fact_ops(expr, "a join 'unless' condition")?;
-                reject_span_ordering(expr, &span_meta)?;
-                Ok(JoinExemption::Condition(lower_expr(expr, &condition_fields, &ctx)?))
+                let expr = defines.expand_expr(expr)?;
+                reject_cross_fact_ops(&expr, "a join 'unless' condition")?;
+                reject_span_ordering(&expr, &span_meta)?;
+                Ok(JoinExemption::Condition(lower_expr(&expr, &condition_fields, &ctx)?))
             }
             JoinExemptionAst::Related { relation, fact, on } => {
                 let fields = find_fact_fields(plans, derived, interner, fact)?;
@@ -391,6 +421,7 @@ fn lower_fact_rule(
     rule: &FactRuleAst,
     facts: &[FactDef],
     ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
     interner: &mut Interner,
 ) -> Result<FactRule, LowerError> {
     let Some(def) = facts.iter().find(|def| def.name == rule.fact_name) else {
@@ -427,10 +458,14 @@ fn lower_fact_rule(
         allowed.insert(format!("{}.{}", rule.var, computed.name));
     }
 
-    let filter_has_cross = rule.filter.as_ref().is_some_and(expr_has_cross_fact);
+    let expanded_filter = match &rule.filter {
+        Some(expr) => Some(defines.expand_expr(expr)?),
+        None => None,
+    };
+    let filter_has_cross = expanded_filter.as_ref().is_some_and(expr_has_cross_fact);
     if filter_has_cross {
         allowed.insert(format!("{}.end_line", rule.var));
-        if let Some(expr) = &rule.filter {
+        if let Some(expr) = &expanded_filter {
             reject_scoped_pattern_ops(expr)?;
         }
     }
@@ -438,7 +473,7 @@ fn lower_fact_rule(
     let fact_has_own_span = def.fields.iter().any(|name| name == "span")
         || def.computed.iter().any(|field| field.name == "span")
         || def.deferred_computed.iter().any(|field| field.name == "span");
-    let filter = match &rule.filter {
+    let filter = match &expanded_filter {
         Some(expr) => {
             if !fact_has_own_span {
                 let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
@@ -484,7 +519,12 @@ const CROSS_META_KEYS: [&str; 9] = [
     "span",
 ];
 
-fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<TokenDef>) -> Result<FactDef, LowerError> {
+fn lower_fact_decl(
+    decl: &FactDeclAst,
+    ctx: &LowerCtx<'_>,
+    defines: &DefineEnv,
+    tokens: &mut Vec<TokenDef>,
+) -> Result<FactDef, LowerError> {
     let (mut known_fields, steps, inner_match) = if decl.per_file {
         (BTreeSet::new(), Vec::new(), None)
     } else {
@@ -518,15 +558,16 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
             ));
         }
 
-        let is_deferred = expr_has_cross_fact(&field.expr) || expr_reads_any(&field.expr, &deferred_names);
+        let expanded = defines.expand_expr(&field.expr)?;
+        let is_deferred = expr_has_cross_fact(&expanded) || expr_reads_any(&expanded, &deferred_names);
         let mut scope = known_fields.clone();
 
         if is_deferred {
-            reject_scoped_pattern_ops(&field.expr)?;
+            reject_scoped_pattern_ops(&expanded)?;
             let span_meta = BTreeSet::from(["span".to_string()]);
-            reject_span_ordering(&field.expr, &span_meta)?;
+            reject_span_ordering(&expanded, &span_meta)?;
             scope.extend(CROSS_META_KEYS.iter().map(|key| (*key).to_string()));
-            let expr = lower_expr(&field.expr, &scope, ctx)?;
+            let expr = lower_expr(&expanded, &scope, ctx)?;
             known_fields.insert(field.name.clone());
             deferred_names.insert(field.name.clone());
             deferred_computed.push(ComputedField {
@@ -535,7 +576,7 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
             });
         } else {
             scope.extend(FILE_METADATA_KEYS.iter().map(|key| (*key).to_string()));
-            let expr = lower_expr(&field.expr, &scope, ctx)?;
+            let expr = lower_expr(&expanded, &scope, ctx)?;
             known_fields.insert(field.name.clone());
             computed.push(ComputedField {
                 name: field.name.clone(),
@@ -644,6 +685,12 @@ pub(super) fn reject_span_ordering(expr: &ExprAst, span_meta: &BTreeSet<String>)
         }
         ExprAst::Item { index, .. } => reject_span_ordering(index, span_meta),
         ExprAst::Resolve { text, .. } => reject_span_ordering(text, span_meta),
+        ExprAst::CallDefine { args, .. } => {
+            for arg in args {
+                reject_span_ordering(arg, span_meta)?;
+            }
+            Ok(())
+        }
         ExprAst::String(_)
         | ExprAst::Int(_)
         | ExprAst::Bool(_)
@@ -836,6 +883,7 @@ pub(super) fn lower_expr(
             field: field.value.clone(),
             field_span: field.span,
         }),
+        ExprAst::CallDefine { name, span, .. } => Err(LowerError::new(format!("unknown definition '{name}'"), *span)),
         ExprAst::Concat(left, right) => Ok(WhereExpr::Concat(
             Box::new(lower_expr(left, allowed, ctx)?),
             Box::new(lower_expr(right, allowed, ctx)?),
@@ -931,6 +979,7 @@ fn expr_has_cross_fact(expr: &ExprAst) -> bool {
         | ExprAst::Sub(left, right) => expr_has_cross_fact(left) || expr_has_cross_fact(right),
         ExprAst::In { value, items, .. } => expr_has_cross_fact(value) || items.iter().any(expr_has_cross_fact),
         ExprAst::Call { receiver, args, .. } => expr_has_cross_fact(receiver) || args.iter().any(expr_has_cross_fact),
+        ExprAst::CallDefine { args, .. } => args.iter().any(expr_has_cross_fact),
         ExprAst::Quantify { predicate, .. } => expr_has_cross_fact(predicate),
         ExprAst::Item { index, .. } => expr_has_cross_fact(index),
         ExprAst::String(_)
@@ -965,6 +1014,7 @@ fn expr_reads_any(expr: &ExprAst, names: &BTreeSet<String>) -> bool {
         ExprAst::Call { receiver, args, .. } => {
             expr_reads_any(receiver, names) || args.iter().any(|arg| expr_reads_any(arg, names))
         }
+        ExprAst::CallDefine { args, .. } => args.iter().any(|arg| expr_reads_any(arg, names)),
         ExprAst::Quantify { predicate, .. } => expr_reads_any(predicate, names),
         ExprAst::Item { index, .. } => expr_reads_any(index, names),
         ExprAst::Format { template } => super::template::extract_placeholder_names(&template.value)
@@ -1017,6 +1067,12 @@ pub(super) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(),
         }
         ExprAst::Call { receiver, args, .. } => {
             reject_cross_fact_ops(receiver, context)?;
+            for arg in args {
+                reject_cross_fact_ops(arg, context)?;
+            }
+            Ok(())
+        }
+        ExprAst::CallDefine { args, .. } => {
             for arg in args {
                 reject_cross_fact_ops(arg, context)?;
             }
@@ -2631,5 +2687,121 @@ info MSG
 
         // Assert.
         assert_eq!((plans.len(), derives.len(), queries.len()), (1, 1, 1));
+    }
+
+    #[test]
+    fn lower_source_with_defines_expands_calls_in_computed_where_and_unless() {
+        // Arrange.
+        let def = r#"
+define component_name(text) = text.lower().replace(".", "_")
+define is_public(name) = name.startsWith("pub_")
+define is_high(n) = n > 1
+
+source S from "**/*.s" {
+  fact Component per file {
+    component = component_name(file.dir.last("/"))
+  }
+  fact Item match name:ident
+  warn R1 forbid id:ident where is_public(id) message "m"
+}
+
+warn J require S.Item matching S.Component on (file.dir)
+  unless is_public(name)
+  message "m"
+
+warn G group S.Item by (file.dir) where is_high(count()) message "m"
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let defines = crate::DefineEnv::compile(&parsed.defines).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = super::lower_source_with_defines(parsed.source.as_ref().unwrap(), &defines, &mut interner).unwrap();
+        let joins =
+            super::lower_join_rules_with_defines(&parsed.join_rules, &[plan.clone()], &[], &defines, &mut interner)
+                .unwrap();
+        let groups =
+            crate::lower_group_rules_with_defines(&parsed.group_rules, &[plan], &[], &defines, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!(joins.len(), 1);
+        assert_eq!(groups.len(), 1);
+    }
+
+    #[test]
+    fn lower_source_with_defines_detects_deferred_computed_field_from_arg() {
+        // Arrange.
+        let def = r#"
+define clean(text) = text.trim()
+
+source S from "**/*.s" {
+  fact Ref match k:ident
+  fact Item match k:ident {
+    peer = clean(lookup(matching S.Ref on (k), k))
+  }
+}
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let defines = crate::DefineEnv::compile(&parsed.defines).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plan = super::lower_source_with_defines(parsed.source.as_ref().unwrap(), &defines, &mut interner).unwrap();
+
+        // Assert.
+        assert!(plan.facts[1].computed.is_empty());
+        assert_eq!(plan.facts[1].deferred_computed[0].name, "peer");
+    }
+
+    #[test]
+    fn lower_source_with_defines_argument_error_points_to_call_site() {
+        // Arrange.
+        let def = r#"
+define clean(text) = text.lower()
+source S from "**/*.s" {
+  fact Item per file {
+    out = clean(missing_field)
+  }
+}
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let defines = crate::DefineEnv::compile(&parsed.defines).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let err =
+            super::lower_source_with_defines(parsed.source.as_ref().unwrap(), &defines, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown capture 'missing_field' in where clause");
+        assert_eq!(err.span.slice(def), "missing_field");
+    }
+
+    #[test]
+    fn lower_source_with_defines_evaluates_expanded_computed_field() {
+        // Arrange.
+        let def = r#"
+define component_name(text) = text.lower().replace(".", "_")
+source S from "**/*.s" {
+  fact Component per file {
+    component = component_name(file.dir.last("/"))
+  }
+}
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let defines = crate::DefineEnv::compile(&parsed.defines).unwrap();
+        let mut interner = Interner::new();
+        let plan = super::lower_source_with_defines(parsed.source.as_ref().unwrap(), &defines, &mut interner).unwrap();
+        let mut table = crate::SourceTable::new();
+        let id = table.add("services/Billing.Api/app.s", "ok");
+
+        // Act.
+        let facts = crate::extract_facts(&plan, table.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            facts[0].fields.get("component"),
+            Some(&crate::Value::Str("billing_api".to_string()))
+        );
     }
 }

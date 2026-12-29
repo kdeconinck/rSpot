@@ -235,3 +235,56 @@ fn load_definition_symlink_cycle_reports_import_location() {
     // Assert.
     assert!(error.starts_with(&format!("{}@1:8 - import cycle:", root.display())));
 }
+
+#[test]
+fn load_definition_defines_work_across_imports_in_any_order() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write(
+        "rules.rspot",
+        concat!(
+            "import \"helpers.rspot\"\n",
+            "define outer(text) = clean(text).replace(\".\", \"_\")\n",
+            "source txt from \"*.txt\" {\n",
+            "  fact Component per file {\n",
+            "    component = outer(file.name)\n",
+            "  }\n",
+            "}\n",
+        ),
+    );
+    ws.write(
+        "helpers.rspot",
+        "define clean(text) = trim_lower(text)\ndefine trim_lower(text) = text.trim().lower()\n",
+    );
+
+    // Act.
+    let loaded = load_definition(&root).unwrap();
+
+    // Assert.
+    assert_eq!(loaded.suite.defines.len(), 3);
+    assert_eq!(loaded.suite.expansions.len(), 1);
+    assert_eq!(
+        loaded.suite.expansions[0].expanded,
+        r#"file.name.trim().lower().replace(".", "_")"#
+    );
+}
+
+#[test]
+fn load_definition_cross_file_define_recursion_reports_originating_file() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write(
+        "rules.rspot",
+        "import \"helpers.rspot\"\ndefine a(x) = b(x)\nsource txt from \"*.txt\" {}\n",
+    );
+    ws.write("helpers.rspot", "define b(x) = a(x)\n");
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert_eq!(
+        error,
+        format!("{}@2:15 - recursive definition cycle: b -> a -> b.", root.display())
+    );
+}

@@ -91,11 +91,13 @@ rspot plan <def> [-v|--verbose] [-n|--no-color]
 Prints the compiled pipeline in ordered phases without scanning target files:
 
 1. **Definition files (load order)** when imports are present.
-2. **Scan & extract**: each `source` block's globs, exclusions, presets, ignore directives, facts (including computed
+2. **Definitions** when `define` named expressions are declared, with inline `expanded:` lines showing what each call
+   expands to on the owning fact field or rule.
+3. **Scan & extract**: each `source` block's globs, exclusions, presets, ignore directives, facts (including computed
    and cross-fact fields), and per-file rules with tags, exclusions, and `why` text.
-3. **Derive & compute (topological order)** when cross-fact computed fields or `derive` rules exist, showing
+4. **Derive & compute (topological order)** when cross-fact computed fields or `derive` rules exist, showing
    dependencies and why each step runs.
-4. **Cross-file & cross-source rules** for `unique`, deferred `for each`, joins (with `unless` clauses), `group`,
+5. **Cross-file & cross-source rules** for `unique`, deferred `for each`, joins (with `unless` clauses), `group`,
    and top-level `for each` queries.
 
 | Option | Default | Behavior |

@@ -7,7 +7,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::lower::{LowerCtx, check_join_key, lower_expr, reject_span_ordering};
 use super::lower_derive::find_fact_fields;
-use super::{DerivedRule, GroupCountRef, GroupRule, GroupSumRef, LowerError, MessageTemplate, SourcePlan, WhereExpr};
+use super::{
+    DefineEnv, DerivedRule, GroupCountRef, GroupRule, GroupSumRef, LowerError, MessageTemplate, SourcePlan, WhereExpr,
+};
 use crate::{ExprAst, FactRefAst, GroupRuleAst, Interner, LiteralAst};
 
 const META_FIELDS: [&str; 9] = [
@@ -38,6 +40,17 @@ pub fn lower_group_rules_with_derived(
     derived: &[DerivedRule],
     interner: &mut Interner,
 ) -> Result<Vec<GroupRule>, LowerError> {
+    lower_group_rules_with_defines(group_asts, plans, derived, &DefineEnv::empty(), interner)
+}
+
+/// Lowers top-level `group ... by (...)` rules, expanding `define` calls with `defines`.
+pub fn lower_group_rules_with_defines(
+    group_asts: &[GroupRuleAst],
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    defines: &DefineEnv,
+    interner: &mut Interner,
+) -> Result<Vec<GroupRule>, LowerError> {
     let mut lowered = Vec::with_capacity(group_asts.len());
 
     for rule in group_asts {
@@ -53,12 +66,13 @@ pub fn lower_group_rules_with_derived(
 
         let mut counts = Vec::new();
         let mut sums = Vec::new();
+        let expanded_filter = defines.expand_expr(&rule.filter)?;
         if by.iter().any(|key| key == "span") {
             let span_meta = BTreeSet::from(["span".to_string()]);
-            reject_span_ordering(&rule.filter, &span_meta)?;
+            reject_span_ordering(&expanded_filter, &span_meta)?;
         }
         let filter = lower_group_expr(
-            &rule.filter,
+            &expanded_filter,
             &GroupLowerCtx {
                 plans,
                 derived,

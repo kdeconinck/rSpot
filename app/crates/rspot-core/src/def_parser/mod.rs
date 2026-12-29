@@ -5,6 +5,7 @@
 //! Parser and AST types for `.rspot` rule definition files.
 mod comment_spec_ast;
 mod dedent;
+mod define_decl_ast;
 mod definition_ast;
 mod derive_rule_ast;
 mod error;
@@ -33,6 +34,7 @@ mod token_expr_ast;
 mod unique_rule_ast;
 
 pub use comment_spec_ast::CommentSpecAst;
+pub use define_decl_ast::DefineDeclAst;
 pub use definition_ast::DefinitionAst;
 pub use derive_rule_ast::{DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, QueryRuleAst};
 pub use error::DefParseError;

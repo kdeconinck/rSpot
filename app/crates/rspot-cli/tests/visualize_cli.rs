@@ -227,3 +227,40 @@ source txt from "**/*.txt" {
     assert!(stdout.contains("NO_TODO"));
     assert!(stdout.contains("tracked #7"));
 }
+
+#[test]
+fn plan_command_displays_definitions_and_call_expansions() {
+    // Arrange.
+    let dir = temp_dir("plan_defines");
+    let def_path = dir.join("rules.rspot");
+    fs::write(
+        &def_path,
+        r#"
+define component_name(text) = text.lower().replace(".", "_")
+define is_banned(name) = name.startsWith("tmp_")
+
+source Code from "**/*.cs" {
+  fact Component per file {
+    component = component_name(file.dir.last("/"))
+  }
+  warn NO_TMP forbid id:ident where is_banned(id) message "no tmp"
+}
+"#,
+    )
+    .unwrap();
+
+    // Act.
+    let out = rspot(&["plan", "--no-color", def_path.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("Definitions"));
+    assert!(stdout.contains(r#"component_name(text) = text.lower().replace(".", "_")"#));
+    assert!(stdout.contains(
+        r#"expanded component: component_name(file.dir.last("/")) => file.dir.last("/").lower().replace(".", "_")"#
+    ));
+    assert!(stdout.contains(r#"expanded: is_banned(id) => id.startsWith("tmp_")"#));
+    assert!(stdout.contains("2 definitions"));
+}

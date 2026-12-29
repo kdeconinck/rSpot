@@ -23,6 +23,34 @@ import "rules/application.rspot";
 - Missing imports and cycles point to the import string. Syntax and lowering errors point to their original file.
 - Changing any imported file invalidates cached analysis results.
 
+## Named expressions (`define`)
+
+**When to use it:** Share small expression helpers across computed fields, `where` clauses, and `unless` conditions
+without duplicating chained method calls.
+
+```rspot
+define component_name(text) = text.lower().replace(".", "_")
+
+source Code from "**/*.cs" {
+  fact Component per file {
+    component = component_name(file.dir.last("/"))
+  }
+}
+```
+
+- `define` is a top-level declaration taking zero or more parameters and a single expression body.
+- Bodies can only reference their parameters, literals, operators, string helper methods, and other definitions — not
+  fact fields, captures, templates (`format`), cross-fact queries, or pattern operators.
+- Calls work in computed fields, `where` clauses (including `forbid`, `for each`, `derive`, `group`), and `unless`
+  conditions. They are not supported inside `message` / `why` templates yet.
+- Every call is expanded before evaluation, so `rspot plan` prints each definition and what every call expands to.
+- Definitions work across `import` in any order, and files may contain only `define` declarations.
+- `define` and definition names stay usable as capture, field, and fact names (only `name(...)` parses as a call).
+- Compile-time errors report the exact position for duplicate names, collisions with built-in functions (`count`,
+  `sum`, `lookup`, `format`, `resolve`, `item`, `item_count`), duplicate parameters, unknown names in the body,
+  unknown definitions, wrong argument counts, and direct or indirect recursion. Errors caused by arguments point to
+  the call site.
+
 ## Sources and file selection
 
 **When to use it:** Scan different file types in separate passes and keep build artifacts, generated code, or test

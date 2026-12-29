@@ -5,9 +5,11 @@
 //! Lowered execution plan types and AST-to-IR lowering.
 mod comment_spec;
 mod compiled;
+mod defines;
 mod derive_rule;
 mod error;
 mod expr;
+mod expr_fmt;
 mod fact_def;
 mod fact_rule;
 mod forbid_rule;
@@ -32,10 +34,11 @@ mod unique_rule;
 
 pub use comment_spec::CommentSpec;
 pub use compiled::CompiledDefinition;
+pub use defines::{CompiledDefine, DefineEnv, DefineExpansion, collect_define_expansions};
 pub use derive_rule::{DerivedKeyPair, DerivedRule, QueryRule};
-
 pub use error::{ErrorOrigin, LocatedLowerError, LowerError};
 pub use expr::{CrossFactCtx, CrossFactQuery, EvalCtx, ResolveQuery, Value, WhereExpr, apply_string_method};
+pub use expr_fmt::{format_define, format_expr_ast};
 pub use fact_def::{ComputedField, FactDef};
 pub use fact_rule::FactRule;
 pub use forbid_rule::ForbidRule;
@@ -43,10 +46,16 @@ pub use group_rule::{GroupCountRef, GroupRule, GroupSumRef};
 pub use inner_match::InnerMatch;
 pub use interp_spec::InterpSpec;
 pub use join_rule::{JoinExemption, JoinRule};
-pub use lower::{lower_join_rules, lower_join_rules_with_derived, lower_source};
+pub use lower::{
+    lower_join_rules, lower_join_rules_with_defines, lower_join_rules_with_derived, lower_source,
+    lower_source_with_defines,
+};
 pub use lower_cross::{CrossEvalPlan, CrossEvalStep, lower_cross_fact_plan, lower_cross_fact_plan_located};
-pub use lower_derive::{lower_derived_rules, lower_derived_rules_located, lower_query_rules};
-pub use lower_group::{lower_group_rules, lower_group_rules_with_derived};
+pub use lower_derive::{
+    lower_derived_rules, lower_derived_rules_located, lower_derived_rules_located_with_defines, lower_query_rules,
+    lower_query_rules_with_defines,
+};
+pub use lower_group::{lower_group_rules, lower_group_rules_with_defines, lower_group_rules_with_derived};
 pub use lower_require_any::lower_require_any_rules;
 pub use require_any_rule::RequireAnyRule;
 pub use rule_step::RuleStep;

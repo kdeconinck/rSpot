@@ -383,4 +383,16 @@ pub enum ExprAst {
         /// Dotted field name read from the first matching target fact.
         field: LiteralAst,
     },
+
+    /// Call to a user-defined named expression (`name(arg1, ...)`).
+    CallDefine {
+        /// Declared name of the `define` helper being invoked.
+        name: String,
+
+        /// Span covering the callee identifier in the definition file.
+        span: Span,
+
+        /// Argument expressions passed to the definition, in call order.
+        args: Vec<ExprAst>,
+    },
 }

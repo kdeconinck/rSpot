@@ -9,8 +9,8 @@ use std::process::ExitCode;
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{
-    CommentSpec, CrossEvalStep, DerivedJoinKind, DerivedRule, FactDef, FactRule, ForbidRule, JoinExemption, JoinKind,
-    JoinRelation, JoinRule, MessageTemplate, Severity, SourcePlan, UniqueRule,
+    CommentSpec, CrossEvalStep, DefineExpansion, DerivedJoinKind, DerivedRule, FactDef, FactRule, ForbidRule,
+    JoinExemption, JoinKind, JoinRelation, JoinRule, MessageTemplate, Severity, SourcePlan, UniqueRule, format_define,
 };
 use rspot_output::TreeNode;
 
@@ -56,6 +56,9 @@ impl Command for PlanCommand {
         render_header(&def_path.display().to_string(), has_cross, has_phase_three, &ctx, io);
         if loaded.imports.len() > 1 {
             render_imports(&loaded.imports, color, io);
+        }
+        if !loaded.suite.defines.is_empty() {
+            render_definitions(&loaded.suite, color, io);
         }
 
         render_extract_phase(&ctx, io);
@@ -124,6 +127,34 @@ fn render_imports(imports: &[ImportRecord], color: bool, io: &mut CommandIo<'_>)
     let _ = writeln!(io.stdout, "{}\n", root.render());
 }
 
+fn render_definitions(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) {
+    let header = Style::new().bold();
+    let mut root = TreeNode::new(header.paint("Definitions", color));
+
+    for def in &suite.defines {
+        root = root.child(TreeNode::new(format_define(def)));
+    }
+
+    let _ = writeln!(io.stdout, "{}\n", root.render());
+}
+
+fn attach_expansions<'a>(
+    mut node: TreeNode,
+    expansions: impl IntoIterator<Item = &'a DefineExpansion>,
+    prefix: &str,
+    color: bool,
+) -> TreeNode {
+    let dim = Style::new().fg(Color::BrightBlack);
+    for entry in expansions {
+        let label = match &entry.field {
+            Some(field) => format!("{prefix} {field}: {} => {}", entry.original, entry.expanded),
+            None => format!("{prefix}: {} => {}", entry.original, entry.expanded),
+        };
+        node = node.child(TreeNode::new(dim.paint(&label, color)));
+    }
+    node
+}
+
 fn render_extract_phase(ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
     let header = Style::new().bold();
     let cyan = Style::new().fg(Color::Cyan);
@@ -147,7 +178,12 @@ fn render_extract_phase(ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
         if !plan.facts.is_empty() {
             let mut facts_node = TreeNode::new("facts".to_string());
             for fact in &plan.facts {
-                facts_node = facts_node.child(TreeNode::new(format_fact(fact)));
+                let fact_expansions = ctx.suite.expansions.iter().filter(|entry| {
+                    entry.kind == "fact" && entry.source.as_deref() == Some(name) && entry.owner == fact.name
+                });
+                let fact_node =
+                    attach_expansions(TreeNode::new(format_fact(fact)), fact_expansions, "expanded", ctx.color);
+                facts_node = facts_node.child(fact_node);
             }
             node = node.child(facts_node);
         }
@@ -156,10 +192,10 @@ fn render_extract_phase(ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
         if !plan.rules.is_empty() || !per_file_fact_rules.is_empty() {
             let mut rules_node = TreeNode::new("rules (per file)".to_string());
             for rule in &plan.rules {
-                rules_node = rules_node.child(build_forbid_node(rule, ctx));
+                rules_node = rules_node.child(build_forbid_node(name, rule, ctx));
             }
             for rule in per_file_fact_rules {
-                rules_node = rules_node.child(build_fact_rule_node(rule, ctx, false));
+                rules_node = rules_node.child(build_fact_rule_node(name, rule, ctx, false));
             }
             node = node.child(rules_node);
         }
@@ -202,6 +238,27 @@ fn render_cross_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut CommandIo<'
         }
         let reason = cross_step_reason(step, &ctx.suite.derives);
         node = node.child(TreeNode::new(dim.paint(&format!("why: {reason}"), ctx.color)));
+        let step_expansions = ctx.suite.expansions.iter().filter(|entry| match step {
+            CrossEvalStep::FactField {
+                source,
+                fact,
+                source_index,
+                fact_index,
+                field_index,
+            } => {
+                let field = &ctx.suite.plans[*source_index].facts[*fact_index].deferred_computed[*field_index].name;
+                entry.kind == "fact"
+                    && entry.source.as_deref() == Some(source.as_str())
+                    && entry.owner == *fact
+                    && entry.field.as_deref() == Some(field.as_str())
+            }
+            CrossEvalStep::Derive(derive_idx) => {
+                let rule = &ctx.suite.derives[*derive_idx];
+                let owner = format!("{}.{}", rule.output_source, rule.output_fact);
+                entry.kind == "derive" && entry.owner == owner
+            }
+        });
+        node = attach_expansions(node, step_expansions, "expanded", ctx.color);
         root = root.child(node);
     }
 
@@ -219,7 +276,7 @@ fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut Comma
             root = root.child(build_unique_node(source_name, rule, ctx));
         }
         for rule in plan.fact_rules.iter().filter(|rule| rule.deferred) {
-            root = root.child(build_fact_rule_node(rule, ctx, true));
+            root = root.child(build_fact_rule_node(source_name, rule, ctx, true));
         }
     }
     for rule in &ctx.suite.joins {
@@ -242,7 +299,13 @@ fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut Comma
             rule.by.join(", "),
             format_tags(&rule.tags)
         );
-        root = root.child(attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color));
+        let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
+        let group_expansions = ctx
+            .suite
+            .expansions
+            .iter()
+            .filter(|entry| entry.kind == "group" && entry.owner == name);
+        root = root.child(attach_expansions(node, group_expansions, "expanded", ctx.color));
     }
     for rule in &ctx.suite.queries {
         let name = ctx.suite.interner.resolve(rule.id);
@@ -256,7 +319,13 @@ fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut Comma
             rule.fact,
             format_tags(&rule.tags)
         );
-        root = root.child(attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color));
+        let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
+        let query_expansions = ctx
+            .suite
+            .expansions
+            .iter()
+            .filter(|entry| entry.kind == "query" && entry.owner == name);
+        root = root.child(attach_expansions(node, query_expansions, "expanded", ctx.color));
     }
     for rule in &ctx.suite.require_any {
         let name = ctx.suite.interner.resolve(rule.id);
@@ -307,6 +376,9 @@ fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
             "derive/compute steps",
         ));
     }
+    if !suite.defines.is_empty() {
+        parts.push(plural(suite.defines.len(), "definition", "definitions"));
+    }
     parts.push(format_rule_totals(total_rules, errors, warnings, infos));
     let _ = writeln!(io.stdout, "Summary: {}.", parts.join(", "));
 }
@@ -322,7 +394,7 @@ fn has_cross_phase_rules(suite: &CompiledSuite) -> bool {
             .any(|plan| !plan.unique_rules.is_empty() || plan.fact_rules.iter().any(|rule| rule.deferred))
 }
 
-fn build_forbid_node(rule: &ForbidRule, ctx: &RenderCtx<'_>) -> TreeNode {
+fn build_forbid_node(source_name: &str, rule: &ForbidRule, ctx: &RenderCtx<'_>) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
     let mut details = vec!["forbid pattern".to_string()];
     if rule.filter.is_some() {
@@ -339,10 +411,14 @@ fn build_forbid_node(rule: &ForbidRule, ctx: &RenderCtx<'_>) -> TreeNode {
         format_tags(&rule.tags),
         format_excludes(&rule.excludes),
     );
-    attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color)
+    let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
+    let expansions = ctx.suite.expansions.iter().filter(|entry| {
+        entry.kind == "forbid" && entry.source.as_deref() == Some(source_name) && entry.owner == name
+    });
+    attach_expansions(node, expansions, "expanded", ctx.color)
 }
 
-fn build_fact_rule_node(rule: &FactRule, ctx: &RenderCtx<'_>, deferred: bool) -> TreeNode {
+fn build_fact_rule_node(source_name: &str, rule: &FactRule, ctx: &RenderCtx<'_>, deferred: bool) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
     let filter = if rule.filter.is_some() { " (where)" } else { "" };
     let timing = if deferred { " [after derive/compute]" } else { "" };
@@ -355,7 +431,11 @@ fn build_fact_rule_node(rule: &FactRule, ctx: &RenderCtx<'_>, deferred: bool) ->
         format_tags(&rule.tags),
         format_excludes(&rule.excludes)
     );
-    attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color)
+    let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
+    let expansions = ctx.suite.expansions.iter().filter(|entry| {
+        entry.kind == "fact_rule" && entry.source.as_deref() == Some(source_name) && entry.owner == name
+    });
+    attach_expansions(node, expansions, "expanded", ctx.color)
 }
 
 fn build_unique_node(source_name: &str, rule: &UniqueRule, ctx: &RenderCtx<'_>) -> TreeNode {
@@ -398,7 +478,13 @@ fn build_join_node(rule: &JoinRule, ctx: &RenderCtx<'_>) -> TreeNode {
     for exemption in &rule.exemptions {
         node = node.child(TreeNode::new(format_exemption(exemption)));
     }
-    attach_why(node, rule.why.as_ref(), ctx.color)
+    let node = attach_why(node, rule.why.as_ref(), ctx.color);
+    let expansions = ctx
+        .suite
+        .expansions
+        .iter()
+        .filter(|entry| entry.kind == "join" && entry.owner == name);
+    attach_expansions(node, expansions, "expanded unless", ctx.color)
 }
 
 fn attach_why(node: TreeNode, why: Option<&MessageTemplate>, color: bool) -> TreeNode {

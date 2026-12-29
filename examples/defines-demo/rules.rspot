@@ -1,0 +1,42 @@
+// Demonstrates top-level 'define' named expressions across imports.
+// Run 'rspot plan ../examples/defines-demo/rules.rspot' to inspect definitions and expansions.
+
+import "helpers.rspot"
+
+source Code from "**/*.txt" {
+  fact Component per file {
+    component = component_name(file.dir.last("/"))
+  }
+
+  fact Service match "service" name:ident
+
+  warn INTERNAL_SERVICE
+    for each s in Service
+    where is_internal(s.name)
+    message "Service '{s.name}' uses the reserved internal prefix."
+    why "Internal services should not be declared in public manifests."
+}
+
+warn MISSING_COMPONENT_DOC
+  require Code.Service matching Docs.Doc on (file.dir)
+  unless is_health(name)
+  message "Service '{name}' in '{file.dir}' is missing a matching doc file."
+
+source Docs from "**/*.md" {
+  fact Doc per file
+}
+
+test "Flags internal service names." on Code """
+  service internal_billing
+""" expect INTERNAL_SERVICE at 1
+
+test "Allows public service names." on Code """
+  service billing
+""" expect none
+
+test "Skips health services in join unless." {
+  file "services/Billing.Api/app.txt" = """
+    service health_check
+  """;
+  expect none
+}

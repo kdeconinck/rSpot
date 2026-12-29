@@ -20,8 +20,9 @@ mod token;
 
 pub use def_lexer::{DefLexError, DefToken, DefTokenKind, lex_definition};
 pub use def_parser::{
-    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefinitionAst,
-    DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst,
+    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefineDeclAst,
+    DefinitionAst, DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst,
+    GroupRuleAst,
     InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
     PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
     TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst, parse_definition,
@@ -45,14 +46,17 @@ pub use lexer::{
 pub use line_map::{LineCol, LineMap};
 pub use path::resolve_path;
 pub use plan::{
-    CommentSpec, CompiledDefinition, ComputedField, CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery,
-    DerivedKeyPair, DerivedRule, ErrorOrigin, EvalCtx, FactDef, FactRule, ForbidRule, GroupCountRef, GroupRule,
-    GroupSumRef, InnerMatch, InterpSpec, JoinExemption, JoinRule, LocatedLowerError, LowerError, MessageTemplate,
-    QueryRule, RequireAnyRule, ResolveQuery, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateCall,
-    TemplatePart, TokenDef, TokenExpr, TokenPattern, UniqueRule, Value, WhereExpr, lower_cross_fact_plan,
-    lower_cross_fact_plan_located, lower_derived_rules, lower_derived_rules_located, lower_group_rules,
-    lower_group_rules_with_derived, lower_join_rules, lower_join_rules_with_derived, lower_query_rules,
-    lower_require_any_rules, lower_source,
+    CommentSpec, CompiledDefine, CompiledDefinition, ComputedField, CrossEvalPlan, CrossEvalStep, CrossFactCtx,
+    CrossFactQuery, DefineEnv, DefineExpansion, DerivedKeyPair, DerivedRule, ErrorOrigin, EvalCtx, FactDef, FactRule,
+    ForbidRule, GroupCountRef, GroupRule, GroupSumRef, InnerMatch, InterpSpec, JoinExemption, JoinRule,
+    LocatedLowerError, LowerError, MessageTemplate, QueryRule, RequireAnyRule, ResolveQuery, RuleStep, SourcePlan,
+    StringEscape, StringSpec, TemplateCall, TemplatePart, TokenDef, TokenExpr, TokenPattern, UniqueRule, Value,
+    WhereExpr, collect_define_expansions, format_define, format_expr_ast, lower_cross_fact_plan,
+    lower_cross_fact_plan_located, lower_derived_rules, lower_derived_rules_located,
+    lower_derived_rules_located_with_defines, lower_group_rules, lower_group_rules_with_defines,
+    lower_group_rules_with_derived, lower_join_rules, lower_join_rules_with_defines, lower_join_rules_with_derived,
+    lower_query_rules, lower_query_rules_with_defines, lower_require_any_rules, lower_source,
+    lower_source_with_defines,
 };
 pub use source::{SourceFile, SourceId, SourceTable};
 pub use span::Span;

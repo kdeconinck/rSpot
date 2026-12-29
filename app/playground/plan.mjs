@@ -175,6 +175,31 @@ function factLabel(fact) {
   return extras.length ? `${base} [${extras.join("; ")}]` : base;
 }
 
+function renderDefinitions(container, defines, expansions, query) {
+  if (!defines?.length) return 0;
+  const visible = defines.filter(item => includesQuery(item, query));
+  const visibleExpansions = (expansions ?? []).filter(item => includesQuery(item, query));
+  if (!visible.length && !visibleExpansions.length) return 0;
+  const section = planSection("Definitions", visible.length,
+    "Named expressions expanded before evaluation so rule logic stays reusable.");
+  for (const def of visible) {
+    const node = dom("div", undefined, "plan-card");
+    node.append(dom("strong", `${def.name}(${(def.params ?? []).join(", ")}) = ${def.body}`));
+    section.append(node);
+  }
+  if (visibleExpansions.length) {
+    const card = dom("div", undefined, "plan-card");
+    card.append(dom("span", "Expansions", "plan-sublabel"));
+    for (const entry of visibleExpansions) {
+      const target = entry.field ? `${entry.owner}.${entry.field}` : entry.owner;
+      card.append(dom("p", `${target}: ${entry.original} => ${entry.expanded}`, "plan-why"));
+    }
+    section.append(card);
+  }
+  container.append(section);
+  return visible.length + visibleExpansions.length;
+}
+
 function renderSources(container, sources, query) {
   const visible = sources.filter(item => includesQuery(item, query));
   if (!visible.length) return 0;
@@ -272,6 +297,7 @@ export function renderPlanResults(container, plan, context) {
   if (!context.query) renderPipelineOverview(container, plan, crossRules);
   let count = 0;
   count += renderImports(container, plan.imports ?? [], context.query);
+  count += renderDefinitions(container, plan.defines ?? [], plan.expansions ?? [], context.query);
   count += renderSources(container, plan.sources ?? [], context.query);
   let stepNumber = 2;
   if (plan.crossPlan?.length) {

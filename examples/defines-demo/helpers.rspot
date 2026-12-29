@@ -1,0 +1,7 @@
+// Shared named expressions imported by rules.rspot.
+// Definitions can reference other definitions in any order across imported files.
+
+define component_name(text) = normalize_dots(text.lower())
+define normalize_dots(text) = text.replace(".", "_")
+define is_internal(name) = name.startsWith("internal_")
+define is_health(name) = name.startsWith("health_")

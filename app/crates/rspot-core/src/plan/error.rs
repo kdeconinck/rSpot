@@ -35,7 +35,7 @@ impl fmt::Display for LowerError {
 
 impl std::error::Error for LowerError {}
 
-/// Identifies which source plan or derive rule produced a cross-file lowering error.
+/// Identifies which source plan, derive rule, or definition produced a cross-file lowering error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorOrigin {
     /// Error originated in the source plan at this index.
@@ -43,6 +43,9 @@ pub enum ErrorOrigin {
 
     /// Error originated in the derive rule at this index.
     Derive(usize),
+
+    /// Error originated in the `define` declaration at this index.
+    Define(usize),
 }
 
 /// Lowering error paired with its originating source plan or derive rule index.

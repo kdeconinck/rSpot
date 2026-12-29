@@ -5,8 +5,9 @@
 //! Hand-written recursive-descent parser for `.rspot` definition files.
 use super::dedent::dedent_triple_string;
 use super::{
-    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefinitionAst,
-    DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst, GroupRuleAst,
+    BuiltinToken, CmpOp, CommentSpecAst, ComputedFieldAst, CrossFactQueryAst, DefParseError, DefineDeclAst,
+    DefinitionAst, DeriveRuleAst, DerivedJoinKind, DerivedKeyPairAst, ExprAst, FactDeclAst, FactRefAst, FactRuleAst,
+    GroupRuleAst,
     InterpSpecAst, JoinExemptionAst, JoinKind, JoinRelation, JoinRuleAst, LiteralAst, MultiTestAst, PatternDeclAst,
     PatternItemAst, QuantifierKind, QueryRuleAst, RequireAnyRuleAst, RuleAst, SourceAst, StringMethod, StringSpecAst,
     TestAst, TestExpectAst, TestFileAst, TokenDeclAst, TokenExprAst, UniqueRuleAst,
@@ -25,6 +26,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     let tokens = lex_definition(source)?;
     let mut parser = Parser::new(source, &tokens);
     let mut imports = Vec::new();
+    let mut defines = Vec::new();
     let mut sources = Vec::new();
     let mut derive_rules = Vec::new();
     let mut join_rules = Vec::new();
@@ -41,6 +43,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
 
         match token.span.slice(source) {
             "import" => imports.push(parser.parse_import()?),
+            "define" => defines.push(parser.parse_define_decl()?),
             "source" => sources.push(parser.parse_source()?),
             "derive" => derive_rules.push(parser.parse_derive_rule()?),
             "error" | "warn" | "info" => {
@@ -63,13 +66,17 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
     }
 
     parser.expect_eof()?;
-    if imports.is_empty() && sources.is_empty() {
-        return Err(DefParseError::new("expected 'source' or 'import'", parser.eof_span()));
+    if imports.is_empty() && defines.is_empty() && sources.is_empty() {
+        return Err(DefParseError::new(
+            "expected 'source', 'define', or 'import'",
+            parser.eof_span(),
+        ));
     }
     let mut sources = sources.into_iter();
 
     Ok(DefinitionAst {
         imports,
+        defines,
         source: sources.next(),
         extra_sources: sources.collect(),
         derive_rules,
@@ -125,6 +132,38 @@ impl<'a> Parser<'a> {
         Ok(LiteralAst {
             value: path.value,
             span: path.span,
+        })
+    }
+
+    fn parse_define_decl(&mut self) -> Result<DefineDeclAst, DefParseError> {
+        self.expect_keyword("define")?;
+        let name_token = self.expect_kind(DefTokenKind::Ident, "a definition name")?;
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let mut params = Vec::new();
+
+        if !self.peek().is_some_and(|token| token.kind == DefTokenKind::CloseParen) {
+            loop {
+                let param_tok = self.expect_kind(DefTokenKind::Ident, "a parameter name")?;
+                params.push(LiteralAst {
+                    value: param_tok.span.slice(self.source).to_string(),
+                    span: param_tok.span,
+                });
+                if !self.peek().is_some_and(|token| token.kind == DefTokenKind::Comma) {
+                    break;
+                }
+                self.cursor += 1;
+            }
+        }
+
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+        self.expect_kind(DefTokenKind::Equals, "'='")?;
+        let body = self.parse_expr_or()?;
+
+        Ok(DefineDeclAst {
+            name: name_token.span.slice(self.source).to_string(),
+            name_span: name_token.span,
+            params,
+            body,
         })
     }
 
@@ -1362,9 +1401,13 @@ impl<'a> Parser<'a> {
                         self.parse_item_count_expr()
                     }
                     _ => {
-                        let (name, span) = self.read_dotted_field_suffix(text.to_string(), token.span);
+                        if self.peek().is_some_and(|tok| tok.kind == DefTokenKind::OpenParen) {
+                            self.parse_define_call(text.to_string(), token.span)
+                        } else {
+                            let (name, span) = self.read_dotted_field_suffix(text.to_string(), token.span);
 
-                        Ok(ExprAst::Capture { name, span })
+                            Ok(ExprAst::Capture { name, span })
+                        }
                     }
                 }
             }
@@ -1578,6 +1621,25 @@ impl<'a> Parser<'a> {
             separator: sep.value,
             separator_span: sep.span,
         })
+    }
+
+    fn parse_define_call(&mut self, name: String, span: Span) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let mut args = Vec::new();
+
+        if !self.peek().is_some_and(|tok| tok.kind == DefTokenKind::CloseParen) {
+            loop {
+                args.push(self.parse_expr_or()?);
+                if !self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Comma) {
+                    break;
+                }
+                self.cursor += 1;
+            }
+        }
+
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::CallDefine { name, span, args })
     }
 
     fn parse_optional_excludes(&mut self) -> Result<Vec<String>, DefParseError> {
@@ -2986,5 +3048,87 @@ warn Q for each r in A.F message "m" tags "query"
         assert_eq!(parsed.join_rules[0].tags, vec!["join"]);
         assert_eq!(parsed.group_rules[0].tags, vec!["group"]);
         assert_eq!(parsed.query_rules[0].tags, vec!["query"]);
+    }
+
+    #[test]
+    fn parse_definition_file_define_only_parses_zero_and_multiple_params() {
+        // Arrange.
+        let source = r#"
+define sep() = "/"
+define join_two(a, b) = a + sep() + b
+"#;
+
+        // Act.
+        let parsed = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert_eq!(parsed.defines.len(), 2);
+        assert_eq!(parsed.defines[0].name, "sep");
+        assert!(parsed.defines[0].params.is_empty());
+        assert_eq!(parsed.defines[1].name, "join_two");
+        let params: Vec<&str> = parsed.defines[1].params.iter().map(|p| p.value.as_str()).collect();
+        assert_eq!(params, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn parse_definition_file_define_call_supports_chained_string_method() {
+        // Arrange.
+        let source = r#"
+define clean(text) = text.trim()
+source s from "*.s" {
+  fact F per file {
+    out = clean(file.name).lower()
+  }
+}
+"#;
+
+        // Act.
+        let parsed = super::parse_definition_file(source).unwrap();
+
+        // Assert.
+        assert!(matches!(
+            &parsed.source.unwrap().fact_decls[0].computed[0].expr,
+            crate::ExprAst::Call {
+                receiver,
+                method: crate::StringMethod::Lower,
+                ..
+            } if matches!(
+                receiver.as_ref(),
+                crate::ExprAst::CallDefine { name, args, .. } if name == "clean" && args.len() == 1
+            )
+        ));
+    }
+
+    #[test]
+    fn parse_definition_file_define_and_def_names_remain_usable_as_identifiers() {
+        // Arrange.
+        let source = r#"
+define helper(text) = text.lower()
+source s from "*.s" {
+  fact define match helper:ident {
+    define = helper(helper)
+  }
+  warn R forbid define:ident where define == "x" message "m"
+}
+"#;
+
+        // Act.
+        let parsed = super::parse_definition_file(source).unwrap();
+        let src = parsed.source.unwrap();
+
+        // Assert.
+        assert_eq!(src.fact_decls[0].name, "define");
+        assert_eq!(src.fact_decls[0].computed[0].name, "define");
+        assert!(matches!(
+            &src.fact_decls[0].computed[0].expr,
+            crate::ExprAst::CallDefine { name, args, .. }
+                if name == "helper"
+                    && matches!(args.as_slice(), [crate::ExprAst::Capture { name: arg, .. }] if arg == "helper")
+        ));
+        assert!(matches!(
+            &src.rules[0].filter,
+            Some(crate::ExprAst::Compare { left, .. })
+                if matches!(left.as_ref(), crate::ExprAst::Capture { name, .. } if name == "define")
+        ));
     }
 }

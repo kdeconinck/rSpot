@@ -316,3 +316,48 @@ fn analyze_invalid_imported_cross_fact_reports_originating_file() {
     // Assert.
     assert!(response.contains(r#""path":"rules.rspot""#) && response.contains("unknown source 'Missing'"));
 }
+
+#[test]
+fn plan_imported_defines_reports_definitions_and_expansions() {
+    // Arrange.
+    let project = DefinitionProject {
+        entry: "rules.rspot",
+        files: &[
+            (
+                "rules.rspot",
+                concat!(
+                    "import \"helpers.rspot\"\n",
+                    "source txt from \"*.txt\" {\n",
+                    "  fact F per file {\n",
+                    "    name = clean(file.name)\n",
+                    "  }\n",
+                    "}\n",
+                ),
+            ),
+            ("helpers.rspot", "define clean(text) = text.lower().trim()\n"),
+        ],
+    };
+
+    // Act.
+    let response = execute_project("plan", &project, &[]);
+
+    // Assert.
+    assert!(response.contains(r#""name":"clean","params":["text"],"body":"text.lower().trim()""#));
+    assert!(response.contains(r#""original":"clean(file.name)","expanded":"file.name.lower().trim()""#));
+}
+
+#[test]
+fn analyze_imported_define_error_reports_originating_file() {
+    // Arrange.
+    let definitions = [
+        ("rules.rspot", "import \"helpers.rspot\"\nsource txt from \"*.txt\" {}"),
+        ("helpers.rspot", "define bad(x) = missing\n"),
+    ];
+
+    // Act.
+    let response = analyze(&definitions);
+
+    // Assert.
+    assert!(response.contains(r#""path":"helpers.rspot""#));
+    assert!(response.contains("unknown name 'missing' in definition 'bad'"));
+}

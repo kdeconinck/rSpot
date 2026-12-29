@@ -195,6 +195,8 @@ mod tests {
             rspot_core::lower_require_any_rules(&ast.require_any_rules, &plans, &derives, &mut interner).unwrap();
 
         CompiledSuite {
+            defines: Vec::new(),
+            expansions: Vec::new(),
             plans,
             derives,
             cross_plan,

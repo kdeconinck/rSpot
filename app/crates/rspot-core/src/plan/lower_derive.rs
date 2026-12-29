@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::lower::{LowerCtx, fact_field_set, lower_expr, reject_span_ordering};
 use super::lower_cross::validate_expr_cross_refs;
 use super::{
-    ComputedField, DerivedKeyPair, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, MessageTemplate, QueryRule,
-    SourcePlan,
+    ComputedField, DefineEnv, DerivedKeyPair, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, MessageTemplate,
+    QueryRule, SourcePlan,
 };
 use crate::{DeriveRuleAst, DerivedJoinKind, FactRefAst, Interner, QueryRuleAst};
 
@@ -105,6 +105,16 @@ pub fn lower_derived_rules_located(
     plans: &[SourcePlan],
     interner: &Interner,
 ) -> Result<(Vec<DerivedRule>, Vec<usize>), LocatedLowerError> {
+    lower_derived_rules_located_with_defines(derive_asts, plans, &DefineEnv::empty(), interner)
+}
+
+/// Lowers `derive_asts`, expanding `define` calls with `defines`, and returns `(rules, order)`.
+pub fn lower_derived_rules_located_with_defines(
+    derive_asts: &[DeriveRuleAst],
+    plans: &[SourcePlan],
+    defines: &DefineEnv,
+    interner: &Interner,
+) -> Result<(Vec<DerivedRule>, Vec<usize>), LocatedLowerError> {
     let mut output_index: BTreeMap<(String, String), usize> = BTreeMap::new();
 
     for (idx, rule) in derive_asts.iter().enumerate() {
@@ -144,7 +154,7 @@ pub fn lower_derived_rules_located(
     let mut lowered = Vec::with_capacity(derive_asts.len());
 
     for &idx in &order {
-        let rule = lower_single_derive(&derive_asts[idx], plans, &lowered, interner)
+        let rule = lower_single_derive(&derive_asts[idx], plans, &lowered, defines, interner)
             .map_err(|err| LocatedLowerError::new(ErrorOrigin::Derive(idx), err))?;
         lowered.push(rule);
     }
@@ -216,10 +226,11 @@ fn lower_single_derive(
     rule: &DeriveRuleAst,
     plans: &[SourcePlan],
     lowered: &[DerivedRule],
+    defines: &DefineEnv,
     interner: &Interner,
 ) -> Result<DerivedRule, LowerError> {
     if rule.kind == DerivedJoinKind::Union {
-        return lower_union_derive(rule, plans, lowered, interner);
+        return lower_union_derive(rule, plans, lowered, defines, interner);
     }
 
     let left_fields = find_fact_fields(plans, lowered, interner, &rule.left)?;
@@ -298,9 +309,10 @@ fn lower_single_derive(
     let span_meta = BTreeSet::from(["span".to_string(), format!("{}.span", rule.alias)]);
     let filter = match &rule.filter {
         Some(expr) => {
-            reject_scoped_pattern_ops(expr)?;
-            reject_span_ordering(expr, &span_meta)?;
-            Some(lower_expr(expr, &row_fields, &ctx)?)
+            let expr = defines.expand_expr(expr)?;
+            reject_scoped_pattern_ops(&expr)?;
+            reject_span_ordering(&expr, &span_meta)?;
+            Some(lower_expr(&expr, &row_fields, &ctx)?)
         }
         None => None,
     };
@@ -317,9 +329,10 @@ fn lower_single_derive(
                 field.name_span,
             ));
         }
-        reject_scoped_pattern_ops(&field.expr)?;
-        reject_span_ordering(&field.expr, &span_meta)?;
-        let expr = lower_expr(&field.expr, &output_fields, &ctx)?;
+        let expanded = defines.expand_expr(&field.expr)?;
+        reject_scoped_pattern_ops(&expanded)?;
+        reject_span_ordering(&expanded, &span_meta)?;
+        let expr = lower_expr(&expanded, &output_fields, &ctx)?;
         output_fields.insert(field.name.clone());
         computed.push(ComputedField {
             name: field.name.clone(),
@@ -354,6 +367,7 @@ fn lower_union_derive(
     rule: &DeriveRuleAst,
     plans: &[SourcePlan],
     lowered: &[DerivedRule],
+    defines: &DefineEnv,
     interner: &Interner,
 ) -> Result<DerivedRule, LowerError> {
     let base_all = find_fact_fields(plans, lowered, interner, &rule.left)?;
@@ -405,9 +419,10 @@ fn lower_union_derive(
     let span_meta = BTreeSet::from(["span".to_string()]);
     let filter = match &rule.filter {
         Some(expr) => {
-            reject_scoped_pattern_ops(expr)?;
-            reject_span_ordering(expr, &span_meta)?;
-            Some(lower_expr(expr, &base_all, &ctx)?)
+            let expr = defines.expand_expr(expr)?;
+            reject_scoped_pattern_ops(&expr)?;
+            reject_span_ordering(&expr, &span_meta)?;
+            Some(lower_expr(&expr, &base_all, &ctx)?)
         }
         None => None,
     };
@@ -424,9 +439,10 @@ fn lower_union_derive(
                 field.name_span,
             ));
         }
-        reject_scoped_pattern_ops(&field.expr)?;
-        reject_span_ordering(&field.expr, &span_meta)?;
-        let expr = lower_expr(&field.expr, &output_fields, &ctx)?;
+        let expanded = defines.expand_expr(&field.expr)?;
+        reject_scoped_pattern_ops(&expanded)?;
+        reject_span_ordering(&expanded, &span_meta)?;
+        let expr = lower_expr(&expanded, &output_fields, &ctx)?;
         output_fields.insert(field.name.clone());
         computed.push(ComputedField {
             name: field.name.clone(),
@@ -464,6 +480,17 @@ pub fn lower_query_rules(
     derived: &[DerivedRule],
     interner: &mut Interner,
 ) -> Result<Vec<QueryRule>, LowerError> {
+    lower_query_rules_with_defines(query_asts, plans, derived, &DefineEnv::empty(), interner)
+}
+
+/// Lowers top-level `for each` rules, expanding `define` calls with `defines`.
+pub fn lower_query_rules_with_defines(
+    query_asts: &[QueryRuleAst],
+    plans: &[SourcePlan],
+    derived: &[DerivedRule],
+    defines: &DefineEnv,
+    interner: &mut Interner,
+) -> Result<Vec<QueryRule>, LowerError> {
     let mut lowered = Vec::with_capacity(query_asts.len());
     let (tokens, patterns) = (HashMap::new(), HashMap::new());
     let ctx = LowerCtx {
@@ -482,12 +509,13 @@ pub fn lower_query_rules(
         let fact_has_own_span = fact_declares_span(plans, interner, &rule.target);
         let filter = match &rule.filter {
             Some(expr) => {
-                reject_scoped_pattern_ops(expr)?;
+                let expr = defines.expand_expr(expr)?;
+                reject_scoped_pattern_ops(&expr)?;
                 if !fact_has_own_span {
                     let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
-                    reject_span_ordering(expr, &span_meta)?;
+                    reject_span_ordering(&expr, &span_meta)?;
                 }
-                let lowered_expr = lower_expr(expr, &allowed, &ctx)?;
+                let lowered_expr = lower_expr(&expr, &allowed, &ctx)?;
                 validate_expr_cross_refs(&lowered_expr, plans, derived, interner)?;
                 Some(lowered_expr)
             }
@@ -565,6 +593,12 @@ pub(super) fn reject_scoped_pattern_ops(expr: &crate::ExprAst) -> Result<(), Low
         }
         ExprAst::Call { receiver, args, .. } => {
             reject_scoped_pattern_ops(receiver)?;
+            for arg in args {
+                reject_scoped_pattern_ops(arg)?;
+            }
+            Ok(())
+        }
+        ExprAst::CallDefine { args, .. } => {
             for arg in args {
                 reject_scoped_pattern_ops(arg)?;
             }

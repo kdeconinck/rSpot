@@ -41,6 +41,29 @@ import "rules/application.rspot";
 - Missing imports and cycles point to the import string. Syntax and lowering errors point to their original file.
 - Changing any imported file invalidates cached analysis results.
 
+## Named Expressions (`define`)
+
+```rspot
+define component_name(text) = text.lower().replace(".", "_")
+
+source Code from "**/*.cs" {
+  fact Component per file {
+    component = component_name(file.dir.last("/"))
+  }
+}
+```
+
+- Top-level declaration with zero or more parameters and one expression body.
+- Bodies may only use parameters, literals, operators, string helper methods, and other definitions (not fact fields,
+  captures, `format`, cross-fact queries, or scoped pattern operators).
+- Callable in computed fields, `where`, and `unless` (not in templates yet).
+- Expanded before evaluation; `rspot plan` displays each definition and what every call expands to.
+- Works across `import` in any order; `define`-only files are allowed.
+- `define` and definition names remain usable as capture, field, and fact names.
+- Compile-time errors with exact positions cover duplicate names, built-in function collisions (`count`, `sum`,
+  `lookup`, `format`, `resolve`, `item`, `item_count`), duplicate parameters, unknown names in bodies, unknown
+  definitions, wrong argument counts, and direct/indirect recursion. Errors caused by arguments point to the call.
+
 ## File Selection (`source`, `from`, `excluding`)
 
 A `.rspot` file can contain one or more `source` blocks. Each `source` scans matching files in a single pass:

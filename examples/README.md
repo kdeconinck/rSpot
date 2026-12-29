@@ -91,6 +91,18 @@ Demonstrates multiple `source` blocks, top-level cross-source `require`/`forbid 
 cargo run -- test ../examples/multi-file-demo/rules.rspot
 ```
 
+## `defines-demo` (`plan`, `inspect`, `analyze` & `test`)
+
+Demonstrates top-level `define` named expressions shared across `import`, called in computed fields, `where`, and
+`unless`, and expanded in `rspot plan`:
+
+```sh
+cargo run -- plan ../examples/defines-demo/rules.rspot
+cargo run -- inspect ../examples/defines-demo/rules.rspot ../examples/defines-demo/sample
+cargo run -- analyze ../examples/defines-demo/rules.rspot ../examples/defines-demo/sample --no-cache
+cargo run -- test ../examples/defines-demo/rules.rspot
+```
+
 ## `json-config-suite` (`analyze` & `test`)
 
 Real-world JSON configuration suite checking for missing `appsettings.Development.json` companion files per directory
