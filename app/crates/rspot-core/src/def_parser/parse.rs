@@ -1362,9 +1362,9 @@ impl<'a> Parser<'a> {
                         self.parse_item_count_expr()
                     }
                     _ => {
-                        let name = self.read_dotted_field_suffix(text.to_string());
+                        let (name, span) = self.read_dotted_field_suffix(text.to_string(), token.span);
 
-                        Ok(ExprAst::Capture { name, span: token.span })
+                        Ok(ExprAst::Capture { name, span })
                     }
                 }
             }
@@ -1375,7 +1375,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn read_dotted_field_suffix(&mut self, mut name: String) -> String {
+    fn read_dotted_field_suffix(&mut self, mut name: String, mut span: Span) -> (String, Span) {
         // Consume dotted field paths (e.g. `r.has_tag`, `r.file.dir`) while leaving
         // `.method(...)` calls for `parse_expr_postfix`.
         while self.peek().is_some_and(|tok| tok.kind == DefTokenKind::Dot)
@@ -1393,9 +1393,10 @@ impl<'a> Parser<'a> {
             self.cursor += 1;
             name.push('.');
             name.push_str(field_tok.span.slice(self.source));
+            span = Span::new(span.start, field_tok.span.end);
         }
 
-        name
+        (name, span)
     }
 
     fn parse_count_expr(&mut self, span: Span) -> Result<ExprAst, DefParseError> {
@@ -1426,7 +1427,9 @@ impl<'a> Parser<'a> {
         }
 
         let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
-        let target = self.read_dotted_field_suffix(target_tok.span.slice(self.source).to_string());
+        let target = self
+            .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
+            .0;
         self.expect_kind(DefTokenKind::Comma, "','")?;
         let sub = self.parse_pattern_alt()?;
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;
@@ -1518,7 +1521,9 @@ impl<'a> Parser<'a> {
         let var_tok = self.expect_kind(DefTokenKind::Ident, "a loop variable name")?;
         self.expect_keyword("in")?;
         let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
-        let target = self.read_dotted_field_suffix(target_tok.span.slice(self.source).to_string());
+        let target = self
+            .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
+            .0;
         self.expect_keyword("by")?;
         let sep = self.expect_literal("a separator string")?;
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
@@ -1539,7 +1544,9 @@ impl<'a> Parser<'a> {
     fn parse_item_expr(&mut self) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
         let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
-        let target = self.read_dotted_field_suffix(target_tok.span.slice(self.source).to_string());
+        let target = self
+            .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
+            .0;
         self.expect_kind(DefTokenKind::Comma, "','")?;
         let sep = self.expect_literal("a separator string")?;
         self.expect_kind(DefTokenKind::Comma, "','")?;
@@ -1558,7 +1565,9 @@ impl<'a> Parser<'a> {
     fn parse_item_count_expr(&mut self) -> Result<ExprAst, DefParseError> {
         self.expect_kind(DefTokenKind::OpenParen, "'('")?;
         let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
-        let target = self.read_dotted_field_suffix(target_tok.span.slice(self.source).to_string());
+        let target = self
+            .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
+            .0;
         self.expect_kind(DefTokenKind::Comma, "','")?;
         let sep = self.expect_literal("a separator string")?;
         self.expect_kind(DefTokenKind::CloseParen, "')'")?;

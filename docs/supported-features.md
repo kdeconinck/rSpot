@@ -203,7 +203,7 @@ Every extracted fact automatically carries these implicit metadata fields:
 | `end_line` | 1-based inclusive line number where the fact ends (see availability note below) |
 | `start` | 0-based byte offset where the fact starts (integer) |
 | `end` | 0-based exclusive byte offset where the fact ends (integer) |
-| `span` | Byte range (`start..end`) as text |
+| `span` | Byte range (`start..end`) as text (`<`/`<=`/`>`/`>=` rejected; use `start`/`end`) |
 
 Implicit metadata availability varies by context: top-level `join`, `group`, `derive`, top-level `for each`, and
 deferred cross-fact computed fields expose all 9 fields. `unique` rules do not expose `end_line`, source-scoped

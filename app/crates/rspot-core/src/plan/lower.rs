@@ -243,9 +243,11 @@ fn lower_join_exemptions(
 ) -> Result<Vec<JoinExemption>, LowerError> {
     let left_fields = find_fact_fields(plans, derived, interner, &rule.left)?;
     let mut condition_fields = left_fields.clone();
+    let mut span_meta = BTreeSet::from(["span".to_string()]);
 
     if let Some(fields) = parent_fields {
         condition_fields.extend(fields.iter().map(|field| format!("parent.{field}")));
+        span_meta.insert("parent.span".to_string());
     }
 
     let (tokens, patterns) = (HashMap::new(), HashMap::new());
@@ -260,6 +262,7 @@ fn lower_join_exemptions(
         .map(|exemption| match exemption {
             JoinExemptionAst::Condition(expr) => {
                 reject_cross_fact_ops(expr, "a join 'unless' condition")?;
+                reject_span_ordering(expr, &span_meta)?;
                 Ok(JoinExemption::Condition(lower_expr(expr, &condition_fields, &ctx)?))
             }
             JoinExemptionAst::Related { relation, fact, on } => {
@@ -435,8 +438,17 @@ fn lower_fact_rule(
         }
     }
 
+    let fact_has_own_span = def.fields.iter().any(|name| name == "span")
+        || def.computed.iter().any(|field| field.name == "span")
+        || def.deferred_computed.iter().any(|field| field.name == "span");
     let filter = match &rule.filter {
-        Some(expr) => Some(lower_expr(expr, &allowed, ctx)?),
+        Some(expr) => {
+            if !fact_has_own_span {
+                let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
+                reject_span_ordering(expr, &span_meta)?;
+            }
+            Some(lower_expr(expr, &allowed, ctx)?)
+        }
         None => None,
     };
     let message = MessageTemplate::compile(&rule.message.value, &allowed, rule.message.span)?;
@@ -514,6 +526,8 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
 
         if is_deferred {
             reject_scoped_pattern_ops(&field.expr)?;
+            let span_meta = BTreeSet::from(["span".to_string()]);
+            reject_span_ordering(&field.expr, &span_meta)?;
             scope.extend(CROSS_META_KEYS.iter().map(|key| (*key).to_string()));
             let expr = lower_expr(&field.expr, &scope, ctx)?;
             known_fields.insert(field.name.clone());
@@ -569,6 +583,85 @@ fn collect_pattern_indices(
     }
 
     Ok(indices)
+}
+
+/// Rejects ordering comparisons (`<`, `<=`, `>`, `>=`) on `span` metadata, suggesting `start` and `end`.
+pub(super) fn reject_span_ordering(expr: &ExprAst, span_meta: &BTreeSet<String>) -> Result<(), LowerError> {
+    if span_meta.is_empty() {
+        return Ok(());
+    }
+
+    match expr {
+        ExprAst::Compare { op, left, right } => {
+            if matches!(
+                op,
+                crate::CmpOp::Lt | crate::CmpOp::LtEq | crate::CmpOp::Gt | crate::CmpOp::GtEq
+            ) {
+                for operand in [left.as_ref(), right.as_ref()] {
+                    if let ExprAst::Capture { name, span } = operand
+                        && span_meta.contains(name)
+                    {
+                        return Err(LowerError::new(
+                            format!(
+                                "cannot use ordering comparison on '{name}' because span is text; \
+                                 use 'start' or 'end' instead"
+                            ),
+                            *span,
+                        ));
+                    }
+                }
+            }
+            reject_span_ordering(left, span_meta)?;
+            reject_span_ordering(right, span_meta)
+        }
+        ExprAst::Not(inner) => reject_span_ordering(inner, span_meta),
+        ExprAst::In { value, items, .. } => {
+            reject_span_ordering(value, span_meta)?;
+            for item in items {
+                reject_span_ordering(item, span_meta)?;
+            }
+            Ok(())
+        }
+        ExprAst::And(left, right)
+        | ExprAst::Or(left, right)
+        | ExprAst::Concat(left, right)
+        | ExprAst::Sub(left, right) => {
+            reject_span_ordering(left, span_meta)?;
+            reject_span_ordering(right, span_meta)
+        }
+        ExprAst::Call { receiver, args, .. } => {
+            reject_span_ordering(receiver, span_meta)?;
+            for arg in args {
+                reject_span_ordering(arg, span_meta)?;
+            }
+            Ok(())
+        }
+        ExprAst::Quantify { var, predicate, .. } => {
+            if span_meta.contains(var) {
+                let mut inner_meta = span_meta.clone();
+                inner_meta.remove(var);
+                reject_span_ordering(predicate, &inner_meta)
+            } else {
+                reject_span_ordering(predicate, span_meta)
+            }
+        }
+        ExprAst::Item { index, .. } => reject_span_ordering(index, span_meta),
+        ExprAst::Resolve { text, .. } => reject_span_ordering(text, span_meta),
+        ExprAst::String(_)
+        | ExprAst::Int(_)
+        | ExprAst::Bool(_)
+        | ExprAst::Capture { .. }
+        | ExprAst::Contains { .. }
+        | ExprAst::Count { .. }
+        | ExprAst::GroupCount { .. }
+        | ExprAst::GroupSum { .. }
+        | ExprAst::ItemCount { .. }
+        | ExprAst::ExistsFact { .. }
+        | ExprAst::CountFact { .. }
+        | ExprAst::Format { .. }
+        | ExprAst::SumFact { .. }
+        | ExprAst::LookupFact { .. } => Ok(()),
+    }
 }
 
 pub(super) fn lower_expr(
@@ -2378,5 +2471,168 @@ source x from "*.x" {
 
         // Assert.
         assert_eq!(err.message, "unknown capture 's' in where clause");
+    }
+
+    #[test]
+    fn reject_span_ordering_in_derive_reports_alias_and_plain_span_with_exact_location() {
+        // Arrange.
+        let def = r#"
+source S from "**/*.s" {
+  fact A match "a" id:ident
+  fact B match "b" id:ident
+}
+
+derive Pair.Bad from S.A
+  join S.B as r on (file.path)
+  where r.span > span
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.span.slice(def), "r.span");
+        assert!(err.message.contains("start") && err.message.contains("end"));
+    }
+
+    #[test]
+    fn reject_span_ordering_for_plain_span_on_right_side_of_derive() {
+        // Arrange.
+        let def = r#"
+source S from "**/*.s" {
+  fact A match "a" id:ident
+  fact B match "b" id:ident
+}
+
+derive Pair.Bad from S.A
+  join S.B as r on (file.path)
+  where "0..1" < span
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.span.slice(def), "span");
+        assert!(err.message.contains("start") && err.message.contains("end"));
+    }
+
+    #[test]
+    fn reject_span_ordering_for_loop_variable_in_source_and_top_level_for_each() {
+        // Arrange.
+        let source_def = r#"
+source S from "**/*.s" {
+  fact A match "a" id:ident
+  info BAD for each f in A where f.span >= "1..2" message "{f.id}"
+}
+"#;
+        let top_def = r#"
+source S from "**/*.s" {
+  fact A match "a" id:ident
+}
+info BAD for each f in S.A where f.span <= "1..2" message "{f.id}"
+"#;
+        let mut interner = Interner::new();
+        let ast = parse_definition(source_def).unwrap();
+        let parsed = crate::parse_definition_file(top_def).unwrap();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let source_err = lower_source(&ast, &mut interner).unwrap_err();
+        let top_err = crate::lower_query_rules(&parsed.query_rules, &plans, &[], &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(source_err.span.slice(source_def), "f.span");
+        assert_eq!(top_err.span.slice(top_def), "f.span");
+        assert!(top_err.message.contains("start") && top_err.message.contains("end"));
+    }
+
+    #[test]
+    fn reject_span_ordering_for_parent_span_in_unless_condition() {
+        // Arrange.
+        let def = r#"
+source S from "**/*.s" {
+  fact A match "a" id:ident
+  fact B match "b" id:ident
+}
+error BAD
+  forbid S.A within S.B
+  unless parent.span > "0..1"
+  message "{id}"
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = crate::lower_join_rules_with_derived(&parsed.join_rules, &plans, &[], &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.span.slice(def), "parent.span");
+        assert!(err.message.contains("start") && err.message.contains("end"));
+    }
+
+    #[test]
+    fn reject_span_ordering_allows_equality_join_keys_lookup_and_capture_named_span() {
+        // Arrange.
+        let def = r#"
+source S from "**/*.s" {
+  fact A match "a" id:ident {
+    peer_span = lookup(matching S.B on (id), span)
+  }
+  fact B match "b" id:ident
+  fact Own match "o" span:int {
+    wide = span > 5
+  }
+  warn FORBID_SPAN
+    forbid "x" span:int
+    where span > 5
+    message "{span}"
+  info OWN_LOOP
+    for each o in Own
+    where o.span > 5
+    message "{o.span}"
+}
+
+derive Pair.Same from S.A
+  join S.B as r on (span)
+  where r.span == span && r.span != "0..0"
+
+info MSG
+  for each p in Pair.Same
+  where p.span == "0..1"
+  message "{p.span}:{p.peer_span}"
+"#;
+        let parsed = crate::parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+
+        // Act.
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+        let derives = crate::lower_derived_rules(&parsed.derive_rules, &plans, &interner).unwrap();
+        let queries = crate::lower_query_rules(&parsed.query_rules, &plans, &derives, &mut interner).unwrap();
+
+        // Assert.
+        assert_eq!((plans.len(), derives.len(), queries.len()), (1, 1, 1));
     }
 }

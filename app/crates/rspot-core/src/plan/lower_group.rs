@@ -5,7 +5,7 @@
 //! Lowers top-level `group ... by (...)` rules against compiled source plans.
 use std::collections::{BTreeSet, HashMap};
 
-use super::lower::{LowerCtx, check_join_key, lower_expr};
+use super::lower::{LowerCtx, check_join_key, lower_expr, reject_span_ordering};
 use super::lower_derive::find_fact_fields;
 use super::{DerivedRule, GroupCountRef, GroupRule, GroupSumRef, LowerError, MessageTemplate, SourcePlan, WhereExpr};
 use crate::{ExprAst, FactRefAst, GroupRuleAst, Interner, LiteralAst};
@@ -53,6 +53,10 @@ pub fn lower_group_rules_with_derived(
 
         let mut counts = Vec::new();
         let mut sums = Vec::new();
+        if by.iter().any(|key| key == "span") {
+            let span_meta = BTreeSet::from(["span".to_string()]);
+            reject_span_ordering(&rule.filter, &span_meta)?;
+        }
         let filter = lower_group_expr(
             &rule.filter,
             &GroupLowerCtx {

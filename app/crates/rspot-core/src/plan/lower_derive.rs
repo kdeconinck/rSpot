@@ -5,7 +5,7 @@
 //! Lowers top-level `derive` join rules (in topological order) and cross-source `for each` query rules.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::lower::{LowerCtx, fact_field_set, lower_expr};
+use super::lower::{LowerCtx, fact_field_set, lower_expr, reject_span_ordering};
 use super::lower_cross::validate_expr_cross_refs;
 use super::{
     ComputedField, DerivedKeyPair, DerivedRule, ErrorOrigin, LocatedLowerError, LowerError, MessageTemplate, QueryRule,
@@ -69,6 +69,23 @@ fn find_derived_fields(derived: &[DerivedRule], source_name: &str, fact_name: &s
             fields.extend(rule.fields.iter().cloned());
             fields
         })
+}
+
+/// Returns `true` when `fact` is a source fact declaring its own capture or computed field named `span`.
+fn fact_declares_span(plans: &[SourcePlan], interner: &Interner, fact: &FactRefAst) -> bool {
+    let Some(plan) = plans
+        .iter()
+        .find(|plan| interner.resolve(plan.name) == fact.source_name)
+    else {
+        return false;
+    };
+    let Some(def) = plan.facts.iter().find(|def| def.name == fact.fact_name) else {
+        return false;
+    };
+
+    def.fields.iter().any(|name| name == "span")
+        || def.computed.iter().any(|field| field.name == "span")
+        || def.deferred_computed.iter().any(|field| field.name == "span")
 }
 
 /// Lowers `derive_asts` into topologically ordered [`DerivedRule`]s, rejecting duplicates and cycles.
@@ -278,9 +295,11 @@ fn lower_single_derive(
         pattern_decls: &[],
     };
 
+    let span_meta = BTreeSet::from(["span".to_string(), format!("{}.span", rule.alias)]);
     let filter = match &rule.filter {
         Some(expr) => {
             reject_scoped_pattern_ops(expr)?;
+            reject_span_ordering(expr, &span_meta)?;
             Some(lower_expr(expr, &row_fields, &ctx)?)
         }
         None => None,
@@ -299,6 +318,7 @@ fn lower_single_derive(
             ));
         }
         reject_scoped_pattern_ops(&field.expr)?;
+        reject_span_ordering(&field.expr, &span_meta)?;
         let expr = lower_expr(&field.expr, &output_fields, &ctx)?;
         output_fields.insert(field.name.clone());
         computed.push(ComputedField {
@@ -382,9 +402,11 @@ fn lower_union_derive(
         pattern_decls: &[],
     };
 
+    let span_meta = BTreeSet::from(["span".to_string()]);
     let filter = match &rule.filter {
         Some(expr) => {
             reject_scoped_pattern_ops(expr)?;
+            reject_span_ordering(expr, &span_meta)?;
             Some(lower_expr(expr, &base_all, &ctx)?)
         }
         None => None,
@@ -403,6 +425,7 @@ fn lower_union_derive(
             ));
         }
         reject_scoped_pattern_ops(&field.expr)?;
+        reject_span_ordering(&field.expr, &span_meta)?;
         let expr = lower_expr(&field.expr, &output_fields, &ctx)?;
         output_fields.insert(field.name.clone());
         computed.push(ComputedField {
@@ -456,9 +479,14 @@ pub fn lower_query_rules(
             .map(|field| format!("{}.{field}", rule.var))
             .collect();
 
+        let fact_has_own_span = fact_declares_span(plans, interner, &rule.target);
         let filter = match &rule.filter {
             Some(expr) => {
                 reject_scoped_pattern_ops(expr)?;
+                if !fact_has_own_span {
+                    let span_meta = BTreeSet::from([format!("{}.span", rule.var)]);
+                    reject_span_ordering(expr, &span_meta)?;
+                }
                 let lowered_expr = lower_expr(expr, &allowed, &ctx)?;
                 validate_expr_cross_refs(&lowered_expr, plans, derived, interner)?;
                 Some(lowered_expr)
