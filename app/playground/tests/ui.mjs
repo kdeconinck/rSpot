@@ -74,8 +74,8 @@ async function loadUI(overrides = {}) {
   }
   const URL = { createObjectURL(blob) { downloads.push(blob); return "blob:workspace"; }, revokeObjectURL() {} };
   await runInNewContext(bundle, {
-    document, URL, WebAssembly, TextEncoder, TextDecoder, Uint8Array, DataView, Blob, DecompressionStream,
-    atob, setTimeout, clearTimeout, performance,
+    document, URL, URLSearchParams, WebAssembly, TextEncoder, TextDecoder, Uint8Array, DataView, Blob,
+    DecompressionStream, atob, setTimeout, clearTimeout, performance,
     navigator: { clipboard: { async writeText(value) { downloads.push(value); } } },
     getComputedStyle: () => ({ lineHeight: "18px" }),
     ...overrides,
@@ -86,6 +86,26 @@ async function loadUI(overrides = {}) {
 function text(node) {
   return [node.textContent, ...node.children.map(text)].join(" ");
 }
+
+test("load_bundle_query_example_loads_requested_workspace", async () => {
+  // Arrange.
+  const location = { search: "?example=allowed_regions" };
+  // Act.
+  const { get } = await loadUI({ location });
+  // Assert.
+  assert.equal(get("example").value, "allowed_regions");
+  assert.match(get("definition").value, /DISALLOWED_REGION/);
+});
+
+test("load_bundle_unknown_query_example_falls_back_to_routes", async () => {
+  // Arrange.
+  const location = { search: "?example=does_not_exist" };
+  // Act.
+  const { get } = await loadUI({ location });
+  // Assert.
+  assert.equal(get("example").value, "routes");
+  assert.match(get("definition").value, /DUPLICATE_ROUTE/);
+});
 
 test("load_bundle_offline_starter_renders_diagnostic", async () => {
   // Arrange. No fetch, network, or module loader is provided to the bundle.

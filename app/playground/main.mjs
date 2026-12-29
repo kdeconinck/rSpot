@@ -4,7 +4,7 @@
 // =====================================================================================================================
 /** Workbench state, debounced analysis, result filtering, and editor navigation. */
 import { definitionFiles, runOperation, writeDefinition } from "./workspace.mjs";
-import { exampleWorkspace } from "./examples.mjs";
+import { exampleDescriptions, exampleWorkspace } from "./examples.mjs";
 import { createEditor } from "./editor.mjs";
 import { createPlaygroundEngine } from "./transport.mjs";
 import { emptyResults, renderResponse } from "./render.mjs";
@@ -13,8 +13,17 @@ import { wireLayout } from "./layout.mjs";
 import { showEditor } from "./tabs.mjs";
 import { createOverview } from "./overview.mjs";
 
+function initialExample() {
+  try {
+    const name = new URLSearchParams(globalThis.location?.search ?? "").get("example");
+    if (name && Object.hasOwn(exampleDescriptions, name)) return name;
+  } catch { /* Ignore unavailable or malformed location objects. */ }
+  return "routes";
+}
+
 const get = id => document.getElementById(id);
-const app = { workspace: exampleWorkspace("routes"), selected: 0, dirty: false, activeEditor: "definition" };
+const startExample = initialExample();
+const app = { workspace: exampleWorkspace(startExample), selected: 0, dirty: false, activeEditor: "definition" };
 app.definitionPath = "rules.rspot";
 let operation = "analyze";
 let representation = "visual";
@@ -261,6 +270,7 @@ async function copyResults() {
 }
 
 Object.assign(app, { status, select, selectDefinition, replace, changed });
+get("example").value = startExample;
 wireProject(app);
 wireLayout();
 for (const id of ["rules-file", "definition-tab"]) get(id).addEventListener("click", () => {

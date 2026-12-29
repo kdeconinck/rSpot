@@ -94,19 +94,19 @@ parenthesized grouping, and quantifiers (`?`, `*`, `+`).
 
 ### Pattern Combinators & Captures
 
-| Feature | Example | Notes |
-| --- | --- | --- |
-| Sequence | `"console" "." "log"` | Matches tokens in order, ignoring whitespace between them |
-| Alternation | `"MapGet" \| "MapPost"` | Matches the first succeeding branch |
-| Grouping | `("A" \| "B")` | Groups items for alternation or quantifiers |
-| Optional | `str?` | Zero or one |
-| Zero or more | `("." ident parens)*` | Repeats with backtracking |
-| One or more | `ident+` | One or more repetitions |
-| Flat skip | `"(" ... ")"` | Skips tokens flatly up to the next anchor (not balanced) |
-| Lookahead | `[not] followed by "if"` | Zero-width forward check; no tokens consumed, no captures inside |
-| Lookbehind | `[not] preceded by "unsafe"` | Zero-width backward check; no tokens consumed, no captures inside |
-| Named capture | `name:ident`, `args:parens` | Captures span for `where`, `message`, `why`, or `fact` |
-| Reusable pattern | `pattern verb = "GET" \| "POST"` | Reusable across rules/facts in the same source; cycle-safe |
+| Feature | Example | Notes | Playground |
+| --- | --- | --- | --- |
+| Sequence | `"console" "." "log"` | Tokens in order, skipping whitespace | [Try][pg-routes] |
+| Alternation | `"MapGet" \| "MapPost"` | First succeeding branch | [Try][pg-nested-calls] |
+| Grouping | `("A" \| "B")` | Groups alternation or quantifiers | [Try][pg-nested-calls] |
+| Optional | `str?` | Zero or one | [Try][pg-nested-calls] |
+| Zero or more | `("." ident parens)*` | Repeats with backtracking | [Try][pg-routes] |
+| One or more | `ident+` | One or more (custom token `+` shown) | [Try][pg-hex-secrets] |
+| Flat skip | `"(" ... ")"` | Flat skip to anchor (not balanced) | [Try][pg-shell-true] |
+| Lookahead | `[not] followed by "if"` | Zero-width forward; no captures | [Try][pg-unclosed-files] |
+| Lookbehind | `[not] preceded by "unsafe"` | Zero-width backward; no captures | [Try][pg-unclosed-files] |
+| Named capture | `name:ident`, `args:parens` | Span for `where`, templates, `fact` | [Try][pg-highlight-offender] |
+| Reusable pattern | `pattern verb = "GET" \| "POST"` | Reusable; supports recursion | [Try][pg-nested-calls] |
 
 If a named capture appears in only *some* branches of an alternation (`(a:ident | "none")`), rSpot reports a
 compile-time error so messages and conditions can never read an unbound variable.
@@ -288,13 +288,13 @@ the `on (...)` key fields.
 
 Use a positional relation instead of `matching ... on (...)` to relate facts within the same file:
 
-| Relation | Matches when (same `file.path`) |
-| --- | --- |
-| `within <Right>` | `right.span.start <= left.span.start && left.span.end <= right.span.end` |
-| `before <Right>` | `left.span.end <= right.span.start` |
-| `after <Right>` | `right.span.end <= left.span.start` |
-| `same line as <Right>` | `left.line <= right.end_line && right.line <= left.end_line` |
-| `adjacent to <Right>` | `left.end_line + 1 == right.line` or `right.end_line + 1 == left.line` |
+| Relation | Matches when (same `file.path`) | Playground |
+| --- | --- | --- |
+| `within <Right>` | `right.span.start <= left.span.start && left.span.end <= right.span.end` | [Try][pg-allow] |
+| `before <Right>` | `left.span.end <= right.span.start` | [Try][pg-order] |
+| `after <Right>` | `right.span.end <= left.span.start` | [Try][pg-order] |
+| `same line as <Right>` | `left.line <= right.end_line && right.line <= left.end_line` | [Try][pg-audit] |
+| `adjacent to <Right>` | `left.end_line + 1 == right.line` or `right.end_line + 1 == left.line` | [Try][pg-audit] |
 
 ```rspot
 info SHARED_IN_ALLOW
@@ -501,25 +501,61 @@ Precedence (highest to lowest):
 5. Logical AND (`&&`)
 6. Logical OR (`||`)
 
+#### Operator Use-Cases and Playground Examples
+
+| Operator | Use-case | Playground |
+| --- | --- | --- |
+| `==` | Flag `env = "dev"` left in a production config. | [Try it →][pg-comparisons] |
+| `!=` | Reject any `mode` value other than `"strict"`. | [Try it →][pg-comparisons] |
+| `<` | Flag `retries < 1` numerically (including `000`). | [Try it →][pg-comparisons] |
+| `<=` | Catch `backoff_ms <= 50` at the lower bound. | [Try it →][pg-comparisons] |
+| `>` | Flag `timeout_ms > 5000` over the safe limit. | [Try it →][pg-comparisons] |
+| `>=` | Reject `workers >= 64` at the pool ceiling. | [Try it →][pg-comparisons] |
+| `+` (integers) | Compute inclusive line counts with `(end_line - line) + 1`. | [Try it →][pg-block-length] |
+| `-` (integers) | Measure function span with `r.end_line - r.line > 5`. | [Try it →][pg-block-length] |
+| `+` (strings) | Join verb and path into a label (`verb + " " + path.unquote()`). | [Try it →][pg-route-labels] |
+| `format(...)` | Interpolate `{expr}` while leaving plain `{id}` strings literal. | [Try it →][pg-route-labels] |
+| `!` | Negate a predicate to flag routes missing `.RequireAuth()`. | [Try it →][pg-booleans] |
+| `&&` | Require both a sensitive path and missing auth before flagging. | [Try it →][pg-booleans] |
+| `\|\|` | Match either `/admin` or `/internal` (or `POST` or `DELETE`). | [Try it →][pg-booleans] |
+| `in (...)` | Denylist `trace` and `debug` log levels in production. | [Try it →][pg-allowed-regions] |
+| `not in (...)` | Allowlist approved cloud deployment regions. | [Try it →][pg-allowed-regions] |
+| `contains` | Check that an async signature includes `CancellationToken`. | [Try it →][pg-async-without-await] |
+| `does not contain` | Flag routes whose call chain omits `.WithTags(`. | [Try it →][pg-routes] |
+| `count(target, <pattern>)` | Count `await` or `if` tokens inside a method body. | [Try it →][pg-async-without-await] |
+| `all <var> in <t> by "<sep>"` | Check every top-level parameter has a type name. | [Try it →][pg-method-parameters] |
+| `any <var> in <t> by "<sep>"` | Flag methods with an untyped `object` parameter. | [Try it →][pg-method-parameters] |
+| `none <var> in <t> by "<sep>"` | Ensure zero parameters contain `rawsql`. | [Try it →][pg-method-parameters] |
+| `item(<t>, "<sep>", index)` | Read the first (`0`) or last (`-1`) parameter. | [Try it →][pg-method-parameters] |
+| `item_count(<t>, "<sep>")` | Cap parameters at 4 while ignoring nested `<>`/`()`. | [Try it →][pg-method-parameters] |
+| `exists <relation> ...` | Check whether a route has a matching `Docs.Doc`. | [Try it →][pg-enrich-endpoints] |
+| `count(<relation> ...)` | Attach the number of doc entries matching each route. | [Try it →][pg-enrich-endpoints] |
+| `sum(<relation> ..., field)` | Total peer backend traffic weights (excluding self). | [Try it →][pg-pool-weights] |
+| `lookup(<relation> ..., field)` | Pull a handler's team from `Owners.Owner`. | [Try it →][pg-enrich-endpoints] |
+| `resolve(...)` | Recursively expand `${env}` and `${host}` URL placeholders. | [Try it →][pg-expand-placeholders] |
+| `count()` | Cap the number of `Allow` rules per package directory. | [Try it →][pg-package-quotas] |
+| `count(Source.Fact)` | Flag package directories that have zero `Allow` rules. | [Try it →][pg-package-quotas] |
+| `sum(field)` | Verify backend weights in each routing pool total `100`. | [Try it →][pg-pool-weights] |
+
 ### String Helper Methods
 
-| Method | Behavior |
-| --- | --- |
-| `.unquote()` | Strips matching surrounding `"`, `'`, or `` ` `` quotes |
-| `.trim()` | Trims leading and trailing whitespace |
-| `.lower()` | Converts text to lowercase |
-| `.startsWith("prefix")` | Returns `true` if text starts with `"prefix"` |
-| `.endsWith("suffix")` | Returns `true` if text ends with `"suffix"` |
-| `.compact()` | Removes whitespace from the text. |
-| `.first("sep")` | Returns text before the first separator, or the whole text if absent. |
-| `.last("sep")` | Returns text after the last separator, or the whole text if absent. |
-| `.parts("sep")` | Counts separator-delimited segments as an integer. |
-| `.part("sep", n)` | Returns the `n`-th part (0-based; negative counts from the end; `""` if out of range). |
-| `.includes("text")` | Returns `true` if the text contains `"text"` anywhere. |
-| `.length()` | Returns the number of characters (not bytes), as an integer. |
-| `.replace("from", "to")` | Replaces every `"from"` with `"to"`; `"from"` must not be empty. |
-| `.matches("pattern")` | Returns `true` if the whole text matches; `*` is any characters (including `/`), `?` one. |
-| `.resolvePath(base)` | Resolves a relative path against `base` using `/` (no filesystem access). |
+| Method | Behavior | Use-case | Playground |
+| --- | --- | --- | --- |
+| `.unquote()` | Strips matching `"`, `'`, or `` ` `` | Strip JSON quotes | [Try][pg-endpoint-naming] |
+| `.trim()` | Trims surrounding whitespace | Clean keys and params | [Try][pg-endpoint-naming] |
+| `.lower()` | Converts text to lowercase | Case-insensitive checks | [Try][pg-endpoint-naming] |
+| `.startsWith("p")` | True if text starts with `"p"` | Match `object ` params | [Try][pg-method-parameters] |
+| `.endsWith("s")` | True if text ends with `"s"` | Flag trailing `/` URLs | [Try][pg-endpoint-naming] |
+| `.compact()` | Removes whitespace | Match empty `[]`/`{}` | [Try][pg-timeout-limits] |
+| `.first("sep")` | Text before first separator | Extract key domain | [Try][pg-endpoint-naming] |
+| `.last("sep")` | Text after last separator | Extract key action | [Try][pg-endpoint-naming] |
+| `.parts("sep")` | Counts delimited segments | Require 3-part keys | [Try][pg-endpoint-naming] |
+| `.part("sep", n)` | `n`-th part (negative from end) | Read middle/last part | [Try][pg-endpoint-naming] |
+| `.includes("t")` | True if `"t"` appears anywhere | Detect `rawsql` params | [Try][pg-method-parameters] |
+| `.length()` | Character count (not bytes) | Report URL length | [Try][pg-endpoint-naming] |
+| `.replace("a", "b")` | Replaces `"a"` with `"b"` | Suggest `https://` fix | [Try][pg-endpoint-naming] |
+| `.matches("pat")` | Glob match (`*` incl. `/`, `?`) | Require `https://*` | [Try][pg-endpoint-naming] |
+| `.resolvePath(base)` | Resolves path vs `base` with `/` | Resolve `../mods/m.t` | [Try][pg-resolve-path] |
 
 For a capture such as `ref:(ident ("." ident)*)`, `ref.compact()` removes spacing around dots before comparisons.
 `ref.first(".")`, `ref.last(".")`, `ref.part(".", 1)`, and `ref.parts(".")` expose its segments. Integer literals
@@ -672,3 +708,27 @@ additional declarations are additive. Unknown or repeated preset names report th
 These are lexical conventions rather than full grammars. C# raw strings and Python raw-string escape semantics are
 not modeled. Adapt the [bundled sources](https://github.com/kdeconinck/rSpot/tree/main/app/crates/rspot-core/presets)
 when your input needs a different boundary.
+
+[pg-allow]: playground/?example=helpers_in_allow
+[pg-allowed-regions]: playground/?example=allowed_regions
+[pg-async-without-await]: playground/?example=async_without_await
+[pg-audit]: playground/?example=audit_annotations
+[pg-block-length]: playground/?example=block_length
+[pg-booleans]: playground/?example=booleans
+[pg-comparisons]: playground/?example=comparisons
+[pg-endpoint-naming]: playground/?example=endpoint_naming
+[pg-enrich-endpoints]: playground/?example=enrich_endpoints
+[pg-expand-placeholders]: playground/?example=expand_placeholders
+[pg-hex-secrets]: playground/?example=hex_secrets
+[pg-highlight-offender]: playground/?example=highlight_offender
+[pg-method-parameters]: playground/?example=method_parameters
+[pg-nested-calls]: playground/?example=nested_calls
+[pg-order]: playground/?example=declaration_order
+[pg-package-quotas]: playground/?example=package_quotas
+[pg-pool-weights]: playground/?example=pool_weights
+[pg-resolve-path]: playground/?example=resolve_path
+[pg-route-labels]: playground/?example=route_labels
+[pg-routes]: playground/?example=routes
+[pg-shell-true]: playground/?example=shell_true
+[pg-timeout-limits]: playground/?example=timeout_limits
+[pg-unclosed-files]: playground/?example=unclosed_files

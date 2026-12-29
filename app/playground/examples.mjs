@@ -19,6 +19,8 @@ import { asyncWithoutAwaitExampleWorkspace } from "./examples/async-without-awai
 import { endpointNamingExampleWorkspace } from "./examples/endpoint-naming.mjs";
 import { routeLabelsExampleWorkspace } from "./examples/route-labels.mjs";
 import { blockLengthExampleWorkspace } from "./examples/block-length.mjs";
+import { comparisonOperatorsExampleWorkspace } from "./examples/comparison-operators.mjs";
+import { booleanOperatorsExampleWorkspace } from "./examples/boolean-operators.mjs";
 import { allowedRegionsExampleWorkspace } from "./examples/allowed-regions.mjs";
 import { duplicateRulesExampleWorkspace } from "./examples/duplicate-rules.mjs";
 import { unusedImportsExampleWorkspace } from "./examples/unused-imports.mjs";
@@ -63,6 +65,8 @@ export const exampleDescriptions = {
   endpoint_naming: "Validate dotted config keys and URLs with rSpot's built-in string helper methods.",
   route_labels: "Build formatted route labels with '+', format(), and escaped {{braces}}.",
   block_length: "Flag oversized functions using checked integer '+' and '-' on line spans.",
+  comparisons: "Validate config thresholds with ==, !=, <, <=, >, and >= (numeric int vs text).",
+  booleans: "Combine route auth guards using short-circuiting !, &&, and || with precedence.",
   allowed_regions: "Enforce allowlists and denylists with in (...) and not in (...).",
   duplicate_rules: "Catch duplicate rule names scoped per package directory with unique ... by.",
   unused_imports: "Detect unused policy imports in the same file using require matching.",
@@ -245,6 +249,8 @@ GET "/health".WithGroupName("v1")
   endpoint_naming: endpointNamingExampleWorkspace,
   route_labels: routeLabelsExampleWorkspace,
   block_length: blockLengthExampleWorkspace,
+  comparisons: comparisonOperatorsExampleWorkspace,
+  booleans: booleanOperatorsExampleWorkspace,
   allowed_regions: allowedRegionsExampleWorkspace,
   duplicate_rules: duplicateRulesExampleWorkspace,
   unused_imports: unusedImportsExampleWorkspace,
