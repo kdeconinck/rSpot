@@ -26,10 +26,13 @@ pub(crate) struct CrossFactCache {
     inner: RefCell<CacheInner>,
 }
 
+/// Pre-sorted matching buckets keyed by stringified right-hand key tuples.
+type MatchingIndex = HashMap<Vec<String>, Vec<usize>>;
+
 struct CacheInner {
-    matching: HashMap<MatchingCacheKey, HashMap<Vec<String>, Vec<usize>>>,
-    by_file: HashMap<FileCacheKey, HashMap<String, Vec<usize>>>,
-    resolve: HashMap<ResolveCacheKey, ResolveIndex>,
+    matching: Vec<(MatchingCacheKey, MatchingIndex)>,
+    by_file: Vec<(FileCacheKey, HashMap<String, Vec<usize>>)>,
+    resolve: Vec<(ResolveCacheKey, ResolveIndex)>,
 }
 
 /// Pre-indexed `resolve(...)` lookup data for one `(source, fact, key, value)` tuple.
@@ -74,9 +77,9 @@ impl CrossFactCache {
     pub(crate) fn new() -> Self {
         Self {
             inner: RefCell::new(CacheInner {
-                matching: HashMap::new(),
-                by_file: HashMap::new(),
-                resolve: HashMap::new(),
+                matching: Vec::new(),
+                by_file: Vec::new(),
+                resolve: Vec::new(),
             }),
         }
     }
@@ -84,9 +87,9 @@ impl CrossFactCache {
     /// Drops cached indexes targeting `source` after a field update or derived append mutates it.
     pub(crate) fn invalidate_source(&self, source: &str) {
         let mut inner = self.inner.borrow_mut();
-        inner.matching.retain(|(src, _, _), _| src != source);
-        inner.by_file.retain(|(src, _), _| src != source);
-        inner.resolve.retain(|(src, _, _, _), _| src != source);
+        inner.matching.retain(|((src, _, _), _)| src != source);
+        inner.by_file.retain(|((src, _), _)| src != source);
+        inner.resolve.retain(|((src, _, _, _), _)| src != source);
     }
 
     /// Passes the pre-sorted matching bucket indices for `key` to `visitor`, building the index on first use.
@@ -97,23 +100,30 @@ impl CrossFactCache {
         key: &[String],
         visitor: impl FnOnce(&[usize]) -> R,
     ) -> R {
-        let right_fields: Vec<String> = query.on.iter().map(|pair| pair.right.clone()).collect();
-        let cache_key = (query.source.clone(), query.fact.clone(), right_fields);
-
-        {
+        let index_pos = {
             let mut inner = self.inner.borrow_mut();
-            if !inner.matching.contains_key(&cache_key) {
-                let built = build_matching_index(target_all, &cache_key.1, &cache_key.2);
-                inner.matching.insert(cache_key.clone(), built);
+            match inner.matching.iter().position(|((src, fact, fields), _)| {
+                src == &query.source
+                    && fact == &query.fact
+                    && fields
+                        .iter()
+                        .map(String::as_str)
+                        .eq(query.on.iter().map(|pair| pair.right.as_str()))
+            }) {
+                Some(pos) => pos,
+                None => {
+                    let right_fields: Vec<String> = query.on.iter().map(|pair| pair.right.clone()).collect();
+                    let built = build_matching_index(target_all, &query.fact, &right_fields);
+                    inner
+                        .matching
+                        .push(((query.source.clone(), query.fact.clone(), right_fields), built));
+                    inner.matching.len() - 1
+                }
             }
-        }
+        };
 
         let inner = self.inner.borrow();
-        let bucket = inner
-            .matching
-            .get(&cache_key)
-            .and_then(|map| map.get(key))
-            .map_or(&[][..], Vec::as_slice);
+        let bucket = inner.matching[index_pos].1.get(key).map_or(&[][..], Vec::as_slice);
 
         visitor(bucket)
     }
@@ -126,22 +136,24 @@ impl CrossFactCache {
         file_path: &str,
         visitor: impl FnOnce(&[usize]) -> R,
     ) -> R {
-        let cache_key = (query.source.clone(), query.fact.clone());
-
-        {
+        let index_pos = {
             let mut inner = self.inner.borrow_mut();
-            if !inner.by_file.contains_key(&cache_key) {
-                let built = build_file_index(target_all, &cache_key.1);
-                inner.by_file.insert(cache_key.clone(), built);
+            match inner
+                .by_file
+                .iter()
+                .position(|((src, fact), _)| src == &query.source && fact == &query.fact)
+            {
+                Some(pos) => pos,
+                None => {
+                    let built = build_file_index(target_all, &query.fact);
+                    inner.by_file.push(((query.source.clone(), query.fact.clone()), built));
+                    inner.by_file.len() - 1
+                }
             }
-        }
+        };
 
         let inner = self.inner.borrow();
-        let bucket = inner
-            .by_file
-            .get(&cache_key)
-            .and_then(|map| map.get(file_path))
-            .map_or(&[][..], Vec::as_slice);
+        let bucket = inner.by_file[index_pos].1.get(file_path).map_or(&[][..], Vec::as_slice);
 
         visitor(bucket)
     }
@@ -153,33 +165,36 @@ impl CrossFactCache {
         query: &ResolveQuery,
         visitor: impl FnOnce(&ResolveIndex) -> R,
     ) -> R {
-        let cache_key = (
-            query.source.clone(),
-            query.fact.clone(),
-            query.key.clone(),
-            query.value.clone(),
-        );
-        self.ensure_resolve_index(&cache_key, facts_by_source, query);
+        let index_pos = self.ensure_resolve_index(facts_by_source, query);
         let inner = self.inner.borrow();
-        let index = inner.resolve.get(&cache_key).expect("resolve index was just inserted");
-        visitor(index)
+        visitor(&inner.resolve[index_pos].1)
     }
 
     fn ensure_resolve_index(
         &self,
-        cache_key: &ResolveCacheKey,
         facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
         query: &ResolveQuery,
-    ) {
+    ) -> usize {
         let mut inner = self.inner.borrow_mut();
-        if inner.resolve.contains_key(cache_key) {
-            return;
+        if let Some(pos) = inner.resolve.iter().position(|((src, fact, key, val), _)| {
+            src == &query.source && fact == &query.fact && key == &query.key && val == &query.value
+        }) {
+            return pos;
         }
         let built = facts_by_source.get(&query.source).map_or_else(
             || ResolveIndex::Ready(HashMap::new()),
             |target_all| build_resolve_index(target_all, &query.fact, &query.key, &query.value),
         );
-        inner.resolve.insert(cache_key.clone(), built);
+        inner.resolve.push((
+            (
+                query.source.clone(),
+                query.fact.clone(),
+                query.key.clone(),
+                query.value.clone(),
+            ),
+            built,
+        ));
+        inner.resolve.len() - 1
     }
 }
 
@@ -197,12 +212,8 @@ pub(crate) fn value_to_key(val: Value) -> String {
     }
 }
 
-fn build_matching_index(
-    target_all: &[FactInstance],
-    fact_name: &str,
-    right_fields: &[String],
-) -> HashMap<Vec<String>, Vec<usize>> {
-    let mut index: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
+fn build_matching_index(target_all: &[FactInstance], fact_name: &str, right_fields: &[String]) -> MatchingIndex {
+    let mut index: MatchingIndex = HashMap::new();
 
     for (idx, cand) in target_all.iter().enumerate() {
         if cand.fact_name != fact_name {

@@ -60,7 +60,7 @@ fn compute_definition_paths(
     needed: &BTreeSet<usize>,
     index: &OriginIndex,
 ) -> (BTreeMap<usize, String>, bool) {
-    let needed_paths: Vec<PathBuf> = needed.iter().map(|&idx| index.canonical_paths[idx].clone()).collect();
+    let needed_paths: Vec<&Path> = needed.iter().map(|&idx| index.canonical_paths[idx].as_path()).collect();
     let common_dir = common_ancestor_dir(&needed_paths);
     let mut raw_paths = BTreeMap::new();
     let mut reserved_collision = false;
@@ -132,7 +132,7 @@ fn reachable_imports(
     visited
 }
 
-fn common_ancestor_dir(paths: &[PathBuf]) -> Option<PathBuf> {
+fn common_ancestor_dir(paths: &[&Path]) -> Option<PathBuf> {
     let mut iter = paths.iter();
     let first = iter.next()?.parent()?.components().collect::<Vec<_>>();
     let mut prefix_len = first.len();

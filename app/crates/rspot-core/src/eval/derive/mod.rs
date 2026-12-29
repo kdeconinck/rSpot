@@ -10,7 +10,7 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::EvalError;
-use super::cross_fact_cache::CrossFactCache;
+use super::cross_fact_cache::{CrossFactCache, value_to_key};
 use super::join::META_FIELDS;
 use crate::{CrossFactCtx, DerivedJoinKind, DerivedRule, EvalCtx, FactInstance, IgnoreRules, Value, WhereExpr};
 
@@ -71,9 +71,12 @@ pub(super) fn evaluate_single_derive(
     let filter_keys = derive_filter_keys(rule);
     let mut filter_values = BTreeMap::new();
     let mut ctx = DeriveEmitCtx {
-        rule,
-        facts_by_source,
-        cache: &cache,
+        build: DeriveBuildCtx {
+            rule,
+            current_source: &rule.left_source,
+            facts_by_source,
+            cache: &cache,
+        },
         filter_keys: &filter_keys,
         filter_values: &mut filter_values,
     };
@@ -98,10 +101,23 @@ fn sorted_facts<'a>(all: &'a [FactInstance], fact_name: &str) -> Vec<&'a FactIns
     facts
 }
 
-struct DeriveEmitCtx<'a> {
+#[derive(Clone, Copy)]
+struct DeriveBuildCtx<'a> {
     rule: &'a DerivedRule,
+    current_source: &'a str,
     facts_by_source: &'a BTreeMap<String, Vec<FactInstance>>,
     cache: &'a CrossFactCache,
+}
+
+#[derive(Clone, Copy)]
+struct DerivePair<'a> {
+    left: &'a FactInstance,
+    right: Option<&'a FactInstance>,
+    depth: Option<i64>,
+}
+
+struct DeriveEmitCtx<'a> {
+    build: DeriveBuildCtx<'a>,
     filter_keys: &'a Option<Vec<(String, DeriveFieldRef)>>,
     filter_values: &'a mut BTreeMap<String, Value>,
 }
@@ -114,36 +130,30 @@ fn emit_join_matches(
     errors: &mut Vec<EvalError>,
 ) {
     let Some(rights) = matches else {
-        if ctx.rule.kind == DerivedJoinKind::Left
-            && let Some(instance) = build_derived_instance_filtered(
-                ctx.rule,
+        if ctx.build.rule.kind == DerivedJoinKind::Left {
+            let pair = DerivePair {
                 left,
-                None,
-                None,
-                ctx.facts_by_source,
-                ctx.cache,
-                ctx.filter_keys,
-                ctx.filter_values,
-                errors,
-            )
-        {
-            produced.push(instance);
+                right: None,
+                depth: None,
+            };
+            if let Some(instance) =
+                build_derived_instance_filtered(ctx.build, pair, ctx.filter_keys, ctx.filter_values, errors)
+            {
+                produced.push(instance);
+            }
         }
         return;
     };
 
     for right in rights {
-        if let Some(instance) = build_derived_instance_filtered(
-            ctx.rule,
+        let pair = DerivePair {
             left,
-            Some(right),
-            None,
-            ctx.facts_by_source,
-            ctx.cache,
-            ctx.filter_keys,
-            ctx.filter_values,
-            errors,
-        ) {
+            right: Some(right),
+            depth: None,
+        };
+        if let Some(instance) =
+            build_derived_instance_filtered(ctx.build, pair, ctx.filter_keys, ctx.filter_values, errors)
+        {
             produced.push(instance);
         }
     }
@@ -298,17 +308,20 @@ impl<'a> TransitiveBfsState<'a> {
         self.queue.push_back((start_idx, 1));
 
         while let Some((curr_idx, depth)) = self.queue.pop_front() {
-            if let Some(instance) = build_derived_instance_filtered(
-                self.rule,
-                start_edge,
-                Some(self.edges[curr_idx]),
-                Some(depth),
-                self.facts_by_source,
-                self.cache,
-                self.filter_keys,
-                &mut self.filter_values,
-                errors,
-            ) {
+            let build = DeriveBuildCtx {
+                rule: self.rule,
+                current_source: &self.rule.left_source,
+                facts_by_source: self.facts_by_source,
+                cache: self.cache,
+            };
+            let pair = DerivePair {
+                left: start_edge,
+                right: Some(self.edges[curr_idx]),
+                depth: Some(depth),
+            };
+            if let Some(instance) =
+                build_derived_instance_filtered(build, pair, self.filter_keys, &mut self.filter_values, errors)
+            {
                 produced.push(instance);
             }
 
@@ -417,9 +430,13 @@ fn evaluate_union_derive(
     let cache = CrossFactCache::new();
     for (source_name, fact) in entries {
         let fields = fact.fields_map();
-        if let Some(instance) =
-            finalize_derived_instance(rule, source_name, fact, fields, facts_by_source, &cache, false, errors)
-        {
+        let build = DeriveBuildCtx {
+            rule,
+            current_source: source_name,
+            facts_by_source,
+            cache: &cache,
+        };
+        if let Some(instance) = finalize_derived_instance(build, fact, fields, false, errors) {
             produced.push(instance);
         }
     }
@@ -505,27 +522,30 @@ fn classify_derive_field_ref(rule: &DerivedRule, alias_prefix: &str, name: &str)
     DeriveFieldRef::Right(field.to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_derived_instance_filtered(
-    rule: &DerivedRule,
-    left: &FactInstance,
-    right: Option<&FactInstance>,
-    depth: Option<i64>,
-    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
-    cache: &CrossFactCache,
+    build: DeriveBuildCtx<'_>,
+    pair: DerivePair<'_>,
     filter_keys: &Option<Vec<(String, DeriveFieldRef)>>,
     filter_values: &mut BTreeMap<String, Value>,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
-    if let (Some(filter), Some(keys)) = (&rule.filter, filter_keys) {
-        populate_derive_filter_values(rule, left, right, depth, keys, filter_values);
-        if !eval_fast_derive_filter(rule, left, filter, facts_by_source, cache, filter_values, errors) {
+    if let (Some(filter), Some(keys)) = (&build.rule.filter, filter_keys) {
+        populate_derive_filter_values(build.rule, pair.left, pair.right, pair.depth, keys, filter_values);
+        if !eval_fast_derive_filter(
+            build.rule,
+            pair.left,
+            filter,
+            build.facts_by_source,
+            build.cache,
+            filter_values,
+            errors,
+        ) {
             return None;
         }
-        return materialize_derived_instance(rule, left, right, depth, facts_by_source, cache, true, errors);
+        return materialize_derived_instance(build, pair, true, errors);
     }
 
-    materialize_derived_instance(rule, left, right, depth, facts_by_source, cache, false, errors)
+    materialize_derived_instance(build, pair, false, errors)
 }
 
 fn populate_derive_filter_values(
@@ -605,35 +625,24 @@ fn default_unmatched_value(name: &str) -> Value {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn materialize_derived_instance(
-    rule: &DerivedRule,
-    left: &FactInstance,
-    right: Option<&FactInstance>,
-    depth: Option<i64>,
-    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
-    cache: &CrossFactCache,
+    build: DeriveBuildCtx<'_>,
+    pair: DerivePair<'_>,
     filter_passed: bool,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
-    let mut fields = left.fields_map();
-    if let Some(hops) = depth {
+    let mut fields = pair.left.fields_map();
+    if let Some(hops) = pair.depth {
         fields.insert("depth".to_string(), Value::Int(hops));
     } else {
-        fields.insert(format!("{}.matched", rule.alias), Value::Bool(right.is_some()));
+        fields.insert(
+            format!("{}.matched", build.rule.alias),
+            Value::Bool(pair.right.is_some()),
+        );
     }
-    insert_right_fields(rule, right, &mut fields);
+    insert_right_fields(build.rule, pair.right, &mut fields);
 
-    finalize_derived_instance(
-        rule,
-        &rule.left_source,
-        left,
-        fields,
-        facts_by_source,
-        cache,
-        filter_passed,
-        errors,
-    )
+    finalize_derived_instance(build, pair.left, fields, filter_passed, errors)
 }
 
 fn insert_right_fields(rule: &DerivedRule, right: Option<&FactInstance>, fields: &mut BTreeMap<String, Value>) {
@@ -653,47 +662,43 @@ fn insert_right_fields(rule: &DerivedRule, right: Option<&FactInstance>, fields:
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn finalize_derived_instance(
-    rule: &DerivedRule,
-    current_source: &str,
+    build: DeriveBuildCtx<'_>,
     left: &FactInstance,
     mut fields: BTreeMap<String, Value>,
-    facts_by_source: &BTreeMap<String, Vec<FactInstance>>,
-    cache: &CrossFactCache,
     filter_passed: bool,
     errors: &mut Vec<EvalError>,
 ) -> Option<FactInstance> {
-    let need_filter = !filter_passed && rule.filter.is_some();
-    if !need_filter && rule.computed.is_empty() {
-        return Some(build_fact_instance(&rule.output_fact, left, fields));
+    let need_filter = !filter_passed && build.rule.filter.is_some();
+    if !need_filter && build.rule.computed.is_empty() {
+        return Some(build_fact_instance(&build.rule.output_fact, left, fields));
     }
 
     let mut eval_values = with_left_meta_fields(&fields, left);
     let empty_caps = BTreeMap::new();
     let env = DerivedEvalEnv {
-        rule,
-        current_source,
+        rule: build.rule,
+        current_source: build.current_source,
         left,
-        facts_by_source,
-        cache,
+        facts_by_source: build.facts_by_source,
+        cache: build.cache,
         empty_caps: &empty_caps,
     };
 
     if need_filter
-        && let Some(filter) = &rule.filter
+        && let Some(filter) = &build.rule.filter
         && !env.eval_filter(filter, &eval_values, errors)
     {
         return None;
     }
 
-    for computed in &rule.computed {
+    for computed in &build.rule.computed {
         let val = env.eval_computed(&computed.expr, &eval_values, errors)?;
         eval_values.insert(computed.name.clone(), val.clone());
         fields.insert(computed.name.clone(), val);
     }
 
-    Some(build_fact_instance(&rule.output_fact, left, fields))
+    Some(build_fact_instance(&build.rule.output_fact, left, fields))
 }
 
 struct DerivedEvalEnv<'a> {
@@ -809,12 +814,4 @@ fn extract_key_values(
     }
 
     (key.len() == fields.len()).then_some(key)
-}
-
-fn value_to_key(val: Value) -> String {
-    match val {
-        Value::Str(text) | Value::IntText(text) => text,
-        Value::Int(num) => num.to_string(),
-        Value::Bool(flag) => flag.to_string(),
-    }
 }

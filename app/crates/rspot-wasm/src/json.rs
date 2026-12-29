@@ -22,18 +22,33 @@ pub(crate) fn string(text: &str) -> String {
 }
 
 pub(crate) fn array(items: impl IntoIterator<Item = String>) -> String {
-    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
+    let mut output = String::from("[");
+    for (index, item) in items.into_iter().enumerate() {
+        if index > 0 {
+            output.push(',');
+        }
+        output.push_str(&item);
+    }
+    output.push(']');
+    output
 }
 
 pub(crate) fn object<const N: usize>(fields: [(&str, String); N]) -> String {
-    map(fields.into_iter().map(|(key, value)| (key.to_string(), value)))
+    map(fields)
 }
 
-pub(crate) fn map(fields: impl IntoIterator<Item = (String, String)>) -> String {
-    let fields = fields
-        .into_iter()
-        .map(|(key, value)| format!("{}:{value}", string(&key)));
-    format!("{{{}}}", fields.collect::<Vec<_>>().join(","))
+pub(crate) fn map<K: AsRef<str>>(fields: impl IntoIterator<Item = (K, String)>) -> String {
+    let mut output = String::from("{");
+    for (index, (key, value)) in fields.into_iter().enumerate() {
+        if index > 0 {
+            output.push(',');
+        }
+        output.push_str(&string(key.as_ref()));
+        output.push(':');
+        output.push_str(&value);
+    }
+    output.push('}');
+    output
 }
 
 pub(crate) fn span(span: Span) -> String {

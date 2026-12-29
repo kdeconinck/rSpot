@@ -320,14 +320,11 @@ impl Engine {
                 .iter()
                 .map(|entry| report::diagnostic(entry, sources, &self.interner)),
         );
-        let suppressed_json = json::array(suppressed.iter().map(|entry| {
-            let source_id = entry
-                .diagnostic
-                .location
-                .expect("suppressed diagnostic has location")
-                .source;
-            report::suppressed(entry, sources.get(source_id), &self.interner)
-        }));
+        let suppressed_json = json::array(
+            suppressed
+                .iter()
+                .map(|entry| report::suppressed(entry, sources, &self.interner)),
+        );
 
         (diags_json, suppressed_json)
     }

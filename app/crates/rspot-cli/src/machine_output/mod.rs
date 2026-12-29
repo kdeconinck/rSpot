@@ -66,11 +66,21 @@ impl OutputFormat {
 
 /// Renders a versioned JSON report with deterministic diagnostics and summary counts.
 pub fn format_json(diagnostics: &[Diagnostic], sources: &SourceTable, interner: &Interner) -> String {
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    let mut info = 0usize;
+    for diagnostic in diagnostics {
+        match diagnostic.severity {
+            Severity::Error => errors += 1,
+            Severity::Warn => warnings += 1,
+            Severity::Info => info += 1,
+        }
+    }
     let summary = object(&[
         ("files", sources.len().to_string()),
-        ("errors", count(diagnostics, Severity::Error)),
-        ("warnings", count(diagnostics, Severity::Warn)),
-        ("info", count(diagnostics, Severity::Info)),
+        ("errors", errors.to_string()),
+        ("warnings", warnings.to_string()),
+        ("info", info.to_string()),
     ]);
     object(&[
         ("version", "1".into()),
@@ -80,14 +90,6 @@ pub fn format_json(diagnostics: &[Diagnostic], sources: &SourceTable, interner: 
         ),
         ("summary", summary),
     ])
-}
-
-fn count(diagnostics: &[Diagnostic], severity: Severity) -> String {
-    diagnostics
-        .iter()
-        .filter(|d| d.severity == severity)
-        .count()
-        .to_string()
 }
 
 fn diagnostic_json(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner) -> String {

@@ -64,37 +64,31 @@ impl Table {
 
     /// Renders the table with vertically aligned columns using ANSI-aware widths.
     pub fn render(&self) -> String {
-        let col_count = self.column_count();
+        let max_row = self.rows.iter().map(Vec::len).max().unwrap_or(0);
+        let col_count = self.columns.len().max(max_row);
 
         if col_count == 0 {
             return String::new();
         }
 
         let widths = self.column_widths(col_count);
-
-        self.render_lines(&widths).join("\n")
-    }
-
-    fn render_lines(&self, widths: &[usize]) -> Vec<String> {
-        let mut lines = Vec::new();
+        let mut output = String::new();
 
         if !self.columns.is_empty() {
             let header_cells = self.columns.iter().map(|col| col.header.as_str());
 
-            lines.push(self.render_row(header_cells, widths));
+            self.write_row(header_cells, &widths, &mut output);
         }
 
         for row in &self.rows {
-            lines.push(self.render_row(row.iter().map(String::as_str), widths));
+            if !output.is_empty() {
+                output.push('\n');
+            }
+
+            self.write_row(row.iter().map(String::as_str), &widths, &mut output);
         }
 
-        lines
-    }
-
-    fn column_count(&self) -> usize {
-        let max_row = self.rows.iter().map(Vec::len).max().unwrap_or(0);
-
-        self.columns.len().max(max_row)
+        output
     }
 
     fn column_widths(&self, col_count: usize) -> Vec<usize> {
@@ -109,32 +103,24 @@ impl Table {
         widths
     }
 
-    fn alignment_at(&self, index: usize) -> Alignment {
-        self.columns.get(index).map_or(Alignment::Left, |col| col.alignment)
-    }
-
-    fn render_row<'a>(&self, mut cells: impl Iterator<Item = &'a str>, widths: &[usize]) -> String {
-        let separator = " ".repeat(self.column_gap);
-        let mut rendered = String::new();
+    fn write_row<'a>(&self, mut cells: impl Iterator<Item = &'a str>, widths: &[usize], out: &mut String) {
         let last_index = widths.len() - 1;
 
         for (index, &width) in widths.iter().enumerate() {
             if index > 0 {
-                rendered.push_str(&separator);
+                out.extend(std::iter::repeat_n(' ', self.column_gap));
             }
 
             let cell = cells.next().unwrap_or("");
-            let alignment = self.alignment_at(index);
+            let alignment = self.columns.get(index).map_or(Alignment::Left, |col| col.alignment);
 
             // Avoid trailing whitespace after the final left-aligned column.
             if index == last_index && alignment == Alignment::Left {
-                rendered.push_str(cell);
+                out.push_str(cell);
             } else {
-                rendered.push_str(&pad_cell(cell, width, alignment));
+                write_padded_cell(cell, width, alignment, out);
             }
         }
-
-        rendered
     }
 }
 
@@ -144,13 +130,18 @@ fn update_widths<'a>(widths: &mut [usize], cells: impl Iterator<Item = &'a str>)
     }
 }
 
-fn pad_cell(text: &str, width: usize, alignment: Alignment) -> String {
+fn write_padded_cell(text: &str, width: usize, alignment: Alignment, out: &mut String) {
     let padding = width.saturating_sub(visible_width(text));
-    let spaces = " ".repeat(padding);
 
     match alignment {
-        Alignment::Left => format!("{text}{spaces}"),
-        Alignment::Right => format!("{spaces}{text}"),
+        Alignment::Left => {
+            out.push_str(text);
+            out.extend(std::iter::repeat_n(' ', padding));
+        }
+        Alignment::Right => {
+            out.extend(std::iter::repeat_n(' ', padding));
+            out.push_str(text);
+        }
     }
 }
 

@@ -371,19 +371,18 @@ pub(super) fn run_suite_detailed(
     let flags = CrossFlags::from_suite(suite);
     let has_cross_source = flags.has_cross_source();
     let mut facts_by_source: BTreeMap<String, Vec<FactInstance>> = BTreeMap::new();
+    let mut plan_ctx = PlanEvalCtx {
+        suite,
+        sources,
+        worker_override,
+        cache,
+        flags: &flags,
+        diagnostics: &mut diagnostics,
+        errors: &mut errors,
+    };
 
     for (plan_index, plan) in suite.plans.iter().enumerate() {
-        let plan_facts = evaluate_plan_detailed(
-            suite,
-            plan_index,
-            plan,
-            sources,
-            worker_override,
-            cache,
-            &flags,
-            &mut diagnostics,
-            &mut errors,
-        );
+        let plan_facts = evaluate_plan_detailed(&mut plan_ctx, plan_index, plan);
         if has_cross_source {
             let source_name = suite.interner.resolve(plan.name).to_string();
             facts_by_source.insert(source_name, plan_facts);
@@ -404,44 +403,48 @@ pub(super) fn run_suite_detailed(
     Ok((diagnostics, suppressed))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn evaluate_plan_detailed(
-    suite: &CompiledSuite,
-    plan_index: usize,
-    plan: &SourcePlan,
-    sources: &SourceTable,
+struct PlanEvalCtx<'a> {
+    suite: &'a CompiledSuite,
+    sources: &'a SourceTable,
     worker_override: Option<usize>,
-    cache: Option<&AnalysisCache>,
-    flags: &CrossFlags,
-    diagnostics: &mut Vec<Diagnostic>,
-    errors: &mut Vec<EvalError>,
-) -> Vec<FactInstance> {
-    let need_facts = flags.has_cross_source() || !plan.unique_rules.is_empty();
-    let matching: Vec<&SourceFile> = sources.iter().filter(|file| plan.matches_path(file.path())).collect();
-    let workers = worker_override
+    cache: Option<&'a AnalysisCache>,
+    flags: &'a CrossFlags,
+    diagnostics: &'a mut Vec<Diagnostic>,
+    errors: &'a mut Vec<EvalError>,
+}
+
+fn evaluate_plan_detailed(ctx: &mut PlanEvalCtx<'_>, plan_index: usize, plan: &SourcePlan) -> Vec<FactInstance> {
+    let need_facts = ctx.flags.has_cross_source() || !plan.unique_rules.is_empty();
+    let matching: Vec<&SourceFile> = ctx
+        .sources
+        .iter()
+        .filter(|file| plan.matches_path(file.path()))
+        .collect();
+    let workers = ctx
+        .worker_override
         .map(|count| count.clamp(1, matching.len().max(1)))
         .unwrap_or_else(|| default_worker_count(matching.len()));
     let evaluation = FileEvaluation {
         plan,
-        cache,
+        cache: ctx.cache,
         options: CacheOptions {
             plan_index,
             need_facts,
-            symbol_count: suite.interner.len(),
+            symbol_count: ctx.suite.interner.len(),
         },
     };
     let mut plan_facts = Vec::new();
     for outcome in evaluate_plan_files(evaluation, &matching, workers) {
         match outcome {
             Ok(eval) => {
-                diagnostics.extend(eval.diagnostics);
+                ctx.diagnostics.extend(eval.diagnostics);
                 plan_facts.extend(eval.facts);
             }
-            Err(found) => errors.extend(found),
+            Err(found) => ctx.errors.extend(found),
         }
     }
-    if !flags.has_cross_computed && !plan.unique_rules.is_empty() {
-        extend_eval_result(evaluate_unique(plan, &plan_facts), diagnostics, errors);
+    if !ctx.flags.has_cross_computed && !plan.unique_rules.is_empty() {
+        extend_eval_result(evaluate_unique(plan, &plan_facts), ctx.diagnostics, ctx.errors);
     }
     plan_facts
 }

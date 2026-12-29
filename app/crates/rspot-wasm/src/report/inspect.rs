@@ -111,7 +111,7 @@ pub(super) fn fact(entry: &FactInstance) -> String {
         ("span", span(entry.span)),
         (
             "fields",
-            map(entry.fields.iter().map(|(key, entry)| (key.clone(), value(entry)))),
+            map(entry.fields.iter().map(|(key, entry)| (key.as_str(), value(entry)))),
         ),
     ])
 }

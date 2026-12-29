@@ -53,21 +53,22 @@ impl Router {
             return ExitCode::SUCCESS;
         }
 
-        let Some(handler) = self.find_command(&raw_args[0]) else {
+        let Some(index) = root_spec.subcommands.iter().position(|cmd| cmd.name == raw_args[0]) else {
             let _ = writeln!(io.stderr, "{}\n", format_usage(&root_spec, &[self.name], io.color));
             io.write_error(&format!("Unknown command '{}'.", raw_args[0]));
 
             return ExitCode::FAILURE;
         };
 
-        let sub_spec = handler.spec();
+        let handler = &self.commands[index];
+        let sub_spec = &root_spec.subcommands[index];
         let sub_args = &raw_args[1..];
 
-        if requests_help(sub_args, &sub_spec) {
+        if requests_help(sub_args, sub_spec) {
             let _ = writeln!(
                 io.stdout,
                 "{}",
-                format_help(&sub_spec, &[self.name, sub_spec.name], io.color)
+                format_help(sub_spec, &[self.name, sub_spec.name], io.color)
             );
 
             return ExitCode::SUCCESS;
@@ -79,7 +80,7 @@ impl Router {
                 let _ = writeln!(
                     io.stderr,
                     "{}\n",
-                    format_usage(&sub_spec, &[self.name, sub_spec.name], io.color)
+                    format_usage(sub_spec, &[self.name, sub_spec.name], io.color)
                 );
                 io.write_error(&err.to_string());
 
@@ -88,13 +89,6 @@ impl Router {
         };
 
         handler.run(&parsed, io)
-    }
-
-    fn find_command(&self, name: &str) -> Option<&dyn Command> {
-        self.commands
-            .iter()
-            .find(|cmd| cmd.spec().name == name)
-            .map(Box::as_ref)
     }
 }
 

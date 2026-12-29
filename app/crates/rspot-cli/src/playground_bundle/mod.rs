@@ -64,9 +64,8 @@ impl PlaygroundBundles {
             .iter()
             .map(|(name, bundle)| (name.as_str(), bundle_json(bundle)))
             .collect();
-        let rule_refs: Vec<(&str, String)> = rules.iter().map(|(k, v)| (*k, v.clone())).collect();
         object(&[
-            ("rules", object(&rule_refs)),
+            ("rules", object(&rules)),
             ("blobs", array(self.blobs.iter().map(|b| string(b)))),
         ])
     }
@@ -108,10 +107,10 @@ pub fn build_playground_bundles(
     let mut seen = BTreeSet::new();
 
     for diagnostic in diagnostics {
-        let rule_name = loaded.suite.interner.resolve(diagnostic.rule_id);
-        if !seen.insert(rule_name.to_string()) {
+        if !seen.insert(diagnostic.rule_id) {
             continue;
         }
+        let rule_name = loaded.suite.interner.resolve(diagnostic.rule_id);
         let Some(bundle) = build_single_rule_bundle(
             loaded,
             diagnostic,

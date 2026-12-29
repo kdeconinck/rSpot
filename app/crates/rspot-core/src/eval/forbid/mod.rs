@@ -86,19 +86,14 @@ pub fn evaluate_source_with_facts(
     file: &SourceFile,
     include_facts: bool,
 ) -> Result<SourceEval, Vec<EvalError>> {
-    let active_rules: Vec<&ForbidRule> = plan
-        .rules
-        .iter()
-        .filter(|rule| !rule.is_excluded(file.path()))
-        .collect();
-    let active_fact_rules: Vec<&crate::FactRule> = plan
+    let has_active_rules = plan.rules.iter().any(|rule| !rule.is_excluded(file.path()));
+    let has_active_fact_rules = plan
         .fact_rules
         .iter()
-        .filter(|rule| !rule.deferred && !rule.is_excluded(file.path()))
-        .collect();
-    let need_facts = !active_fact_rules.is_empty() || include_facts;
+        .any(|rule| !rule.deferred && !rule.is_excluded(file.path()));
+    let need_facts = has_active_fact_rules || include_facts;
 
-    if active_rules.is_empty() && !need_facts {
+    if !has_active_rules && !need_facts {
         return Ok(SourceEval::default());
     }
 
@@ -110,13 +105,14 @@ pub fn evaluate_source_with_facts(
     let mut cache = StreamCache::new(plan, file, ignore);
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
-    let forbid_env = ActiveForbidsEnv { plan, file, ignore };
-    evaluate_active_forbids(&active_rules, &forbid_env, &mut cache, &mut diagnostics, &mut errors);
+    if has_active_rules {
+        let forbid_env = ActiveForbidsEnv { plan, file, ignore };
+        evaluate_active_forbids(&forbid_env, &mut cache, &mut diagnostics, &mut errors);
+    }
     let extracted_facts = if need_facts {
         let mut fact_eval = SourceFactEvalCtx {
             plan,
             file,
-            active_fact_rules: &active_fact_rules,
             include_facts,
             ignore,
         };
@@ -144,13 +140,12 @@ struct ActiveForbidsEnv<'a> {
 }
 
 fn evaluate_active_forbids(
-    active_rules: &[&ForbidRule],
     env: &ActiveForbidsEnv<'_>,
     cache: &mut StreamCache<'_>,
     diagnostics: &mut Vec<Diagnostic>,
     errors: &mut Vec<EvalError>,
 ) {
-    for rule in active_rules {
+    for rule in env.plan.rules.iter().filter(|rule| !rule.is_excluded(env.file.path())) {
         let stream = cache.get_for_steps(&rule.steps);
         let scan = ForbidScan {
             rule,
@@ -167,7 +162,6 @@ fn evaluate_active_forbids(
 struct SourceFactEvalCtx<'a> {
     plan: &'a SourcePlan,
     file: &'a SourceFile,
-    active_fact_rules: &'a [&'a crate::FactRule],
     include_facts: bool,
     ignore: IgnoreRules<'a>,
 }
@@ -192,7 +186,12 @@ fn collect_source_facts(
         ignore: ctx.ignore,
         file: ctx.file,
     };
-    for rule in ctx.active_fact_rules {
+    for rule in ctx
+        .plan
+        .fact_rules
+        .iter()
+        .filter(|rule| !rule.deferred && !rule.is_excluded(ctx.file.path()))
+    {
         diagnostics.extend(evaluate_fact_rule(rule, &fact_ctx, errors));
     }
 

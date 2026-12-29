@@ -67,25 +67,25 @@ impl<'a> StreamCache<'a> {
     }
 
     fn get_or_lex(&mut self, key: Vec<TokenId>) -> &TokenStream {
-        let plan = self.plan;
-        let file = self.file;
-        let ignore = self.ignore;
-        let full_count = self.isolated_ids.len();
+        if self.streams.contains_key(&key) {
+            return self.streams.get(&key).expect("stream was just verified");
+        }
 
-        self.streams.entry(key.clone()).or_insert_with(|| {
-            if key.len() == full_count {
-                return lex_literals_ignoring(file.text(), &plan.tokens, ignore);
-            }
-
-            let filtered: Vec<TokenDef> = plan
+        let stream = if key.len() == self.isolated_ids.len() {
+            lex_literals_ignoring(self.file.text(), &self.plan.tokens, self.ignore)
+        } else {
+            let filtered: Vec<TokenDef> = self
+                .plan
                 .tokens
                 .iter()
                 .filter(|def| !is_isolated_token(&def.pattern) || key.contains(&def.id))
                 .cloned()
                 .collect();
 
-            lex_literals_ignoring(file.text(), &filtered, ignore)
-        })
+            lex_literals_ignoring(self.file.text(), &filtered, self.ignore)
+        };
+
+        self.streams.entry(key).or_insert(stream)
     }
 }
 

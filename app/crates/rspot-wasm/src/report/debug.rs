@@ -9,6 +9,7 @@ use rspot_core::{
 };
 
 use super::inspect::fact;
+use super::severity_label;
 use crate::json::{array, map, object, span, string};
 
 pub(crate) fn debug(
@@ -90,7 +91,7 @@ fn stream(stream: &TokenStream, skipped: &[SkippedSpan], plan: &SourcePlan, file
 fn matched_rule(entry: &TracedRuleMatch, interner: &Interner) -> String {
     object([
         ("ruleId", string(interner.resolve(entry.rule_id))),
-        ("severity", string(&entry.severity.to_string().to_lowercase())),
+        ("severity", string(severity_label(entry.severity))),
         ("span", span(entry.span)),
         ("outerSpan", span(entry.outer_span)),
         (
@@ -109,7 +110,7 @@ fn matched_rule(entry: &TracedRuleMatch, interner: &Interner) -> String {
             map(entry
                 .captures
                 .iter()
-                .map(|(key, location)| (key.clone(), span(*location)))),
+                .map(|(key, location)| (key.as_str(), span(*location)))),
         ),
         ("steps", array(entry.steps.iter().map(step))),
     ])
@@ -126,7 +127,7 @@ fn matched_fact(entry: &TracedFactMatch) -> String {
             map(entry
                 .captures
                 .iter()
-                .map(|(key, location)| (key.clone(), span(*location)))),
+                .map(|(key, location)| (key.as_str(), span(*location)))),
         ),
         ("steps", array(entry.steps.iter().map(step))),
     ])

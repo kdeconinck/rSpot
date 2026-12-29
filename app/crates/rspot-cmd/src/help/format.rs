@@ -11,8 +11,9 @@ use crate::{ArgSpec, CommandSpec, FlagKind, FlagSpec};
 /// Renders help text for `command` at `command_path`, applying ANSI colors when `color` is `true`.
 pub fn format_help(command: &CommandSpec, command_path: &[&str], color: bool) -> String {
     let style = HelpStyle::new(color);
+    let path = style.paint_heading(&command_path.join(" "));
     let mut sections = vec![
-        format_header(command, command_path, style),
+        format!("{path} - {}", command.summary),
         format_usage(command, command_path, color),
     ];
 
@@ -59,28 +60,31 @@ impl HelpStyle {
     }
 }
 
-fn format_header(command: &CommandSpec, command_path: &[&str], style: HelpStyle) -> String {
-    let path = style.paint_heading(&command_path.join(" "));
-
-    format!("{path} - {}", command.summary)
-}
-
 /// Renders the single-line `Usage: ...` string for `command` at `command_path`.
 pub fn format_usage(command: &CommandSpec, command_path: &[&str], color: bool) -> String {
     let heading = Style::new().bold().fg(Color::Cyan);
-    let mut parts = vec![command_path.join(" ")];
+    let mut output = format!("{} {}", heading.paint("Usage:", color), command_path.join(" "));
 
     if !command.subcommands.is_empty() {
-        parts.push("<COMMAND>".to_string());
+        output.push_str(" <COMMAND>");
     } else {
-        parts.push("[OPTIONS]".to_string());
+        output.push_str(" [OPTIONS]");
 
         for arg in &command.args {
-            parts.push(format_arg_placeholder(arg));
+            output.push(' ');
+            if arg.required {
+                output.push('<');
+                output.push_str(arg.name);
+                output.push('>');
+            } else {
+                output.push('[');
+                output.push_str(arg.name);
+                output.push(']');
+            }
         }
     }
 
-    format!("{} {}", heading.paint("Usage:", color), parts.join(" "))
+    output
 }
 
 fn format_arg_placeholder(arg: &ArgSpec) -> String {

@@ -349,31 +349,7 @@ fn step_pattern_str(pat: &[char], text: &str, ch: char, state: &mut TwoPtr) -> b
 // Iterative two-pointer match within a single path segment for `*` and `?`.
 fn match_segment(pattern: &str, text: &str) -> bool {
     let pat: Vec<char> = pattern.chars().collect();
-    let chars: Vec<char> = text.chars().collect();
-    let mut state = TwoPtr::default();
-    while state.item_idx < chars.len() {
-        if !step_char_wildcard(&pat, chars[state.item_idx], &mut state) {
-            return false;
-        }
-    }
-    while pat.get(state.pat_idx) == Some(&'*') {
-        state.pat_idx += 1;
-    }
-    state.pat_idx == pat.len()
-}
-
-fn step_char_wildcard(pat: &[char], ch: char, state: &mut TwoPtr) -> bool {
-    if let Some(&p) = pat.get(state.pat_idx) {
-        if p == '*' {
-            state.record_star();
-            return true;
-        }
-        if p == '?' || p == ch {
-            state.advance_both(1);
-            return true;
-        }
-    }
-    state.backtrack_star(1)
+    match_pattern_str(&pat, text)
 }
 
 #[cfg(test)]

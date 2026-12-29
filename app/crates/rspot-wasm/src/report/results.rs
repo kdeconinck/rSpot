@@ -3,8 +3,9 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! JSON serialization for diagnostics, suppressed findings, test results, and errors.
-use rspot_core::{Diagnostic, Interner, SourceFile, SourceTable, Span, SuppressedDiagnostic, TestOutcome, TestResult};
+use rspot_core::{Diagnostic, Interner, SourceTable, Span, SuppressedDiagnostic, TestOutcome, TestResult};
 
+use super::severity_label;
 use crate::json::{object, span, string};
 
 pub(crate) fn error(kind: &str, message: &str, location: Option<Span>) -> String {
@@ -15,15 +16,9 @@ pub(crate) fn error(kind: &str, message: &str, location: Option<Span>) -> String
     ])
 }
 
-pub(crate) fn suppressed(entry: &SuppressedDiagnostic, file: &SourceFile, interner: &Interner) -> String {
-    let mut sources = SourceTable::new();
-    sources.add(file.path(), file.text());
-    let mut diag = entry.diagnostic.clone();
-    if let Some(loc) = &mut diag.location {
-        loc.source = rspot_core::SourceId(0);
-    }
+pub(crate) fn suppressed(entry: &SuppressedDiagnostic, sources: &SourceTable, interner: &Interner) -> String {
     object([
-        ("diagnostic", diagnostic(&diag, &sources, interner)),
+        ("diagnostic", diagnostic(&entry.diagnostic, sources, interner)),
         ("directiveLine", entry.suppression.line.to_string()),
         (
             "reason",
@@ -62,7 +57,7 @@ pub(crate) fn diagnostic(entry: &Diagnostic, sources: &SourceTable, interner: &I
     };
     object([
         ("ruleId", string(interner.resolve(entry.rule_id))),
-        ("severity", string(&entry.severity.to_string().to_lowercase())),
+        ("severity", string(severity_label(entry.severity))),
         ("path", path),
         ("span", span_json),
         ("startLine", start_line),

@@ -294,16 +294,17 @@ fn severity_rank(severity: Severity) -> u8 {
 }
 
 fn indent_lines(text: &str, prefix: &str) -> String {
-    text.lines()
-        .map(|line| {
-            if line.is_empty() {
-                String::new()
-            } else {
-                format!("{prefix}{line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut output = String::with_capacity(text.len());
+    for (index, line) in text.lines().enumerate() {
+        if index > 0 {
+            output.push('\n');
+        }
+        if !line.is_empty() {
+            output.push_str(prefix);
+            output.push_str(line);
+        }
+    }
+    output
 }
 
 pub(super) fn format_summary(

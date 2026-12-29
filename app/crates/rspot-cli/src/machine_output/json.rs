@@ -25,18 +25,43 @@ pub(crate) fn string(value: &str) -> String {
 
 /// Renders named fields whose values are already serialized.
 pub(crate) fn object(fields: &[(&str, String)]) -> String {
-    let fields = fields
-        .iter()
-        .map(|(key, value)| format!("  {}: {}", string(key), value.replace('\n', "\n  ")));
-    format!("{{\n{}\n}}", fields.collect::<Vec<_>>().join(",\n"))
+    let mut output = String::from("{\n");
+    for (index, (key, value)) in fields.iter().enumerate() {
+        if index > 0 {
+            output.push_str(",\n");
+        }
+        output.push_str("  ");
+        output.push_str(&string(key));
+        output.push_str(": ");
+        write_indented(&mut output, value);
+    }
+    output.push_str("\n}");
+    output
 }
 
 /// Renders already serialized array elements.
 pub(crate) fn array(values: impl Iterator<Item = String>) -> String {
-    let values = values.collect::<Vec<_>>();
-    if values.is_empty() {
+    let mut output = String::new();
+    for (index, value) in values.enumerate() {
+        if index == 0 {
+            output.push_str("[\n  ");
+        } else {
+            output.push_str(",\n  ");
+        }
+        write_indented(&mut output, &value);
+    }
+    if output.is_empty() {
         return "[]".into();
     }
-    let body = values.join(",\n").replace('\n', "\n  ");
-    format!("[\n  {body}\n]")
+    output.push_str("\n]");
+    output
+}
+
+fn write_indented(output: &mut String, value: &str) {
+    for (index, line) in value.split('\n').enumerate() {
+        if index > 0 {
+            output.push_str("\n  ");
+        }
+        output.push_str(line);
+    }
 }

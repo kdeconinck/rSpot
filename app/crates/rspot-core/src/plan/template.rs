@@ -4,6 +4,7 @@
 // =====================================================================================================================
 //! Compiled message and `why` templates supporting `{name}` interpolation and `{{`/`}}` escapes.
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 use super::{LowerError, Value, apply_string_method};
 use crate::{Span, StringMethod};
@@ -225,8 +226,8 @@ fn apply_calls_strict(mut current: Value, calls: &[TemplateCall]) -> Result<Valu
 fn push_value(value: Value, output: &mut String) {
     match value {
         Value::Str(text) | Value::IntText(text) => output.push_str(&text),
-        Value::Int(num) => output.push_str(&num.to_string()),
-        Value::Bool(flag) => output.push_str(&flag.to_string()),
+        Value::Int(num) => write!(output, "{num}").expect("writing to String cannot fail"),
+        Value::Bool(flag) => output.push_str(if flag { "true" } else { "false" }),
     }
 }
 
@@ -265,8 +266,8 @@ fn push_arg_display(arg: &Value, output: &mut String) {
             output.push('"');
         }
         Value::IntText(text) => output.push_str(text),
-        Value::Int(num) => output.push_str(&num.to_string()),
-        Value::Bool(flag) => output.push_str(&flag.to_string()),
+        Value::Int(num) => write!(output, "{num}").expect("writing to String cannot fail"),
+        Value::Bool(flag) => output.push_str(if *flag { "true" } else { "false" }),
     }
 }
 

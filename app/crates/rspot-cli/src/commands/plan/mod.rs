@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{CrossEvalStep, FactRule, Severity, format_define, format_file_set};
+use rspot_core::{CrossEvalStep, Severity, format_define, format_file_set};
 use rspot_output::TreeNode;
 
 use crate::definition::{CompiledSuite, ImportRecord, load_definition};
@@ -227,15 +227,14 @@ fn build_facts_node(name: &str, plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'
 }
 
 fn build_per_file_rules_node(name: &str, plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'_>) -> Option<TreeNode> {
-    let per_file_fact_rules: Vec<&FactRule> = plan.fact_rules.iter().filter(|rule| !rule.deferred).collect();
-    if plan.rules.is_empty() && per_file_fact_rules.is_empty() {
+    if plan.rules.is_empty() && plan.fact_rules.iter().all(|rule| rule.deferred) {
         return None;
     }
     let mut rules_node = TreeNode::new("rules (per file)".to_string());
     for rule in &plan.rules {
         rules_node = rules_node.child(build_forbid_node(name, rule, ctx));
     }
-    for rule in per_file_fact_rules {
+    for rule in plan.fact_rules.iter().filter(|rule| !rule.deferred) {
         rules_node = rules_node.child(build_fact_rule_node(name, rule, ctx, false));
     }
     Some(rules_node)

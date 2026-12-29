@@ -41,7 +41,7 @@ pub struct BaselineEntry {
 impl Baseline {
     /// Builds a deterministic baseline snapshot from `diagnostics`.
     pub fn from_diagnostics(diagnostics: &[Diagnostic], sources: &SourceTable, interner: &Interner) -> Self {
-        let mut counts: BTreeMap<(String, String, String), usize> = BTreeMap::new();
+        let mut counts: BTreeMap<(&str, &str, String), usize> = BTreeMap::new();
 
         for diagnostic in diagnostics {
             let key = diagnostic_key(diagnostic, sources, interner);
@@ -51,8 +51,8 @@ impl Baseline {
         let entries = counts
             .into_iter()
             .map(|((path, rule_id, fingerprint), count)| BaselineEntry {
-                rule_id,
-                path,
+                rule_id: rule_id.to_string(),
+                path: path.to_string(),
                 fingerprint,
                 count,
             })
@@ -72,21 +72,21 @@ impl Baseline {
             return 0;
         }
 
-        let mut remaining: BTreeMap<(String, String, String), usize> = self
-            .entries
-            .iter()
-            .map(|entry| {
-                (
-                    (entry.path.clone(), entry.rule_id.clone(), entry.fingerprint.clone()),
-                    entry.count,
-                )
-            })
-            .collect();
+        let mut remaining: BTreeMap<(&str, &str), BTreeMap<&str, usize>> = BTreeMap::new();
+        for entry in &self.entries {
+            *remaining
+                .entry((entry.path.as_str(), entry.rule_id.as_str()))
+                .or_default()
+                .entry(entry.fingerprint.as_str())
+                .or_insert(0) += entry.count;
+        }
 
         let before = diagnostics.len();
         diagnostics.retain(|diagnostic| {
-            let key = diagnostic_key(diagnostic, sources, interner);
-            if let Some(budget) = remaining.get_mut(&key)
+            let (path, rule_id, fingerprint) = diagnostic_key(diagnostic, sources, interner);
+            if let Some(budget) = remaining
+                .get_mut(&(path, rule_id))
+                .and_then(|by_fp| by_fp.get_mut(fingerprint.as_str()))
                 && *budget > 0
             {
                 *budget -= 1;
@@ -120,35 +120,45 @@ impl Baseline {
     }
 }
 
-fn diagnostic_key(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner) -> (String, String, String) {
-    let rule_id = interner.resolve(diagnostic.rule_id).to_string();
-    let (path, snippet) = diagnostic.location.map_or_else(
-        || (String::new(), ""),
-        |loc| {
-            let file = sources.get(loc.source);
-            (file.path().to_string(), loc.span.slice(file.text()))
-        },
-    );
-    let fingerprint = fingerprint_finding(&rule_id, snippet, &diagnostic.message);
+fn diagnostic_key<'a>(
+    diagnostic: &Diagnostic,
+    sources: &'a SourceTable,
+    interner: &'a Interner,
+) -> (&'a str, &'a str, String) {
+    let rule_id = interner.resolve(diagnostic.rule_id);
+    let (path, snippet) = diagnostic.location.map_or(("", ""), |loc| {
+        let file = sources.get(loc.source);
+        (file.path(), loc.span.slice(file.text()))
+    });
+    let fingerprint = fingerprint_finding(rule_id, snippet, &diagnostic.message);
 
     (path, rule_id, fingerprint)
 }
 
 fn fingerprint_finding(rule_id: &str, snippet: &str, message: &str) -> String {
-    let normalized_snippet = normalize_text(snippet);
-    let normalized_message = normalize_text(message);
     let mut hash: u64 = 0xcbf29ce484222325;
 
-    for part in [rule_id, &normalized_snippet, &normalized_message] {
-        for byte in part.as_bytes() {
-            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
-        }
-        hash = (hash ^ 0xff).wrapping_mul(0x100000001b3);
-    }
+    hash_bytes(&mut hash, rule_id.as_bytes());
+    hash_normalized(&mut hash, snippet);
+    hash_normalized(&mut hash, message);
 
     format!("{hash:016x}")
 }
 
-fn normalize_text(text: &str) -> String {
-    text.replace("\r\n", "\n").trim().to_string()
+fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
+    for &byte in bytes {
+        *hash = (*hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+    }
+    *hash = (*hash ^ 0xff).wrapping_mul(0x100000001b3);
+}
+
+fn hash_normalized(hash: &mut u64, text: &str) {
+    let bytes = text.trim().as_bytes();
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
+            continue;
+        }
+        *hash = (*hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+    }
+    *hash = (*hash ^ 0xff).wrapping_mul(0x100000001b3);
 }

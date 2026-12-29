@@ -29,40 +29,35 @@ impl TreeNode {
 
     /// Renders this node and its descendants using box-drawing connectors.
     pub fn render(&self) -> String {
-        let mut lines = vec![self.label.clone()];
-        render_children(&self.children, "", &mut lines);
+        let mut output = self.label.clone();
+        let mut prefix = String::new();
 
-        lines.join("\n")
+        render_children(&self.children, &mut prefix, &mut output);
+
+        output
     }
 }
 
-enum BranchPosition {
-    Intermediate,
-    Last,
-}
-
-fn render_children(children: &[TreeNode], prefix: &str, lines: &mut Vec<String>) {
+fn render_children(children: &[TreeNode], prefix: &mut String, output: &mut String) {
     let last_index = children.len().saturating_sub(1);
 
     for (index, child) in children.iter().enumerate() {
-        let position = if index == last_index {
-            BranchPosition::Last
+        let (connector, child_prefix) = if index == last_index {
+            ("└── ", "    ")
         } else {
-            BranchPosition::Intermediate
+            ("├── ", "│   ")
         };
 
-        render_branch(child, prefix, position, lines);
+        output.push('\n');
+        output.push_str(prefix);
+        output.push_str(connector);
+        output.push_str(&child.label);
+
+        let saved_len = prefix.len();
+        prefix.push_str(child_prefix);
+        render_children(&child.children, prefix, output);
+        prefix.truncate(saved_len);
     }
-}
-
-fn render_branch(node: &TreeNode, prefix: &str, position: BranchPosition, lines: &mut Vec<String>) {
-    let (connector, child_prefix) = match position {
-        BranchPosition::Last => ("└── ", "    "),
-        BranchPosition::Intermediate => ("├── ", "│   "),
-    };
-
-    lines.push(format!("{prefix}{connector}{}", node.label));
-    render_children(&node.children, &format!("{prefix}{child_prefix}"), lines);
 }
 
 #[cfg(test)]

@@ -60,11 +60,13 @@ impl Style {
 
     /// Wraps `text` in ANSI escape sequences when `enabled` is `true` and the style is non-empty.
     pub fn paint(self, text: &str, enabled: bool) -> String {
-        if !enabled || self.is_plain() {
+        let is_plain = self.fg.is_none() && self.bg.is_none() && !self.bold && !self.dim && !self.underline;
+
+        if !enabled || is_plain {
             return text.to_string();
         }
 
-        let mut output = String::with_capacity(text.len());
+        let mut output = String::with_capacity(text.len() + 16);
 
         output.push_str("\x1b[");
         self.write_sgr_codes(&mut output);
@@ -73,10 +75,6 @@ impl Style {
         output.push_str("\x1b[0m");
 
         output
-    }
-
-    fn is_plain(self) -> bool {
-        self.fg.is_none() && self.bg.is_none() && !self.bold && !self.dim && !self.underline
     }
 
     fn sgr_codes(self) -> impl Iterator<Item = u8> {
