@@ -209,6 +209,20 @@ export function groupFindings(findings, mode = "") {
   return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
+/** Returns a playground bundle scoped to one finding when available, or null if absent. */
+export function scopedPlaygroundBundle(rules, item) {
+  const bundle = item?.tool === "rSpot" ? rules?.[item.rule] : null;
+  if (!bundle) return null;
+  const targetPath = item.locations?.[0]?.path;
+  if (!targetPath) return bundle;
+  const match = bundle.files?.find(entry => entry.path === targetPath);
+  if (!match) return bundle.crossFile ? bundle : null;
+  if (bundle.crossFile) {
+    return { ...bundle, files: [match, ...bundle.files.filter(entry => entry !== match)] };
+  }
+  return { ...bundle, files: [match], omitted: 0 };
+}
+
 /** Encodes imported data so saving the dashboard cannot introduce an executable HTML element. */
 export function serializeReports(reports) {
   return JSON.stringify(reports).replace(/[<>&\u2028\u2029]/g,

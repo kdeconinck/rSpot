@@ -214,11 +214,12 @@ test("filter_grouped_findings_updates_counts_and_keeps_grouping", async t => {
   await page.locator("#group").selectOption("diagnostic");
   // Act.
   await page.locator('#level-filters input[value="warning"]').check();
-  const filtered = await page.locator(".group-heading").allTextContents();
+  const filtered = await page.locator(".finding-group").evaluateAll(nodes => nodes.map(node =>
+    [node.querySelector("h3").textContent, node.querySelector(".group-heading > span").textContent]));
   await page.locator("#clear").click();
   // Assert.
   assert.deepEqual([filtered, await page.locator("#group").inputValue(),
-    await page.locator(".finding-group").count()], [["NO_TODO · rSpot2 findings"], "diagnostic", 2]);
+    await page.locator(".finding-group").count()], [[["NO_TODO · rSpot", "2 findings"]], "diagnostic", 2]);
 });
 
 test("import_grouped_report_retains_findings_without_locations", async t => {
@@ -367,6 +368,34 @@ test("import_tagged_report_renders_tags_and_filters_by_tag", async t => {
     [visible, bothVisible, tags, await page.locator("img").count(), await page.locator(".finding").count()],
     [1, 2, ["security", hostile], 0, 5],
   );
+});
+
+test("export_rule_downloads_playground_zip_without_collapsing_group", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  const group = page.locator('.finding-group[aria-label="NO_TODO · rSpot"]');
+  const button = group.getByRole("button", { name: "Export NO_TODO for playground" });
+  // Act.
+  const download = page.waitForEvent("download");
+  await button.click();
+  const file = await download;
+  // Assert.
+  assert.deepEqual([file.suggestedFilename(), await group.locator(".finding").first().isVisible()],
+    ["rspot-NO_TODO-playground.zip", true]);
+});
+
+test("export_finding_downloads_single_file_playground_zip", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  const card = page.locator(".finding").filter({ hasText: "nested/checklist.txt" }).first();
+  await card.locator("summary").click();
+  const button = card.getByRole("button", { name: /Export NO_TODO for nested\/checklist\.txt/ });
+  // Act.
+  const download = page.waitForEvent("download");
+  await button.click();
+  const file = await download;
+  // Assert.
+  assert.equal(file.suggestedFilename(), "rspot-NO_TODO-checklist.txt-playground.zip");
 });
 
 test("toggle_theme_switches_dashboard_palette", async t => {

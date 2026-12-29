@@ -6,7 +6,7 @@
 use std::fmt::Write;
 
 /// Quotes a string and escapes JSON control characters.
-pub(super) fn string(value: &str) -> String {
+pub(crate) fn string(value: &str) -> String {
     let mut output = String::from("\"");
     for ch in value.chars() {
         match ch {
@@ -24,7 +24,7 @@ pub(super) fn string(value: &str) -> String {
 }
 
 /// Renders named fields whose values are already serialized.
-pub(super) fn object(fields: &[(&str, String)]) -> String {
+pub(crate) fn object(fields: &[(&str, String)]) -> String {
     let fields = fields
         .iter()
         .map(|(key, value)| format!("  {}: {}", string(key), value.replace('\n', "\n  ")));
@@ -32,7 +32,7 @@ pub(super) fn object(fields: &[(&str, String)]) -> String {
 }
 
 /// Renders already serialized array elements.
-pub(super) fn array(values: impl Iterator<Item = String>) -> String {
+pub(crate) fn array(values: impl Iterator<Item = String>) -> String {
     let values = values.collect::<Vec<_>>();
     if values.is_empty() {
         return "[]".into();

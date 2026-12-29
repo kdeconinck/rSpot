@@ -6,6 +6,7 @@
 const byId = id => document.getElementById(id);
 const pageSize = 50;
 let reports = JSON.parse(byId("report-data").textContent);
+const playground = JSON.parse(byId("playground-data")?.textContent || '{"rules":{},"blobs":[]}');
 let findings = mergeReports(reports);
 let page = 0;
 const selectedLevels = new Set();
@@ -45,6 +46,64 @@ function sourcePreview(location) {
   return preview;
 }
 
+function downloadBundle(bundle, filename, label) {
+  try {
+    const zip = buildPlaygroundZip(bundle, playground.blobs ?? []);
+    const blob = new Blob([zip], { type: "application/zip" });
+    const url = URL.createObjectURL(blob);
+    const link = element("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const note = bundle.omitted
+      ? ` (${bundle.omitted} additional file(s) omitted due to playground ZIP limits.)`
+      : "";
+    byId("status").className = "";
+    byId("status").textContent = `Exported ${label} for playground.${note}`;
+  } catch (error) {
+    byId("status").className = "error";
+    byId("status").textContent = `Export failed. ${error.message}`;
+  }
+}
+
+function safeName(value) {
+  return value.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "rule";
+}
+
+function exportButton(label, ariaLabel, onExport) {
+  const button = element("button", "export-button", label);
+  button.type = "button";
+  button.setAttribute("aria-label", ariaLabel);
+  button.addEventListener("click", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    onExport();
+  });
+  return button;
+}
+
+function exportRuleButton(ruleId) {
+  const bundle = playground.rules?.[ruleId];
+  return exportButton("Export rule", `Export ${ruleId} for playground`,
+    () => downloadBundle(bundle, `rspot-${safeName(ruleId)}-playground.zip`, ruleId));
+}
+
+function exportFindingButton(item, bundle) {
+  const path = item.locations?.[0]?.path ?? "";
+  const filePart = path ? path.split("/").at(-1) : "";
+  const filename = filePart
+    ? `rspot-${safeName(item.rule)}-${safeName(filePart)}-playground.zip`
+    : `rspot-${safeName(item.rule)}-playground.zip`;
+  const label = path ? `${item.rule} (${path})` : item.rule;
+  const aria = path
+    ? `Export ${item.rule} for ${path} for playground`
+    : `Export ${item.rule} for playground`;
+  return exportButton("Export for playground", aria, () => downloadBundle(bundle, filename, label));
+}
+
 function findingCard(item) {
   const card = element("details", `finding ${item.level}`);
   const summary = element("summary");
@@ -71,6 +130,8 @@ function findingCard(item) {
     if (location.snippet) detail.append(sourcePreview(location));
   }
   detail.append(element("p", "muted provenance", `Reported in: ${item.reports.join(" · ")}`));
+  const findingBundle = scopedPlaygroundBundle(playground.rules, item);
+  if (findingBundle) detail.append(exportFindingButton(item, findingBundle));
   card.append(detail);
   return card;
 }
@@ -103,8 +164,12 @@ function findingGroup(group, cards, mode) {
   });
   const heading = element("summary", "group-heading");
   const count = group.findings.length;
-  heading.append(element("h3", "", group.label),
-    element("span", "muted", `${count} finding${count === 1 ? "" : "s"}`));
+  heading.append(element("h3", "", group.label));
+  const sample = group.findings[0];
+  if (mode === "diagnostic" && sample?.tool === "rSpot" && playground.rules?.[sample.rule]) {
+    heading.append(exportRuleButton(sample.rule));
+  }
+  heading.append(element("span", "muted", `${count} finding${count === 1 ? "" : "s"}`));
   section.append(heading, ...cards);
   return section;
 }

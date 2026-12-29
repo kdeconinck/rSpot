@@ -93,8 +93,8 @@ main { padding: 36px 40px 20px; min-width: 0; }
 .filters button { font-size: var(--font-small); }
 #status { padding: 0 22px; font-size: var(--font-small); overflow-wrap: anywhere; }
 #status:empty { display: none; }
-.group-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 12px 22px; background: var(--canvas); border-bottom: 1px solid var(--border);
+.group-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 14px; padding: 12px 22px; background: var(--canvas); border-bottom: 1px solid var(--border);
   cursor: pointer; list-style: none; }
 .group-heading::-webkit-details-marker { display: none; }
 .group-heading:hover { background: var(--soft); }
@@ -104,6 +104,9 @@ main { padding: 36px 40px 20px; min-width: 0; }
 .group-heading::after { content: "+"; color: var(--muted); font: var(--font-small) var(--code-font);
   width: 14px; text-align: right; flex-shrink: 0; }
 .finding-group[open] > .group-heading::after { content: "−"; }
+.export-button { padding: 4px 10px; font-size: var(--font-small); border-radius: 6px;
+  color: var(--accent); border-color: var(--border); background: var(--surface); }
+.export-button:hover { background: var(--selected); }
 .finding { border-bottom: 1px solid var(--border); padding: 16px 22px; color: var(--text); }
 .finding summary { display: block; position: relative; cursor: pointer; list-style: none; }
 .finding-heading { display: flex; gap: 12px; align-items: center; padding-right: 20px; }

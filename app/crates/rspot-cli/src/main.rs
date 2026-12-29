@@ -12,6 +12,7 @@ mod files;
 mod filter;
 mod format;
 mod machine_output;
+mod playground_bundle;
 mod snippet;
 
 use std::io;

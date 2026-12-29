@@ -163,6 +163,7 @@ fn format_sarif_rule_tags_emits_driver_rules_sorted_by_id() {
     let options = ReportOptions {
         show_snippets: false,
         rule_tags: Some(&rule_tags),
+        ..Default::default()
     };
 
     // Act.
@@ -207,6 +208,7 @@ fn format_sarif_rule_tags_excludes_unreported_rules() {
     let options = ReportOptions {
         show_snippets: false,
         rule_tags: Some(&rule_tags),
+        ..Default::default()
     };
 
     // Act.
@@ -280,6 +282,7 @@ fn format_html_rule_tags_escapes_hostile_tag_names() {
     let options = ReportOptions {
         show_snippets: false,
         rule_tags: Some(&rule_tags),
+        ..Default::default()
     };
 
     // Act.
@@ -289,6 +292,26 @@ fn format_html_rule_tags_escapes_hostile_tag_names() {
     assert!(
         output.contains(r"\u003c/script\u003e\u003cimg src=x onerror=alert(1)\u003e")
             && !output.contains("<img src=x")
+    );
+}
+
+#[test]
+fn format_html_playground_bundles_escapes_script_delimiters_and_placeholders() {
+    // Arrange.
+    let (diagnostics, sources, interner) = reports();
+    let hostile = r#"{"rules":{},"blobs":["</script>{{data}}{{bundles}}&"]}"#;
+    let options = ReportOptions {
+        playground_bundles: Some(hostile),
+        ..Default::default()
+    };
+
+    // Act.
+    let output = format_html(&diagnostics[..1], &sources, &interner, options);
+
+    // Assert.
+    assert!(
+        output.contains(r"\u003c/script\u003e{{data}}{{bundles}}\u0026")
+            && !output.contains("</script>{{data}}")
     );
 }
 

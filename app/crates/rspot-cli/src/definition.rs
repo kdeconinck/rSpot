@@ -10,7 +10,7 @@ mod tests;
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rspot_core::{
     CompiledDefine, CompiledFileSet, CrossEvalPlan, DefineEnv, DefineExpansion, DefinitionAst, DerivedRule,
@@ -30,6 +30,16 @@ pub struct ImportRecord {
     pub imports: Vec<String>,
 }
 
+/// Original text and parsed AST retained for one loaded definition file.
+pub struct DefinitionOriginFile {
+    /// Filesystem path of the loaded definition file.
+    pub path: PathBuf,
+    /// Unmodified file contents.
+    pub text: String,
+    /// Parsed AST whose spans remain local to `text`.
+    pub ast: DefinitionAst,
+}
+
 /// Parsed definition AST paired with its compiled multi-source [`CompiledSuite`].
 pub struct LoadedDefinition {
     /// Length-delimited paths and contents of every definition file, used to invalidate cached analysis results.
@@ -38,6 +48,8 @@ pub struct LoadedDefinition {
     pub ast: DefinitionAst,
     /// Loaded definition files in dependency-first evaluation order.
     pub imports: Vec<ImportRecord>,
+    /// Original definition files in dependency-first order for per-rule playground exports.
+    pub origin_files: Vec<DefinitionOriginFile>,
     /// Compiled plans for every `source` block and top-level join rule.
     pub suite: CompiledSuite,
 }
@@ -106,11 +118,20 @@ pub fn load_definition(path: &Path) -> Result<LoadedDefinition, String> {
             imports: file.ast.imports.iter().map(|entry| entry.value.clone()).collect(),
         })
         .collect();
-    let ast = merge_definitions(files);
+    let ast = merge_definitions(&files);
+    let origin_files = files
+        .into_iter()
+        .map(|file| DefinitionOriginFile {
+            path: file.path,
+            text: file.text,
+            ast: file.ast,
+        })
+        .collect();
     Ok(LoadedDefinition {
         text,
         ast,
         imports,
+        origin_files,
         suite,
     })
 }
@@ -256,7 +277,7 @@ fn cache_identity(files: &[DefinitionFile]) -> String {
     identity
 }
 
-fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
+fn merge_definitions(files: &[DefinitionFile]) -> DefinitionAst {
     let mut ast = DefinitionAst {
         imports: Vec::new(),
         defines: Vec::new(),
@@ -272,23 +293,24 @@ fn merge_definitions(files: Vec<DefinitionFile>) -> DefinitionAst {
         multi_tests: Vec::new(),
     };
     for file in files {
-        let local = file.ast;
-        for source in local.source.into_iter().chain(local.extra_sources) {
+        let local = &file.ast;
+        for source in local.source.iter().chain(local.extra_sources.iter()) {
+            let source = source.clone();
             if ast.source.is_none() {
                 ast.source = Some(source);
             } else {
                 ast.extra_sources.push(source);
             }
         }
-        ast.derive_rules.extend(local.derive_rules);
-        ast.defines.extend(local.defines);
-        ast.file_sets.extend(local.file_sets);
-        ast.join_rules.extend(local.join_rules);
-        ast.group_rules.extend(local.group_rules);
-        ast.query_rules.extend(local.query_rules);
-        ast.require_any_rules.extend(local.require_any_rules);
-        ast.tests.extend(local.tests);
-        ast.multi_tests.extend(local.multi_tests);
+        ast.derive_rules.extend(local.derive_rules.iter().cloned());
+        ast.defines.extend(local.defines.iter().cloned());
+        ast.file_sets.extend(local.file_sets.iter().cloned());
+        ast.join_rules.extend(local.join_rules.iter().cloned());
+        ast.group_rules.extend(local.group_rules.iter().cloned());
+        ast.query_rules.extend(local.query_rules.iter().cloned());
+        ast.require_any_rules.extend(local.require_any_rules.iter().cloned());
+        ast.tests.extend(local.tests.iter().cloned());
+        ast.multi_tests.extend(local.multi_tests.iter().cloned());
     }
     ast
 }

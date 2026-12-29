@@ -654,6 +654,33 @@ fn analyze_sarif_and_html_tagged_rules_emit_rule_descriptor_tags() {
 }
 
 #[test]
+fn analyze_html_embeds_minimal_playground_bundles_for_reported_rules() {
+    // Arrange.
+    let ws = TempWorkspace::new("html_playground_bundles");
+    ws.write(
+        "rules.rspot",
+        r#"source js from "*.js" {
+  error NO_EVAL forbid "eval" message "Avoid eval."
+}"#,
+    );
+    ws.write("bad.js", "eval();");
+    ws.write("clean.js", "const ok = 1;");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--format", "html"]);
+    let html = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        html.contains(r#"<script id="playground-data" type="application/json">"#)
+            && html.contains("Export for playground")
+            && html.contains(r#""NO_EVAL""#)
+            && html.contains(r#""bad.js""#)
+            && !html.contains(r#""clean.js""#)
+    );
+}
+
+#[test]
 fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
     // Arrange.
     let ws = report_workspace("clean_report", "clean");

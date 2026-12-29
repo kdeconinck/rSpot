@@ -5,7 +5,7 @@
 //! Deterministic analysis reports without terminal formatting.
 mod github;
 mod html;
-mod json;
+pub(crate) mod json;
 mod sarif;
 
 #[cfg(test)]
@@ -29,6 +29,8 @@ pub struct ReportOptions<'a> {
     pub show_snippets: bool,
     /// Optional rule-tag lookup keyed by interned rule identifier for SARIF and HTML reports.
     pub rule_tags: Option<&'a BTreeMap<Symbol, Vec<String>>>,
+    /// Optional serialized per-rule playground bundles embedded into the HTML report.
+    pub playground_bundles: Option<&'a str>,
 }
 
 /// Supported analysis report formats.

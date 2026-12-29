@@ -5,9 +5,13 @@
 /** Public dashboard data behavior without a browser or external dependencies. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { facetCounts, filterFindings, groupFindings, mergeReports, readSarif, serializeReports, summarize }
-  from "../src/machine_output/html/model.mjs";
+import {
+  facetCounts, filterFindings, groupFindings, mergeReports, readSarif, scopedPlaygroundBundle, serializeReports,
+  summarize,
+} from "../src/machine_output/html/model.mjs";
 import { snippetLines } from "../src/machine_output/html/snippets.mjs";
+import { buildPlaygroundZip } from "../src/machine_output/html/zip.mjs";
+import { importWorkspace } from "../../../playground/archive.mjs";
 
 function result(fields = {}) {
   return { ruleId: "NO_TODO", level: "error", message: { text: "Remove TODO." },
@@ -462,4 +466,64 @@ test("serialize_reports_hostile_text_escapes_html_and_roundtrips", () => {
   const encoded = serializeReports(reports);
   // Assert.
   assert.deepEqual([/[<>&\u2028\u2029]/.test(encoded), JSON.parse(encoded)], [false, reports]);
+});
+
+test("build_playground_zip_roundtrips_through_playground_importer", async () => {
+  // Arrange.
+  const blobs = [
+    'import "helpers.rspot"\nsource js from "*.js" { error NO_EVAL forbid "eval" message "m" }',
+    'define helper(x) = x == "eval"',
+    "eval(userInput);",
+  ];
+  const bundle = {
+    definitions: [
+      { path: "rules.rspot", id: 0 },
+      { path: "helpers.rspot", id: 1 },
+    ],
+    files: [{ path: "src/app.js", id: 2 }],
+    omitted: 0,
+  };
+  // Act.
+  const bytes = buildPlaygroundZip(bundle, blobs);
+  const workspace = await importWorkspace(bytes);
+  // Assert.
+  assert.deepEqual(workspace, {
+    definition: blobs[0],
+    definitions: [{ path: "helpers.rspot", text: blobs[1] }],
+    files: [{ path: "src/app.js", text: blobs[2] }],
+  });
+});
+
+test("scoped_playground_bundle_single_file_rule_keeps_only_finding_file", () => {
+  // Arrange.
+  const rules = {
+    NO_TODO: {
+      definitions: [{ path: "rules.rspot", id: 0 }],
+      files: [{ path: "a.txt", id: 1 }, { path: "b.txt", id: 2 }],
+      crossFile: false,
+      omitted: 2,
+    },
+  };
+  const item = { tool: "rSpot", rule: "NO_TODO", locations: [{ path: "b.txt" }] };
+  // Act.
+  const scoped = scopedPlaygroundBundle(rules, item);
+  // Assert.
+  assert.deepEqual([scoped.files, scoped.omitted], [[{ path: "b.txt", id: 2 }], 0]);
+});
+
+test("scoped_playground_bundle_cross_file_rule_moves_finding_file_first", () => {
+  // Arrange.
+  const rules = {
+    DUP: {
+      definitions: [{ path: "rules.rspot", id: 0 }],
+      files: [{ path: "a.txt", id: 1 }, { path: "b.txt", id: 2 }],
+      crossFile: true,
+      omitted: 0,
+    },
+  };
+  const item = { tool: "rSpot", rule: "DUP", locations: [{ path: "b.txt" }] };
+  // Act.
+  const scoped = scopedPlaygroundBundle(rules, item);
+  // Assert.
+  assert.deepEqual(scoped.files.map(file => file.path), ["b.txt", "a.txt"]);
 });

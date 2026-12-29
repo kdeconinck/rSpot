@@ -28,6 +28,7 @@ use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching_entries;
 use crate::filter::{RuleFilter, collect_rule_tags};
 use crate::machine_output::{OutputFormat, ReportOptions, format_github, format_html, format_json, format_sarif};
+use crate::playground_bundle::build_playground_bundles;
 use crate::snippet::format_snippet;
 
 /// Runs a `.rspot` definition against every matching file in a directory.
@@ -134,7 +135,7 @@ impl Command for AnalyzeCommand {
         };
 
         let cache = (!args.has_flag("no-cache")).then(|| AnalysisCache::new(target_dir, &loaded.text));
-        let suite = loaded.suite;
+        let suite = &loaded.suite;
 
         let (files, mut diagnostics, suppressed_entries) = match cache.as_ref() {
             Some(cache) => {
@@ -146,7 +147,7 @@ impl Command for AnalyzeCommand {
                         return ExitCode::FAILURE;
                     }
                 };
-                match run_suite_cached(&suite, &discovered, cache, &rule_filter) {
+                match run_suite_cached(suite, &discovered, cache, &rule_filter) {
                     Ok(outcome) => outcome,
                     Err(RunFailure::Io(message)) => {
                         io.write_error(&message);
@@ -169,7 +170,7 @@ impl Command for AnalyzeCommand {
                         return ExitCode::FAILURE;
                     }
                 };
-                match run_suite_detailed(&suite, &files, None, None, &rule_filter) {
+                match run_suite_detailed(suite, &files, None, None, &rule_filter) {
                     Ok((diagnostics, suppressed)) => (files, diagnostics, suppressed),
                     Err(errors) => {
                         write_eval_errors(&errors, &files, &suite.interner, io);
@@ -244,10 +245,13 @@ impl Command for AnalyzeCommand {
             );
         } else {
             let rule_tags =
-                matches!(format, OutputFormat::Sarif | OutputFormat::Html).then(|| collect_rule_tags(&suite));
+                matches!(format, OutputFormat::Sarif | OutputFormat::Html).then(|| collect_rule_tags(suite));
+            let playground_json = (format == OutputFormat::Html)
+                .then(|| build_playground_bundles(&loaded, &diagnostics, &files, Some(target_dir)).to_json());
             let options = ReportOptions {
                 show_snippets: args.has_flag("show-snippets"),
                 rule_tags: rule_tags.as_ref(),
+                playground_bundles: playground_json.as_deref(),
             };
             let report = match format {
                 OutputFormat::Json => format_json(&diagnostics, &files, &suite.interner),
