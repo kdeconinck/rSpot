@@ -163,6 +163,10 @@ explicitly for predictable logs.
 Definition errors point to the policy source. Findings point to analyzed input. Byte spans have exclusive ends;
 user-facing line/column positions are one-based. See [CI and reports](ci.md#choose-a-report-format) for JSON fields.
 
+All CLI commands read definitions, baselines, and matching target files as strict UTF-8 (`fs::read_to_string`).
+Encountering a non-UTF-8 file aborts the command with `Cannot read '<path>': ...` on stderr and exit code `1` rather
+than skipping or lossily decoding it. `rspot-wasm` similarly rejects invalid UTF-8 request frames.
+
 ## Cache behavior
 
 `analyze` caches per-file findings and facts under `<dir>/.spot-cache/`. It still discovers and reads matching files

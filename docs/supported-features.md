@@ -259,6 +259,21 @@ the outer and inner captures as fields:
 fact Override match "\"feature_flags\"" ":" braces match (key:str ":")
 ```
 
+Use `per file` instead of `match <pattern>` to emit exactly one fact for every matching file — including empty files
+and files containing only ignored comments — anchored at line `1` with an empty span (`0..0`):
+
+```rspot
+source Readme from "**/README.md" {
+  fact File per file {
+    is_root = file.dir == ""
+  }
+}
+```
+
+`per file` facts carry all implicit metadata, support local and cross-fact computed fields, and work in
+`require`/`forbid` joins, `derive`, `group`, `unique`, `for each`, and cross-fact expressions. `per` remains usable
+as a fact or capture name.
+
 ### 3. `unique` (duplicate detection across files in a source)
 
 ```rspot
@@ -626,6 +641,9 @@ rspot analyze rules.rspot src --severity warn
 - **Duplicate order is deterministic.** `unique` sorts facts by file path and byte offset, keeping the first
   occurrence and flagging subsequent duplicates.
 
+- **Non-UTF-8 files fail loudly.** All CLI commands read definitions, baselines, and matching target files with
+  strict UTF-8 (`fs::read_to_string`). A non-UTF-8 file aborts with `Cannot read '<path>': ...` and exit code `1`.
+  `rspot-wasm` similarly rejects invalid UTF-8 request frames.
 - **Analysis cache:** `analyze` stores per-file diagnostics and facts in `<dir>/.spot-cache/`. Definition, path,
   or content changes invalidate entries. Uniqueness, joins, `derive`, deferred cross-fact rules, `group`, and
   top-level `for each` rules run on every invocation. Only the root `.spot-cache/` directory is skipped during file

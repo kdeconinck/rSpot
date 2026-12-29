@@ -452,20 +452,25 @@ const CROSS_META_KEYS: [&str; 7] = [
 ];
 
 fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<TokenDef>) -> Result<FactDef, LowerError> {
-    let mut known_fields = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
-    let steps = lower_rule_steps(&decl.pattern, ctx, tokens, None)?;
-    let inner_match = match &decl.inner_match {
-        Some(items) => {
-            known_fields.extend(validate_guaranteed_captures(items, decl.name_span)?);
-            let sub = lower_subpattern(items, ctx)?;
+    let (mut known_fields, steps, inner_match) = if decl.per_file {
+        (BTreeSet::new(), Vec::new(), None)
+    } else {
+        let mut known = validate_guaranteed_captures(&decl.pattern, decl.name_span)?;
+        let steps = lower_rule_steps(&decl.pattern, ctx, tokens, None)?;
+        let inner_match = match &decl.inner_match {
+            Some(items) => {
+                known.extend(validate_guaranteed_captures(items, decl.name_span)?);
+                let sub = lower_subpattern(items, ctx)?;
 
-            Some(InnerMatch {
-                steps: sub.steps,
-                tokens: sub.tokens,
-                patterns: sub.patterns,
-            })
-        }
-        None => None,
+                Some(InnerMatch {
+                    steps: sub.steps,
+                    tokens: sub.tokens,
+                    patterns: sub.patterns,
+                })
+            }
+            None => None,
+        };
+        (known, steps, inner_match)
     };
     let fields = known_fields.iter().cloned().collect();
     let mut computed = Vec::with_capacity(decl.computed.len());
@@ -506,6 +511,7 @@ fn lower_fact_decl(decl: &FactDeclAst, ctx: &LowerCtx<'_>, tokens: &mut Vec<Toke
 
     Ok(FactDef {
         name: decl.name.clone(),
+        per_file: decl.per_file,
         steps,
         inner_match,
         fields,

@@ -1420,3 +1420,166 @@ source Files from "**/*.t" {
     // Assert.
     assert!(output.status.code() == Some(1) && stderr.contains("must be a quoted string or an integer"));
 }
+
+#[test]
+fn analyze_per_file_fact_satisfies_require_join_with_empty_companion() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_per_file_join");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Code from "**/*.rs" {
+  fact File per file
+}
+source Readme from "**/README.md" {
+  fact File per file
+}
+
+error MISSING_README
+  require Code.File matching Readme.File on (file.dir)
+  message "Directory '{file.dir}' is missing README.md."
+"#,
+    );
+    ws.write("ok/lib.rs", "");
+    ws.write("ok/README.md", "");
+    ws.write("missing/lib.rs", "");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(1)
+            && stdout.contains("1 error(s), 0 warning(s), 0 info")
+            && stdout.contains("Directory 'missing' is missing README.md.")
+    );
+}
+
+#[test]
+fn analyze_per_file_fact_works_with_warm_cache_on_empty_files() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_per_file_cache");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Docs from "**/*.md" {
+  fact File per file {
+    is_empty_rule = file.ext == "md"
+  }
+  warn MARK for each f in File where f.is_empty_rule message "Found {f.file.path}."
+}
+"#,
+    );
+    ws.write("a.md", "");
+    ws.write("b.md", "");
+
+    // Act.
+    let cold = ws.run_analyze_with_flags("rules.rspot", &[]);
+    let warm = ws.run_analyze_with_flags("rules.rspot", &[]);
+    let cold_out = String::from_utf8(cold.stdout).unwrap();
+    let warm_out = String::from_utf8(warm.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        cold.status.code() == Some(0)
+            && warm.status.code() == Some(0)
+            && cold_out.contains("0 error(s), 2 warning(s), 0 info")
+            && warm_out.contains("0 error(s), 2 warning(s), 0 info")
+            && ws.root.join(".spot-cache").is_dir()
+    );
+}
+
+#[test]
+fn analyze_per_file_fact_works_in_derive_group_unique_and_cross_fact() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_per_file_all_rules");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Code from "**/*.rs" {
+  fact File per file {
+    sibling_docs = count(matching Readme.File on (file.dir))
+  }
+  warn DUP_DIR unique File by (file.dir) message "Multiple rs files in '{file.dir}'."
+}
+source Readme from "**/README.md" {
+  fact File per file
+}
+
+derive Summary.WithReadme from Code.File
+  left join Readme.File as r on (file.dir)
+
+warn TOO_MANY_RS
+  group Code.File by (file.dir)
+  where count() > 1
+  message "Dir '{file.dir}' has {count} rs files."
+
+warn NO_SIBLING_DOC
+  for each f in Summary.WithReadme
+  where !f.r.matched && f.sibling_docs == 0
+  message "No readme next to '{f.file.path}'."
+"#,
+    );
+    ws.write("a/one.rs", "");
+    ws.write("a/two.rs", "");
+    ws.write("b/only.rs", "");
+    ws.write("b/README.md", "");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(0)
+            && stdout.contains("Multiple rs files in 'a'.")
+            && stdout.contains("Dir 'a' has 2 rs files.")
+            && stdout.contains("No readme next to 'a/one.rs'.")
+            && stdout.contains("No readme next to 'a/two.rs'.")
+            && !stdout.contains("b/only.rs")
+    );
+}
+
+#[test]
+fn analyze_per_file_fact_empty_file_renders_all_output_formats() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_per_file_formats");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Docs from "**/*.md" {
+  fact File per file
+  error EMPTY_DOC for each f in File message "Empty doc '{f.file.path}'."
+}
+"#,
+    );
+    ws.write("empty.md", "");
+
+    // Act.
+    let text = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--no-color", "--show-snippets"]);
+    let json = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "json"]);
+    let sarif = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "sarif", "--show-snippets"]);
+    let html = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "html", "--show-snippets"]);
+    let github = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "github"]);
+
+    let text_out = String::from_utf8(text.stdout).unwrap();
+    let json_out = String::from_utf8(json.stdout).unwrap();
+    let sarif_out = String::from_utf8(sarif.stdout).unwrap();
+    let html_out = String::from_utf8(html.stdout).unwrap();
+    let github_out = String::from_utf8(github.stdout).unwrap();
+
+    // Assert.
+    assert!(text.status.code() == Some(1), "text status: {:?}", text.status);
+    assert!(text_out.contains("1 | \n      | ^"), "text_out:\n{text_out:?}");
+    assert!(json.status.code() == Some(1) && json_out.contains(r#""start": 0"#) && json_out.contains(r#""end": 0"#));
+    assert!(json_out.contains(r#""startLine": 1"#), "json_out:\n{json_out}");
+    assert!(
+        sarif.status.code() == Some(1) && sarif_out.contains(r#""text": """#) && !sarif_out.contains("contextRegion")
+    );
+    assert!(html.status.code() == Some(1) && html_out.to_ascii_lowercase().contains("<!doctype html>"));
+    assert!(
+        github.status.code() == Some(1)
+            && github_out.contains("::error file=empty.md,line=1,endLine=1,title=EMPTY_DOC::Empty doc 'empty.md'.")
+    );
+}

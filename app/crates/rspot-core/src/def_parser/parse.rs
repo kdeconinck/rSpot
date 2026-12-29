@@ -215,14 +215,25 @@ impl<'a> Parser<'a> {
     fn parse_fact_decl(&mut self) -> Result<FactDeclAst, DefParseError> {
         self.expect_keyword("fact")?;
         let name_token = self.expect_kind(DefTokenKind::Ident, "a fact name")?;
-        self.expect_keyword("match")?;
-        let pattern = self.parse_forbid_pattern()?;
-        let inner_match = self.parse_optional_inner_match()?;
+        let (per_file, pattern, inner_match) = if self.peek_is_keyword("per") {
+            self.cursor += 1;
+            self.expect_keyword("file")?;
+            (true, Vec::new(), None)
+        } else if self.peek_is_keyword("match") {
+            self.cursor += 1;
+            let pattern = self.parse_forbid_pattern()?;
+            let inner_match = self.parse_optional_inner_match()?;
+            (false, pattern, inner_match)
+        } else {
+            let span = self.peek().map_or_else(|| self.eof_span(), |token| token.span);
+            return Err(DefParseError::new("expected 'match' or 'per'", span));
+        };
         let computed = self.parse_optional_computed_fields()?;
 
         Ok(FactDeclAst {
             name: name_token.span.slice(self.source).to_string(),
             name_span: name_token.span,
+            per_file,
             pattern,
             inner_match,
             computed,

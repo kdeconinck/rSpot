@@ -422,7 +422,9 @@ fn format_ignored(plan: &SourcePlan) -> Option<String> {
 }
 
 fn format_fact(fact: &FactDef) -> String {
-    let base = if fact.fields.is_empty() {
+    let base = if fact.per_file {
+        format!("{} (per file)", fact.name)
+    } else if fact.fields.is_empty() {
         fact.name.clone()
     } else {
         format!("{}({})", fact.name, fact.fields.join(", "))

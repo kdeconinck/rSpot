@@ -234,6 +234,21 @@ the outer and inner captures as fields:
 fact Override match "\"feature_flags\"" ":" braces match (key:str ":")
 ```
 
+Use `per file` instead of `match <pattern>` to emit exactly one fact for every matching file — including empty files
+and files containing only ignored comments — anchored at line `1` with an empty span (`0..0`):
+
+```rspot
+source Readme from "**/README.md" {
+  fact File per file {
+    is_root = file.dir == ""
+  }
+}
+```
+
+`per file` facts carry all implicit metadata, support local and cross-fact computed fields, and work in
+`require`/`forbid` joins, `derive`, `group`, `unique`, `for each`, and cross-fact expressions. `per` remains usable
+as a fact or capture name.
+
 ### 3. `unique` (duplicate detection across files in a source)
 
 ```rspot

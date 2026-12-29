@@ -404,6 +404,7 @@ fn plan_fact(fact: &FactDef) -> String {
             "deferred",
             array(fact.deferred_computed.iter().map(|field| string(&field.name))),
         ),
+        ("perFile", fact.per_file.to_string()),
     ])
 }
 

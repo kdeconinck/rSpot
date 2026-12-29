@@ -21,7 +21,10 @@ pub struct FactDef {
     /// Declared fact type name.
     pub name: String,
 
-    /// Lowered pattern steps matched against the source token stream.
+    /// When `true`, emits exactly one fact per matching file at line 1 with span `0..0`.
+    pub per_file: bool,
+
+    /// Lowered pattern steps matched against the source token stream (empty when `per_file` is `true`).
     pub steps: Vec<RuleStep>,
 
     /// Optional nested pattern scanned inside the last balanced group; yields one fact per inner match.

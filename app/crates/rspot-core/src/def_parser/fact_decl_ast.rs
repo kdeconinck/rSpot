@@ -2,7 +2,7 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-//! Parsed AST node for a `fact <Name> match <pattern> [{ <field> = <expr> }]` declaration.
+//! Parsed AST node for a `fact <Name> (match <pattern> | per file) [{ <field> = <expr> }]` declaration.
 use super::{ExprAst, PatternItemAst};
 use crate::Span;
 
@@ -28,7 +28,10 @@ pub struct FactDeclAst {
     /// Span covering the fact name in the definition file.
     pub name_span: Span,
 
-    /// Pattern matched to extract each fact instance.
+    /// When `true`, emits exactly one fact per matching file at line 1 with span `0..0`.
+    pub per_file: bool,
+
+    /// Pattern matched to extract each fact instance (empty when `per_file` is `true`).
     pub pattern: Vec<PatternItemAst>,
 
     /// Optional nested pattern scanned inside the last balanced group matched by `pattern`.

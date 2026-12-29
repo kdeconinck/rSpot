@@ -49,6 +49,15 @@ pub(crate) fn extract_facts_with_cache(
     let mut errors = Vec::new();
 
     for def in &plan.facts {
+        if def.per_file {
+            let hit = FactHit {
+                captures: BTreeMap::new(),
+                span: Span::new(0, 0),
+            };
+            facts.push(build_instance(plan, def, file, ignore, hit, &mut errors));
+            continue;
+        }
+
         let stream = cache.get_for_steps(&def.steps);
         let tokens = stream.tokens();
         let mut index = 0;
@@ -574,5 +583,120 @@ source x from "*.x" {
 
         // Assert.
         assert_eq!(facts[0].get("generics"), Some(Value::Int(2)));
+    }
+
+    #[test]
+    fn extract_facts_per_file_empty_file_emits_single_fact_at_origin() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source Readme from "**/README.md" {
+  fact File per file
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("docs/README.md", "");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(facts.len(), 1);
+        assert_eq!(
+            (
+                facts[0].fact_name.as_str(),
+                facts[0].get("file.path"),
+                facts[0].get("file.dir"),
+                facts[0].get("file.name"),
+                facts[0].get("file.ext"),
+                facts[0].get("line"),
+                facts[0].get("end_line"),
+                facts[0].get("span"),
+            ),
+            (
+                "File",
+                Some(Value::Str("docs/README.md".to_string())),
+                Some(Value::Str("docs".to_string())),
+                Some(Value::Str("README.md".to_string())),
+                Some(Value::Str("md".to_string())),
+                Some(Value::Int(1)),
+                Some(Value::Int(1)),
+                Some(Value::Str("0..0".to_string())),
+            )
+        );
+    }
+
+    #[test]
+    fn extract_facts_per_file_only_ignored_comments_emits_single_fact() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source Code from "**/*.rs" {
+  ignore comments "//"
+  fact File per file
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("src/lib.rs", "// just a comment\n// nothing else\n");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            (facts.len(), facts[0].line, facts[0].span),
+            (1, 1, crate::Span::new(0, 0))
+        );
+    }
+
+    #[test]
+    fn extract_facts_per_file_computed_fields_read_file_metadata() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source Docs from "**/*.md" {
+  fact File per file {
+    is_readme = file.name.lower() == "readme.md"
+    top_dir = file.dir.first("/")
+  }
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("pkg/sub/README.md", "");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            (facts[0].get("is_readme"), facts[0].get("top_dir")),
+            (Some(Value::Bool(true)), Some(Value::Str("pkg".to_string())))
+        );
+    }
+
+    #[test]
+    fn extract_facts_per_remains_usable_as_fact_and_capture_name() {
+        // Arrange.
+        let plan = plan_for(
+            r#"
+source Items from "**/*.txt" {
+  fact per match "item" per:ident
+}
+"#,
+        );
+        let mut sources = SourceTable::new();
+        let id = sources.add("a.txt", "item alpha");
+
+        // Act.
+        let facts = extract_facts(&plan, sources.get(id)).unwrap();
+
+        // Assert.
+        assert_eq!(
+            (facts.len(), facts[0].fact_name.as_str(), facts[0].get("per")),
+            (1, "per", Some(Value::Str("alpha".to_string())))
+        );
     }
 }
