@@ -174,9 +174,7 @@ pub fn lower_join_rules_with_derived(
         .map(str::to_string)
         .collect();
 
-        if rule.relation != JoinRelation::Matching {
-            allowed.extend(left_fields.iter().cloned());
-        }
+        allowed.extend(left_fields.iter().cloned());
 
         let has_parent = rule.kind == JoinKind::Forbid && rule.relation == JoinRelation::Within;
 
@@ -187,7 +185,6 @@ pub fn lower_join_rules_with_derived(
         for key in &rule.on {
             check_join_key(key, &rule.left, &left_fields)?;
             check_join_key(key, &rule.right, &right_fields)?;
-            allowed.insert(key.value.clone());
             on.push(key.value.clone());
         }
 

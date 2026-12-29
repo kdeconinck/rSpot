@@ -24,6 +24,7 @@ import { booleanOperatorsExampleWorkspace } from "./examples/boolean-operators.m
 import { allowedRegionsExampleWorkspace } from "./examples/allowed-regions.mjs";
 import { duplicateRulesExampleWorkspace } from "./examples/duplicate-rules.mjs";
 import { unusedImportsExampleWorkspace } from "./examples/unused-imports.mjs";
+import { envVarReadsExampleWorkspace } from "./examples/env-var-reads.mjs";
 import { deprecatedHelpersExampleWorkspace } from "./examples/deprecated-helpers.mjs";
 import { helpersInAllowExampleWorkspace } from "./examples/helpers-in-allow.mjs";
 import { declarationOrderExampleWorkspace } from "./examples/declaration-order.mjs";
@@ -70,6 +71,7 @@ export const exampleDescriptions = {
   allowed_regions: "Enforce allowlists and denylists with in (...) and not in (...).",
   duplicate_rules: "Catch duplicate rule names scoped per package directory with unique ... by.",
   unused_imports: "Detect unused policy imports in the same file using require matching.",
+  env_var_reads: "Use non-key left-fact fields in require matching message and why templates.",
   deprecated_helpers: "Block calls listed in a central deprecation file using forbid matching.",
   helpers_in_allow: "Flag helpers inside allow blocks using within and parent.<field>.",
   declaration_order: "Enforce file declaration order using positional before and after relations.",
@@ -254,6 +256,7 @@ GET "/health".WithGroupName("v1")
   allowed_regions: allowedRegionsExampleWorkspace,
   duplicate_rules: duplicateRulesExampleWorkspace,
   unused_imports: unusedImportsExampleWorkspace,
+  env_var_reads: envVarReadsExampleWorkspace,
   deprecated_helpers: deprecatedHelpersExampleWorkspace,
   helpers_in_allow: helpersInAllowExampleWorkspace,
   declaration_order: declarationOrderExampleWorkspace,

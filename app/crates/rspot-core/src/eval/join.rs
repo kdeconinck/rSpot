@@ -82,7 +82,7 @@ pub fn evaluate_joins(
                 continue;
             }
 
-            let values = build_template_values(fact, exposed_parent, &template_fields(rule, fact));
+            let values = build_template_values(fact, exposed_parent);
             diagnostics.push(Diagnostic {
                 rule_id: rule.id,
                 severity: rule.severity,
@@ -207,15 +207,6 @@ fn matches_positional(
     })
 }
 
-/// Fields available to message templates: the join keys, or every field of the left fact for positional joins.
-fn template_fields(rule: &JoinRule, fact: &FactInstance) -> Vec<String> {
-    if rule.relation != JoinRelation::Matching {
-        fact.fields.keys().cloned().collect()
-    } else {
-        rule.on.clone()
-    }
-}
-
 fn extract_key(
     fact: &FactInstance,
     fields: &[String],
@@ -245,22 +236,12 @@ fn extract_key(
     (key.len() == fields.len()).then_some(key)
 }
 
-fn build_template_values(
-    fact: &FactInstance,
-    parent: Option<&FactInstance>,
-    keys: &[String],
-) -> BTreeMap<String, Value> {
-    let mut values = BTreeMap::new();
+fn build_template_values(fact: &FactInstance, parent: Option<&FactInstance>) -> BTreeMap<String, Value> {
+    let mut values: BTreeMap<String, Value> = fact.fields.clone();
 
     for meta in META_FIELDS {
         if let Some(val) = fact.get(meta) {
             values.insert(meta.to_string(), val);
-        }
-    }
-
-    for field in keys {
-        if let Some(val) = fact.get(field) {
-            values.insert(field.clone(), val);
         }
     }
 
@@ -390,6 +371,164 @@ error BLOCKED_ENDPOINT
         assert_eq!(
             (diagnostics.len(), diagnostics[0].message.as_str()),
             (1, "Endpoint 'GET users' is blocked.")
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_require_matching_renders_non_key_left_fields_in_message() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.env" {
+  fact Variable match component:ident setting:ident name:ident
+}
+
+source B from "**/*.cfg" {
+  fact Setting match component:ident setting:ident
+}
+
+error ENV_VAR_NOT_READ
+  require A.Variable matching B.Setting on (component, setting)
+  message "'{component}' doesn't read '{name}'."
+"#;
+        let files = [
+            ("A", [("app.env", "billing db_host DB_HOST")].as_slice()),
+            ("B", [("app.cfg", "billing other")].as_slice()),
+        ];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["'billing' doesn't read 'DB_HOST'."]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_require_matching_renders_non_key_left_fields_in_why() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.env" {
+  fact Variable match component:ident setting:ident name:ident
+}
+
+source B from "**/*.cfg" {
+  fact Setting match component:ident setting:ident
+}
+
+error ENV_VAR_NOT_READ
+  require A.Variable matching B.Setting on (component, setting)
+  message "Unused env var."
+  why "Read '{name}' for '{component}.{setting}'."
+"#;
+        let files = [
+            ("A", [("app.env", "billing db_host DB_HOST")].as_slice()),
+            ("B", [("app.cfg", "billing other")].as_slice()),
+        ];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.why.as_deref()).collect::<Vec<_>>(),
+            vec![Some("Read 'DB_HOST' for 'billing.db_host'.")]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_forbid_matching_renders_non_key_left_fields_in_message() {
+        // Arrange.
+        let def = r#"
+source Api from "**/*.api" {
+  fact Endpoint match verb:ident path:ident owner:ident
+}
+
+source Blocked from "**/*.block" {
+  fact Denied match verb:ident path:ident
+}
+
+error BLOCKED_ENDPOINT
+  forbid Api.Endpoint matching Blocked.Denied on (verb, path)
+  message "'{verb} {path}' (owned by {owner}) is blocked."
+"#;
+        let files = [
+            ("Api", [("routes.api", "GET users core")].as_slice()),
+            ("Blocked", [("deny.block", "GET users")].as_slice()),
+        ];
+
+        // Act.
+        let (diagnostics, _) = run_join_def(def, &files);
+
+        // Assert.
+        assert_eq!(
+            diagnostics.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(),
+            vec!["'GET users' (owned by core) is blocked."]
+        );
+    }
+
+    #[test]
+    fn evaluate_joins_matching_rejects_unknown_placeholder_with_message_span() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.env" {
+  fact Variable match component:ident setting:ident name:ident
+}
+
+source B from "**/*.cfg" {
+  fact Setting match component:ident setting:ident
+}
+
+error ENV_VAR_NOT_READ
+  require A.Variable matching B.Setting on (component, setting)
+  message "'{component}' doesn't read '{missing}'."
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = lower_join_rules(&parsed.join_rules, &plans, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(err.message, "unknown placeholder '{missing}' in message template");
+        assert_eq!(err.span.slice(def), r#""'{component}' doesn't read '{missing}'.""#);
+    }
+
+    #[test]
+    fn evaluate_joins_matching_rejects_parent_placeholder() {
+        // Arrange.
+        let def = r#"
+source A from "**/*.env" {
+  fact Variable match component:ident setting:ident name:ident
+}
+
+source B from "**/*.cfg" {
+  fact Setting match component:ident setting:ident
+}
+
+error ENV_VAR_NOT_READ
+  require A.Variable matching B.Setting on (component, setting)
+  message "'{parent.setting}'."
+"#;
+        let parsed = parse_definition_file(def).unwrap();
+        let mut interner = Interner::new();
+        let plans: Vec<_> = parsed
+            .all_sources()
+            .map(|src| lower_source(src, &mut interner).unwrap())
+            .collect();
+
+        // Act.
+        let err = lower_join_rules(&parsed.join_rules, &plans, &mut interner).unwrap_err();
+
+        // Assert.
+        assert_eq!(
+            err.message,
+            "unknown placeholder '{parent.setting}' in message template"
         );
     }
 

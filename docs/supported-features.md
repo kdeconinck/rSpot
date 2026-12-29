@@ -302,13 +302,18 @@ warn MISSING_DEV_SETTINGS
 warn UNUSED_IMPORT
   require Policy.Import matching Policy.Usage on (file.path, alias)
   message "Import alias '{alias}' in '{file.path}' is never used."
+
+error ENV_VAR_NOT_READ
+  require A.Variable matching B.Setting on (component, setting)
+  message "'{component}' doesn't read '{name}'."
 ```
 
 `require` flags any left-hand fact with no matching right-hand fact on the given key(s). `forbid matching` flags
 any left-hand fact that *does* match a right-hand fact on the given key(s). In top-level `require`/`forbid ...
 matching ... on (...)` rules, join keys must have the same field name on both sides (unlike `derive` and cross-fact
-expressions, which accept `left_key == right_key`). Templates on `matching` joins can reference implicit metadata and
-the `on (...)` key fields.
+expressions, which accept `left_key == right_key`). `message` and `why` templates can reference implicit metadata and
+every field of the left fact — not only the `on (...)` join keys. Unknown placeholders still fail at compile time at
+their message or `why` literal location, and `parent.*` stays limited to `forbid ... within`.
 
 Use a positional relation instead of `matching ... on (...)` to relate facts within the same file:
 

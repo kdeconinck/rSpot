@@ -11,7 +11,7 @@ results pane contains **Findings**, **Plan**, **Tokens**, **Parse tree**, **Fact
 summarizes the most recent execution, workspace findings, selected-file tokens, and inline test results.
 
 Choose an example in the header and click **Load** to replace the workspace. If you have edited work, the playground
-asks before replacing it. You can also open any example directly via `?example=<name>` in the URL. The **43 built-in
+asks before replacing it. You can also open any example directly via `?example=<name>` in the URL. The **44 built-in
 examples** give each rSpot feature its own focused, real-world scenario, grouped into:
 
 - **Getting started:** API route guardrails (default), imports, companion config files, and your first rule.
