@@ -14,7 +14,8 @@ export function fileLanguage(path) {
   const ext = path.split(".").at(-1).toLowerCase();
   return { api: "Route DSL", cs: "C#", js: "JavaScript", ts: "TypeScript", json: "JSON", py: "Python",
     pyi: "Python stub", rs: "Rust", txt: "Plain text", policy: "Policy DSL", handler: "Handler DSL",
-    svc: "Service catalog", dep: "Dependency graph" }[ext] ?? ext.toUpperCase();
+    svc: "Service catalog", dep: "Dependency graph", conf: "Config", cfg: "Config", list: "Allow/Deny list",
+    doc: "Route docs", waiver: "Waivers", own: "Owners" }[ext] ?? ext.toUpperCase();
 }
 
 /** Renders grouped file paths with accessible active-file state and source selection. */

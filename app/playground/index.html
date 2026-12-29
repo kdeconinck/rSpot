@@ -45,18 +45,51 @@
         <select id="example" aria-describedby="example-description">
           <optgroup label="Getting started">
             <option value="routes">API route guardrails</option>
-            <option value="modular">Multi-file rule suite</option>
-            <option value="config">Cross-file configuration</option>
+            <option value="modular">Split a rule suite into files (import)</option>
+            <option value="config">Required companion config files</option>
             <option value="todo">Your first rule</option>
           </optgroup>
-          <optgroup label="Language &amp; pattern showcases">
-            <option value="csharp">C# code quality &amp; suppressions</option>
-            <option value="python">Python security &amp; custom tokens</option>
-            <option value="config_resolve">JSON config &amp; placeholder resolution</option>
+          <optgroup label="Scanning code safely">
+            <option value="presets">C#, JSON &amp; Python defaults (preset)</option>
+            <option value="ignore_strings">Skip comments, check string holes (ignore)</option>
+            <option value="hex_secrets">Detect hardcoded hex keys (custom token)</option>
+            <option value="timeout_limits">Check numbers, blocks &amp; attributes</option>
+            <option value="exclude_generated">Skip generated &amp; test folders (excluding)</option>
           </optgroup>
-          <optgroup label="Cross-file reasoning">
-            <option value="policy_guards">Policy DSL &amp; grouping</option>
-            <option value="architecture">Service deps &amp; layers</option>
+          <optgroup label="Matching patterns">
+            <option value="nested_calls">Match nested dotted calls (recursive pattern)</option>
+            <option value="unclosed_files">Catch open() without with (lookaround)</option>
+            <option value="highlight_offender">Underline only the bad token (report)</option>
+            <option value="empty_justifications">Inspect attribute arguments (nested match)</option>
+            <option value="shell_true">Flag shell=True calls (flat skip ...)</option>
+          </optgroup>
+          <optgroup label="Checking arguments &amp; text">
+            <option value="method_parameters">Validate method parameters (all/any/none)</option>
+            <option value="async_without_await">Find async without await (count)</option>
+            <option value="endpoint_naming">Enforce dotted key naming (string helpers)</option>
+            <option value="route_labels">Format route labels (+, format, {{}})</option>
+            <option value="allowed_regions">Allowlist deployment regions (in / not in)</option>
+          </optgroup>
+          <optgroup label="Cross-file checks">
+            <option value="duplicate_rules">Prevent duplicate names (unique ... by)</option>
+            <option value="unused_imports">Find unused policy imports (require matching)</option>
+            <option value="deprecated_helpers">Block deprecated helpers (forbid matching)</option>
+            <option value="helpers_in_allow">Flag helpers in allow blocks (within)</option>
+            <option value="declaration_order">Require package headers first (before/after)</option>
+            <option value="audit_annotations">Keep audit notes adjacent (same line/adjacent)</option>
+            <option value="rule_exemptions">Allow targeted rule waivers (unless)</option>
+            <option value="package_quotas">Count rules per package (group ... by)</option>
+          </optgroup>
+          <optgroup label="Dependencies &amp; lookups">
+            <option value="route_to_service">Trace routes to services (derive ... join)</option>
+            <option value="missing_handlers">Find missing handlers (left join)</option>
+            <option value="circular_deps">Find circular deps &amp; leaks (transitive)</option>
+            <option value="enrich_endpoints">Look up owners across files (lookup/exists)</option>
+            <option value="expand_placeholders">Expand nested ${var} URLs (resolve)</option>
+          </optgroup>
+          <optgroup label="Governance &amp; filtering">
+            <option value="inline_suppressions">Suppress findings in comments (spot:ignore)</option>
+            <option value="rule_tags">Categorize by severity &amp; tags</option>
           </optgroup>
         </select>
         <button id="load-example" class="quiet" title="Load selected example">Load</button>

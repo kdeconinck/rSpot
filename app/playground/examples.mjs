@@ -2,13 +2,38 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-/** Executable playground demos illustrating every major rSpot language and debugging feature. */
+/** Registry of focused, real-world playground examples — one dedicated workspace per rSpot feature. */
 import { starterWorkspace } from "./workspace.mjs";
-import { csharpExampleWorkspace } from "./examples-csharp.mjs";
-import { pythonExampleWorkspace } from "./examples-python.mjs";
-import { configResolveExampleWorkspace } from "./examples-config.mjs";
-import { policyExampleWorkspace } from "./examples-policy.mjs";
-import { architectureExampleWorkspace } from "./examples-architecture.mjs";
+import { presetsExampleWorkspace } from "./examples/presets.mjs";
+import { ignoreStringsExampleWorkspace } from "./examples/ignore-strings.mjs";
+import { hexSecretsExampleWorkspace } from "./examples/hex-secrets.mjs";
+import { timeoutLimitsExampleWorkspace } from "./examples/timeout-limits.mjs";
+import { excludeGeneratedExampleWorkspace } from "./examples/exclude-generated.mjs";
+import { nestedCallsExampleWorkspace } from "./examples/nested-calls.mjs";
+import { unclosedFilesExampleWorkspace } from "./examples/unclosed-files.mjs";
+import { highlightOffenderExampleWorkspace } from "./examples/highlight-offender.mjs";
+import { emptyJustificationsExampleWorkspace } from "./examples/empty-justifications.mjs";
+import { shellTrueExampleWorkspace } from "./examples/shell-true.mjs";
+import { methodParametersExampleWorkspace } from "./examples/method-parameters.mjs";
+import { asyncWithoutAwaitExampleWorkspace } from "./examples/async-without-await.mjs";
+import { endpointNamingExampleWorkspace } from "./examples/endpoint-naming.mjs";
+import { routeLabelsExampleWorkspace } from "./examples/route-labels.mjs";
+import { allowedRegionsExampleWorkspace } from "./examples/allowed-regions.mjs";
+import { duplicateRulesExampleWorkspace } from "./examples/duplicate-rules.mjs";
+import { unusedImportsExampleWorkspace } from "./examples/unused-imports.mjs";
+import { deprecatedHelpersExampleWorkspace } from "./examples/deprecated-helpers.mjs";
+import { helpersInAllowExampleWorkspace } from "./examples/helpers-in-allow.mjs";
+import { declarationOrderExampleWorkspace } from "./examples/declaration-order.mjs";
+import { auditAnnotationsExampleWorkspace } from "./examples/audit-annotations.mjs";
+import { ruleExemptionsExampleWorkspace } from "./examples/rule-exemptions.mjs";
+import { packageQuotasExampleWorkspace } from "./examples/package-quotas.mjs";
+import { routeToServiceExampleWorkspace } from "./examples/route-to-service.mjs";
+import { missingHandlersExampleWorkspace } from "./examples/missing-handlers.mjs";
+import { circularDepsExampleWorkspace } from "./examples/circular-deps.mjs";
+import { enrichEndpointsExampleWorkspace } from "./examples/enrich-endpoints.mjs";
+import { expandPlaceholdersExampleWorkspace } from "./examples/expand-placeholders.mjs";
+import { inlineSuppressionsExampleWorkspace } from "./examples/inline-suppressions.mjs";
+import { ruleTagsExampleWorkspace } from "./examples/rule-tags.mjs";
 
 /** Descriptions shown before replacing a workspace with a demo. */
 export const exampleDescriptions = {
@@ -16,11 +41,36 @@ export const exampleDescriptions = {
   modular: "Compose a suite from imported definition files, sharing sources between rules and inline tests.",
   config: "Enforce a companion configuration file in every service directory with a cross-source join.",
   todo: "Start small: match a literal, capture its value, and test the rule alongside your code.",
-  csharp: "Audit C# services with presets, balanced-group helpers, scoped counts, tags, and spot:ignore.",
-  python: "Check Python security with custom tokens, lookaround, recursive patterns, and format().",
-  config_resolve: "Validate JSON configs with nested match, lookup/exists, and recursive resolve().",
-  policy_guards: "Enforce policy structure with positional joins, parent.*, unless, and group counting.",
-  architecture: "Trace multi-hop dependencies with derive joins, left joins, transitive, and max depth.",
+  presets: "Reuse built-in csharp, json, and python comment and string presets.",
+  ignore_strings: "Skip comments and strings while still scanning inside interpolated expression holes.",
+  hex_secrets: "Define a custom token with character ranges and quantifiers to catch hardcoded hex keys.",
+  timeout_limits: "Use all seven built-in token classes: ident, int, str, newline, parens, braces, brackets.",
+  exclude_generated: "Skip generated directories globally and test folders for a single rule with excluding.",
+  nested_calls: "Match deeply nested dotted imports and calls with reusable and recursive patterns.",
+  unclosed_files: "Check context before and after a match using zero-width lookbehind and lookahead.",
+  highlight_offender: "Match surrounding context while underlining only the offending capture via report.",
+  empty_justifications: "Use nested match inside balanced parens and braces without crossing delimiters.",
+  shell_true: "Use flat skip '...' on single-line calls and compare it with balanced parens + contains.",
+  method_parameters: "Inspect top-level parameter lists with all, any, none, item, and item_count.",
+  async_without_await: "Check scoped blocks with contains and count(target, pattern).",
+  endpoint_naming: "Validate dotted config keys and URLs with rSpot's built-in string helper methods.",
+  route_labels: "Build formatted route labels with '+', format(), and escaped {{braces}}.",
+  allowed_regions: "Enforce allowlists and denylists with in (...) and not in (...).",
+  duplicate_rules: "Catch duplicate rule names scoped per package directory with unique ... by.",
+  unused_imports: "Detect unused policy imports in the same file using require matching.",
+  deprecated_helpers: "Block calls listed in a central deprecation file using forbid matching.",
+  helpers_in_allow: "Flag helpers inside allow blocks using within and parent.<field>.",
+  declaration_order: "Enforce file declaration order using positional before and after relations.",
+  audit_annotations: "Check line placement using same line as and adjacent to relations.",
+  rule_exemptions: "Exempt specific facts with expression, matching, and positional unless clauses.",
+  package_quotas: "Aggregate and count facts per directory using group ... by and count().",
+  route_to_service: "Chain three sources together using derive ... join and top-level for each.",
+  missing_handlers: "Keep unmatched rows and detect missing references with derive ... left join.",
+  circular_deps: "Find circular dependencies and indirect layer leaks with transitive and max depth.",
+  enrich_endpoints: "Enrich facts from other sources using cross-fact exists, count, and lookup.",
+  expand_placeholders: "Recursively expand nested config placeholders with resolve().",
+  inline_suppressions: "Silence approved exceptions in source comments using spot:ignore.",
+  rule_tags: "Categorize rules by error, warn, info, and tags for selective CLI/CI filtering.",
 };
 
 const routeRules = `// API route guardrails — one source, one pass, no compiler required.
@@ -151,11 +201,36 @@ GET "/health".WithGroupName("v1")
       files: exampleBuilders.routes().files,
     };
   },
-  csharp: csharpExampleWorkspace,
-  python: pythonExampleWorkspace,
-  config_resolve: configResolveExampleWorkspace,
-  policy_guards: policyExampleWorkspace,
-  architecture: architectureExampleWorkspace,
+  presets: presetsExampleWorkspace,
+  ignore_strings: ignoreStringsExampleWorkspace,
+  hex_secrets: hexSecretsExampleWorkspace,
+  timeout_limits: timeoutLimitsExampleWorkspace,
+  exclude_generated: excludeGeneratedExampleWorkspace,
+  nested_calls: nestedCallsExampleWorkspace,
+  unclosed_files: unclosedFilesExampleWorkspace,
+  highlight_offender: highlightOffenderExampleWorkspace,
+  empty_justifications: emptyJustificationsExampleWorkspace,
+  shell_true: shellTrueExampleWorkspace,
+  method_parameters: methodParametersExampleWorkspace,
+  async_without_await: asyncWithoutAwaitExampleWorkspace,
+  endpoint_naming: endpointNamingExampleWorkspace,
+  route_labels: routeLabelsExampleWorkspace,
+  allowed_regions: allowedRegionsExampleWorkspace,
+  duplicate_rules: duplicateRulesExampleWorkspace,
+  unused_imports: unusedImportsExampleWorkspace,
+  deprecated_helpers: deprecatedHelpersExampleWorkspace,
+  helpers_in_allow: helpersInAllowExampleWorkspace,
+  declaration_order: declarationOrderExampleWorkspace,
+  audit_annotations: auditAnnotationsExampleWorkspace,
+  rule_exemptions: ruleExemptionsExampleWorkspace,
+  package_quotas: packageQuotasExampleWorkspace,
+  route_to_service: routeToServiceExampleWorkspace,
+  missing_handlers: missingHandlersExampleWorkspace,
+  circular_deps: circularDepsExampleWorkspace,
+  enrich_endpoints: enrichEndpointsExampleWorkspace,
+  expand_placeholders: expandPlaceholdersExampleWorkspace,
+  inline_suppressions: inlineSuppressionsExampleWorkspace,
+  rule_tags: ruleTagsExampleWorkspace,
 };
 
 /** Returns a fresh editable demo, without sharing mutable file models between workspaces. */

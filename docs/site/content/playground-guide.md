@@ -11,13 +11,20 @@ results pane contains **Findings**, **Tokens**, **Parse tree**, **Facts**, and *
 the most recent execution, workspace findings, selected-file tokens, and inline test results.
 
 Choose an example in the header and click **Load** to replace the workspace. If you have edited work, the playground
-asks before replacing it. Built-in examples are grouped into:
+asks before replacing it. The **34 built-in examples** give each rSpot feature its own focused, real-world scenario,
+grouped into:
 
-- **Getting started:** **API route guardrails** (default), **Multi-file rule suite**, **Cross-file configuration**,
-  and **Your first rule**.
-- **Language & pattern showcases:** **C# code quality & suppressions**, **Python security & custom tokens**, and
-  **JSON config & placeholder resolution**.
-- **Cross-file reasoning:** **Policy DSL & grouping** and **Service deps & layers**.
+- **Getting started:** API route guardrails (default), imports, companion config files, and your first rule.
+- **Scanning code safely:** presets, comment/string ignores and interpolation holes, custom tokens, built-in token
+  classes, and `excluding` globs.
+- **Matching patterns:** recursive patterns, lookahead/lookbehind, `report`, nested `match`, and flat skip `...`.
+- **Checking arguments & text:** balanced list helpers (`all`/`any`/`none`/`item`), scoped `count`/`contains`, string
+  helpers, `+`/`format()`/`{{}}`, and `in`/`not in`.
+- **Cross-file checks:** `unique`, `require`/`forbid matching`, positional joins (`within`, `before`, `after`,
+  `same line as`, `adjacent to`), `unless`, and `group ... by`.
+- **Dependencies & lookups:** `derive ... join`, `left join`, `transitive`/`max depth`, cross-fact
+  `exists`/`count`/`lookup`, and `resolve()`.
+- **Governance & filtering:** inline `spot:ignore` suppressions and severities/`tags`.
 
 The header also includes a quick guide button.
 

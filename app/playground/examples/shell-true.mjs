@@ -1,0 +1,73 @@
+// =====================================================================================================================
+// == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
+// == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+// =====================================================================================================================
+/** Focused example demonstrating flat skip (...) and why balanced groups are safer across lines. */
+
+/** Returns a workspace showing flat skip matching for single-line security flags. */
+export function shellTrueExampleWorkspace() {
+  const definition = `// Feature: Flat skip ('...') wildcard inside patterns
+// Real case: Flag dangerous keyword flags like 'shell=True' or
+// 'verify=False' regardless of how many arguments precede them.
+// Gotcha: '...' does NOT balance parentheses! If a call spans multiple
+// lines without a closing anchor, prefer balanced 'parens' + 'contains'.
+
+source Python from "**/*.py" {
+  preset python
+
+  // Flat skip '...' jumps ahead until it sees 'shell = True'.
+  // Safe here because the match checks only a single-line pattern,
+  // or pair it with balanced 'parens' + 'contains' for multi-line calls.
+  error SHELL_TRUE_CALL
+    forbid "subprocess" "." fn:("run" | "Popen") "(" ... "shell" "=" "True"
+    message "Unsafe subprocess.{fn}(..., shell=True) call."
+    why "Pass an argument list instead of invoking a shell."
+
+  // Safer alternative using balanced 'parens' and 'contains':
+  error INSECURE_TLS
+    forbid "requests" "." fn:("get" | "post") args:parens
+    where args contains ("verify" "=" "False")
+    message "Disabled TLS verification in requests.{fn}(...)."
+    why "Never skip TLS certificate verification in production code."
+}
+
+test "flags subprocess.run with shell=True" on Python """
+  subprocess.run("ls -la", capture_output=True, shell=True)
+""" expect SHELL_TRUE_CALL at 1
+
+test "allows safe subprocess.run call" on Python """
+  subprocess.run(["ls", "-la"], check=True)
+""" expect none
+
+test "flags multi-line requests.get with verify=False" on Python """
+  requests.get(
+      "https://api.example.com",
+      verify=False,
+  )
+""" expect INSECURE_TLS at 1`;
+
+  return {
+    definition,
+    files: [
+      {
+        path: "src/runner.py",
+        text: `import requests
+import subprocess
+
+# Safe: argument list, no shell spawned.
+subprocess.run(["git", "status"], check=True)
+
+# Flagged via flat skip '...' (any arguments before shell=True):
+subprocess.run("echo hello", text=True, shell=True)
+
+# Flagged safely across multiple lines via balanced 'parens' + 'contains':
+requests.get(
+    "https://internal.example.com/data",
+    timeout=5,
+    verify=False,
+)
+`,
+      },
+    ],
+  };
+}

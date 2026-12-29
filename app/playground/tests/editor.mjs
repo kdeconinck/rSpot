@@ -50,7 +50,14 @@ test("selection_offsets_multibyte_prefix_returns_utf16_selection", () => {
 const engine = await createEngine(await readFile("target/wasm32-unknown-unknown/release/rspot_wasm.wasm"));
 
 const allExamples = [
-  "routes", "modular", "config", "todo", "csharp", "python", "config_resolve", "policy_guards", "architecture",
+  "routes", "modular", "config", "todo",
+  "presets", "ignore_strings", "hex_secrets", "timeout_limits", "exclude_generated",
+  "nested_calls", "unclosed_files", "highlight_offender", "empty_justifications", "shell_true",
+  "method_parameters", "async_without_await", "endpoint_naming", "route_labels", "allowed_regions",
+  "duplicate_rules", "unused_imports", "deprecated_helpers", "helpers_in_allow", "declaration_order",
+  "audit_annotations", "rule_exemptions", "package_quotas",
+  "route_to_service", "missing_handlers", "circular_deps", "enrich_endpoints", "expand_placeholders",
+  "inline_suppressions", "rule_tags",
 ];
 
 for (const name of allExamples) {

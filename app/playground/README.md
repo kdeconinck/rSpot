@@ -14,19 +14,19 @@ and embeds WASM and worker code in `playground.js` as a classic script so `file:
 loading modules. Pass a different WASM path to `build.py` if using a custom Cargo target directory.
 
 The workbench opens with **API route guardrails**: missing documentation tags and duplicate registrations across
-modules. Choose another example in the header, grouped into:
+modules. Choose from **34 focused real-world examples** in the header (one dedicated workspace per rSpot feature, stored
+under `playground/examples/`), grouped into:
 
-- **Getting started:** **API route guardrails**, **Multi-file rule suite**, **Cross-file configuration**, and
-  **Your first rule**.
-- **Language & pattern showcases:** **C# code quality & suppressions** (`preset csharp`, `excluding`, `report`,
-  `brackets`, `int`, balanced-group `all`/`any`/`none`/`item`/`item_count`, scoped `count`, `tags`, `spot:ignore`),
-  **Python security & custom tokens** (`preset python`, custom `token`, lookahead/lookbehind, recursive `pattern`,
-  `newline`, flat skip `...`, `+`, `format()`, `{{}}`), and **JSON config & placeholder resolution** (`preset json`,
-  nested `match`, `exists`/`count`/`lookup`, recursive `resolve()`, and string helpers).
-- **Cross-file reasoning:** **Policy DSL & grouping** (`unique`, `require`/`forbid matching`, positional `within`
-  with `parent.*`, `before`, `after`, `same line as`, `adjacent to`, `unless`, and `group ... by (...)`) and
-  **Service deps & layers** (`derive`, `join`, `left join`, multi-hop chaining, top-level `for each`, `transitive`,
-  and `max depth`).
+- **Getting started:** `routes`, `modular` (`import`), `config`, and `todo`.
+- **Scanning code safely:** presets, `ignore` / `except`, custom tokens, built-in token classes, and `excluding`.
+- **Matching patterns:** reusable/recursive `pattern`, lookaround, `report`, nested `match`, and flat skip `...`.
+- **Checking arguments & text:** `all`/`any`/`none`/`item`, `contains`/`count`, string helpers, `+`/`format()`/`{{}}`,
+  and `in`/`not in`.
+- **Cross-file checks:** `unique ... by`, `require matching`, `forbid matching`, `within`/`parent.*`, `before`/`after`,
+  `same line as`/`adjacent to`, `unless`, and `group ... by`.
+- **Dependencies & lookups:** `derive ... join`, `left join`, `transitive`/`max depth`, cross-fact
+  `exists`/`count`/`lookup`, and recursive `resolve()`.
+- **Governance & filtering:** inline `spot:ignore` suppressions and rule `tags` with severities.
 
 Loading an example asks before replacing edited work.
 

@@ -40,11 +40,19 @@ def build(wasm_path):
         raise ValueError("Expected a WebAssembly 1.0 binary")
     modules = [root.parent / "crates/rspot-wasm/browser.mjs"]
     modules.extend(root / name for name in [
-        "workspace.mjs", "archive.mjs", "examples-csharp.mjs", "examples-python.mjs", "examples-config.mjs",
-        "examples-policy.mjs", "examples-architecture.mjs", "examples.mjs", "editor.mjs", "transport.mjs",
-        "render.mjs", "diagnostics.mjs", "results.mjs", "facts.mjs", "layout.mjs", "rule-import.mjs", "project.mjs",
-        "tabs.mjs", "overview.mjs",
-        "main.mjs",
+        "workspace.mjs", "archive.mjs",
+        "examples/presets.mjs", "examples/ignore-strings.mjs", "examples/hex-secrets.mjs",
+        "examples/timeout-limits.mjs", "examples/exclude-generated.mjs", "examples/nested-calls.mjs",
+        "examples/unclosed-files.mjs", "examples/highlight-offender.mjs", "examples/empty-justifications.mjs",
+        "examples/shell-true.mjs", "examples/method-parameters.mjs", "examples/async-without-await.mjs",
+        "examples/endpoint-naming.mjs", "examples/route-labels.mjs", "examples/allowed-regions.mjs",
+        "examples/duplicate-rules.mjs", "examples/unused-imports.mjs", "examples/deprecated-helpers.mjs",
+        "examples/helpers-in-allow.mjs", "examples/declaration-order.mjs", "examples/audit-annotations.mjs",
+        "examples/rule-exemptions.mjs", "examples/package-quotas.mjs", "examples/route-to-service.mjs",
+        "examples/missing-handlers.mjs", "examples/circular-deps.mjs", "examples/enrich-endpoints.mjs",
+        "examples/expand-placeholders.mjs", "examples/inline-suppressions.mjs", "examples/rule-tags.mjs",
+        "examples.mjs", "editor.mjs", "transport.mjs", "render.mjs", "diagnostics.mjs", "results.mjs",
+        "facts.mjs", "layout.mjs", "rule-import.mjs", "project.mjs", "tabs.mjs", "overview.mjs", "main.mjs",
     ])
     scripts = [module_source(module) for module in modules]
     # Keep generated lines within the repository's 120-column limit.
