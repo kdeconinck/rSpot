@@ -9,6 +9,8 @@ import { ignoreStringsExampleWorkspace } from "./examples/ignore-strings.mjs";
 import { hexSecretsExampleWorkspace } from "./examples/hex-secrets.mjs";
 import { timeoutLimitsExampleWorkspace } from "./examples/timeout-limits.mjs";
 import { excludeGeneratedExampleWorkspace } from "./examples/exclude-generated.mjs";
+import { fileSetsExampleWorkspace } from "./examples/file-sets.mjs";
+import { namedExpressionsExampleWorkspace } from "./examples/named-expressions.mjs";
 import { nestedCallsExampleWorkspace } from "./examples/nested-calls.mjs";
 import { unclosedFilesExampleWorkspace } from "./examples/unclosed-files.mjs";
 import { highlightOffenderExampleWorkspace } from "./examples/highlight-offender.mjs";
@@ -56,6 +58,8 @@ export const exampleDescriptions = {
   hex_secrets: "Define a custom token with character ranges and quantifiers to catch hardcoded hex keys.",
   timeout_limits: "Use all seven built-in token classes: ident, int, str, newline, parens, braces, brackets.",
   exclude_generated: "Skip generated directories globally and test folders for a single rule with excluding.",
+  file_sets: "Share reusable include and excluding glob lists across sources with top-level files.",
+  named_expressions: "Reuse top-level define helpers in computed fields, where clauses, and unless conditions.",
   nested_calls: "Match deeply nested dotted imports and calls with reusable and recursive patterns.",
   unclosed_files: "Check context before and after a match using zero-width lookbehind and lookahead.",
   highlight_offender: "Match surrounding context while underlining only the offending capture via report.",
@@ -241,6 +245,8 @@ GET "/health".WithGroupName("v1")
   hex_secrets: hexSecretsExampleWorkspace,
   timeout_limits: timeoutLimitsExampleWorkspace,
   exclude_generated: excludeGeneratedExampleWorkspace,
+  file_sets: fileSetsExampleWorkspace,
+  named_expressions: namedExpressionsExampleWorkspace,
   nested_calls: nestedCallsExampleWorkspace,
   unclosed_files: unclosedFilesExampleWorkspace,
   highlight_offender: highlightOffenderExampleWorkspace,

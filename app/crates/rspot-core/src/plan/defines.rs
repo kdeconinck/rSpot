@@ -145,6 +145,9 @@ fn expr_has_define_call(expr: &ExprAst) -> bool {
 /// Built-in callable expression functions that cannot be shadowed by `define`.
 const BUILTIN_FUNCTIONS: [&str; 7] = ["count", "sum", "lookup", "format", "resolve", "item", "item_count"];
 
+/// Reserved expression keywords and literals that cannot be used as `define` names or parameters.
+const RESERVED_NAMES: [&str; 8] = ["exists", "all", "any", "none", "in", "not", "true", "false"];
+
 /// Validated `define` declaration stored inside a [`DefineEnv`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledDefine {
@@ -199,6 +202,12 @@ impl DefineEnv {
                     ),
                 ));
             }
+            if RESERVED_NAMES.contains(&decl.name.as_str()) {
+                return Err(LocatedLowerError::new(
+                    ErrorOrigin::Define(idx),
+                    LowerError::new(format!("definition name '{}' is reserved", decl.name), decl.name_span),
+                ));
+            }
             if index.contains_key(&decl.name) {
                 return Err(LocatedLowerError::new(
                     ErrorOrigin::Define(idx),
@@ -209,6 +218,15 @@ impl DefineEnv {
             let mut seen_params = BTreeSet::new();
             let mut params = Vec::with_capacity(decl.params.len());
             for param in &decl.params {
+                if RESERVED_NAMES.contains(&param.value.as_str()) {
+                    return Err(LocatedLowerError::new(
+                        ErrorOrigin::Define(idx),
+                        LowerError::new(
+                            format!("parameter name '{}' in definition '{}' is reserved", param.value, decl.name),
+                            param.span,
+                        ),
+                    ));
+                }
                 if !seen_params.insert(param.value.as_str()) {
                     return Err(LocatedLowerError::new(
                         ErrorOrigin::Define(idx),
@@ -676,6 +694,38 @@ source s from "*.s" {
             "definition name 'count' conflicts with built-in function 'count'"
         );
         assert_eq!(err.error.span.slice(source), "count");
+    }
+
+    #[test]
+    fn compile_reserved_definition_name_reports_name_span() {
+        for name in ["exists", "all", "any", "none", "in", "not", "true", "false"] {
+            // Arrange.
+            let source = format!("define {name}(x) = x\n");
+            let parsed = parse_definition_file(&source).unwrap();
+
+            // Act.
+            let err = DefineEnv::compile(&parsed.defines).unwrap_err();
+
+            // Assert.
+            assert_eq!(err.error.message, format!("definition name '{name}' is reserved"));
+            assert_eq!(err.error.span.slice(&source), name);
+        }
+    }
+
+    #[test]
+    fn compile_reserved_parameter_name_reports_parameter_span() {
+        for name in ["exists", "all", "any", "none", "in", "not", "true", "false"] {
+            // Arrange.
+            let source = format!("define f({name}) = {name}\n");
+            let parsed = parse_definition_file(&source).unwrap();
+
+            // Act.
+            let err = DefineEnv::compile(&parsed.defines).unwrap_err();
+
+            // Assert.
+            assert_eq!(err.error.message, format!("parameter name '{name}' in definition 'f' is reserved"));
+            assert_eq!(err.error.span.slice(&source), name);
+        }
     }
 
     #[test]

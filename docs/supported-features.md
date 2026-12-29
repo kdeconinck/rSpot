@@ -61,8 +61,10 @@ source Code from "**/*.cs" {
 - Works across `import` in any order; `define`-only files are allowed.
 - `define` and definition names remain usable as capture, field, and fact names.
 - Compile-time errors with exact positions cover duplicate names, built-in function collisions (`count`, `sum`,
-  `lookup`, `format`, `resolve`, `item`, `item_count`), duplicate parameters, unknown names in bodies, unknown
-  definitions, wrong argument counts, and direct/indirect recursion. Errors caused by arguments point to the call.
+  `lookup`, `format`, `resolve`, `item`, `item_count`), reserved expression names (`exists`, `all`, `any`, `none`,
+  `in`, `not`, `true`, `false`) as definition or parameter names, duplicate parameters, unknown names in bodies,
+  unknown definitions, wrong argument counts, and direct/indirect recursion. Errors caused by arguments point to the
+  argument itself.
 
 ## File Selection (`source`, `from`, `excluding`, `files`)
 

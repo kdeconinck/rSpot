@@ -26,7 +26,7 @@ import "rules/application.rspot";
 ## Named expressions (`define`)
 
 **When to use it:** Share small expression helpers across computed fields, `where` clauses, and `unless` conditions
-without duplicating chained method calls.
+without duplicating chained method calls. [Try in playground →][pg-named-expressions]
 
 ```rspot
 define component_name(text) = text.lower().replace(".", "_")
@@ -47,14 +47,16 @@ source Code from "**/*.cs" {
 - Definitions work across `import` in any order, and files may contain only `define` declarations.
 - `define` and definition names stay usable as capture, field, and fact names (only `name(...)` parses as a call).
 - Compile-time errors report the exact position for duplicate names, collisions with built-in functions (`count`,
-  `sum`, `lookup`, `format`, `resolve`, `item`, `item_count`), duplicate parameters, unknown names in the body,
-  unknown definitions, wrong argument counts, and direct or indirect recursion. Errors caused by arguments point to
-  the call site.
+  `sum`, `lookup`, `format`, `resolve`, `item`, `item_count`), reserved expression names (`exists`, `all`, `any`,
+  `none`, `in`, `not`, `true`, `false`) used as definition or parameter names, duplicate parameters, unknown names in
+  the body, unknown definitions, wrong argument counts, and direct or indirect recursion. Errors caused by arguments
+  point to the argument itself.
 
 ## Sources and file selection
 
 **When to use it:** Scan different file types in separate passes and keep build artifacts, generated code, or test
-folders out of noisy rules. [Try in playground →][pg-exclude-generated]
+folders out of noisy rules. [Try in playground →][pg-exclude-generated] ·
+[Named file sets →][pg-file-sets]
 
 A `.rspot` file can contain one or more `source` blocks. Each `source` scans matching files in a single pass:
 
@@ -875,6 +877,7 @@ when your input needs a different boundary.
 [pg-env-var-reads]: playground/?example=env_var_reads
 [pg-exclude-generated]: playground/?example=exclude_generated
 [pg-expand-placeholders]: playground/?example=expand_placeholders
+[pg-file-sets]: playground/?example=file_sets
 [pg-hex-secrets]: playground/?example=hex_secrets
 [pg-ignore-strings]: playground/?example=ignore_strings
 [pg-inline-suppressions]: playground/?example=inline_suppressions
@@ -882,6 +885,7 @@ when your input needs a different boundary.
 [pg-method-parameters]: playground/?example=method_parameters
 [pg-missing-handlers]: playground/?example=missing_handlers
 [pg-modular]: playground/?example=modular
+[pg-named-expressions]: playground/?example=named_expressions
 [pg-nested-calls]: playground/?example=nested_calls
 [pg-order]: playground/?example=declaration_order
 [pg-package-quotas]: playground/?example=package_quotas

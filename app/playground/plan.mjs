@@ -175,7 +175,7 @@ function factLabel(fact) {
   return extras.length ? `${base} [${extras.join("; ")}]` : base;
 }
 
-function renderDefinitions(container, defines, expansions, query) {
+function renderPlanDefinitions(container, defines, expansions, query) {
   if (!defines?.length) return 0;
   const visible = defines.filter(item => includesQuery(item, query));
   const visibleExpansions = (expansions ?? []).filter(item => includesQuery(item, query));
@@ -314,7 +314,7 @@ export function renderPlanResults(container, plan, context) {
   if (!context.query) renderPipelineOverview(container, plan, crossRules);
   let count = 0;
   count += renderImports(container, plan.imports ?? [], context.query);
-  count += renderDefinitions(container, plan.defines ?? [], plan.expansions ?? [], context.query);
+  count += renderPlanDefinitions(container, plan.defines ?? [], plan.expansions ?? [], context.query);
   count += renderFileSets(container, plan.fileSets ?? [], context.query);
   count += renderSources(container, plan.sources ?? [], context.query);
   let stepNumber = 2;

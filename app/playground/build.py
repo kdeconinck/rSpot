@@ -42,7 +42,8 @@ def build(wasm_path):
     modules.extend(root / name for name in [
         "workspace.mjs", "archive.mjs",
         "examples/presets.mjs", "examples/ignore-strings.mjs", "examples/hex-secrets.mjs",
-        "examples/timeout-limits.mjs", "examples/exclude-generated.mjs", "examples/nested-calls.mjs",
+        "examples/timeout-limits.mjs", "examples/exclude-generated.mjs", "examples/file-sets.mjs",
+        "examples/named-expressions.mjs", "examples/nested-calls.mjs",
         "examples/unclosed-files.mjs", "examples/highlight-offender.mjs", "examples/empty-justifications.mjs",
         "examples/shell-true.mjs", "examples/method-parameters.mjs", "examples/async-without-await.mjs",
         "examples/endpoint-naming.mjs", "examples/route-labels.mjs", "examples/block-length.mjs",
