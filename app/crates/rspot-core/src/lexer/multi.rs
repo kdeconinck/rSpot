@@ -74,11 +74,18 @@ fn lex_inner(
     let mut stream = TokenStream::new();
     let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
     let has_str_token = tokens.iter().any(|def| def.pattern == TokenPattern::Str);
+    let skip_starts = build_skip_starts(ignore);
+    let dispatch = TokenDispatch::new(tokens);
+    let bytes = source.as_bytes();
     let mut cursor = 0;
     let mut unknown_start = 0;
 
-    while cursor < source.len() {
-        if let Some(skip) = find_longest_skip(source, cursor, ignore) {
+    while cursor < bytes.len() {
+        let cur = bytes[cursor];
+
+        if skip_starts.contains(cur)
+            && let Some(skip) = find_longest_skip(source, cursor, ignore)
+        {
             let allow_str_token = has_str_token
                 && matches!(
                     skip,
@@ -103,7 +110,9 @@ fn lex_inner(
             }
         }
 
-        if let Some(next_cursor) = try_step_interp(source, cursor, &mut interp_stack) {
+        if !interp_stack.is_empty()
+            && let Some(next_cursor) = try_step_interp(source, cursor, &mut interp_stack)
+        {
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
             if let Some(out) = skipped.as_deref_mut()
                 && next_cursor > cursor
@@ -118,7 +127,9 @@ fn lex_inner(
             continue;
         }
 
-        if let Some((matched, match_len)) = find_longest_match(source, cursor, tokens, ignore) {
+        if let Some((matched, match_len)) =
+            find_longest_match_dispatch(source, cursor, cur, tokens, &dispatch, ignore, skip_starts)
+        {
             let match_end = cursor + match_len;
             push_unknown_if_non_empty(&mut stream, unknown_start, cursor);
             stream.push_token(Token::new(matched.id, span_from_usize(cursor, match_end)));
@@ -127,13 +138,126 @@ fn lex_inner(
             continue;
         }
 
-        let ch = source[cursor..].chars().next().expect("cursor < source.len()");
-        cursor += ch.len_utf8();
+        cursor += step_utf8(source, cursor, cur);
     }
 
     push_unknown_if_non_empty(&mut stream, unknown_start, source.len());
 
     stream
+}
+
+/// Compact 256-bit stack bitmap used to reject non-starting bytes in O(1).
+#[derive(Clone, Copy)]
+struct ByteSet([u64; 4]);
+
+impl ByteSet {
+    const EMPTY: Self = Self([0; 4]);
+
+    fn insert(&mut self, byte: u8) {
+        self.0[(byte >> 6) as usize] |= 1u64 << (byte & 63);
+    }
+
+    #[inline]
+    fn contains(&self, byte: u8) -> bool {
+        (self.0[(byte >> 6) as usize] & (1u64 << (byte & 63))) != 0
+    }
+}
+
+/// First-byte candidate filter keeping small token tables in a stack bitmask array.
+enum TokenDispatch {
+    Small([u64; 256]),
+    Large(ByteSet),
+}
+
+impl TokenDispatch {
+    fn new(tokens: &[TokenDef]) -> Self {
+        if tokens.len() <= 64 {
+            let mut table = [0u64; 256];
+            for (idx, def) in tokens.iter().enumerate() {
+                let bit = 1u64 << idx;
+                for_each_first_byte(&def.pattern, |byte| {
+                    table[byte as usize] |= bit;
+                });
+            }
+            Self::Small(table)
+        } else {
+            let mut starts = ByteSet::EMPTY;
+            for def in tokens {
+                for_each_first_byte(&def.pattern, |byte| starts.insert(byte));
+            }
+            Self::Large(starts)
+        }
+    }
+}
+
+fn for_each_first_byte(pattern: &TokenPattern, mut add: impl FnMut(u8)) {
+    match pattern {
+        TokenPattern::Literal(lit) => {
+            if let Some(&first) = lit.as_bytes().first() {
+                add(first);
+            }
+        }
+        TokenPattern::Ident => {
+            for byte in b'a'..=b'z' {
+                add(byte);
+            }
+            for byte in b'A'..=b'Z' {
+                add(byte);
+            }
+            add(b'_');
+        }
+        TokenPattern::Int => {
+            for byte in b'0'..=b'9' {
+                add(byte);
+            }
+        }
+        TokenPattern::Str => add(b'"'),
+        TokenPattern::Newline => {
+            add(b'\n');
+            add(b'\r');
+        }
+        TokenPattern::Parens => add(b'('),
+        TokenPattern::Braces => add(b'{'),
+        TokenPattern::Brackets => add(b'['),
+        TokenPattern::Custom(_) => {
+            for byte in 0u8..=255 {
+                add(byte);
+            }
+        }
+    }
+}
+
+fn build_skip_starts(ignore: IgnoreRules<'_>) -> ByteSet {
+    let mut starts = ByteSet::EMPTY;
+
+    for spec in ignore.comments {
+        if let Some(&first) = spec.start_marker().as_bytes().first() {
+            starts.insert(first);
+        }
+    }
+
+    for spec in ignore.strings {
+        if let Some(&first) = spec.start.as_bytes().first() {
+            starts.insert(first);
+        }
+    }
+
+    for spec in ignore.interpolations {
+        if let Some(&first) = spec.prefix.as_bytes().first() {
+            starts.insert(first);
+        }
+    }
+
+    starts
+}
+
+#[inline]
+fn step_utf8(source: &str, cursor: usize, byte: u8) -> usize {
+    if byte < 0x80 {
+        1
+    } else {
+        source[cursor..].chars().next().expect("cursor < source.len()").len_utf8()
+    }
 }
 
 pub(super) struct InterpFrame<'a> {
@@ -344,17 +468,12 @@ fn skip_comment_span(source: &str, cursor: usize, spec: &CommentSpec) -> Comment
     match spec {
         CommentSpec::Line { prefix } => {
             let body_start = cursor + prefix.len();
+            let bytes = source.as_bytes();
             let mut pos = body_start;
 
             // Stop before the line break so line terminators remain intact for downstream rules.
-            while pos < source.len() {
-                let ch = source[pos..].chars().next().expect("pos < source.len()");
-
-                if ch == '\n' || ch == '\r' {
-                    break;
-                }
-
-                pos += ch.len_utf8();
+            while pos < bytes.len() && bytes[pos] != b'\n' && bytes[pos] != b'\r' {
+                pos += 1;
             }
 
             CommentSpan {
@@ -390,22 +509,26 @@ fn skip_comment_span(source: &str, cursor: usize, spec: &CommentSpec) -> Comment
 }
 
 fn skip_string(source: &str, cursor: usize, spec: &StringSpec) -> usize {
+    let bytes = source.as_bytes();
+    let end_first = spec.end.as_bytes().first().copied();
     let mut pos = cursor + spec.start.len();
 
-    while pos < source.len() {
-        let rest = &source[pos..];
+    while pos < bytes.len() {
+        let cur = bytes[pos];
 
         match spec.escape {
-            StringEscape::Backslash if rest.starts_with('\\') => {
-                pos += '\\'.len_utf8();
+            StringEscape::Backslash if cur == b'\\' => {
+                pos += 1;
 
-                if let Some(escaped) = source[pos..].chars().next() {
-                    pos += escaped.len_utf8();
+                if pos < bytes.len() {
+                    pos += step_utf8(source, pos, bytes[pos]);
                 }
 
                 continue;
             }
-            StringEscape::DoubledEnd if rest.starts_with(&spec.end) => {
+            StringEscape::DoubledEnd
+                if end_first.is_none_or(|first| cur == first) && source[pos..].starts_with(&spec.end) =>
+            {
                 let after = pos + spec.end.len();
 
                 if source[after..].starts_with(&spec.end) {
@@ -415,12 +538,11 @@ fn skip_string(source: &str, cursor: usize, spec: &StringSpec) -> usize {
 
                 return after;
             }
-            _ if rest.starts_with(&spec.end) => {
+            _ if end_first.is_none_or(|first| cur == first) && source[pos..].starts_with(&spec.end) => {
                 return pos + spec.end.len();
             }
             _ => {
-                let ch = rest.chars().next().expect("pos < source.len()");
-                pos += ch.len_utf8();
+                pos += step_utf8(source, pos, cur);
             }
         }
     }
@@ -428,33 +550,67 @@ fn skip_string(source: &str, cursor: usize, spec: &StringSpec) -> usize {
     source.len()
 }
 
-fn find_longest_match<'a>(
+fn find_longest_match_dispatch<'a>(
     source: &str,
     cursor: usize,
+    cur: u8,
     tokens: &'a [TokenDef],
+    dispatch: &TokenDispatch,
     ignore: IgnoreRules<'_>,
+    skip_starts: ByteSet,
 ) -> Option<(&'a TokenDef, usize)> {
-    let mut best: Option<(&TokenDef, usize)> = None;
+    match dispatch {
+        TokenDispatch::Small(table) => {
+            let mut mask = table[cur as usize];
+            let mut best: Option<(&TokenDef, usize)> = None;
 
-    for def in tokens {
-        let Some(len) = match_pattern_len(source, cursor, &def.pattern, ignore) else {
-            continue;
-        };
+            while mask != 0 {
+                let idx = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let def = &tokens[idx];
 
-        // On equal length, exact literals beat built-in token classes (e.g. `"if"` beats `ident`).
-        let is_better = match best {
-            None => true,
-            Some((_, best_len)) if len > best_len => true,
-            Some((prev, best_len)) if len == best_len => def.pattern.is_literal() && !prev.pattern.is_literal(),
-            _ => false,
-        };
+                let Some(len) = match_pattern_len_with_skips(source, cursor, &def.pattern, ignore, skip_starts) else {
+                    continue;
+                };
 
-        if is_better {
-            best = Some((def, len));
+                if is_better_match(best, def, len) {
+                    best = Some((def, len));
+                }
+            }
+
+            best
+        }
+        TokenDispatch::Large(starts) => {
+            if !starts.contains(cur) {
+                return None;
+            }
+
+            let mut best: Option<(&TokenDef, usize)> = None;
+
+            for def in tokens {
+                let Some(len) = match_pattern_len_with_skips(source, cursor, &def.pattern, ignore, skip_starts) else {
+                    continue;
+                };
+
+                if is_better_match(best, def, len) {
+                    best = Some((def, len));
+                }
+            }
+
+            best
         }
     }
+}
 
-    best
+#[inline]
+fn is_better_match(best: Option<(&TokenDef, usize)>, candidate: &TokenDef, len: usize) -> bool {
+    // On equal length, exact literals beat built-in token classes (e.g. `"if"` beats `ident`).
+    match best {
+        None => true,
+        Some((_, best_len)) if len > best_len => true,
+        Some((prev, best_len)) if len == best_len => candidate.pattern.is_literal() && !prev.pattern.is_literal(),
+        _ => false,
+    }
 }
 
 pub(crate) fn match_pattern_len(
@@ -463,102 +619,113 @@ pub(crate) fn match_pattern_len(
     pattern: &TokenPattern,
     ignore: IgnoreRules<'_>,
 ) -> Option<usize> {
+    match_pattern_len_with_skips(source, cursor, pattern, ignore, build_skip_starts(ignore))
+}
+
+fn match_pattern_len_with_skips(
+    source: &str,
+    cursor: usize,
+    pattern: &TokenPattern,
+    ignore: IgnoreRules<'_>,
+    skip_starts: ByteSet,
+) -> Option<usize> {
     match pattern {
         TokenPattern::Literal(lit) => matches_literal(source, cursor, lit).then_some(lit.len()),
         TokenPattern::Ident => match_ident_len(source, cursor),
         TokenPattern::Int => match_int_len(source, cursor),
         TokenPattern::Str => match_str_len(source, cursor),
         TokenPattern::Newline => match_newline_len(source, cursor),
-        TokenPattern::Parens => match_paired_len(source, cursor, '(', ')', ignore),
-        TokenPattern::Braces => match_paired_len(source, cursor, '{', '}', ignore),
-        TokenPattern::Brackets => match_paired_len(source, cursor, '[', ']', ignore),
+        TokenPattern::Parens => match_paired_len(source, cursor, b'(', b')', ignore, skip_starts),
+        TokenPattern::Braces => match_paired_len(source, cursor, b'{', b'}', ignore, skip_starts),
+        TokenPattern::Brackets => match_paired_len(source, cursor, b'[', b']', ignore, skip_starts),
         TokenPattern::Custom(expr) => expr.match_prefix(&source[cursor..]),
     }
 }
 
-fn match_paired_len(source: &str, cursor: usize, open: char, close: char, ignore: IgnoreRules<'_>) -> Option<usize> {
-    let first = source[cursor..].chars().next()?;
-
-    if first != open {
+fn match_paired_len(
+    source: &str,
+    cursor: usize,
+    open: u8,
+    close: u8,
+    ignore: IgnoreRules<'_>,
+    skip_starts: ByteSet,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
+    if bytes.get(cursor) != Some(&open) {
         return None;
     }
 
-    let mut pos = cursor + first.len_utf8();
+    let mut pos = cursor + 1;
     let mut depth = 1usize;
     let mut interp_stack: Vec<InterpFrame<'_>> = Vec::new();
 
-    while pos < source.len() {
-        if let Some(skip) = find_longest_skip(source, pos, ignore) {
+    while pos < bytes.len() {
+        let cur = bytes[pos];
+
+        if skip_starts.contains(cur)
+            && let Some(skip) = find_longest_skip(source, pos, ignore)
+        {
             pos = apply_skip(source, pos, skip, &mut interp_stack);
             continue;
         }
 
-        if let Some(next_pos) = try_step_interp(source, pos, &mut interp_stack) {
+        if !interp_stack.is_empty()
+            && let Some(next_pos) = try_step_interp(source, pos, &mut interp_stack)
+        {
             pos = next_pos;
             continue;
         }
 
-        let ch = source[pos..].chars().next().expect("pos < source.len()");
-
-        if ch == open {
+        if cur == open {
             depth += 1;
-        } else if ch == close {
+        } else if cur == close {
             depth -= 1;
 
             if depth == 0 {
-                return Some(pos + ch.len_utf8() - cursor);
+                return Some(pos + 1 - cursor);
             }
         }
 
-        pos += ch.len_utf8();
+        pos += step_utf8(source, pos, cur);
     }
 
     None
 }
 
 fn match_ident_len(source: &str, cursor: usize) -> Option<usize> {
-    if source[..cursor].chars().next_back().is_some_and(is_ident_char) {
+    let bytes = source.as_bytes();
+
+    if cursor > 0 && is_ident_byte(bytes[cursor - 1]) {
         return None;
     }
 
-    let rest = &source[cursor..];
-    let first = rest.chars().next()?;
-
-    if !(first.is_ascii_alphabetic() || first == '_') {
+    let first = *bytes.get(cursor)?;
+    if !(first.is_ascii_alphabetic() || first == b'_') {
         return None;
     }
 
-    let mut len = first.len_utf8();
+    let rest = &bytes[cursor..];
+    let mut len = 1;
 
-    for ch in rest[len..].chars() {
-        if !is_ident_char(ch) {
-            break;
-        }
-
-        len += ch.len_utf8();
+    while len < rest.len() && is_ident_byte(rest[len]) {
+        len += 1;
     }
 
     Some(len)
 }
 
 fn match_int_len(source: &str, cursor: usize) -> Option<usize> {
-    if source[..cursor]
-        .chars()
-        .next_back()
-        .is_some_and(|ch| ch.is_ascii_digit())
-    {
+    let bytes = source.as_bytes();
+
+    if cursor > 0 && bytes[cursor - 1].is_ascii_digit() {
         return None;
     }
 
-    let rest = &source[cursor..];
+    let rest = &bytes[cursor..];
     let mut len = 0;
 
-    for ch in rest.chars() {
-        if !ch.is_ascii_digit() {
-            break;
-        }
-
-        len += ch.len_utf8();
+    while len < rest.len() && rest[len].is_ascii_digit() {
+        len += 1;
     }
 
     (len > 0).then_some(len)
@@ -566,50 +733,51 @@ fn match_int_len(source: &str, cursor: usize) -> Option<usize> {
 
 fn match_str_len(source: &str, cursor: usize) -> Option<usize> {
     let rest = &source[cursor..];
+    let bytes = rest.as_bytes();
 
-    if !rest.starts_with('"') {
+    if bytes.first() != Some(&b'"') {
         return None;
     }
 
     let mut pos = 1;
 
-    while pos < rest.len() {
-        let ch = rest[pos..].chars().next().expect("pos < rest.len()");
+    while pos < bytes.len() {
+        let cur = bytes[pos];
 
-        if ch == '\\' {
+        if cur == b'\\' {
             pos += 1;
 
-            if let Some(escaped) = rest[pos..].chars().next() {
-                if escaped == '\n' {
+            if pos < bytes.len() {
+                if bytes[pos] == b'\n' {
                     return None;
                 }
 
-                pos += escaped.len_utf8();
+                pos += step_utf8(rest, pos, bytes[pos]);
             }
 
             continue;
         }
 
-        if ch == '"' {
+        if cur == b'"' {
             return Some(pos + 1);
         }
 
-        if ch == '\n' {
+        if cur == b'\n' {
             return None;
         }
 
-        pos += ch.len_utf8();
+        pos += step_utf8(rest, pos, cur);
     }
 
     None
 }
 
 fn match_newline_len(source: &str, cursor: usize) -> Option<usize> {
-    let rest = &source[cursor..];
+    let rest = &source.as_bytes()[cursor..];
 
-    if rest.starts_with("\r\n") {
+    if rest.starts_with(b"\r\n") {
         Some(2)
-    } else if rest.starts_with('\n') {
+    } else if rest.first() == Some(&b'\n') {
         Some(1)
     } else {
         None
@@ -618,24 +786,25 @@ fn match_newline_len(source: &str, cursor: usize) -> Option<usize> {
 
 // Alphanumeric literals must start and end on non-identifier boundaries so keywords never split identifiers.
 fn matches_literal(source: &str, cursor: usize, literal: &str) -> bool {
-    if literal.is_empty() || !source[cursor..].starts_with(literal) {
+    let bytes = source.as_bytes();
+    let lit = literal.as_bytes();
+
+    if lit.is_empty() || !bytes[cursor..].starts_with(lit) {
         return false;
     }
 
-    let first_is_word = literal.chars().next().is_some_and(is_ident_char);
-    let last_is_word = literal.chars().next_back().is_some_and(is_ident_char);
-
-    if first_is_word && source[..cursor].chars().next_back().is_some_and(is_ident_char) {
+    if is_ident_byte(lit[0]) && cursor > 0 && is_ident_byte(bytes[cursor - 1]) {
         return false;
     }
 
-    let end = cursor + literal.len();
+    let end = cursor + lit.len();
 
-    !(last_is_word && source[end..].chars().next().is_some_and(is_ident_char))
+    !(is_ident_byte(lit[lit.len() - 1]) && end < bytes.len() && is_ident_byte(bytes[end]))
 }
 
-fn is_ident_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || ch == '_'
+#[inline]
+fn is_ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 fn push_unknown_if_non_empty(stream: &mut TokenStream, start: usize, end: usize) {
