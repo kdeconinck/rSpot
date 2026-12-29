@@ -26,7 +26,7 @@ use crate::baseline::Baseline;
 use crate::cache::{AnalysisCache, CacheOptions, FileMeta};
 use crate::definition::{CompiledSuite, load_definition};
 use crate::files::collect_files_matching_entries;
-use crate::filter::RuleFilter;
+use crate::filter::{RuleFilter, collect_rule_tags};
 use crate::machine_output::{OutputFormat, ReportOptions, format_github, format_html, format_json, format_sarif};
 use crate::snippet::format_snippet;
 
@@ -243,8 +243,11 @@ impl Command for AnalyzeCommand {
                 )
             );
         } else {
+            let rule_tags =
+                matches!(format, OutputFormat::Sarif | OutputFormat::Html).then(|| collect_rule_tags(&suite));
             let options = ReportOptions {
                 show_snippets: args.has_flag("show-snippets"),
+                rule_tags: rule_tags.as_ref(),
             };
             let report = match format {
                 OutputFormat::Json => format_json(&diagnostics, &files, &suite.interner),

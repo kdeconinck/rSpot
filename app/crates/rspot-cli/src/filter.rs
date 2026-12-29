@@ -126,7 +126,7 @@ fn parse_min_severity(value: Option<&str>) -> Result<Option<Severity>, String> {
     }
 }
 
-fn collect_rule_tags(suite: &CompiledSuite) -> BTreeMap<Symbol, Vec<String>> {
+pub(crate) fn collect_rule_tags(suite: &CompiledSuite) -> BTreeMap<Symbol, Vec<String>> {
     let mut map: BTreeMap<Symbol, Vec<String>> = BTreeMap::new();
     let mut record = |id: Symbol, tags: &[String]| {
         if tags.is_empty() {

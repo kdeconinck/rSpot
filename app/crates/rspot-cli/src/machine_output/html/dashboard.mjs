@@ -8,6 +8,10 @@ const pageSize = 50;
 let reports = JSON.parse(byId("report-data").textContent);
 let findings = mergeReports(reports);
 let page = 0;
+const selectedLevels = new Set();
+const selectedTools = new Set();
+const selectedTags = new Set();
+const collapsedGroups = new Set();
 
 function element(tag, className = "", value = "") {
   const node = document.createElement(tag);
@@ -51,6 +55,12 @@ function findingCard(item) {
   const fallback = item.tool === "rSpot" ? "Repository" : "No physical location";
   meta.append(element("span", "tool-name", item.tool),
     element("code", "path", item.locations[0] ? locationLabel(item.locations[0]) : fallback));
+  if (item.tags.length) {
+    const tags = element("span", "tags");
+    tags.setAttribute("aria-label", "Tags");
+    for (const tag of item.tags) tags.append(element("span", "tag", tag));
+    meta.append(tags);
+  }
   summary.append(heading, meta);
   card.append(summary);
   const detail = element("div", "finding-detail");
@@ -65,7 +75,7 @@ function findingCard(item) {
   return card;
 }
 
-function renderGroups(groups, start) {
+function renderGroups(groups, start, mode) {
   // Page through the grouped order, repeating a group's heading if its findings span multiple pages.
   const nodes = [];
   let offset = 0;
@@ -76,15 +86,22 @@ function renderGroups(groups, start) {
     if (from >= to) continue;
     const cards = group.findings.slice(from, to).map(findingCard);
     if (!group.label) nodes.push(...cards);
-    else nodes.push(findingGroup(group, cards));
+    else nodes.push(findingGroup(group, cards, mode));
   }
   byId("findings").replaceChildren(...nodes);
 }
 
-function findingGroup(group, cards) {
-  const section = element("section", "finding-group");
+function findingGroup(group, cards, mode) {
+  const key = `${mode}:${group.label}`;
+  const section = element("details", "finding-group");
+  section.open = !collapsedGroups.has(key);
   section.setAttribute("aria-label", group.label);
-  const heading = element("div", "group-heading");
+  section.addEventListener("toggle", () => {
+    if (!section.isConnected) return;
+    if (section.open) collapsedGroups.delete(key);
+    else collapsedGroups.add(key);
+  });
+  const heading = element("summary", "group-heading");
   const count = group.findings.length;
   heading.append(element("h3", "", group.label),
     element("span", "muted", `${count} finding${count === 1 ? "" : "s"}`));
@@ -92,14 +109,38 @@ function findingGroup(group, cards) {
   return section;
 }
 
+function renderFacetOptions(containerId, items, selected, groupId = "") {
+  const container = byId(containerId);
+  if (groupId) byId(groupId).hidden = items.length === 0;
+  const options = items.map(item => {
+    const label = element("label", "facet-option");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = item.value;
+    checkbox.checked = selected.has(item.value);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selected.add(item.value);
+      else selected.delete(item.value);
+      page = 0;
+      renderFindings();
+    });
+    const name = element("span", `facet-label ${item.label ? item.value : ""}`.trim(), item.label ?? item.value);
+    const count = element("span", "facet-count", String(item.count));
+    label.append(checkbox, name, count);
+    return label;
+  });
+  container.replaceChildren(...options);
+}
+
 function renderFindings() {
-  const selected = filterFindings(findings,
-    { query: byId("query").value, level: byId("level").value, tool: byId("tool").value });
+  const selected = filterFindings(findings, { query: byId("query").value,
+    levels: selectedLevels, tools: selectedTools, tags: selectedTags });
   const pages = Math.max(1, Math.ceil(selected.length / pageSize));
   page = Math.min(page, pages - 1);
   const start = page * pageSize;
   byId("shown").textContent = `${selected.length} of ${findings.length}`;
-  renderGroups(groupFindings(selected, byId("group").value), start);
+  const mode = byId("group").value;
+  renderGroups(groupFindings(selected, mode), start, mode);
   if (!selected.length) {
     byId("findings").append(element("p", "empty",
       findings.length ? "No findings match these filters." : "All clear. No findings in this report collection."));
@@ -118,16 +159,10 @@ function renderCollection() {
       element("span", "report-count", `${readSarif(report.sarif, report.name).length} results`));
     return entry;
   }));
-  const current = byId("tool").value;
-  const all = element("option", "", "All tools");
-  all.value = "";
-  const tools = [...new Set(findings.map(item => item.tool))].sort().map(tool => {
-    const option = element("option", "", tool);
-    option.value = tool;
-    return option;
-  });
-  byId("tool").replaceChildren(all, ...tools);
-  byId("tool").value = current;
+  const facets = facetCounts(findings);
+  renderFacetOptions("level-filters", facets.levels, selectedLevels);
+  renderFacetOptions("tool-filters", facets.tools, selectedTools, "tool-group");
+  renderFacetOptions("tag-filters", facets.tags, selectedTags, "tag-group");
   renderFindings();
 }
 
@@ -183,11 +218,15 @@ function toggleTheme() {
   byId("theme").setAttribute("aria-label", `Switch to ${dark ? "light" : "dark"} theme`);
 }
 
-for (const id of ["query", "level", "tool", "group"]) {
+for (const id of ["query", "group"]) {
   byId(id).addEventListener("input", () => { page = 0; renderFindings(); });
 }
 byId("clear").addEventListener("click", () => {
-  for (const id of ["query", "level", "tool"]) byId(id).value = "";
+  byId("query").value = "";
+  for (const selected of [selectedLevels, selectedTools, selectedTags]) selected.clear();
+  for (const checkbox of document.querySelectorAll(".facet-option input[type='checkbox']")) {
+    checkbox.checked = false;
+  }
   page = 0;
   renderFindings();
 });

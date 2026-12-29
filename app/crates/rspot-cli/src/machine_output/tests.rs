@@ -3,7 +3,9 @@
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
 //! Public report API coverage, including schema snapshots and string escaping.
-use rspot_core::{Diagnostic, Interner, Severity, SourceTable, Span};
+use std::collections::BTreeMap;
+
+use rspot_core::{Diagnostic, Interner, Severity, SourceTable, Span, Symbol};
 
 use super::{OutputFormat, ReportOptions, format_github, format_html, format_json, format_sarif};
 
@@ -151,6 +153,70 @@ fn format_sarif_no_findings_matches_empty_snapshot() {
 }
 
 #[test]
+fn format_sarif_rule_tags_emits_driver_rules_sorted_by_id() {
+    // Arrange.
+    let (diagnostics, sources, interner) = reports();
+    let rule_tags = BTreeMap::from([
+        (diagnostics[0].rule_id, vec!["style".into(), "ci".into()]),
+        (diagnostics[1].rule_id, vec!["security".into()]),
+    ]);
+    let options = ReportOptions {
+        show_snippets: false,
+        rule_tags: Some(&rule_tags),
+    };
+
+    // Act.
+    let output = format_sarif(&diagnostics, &sources, &interner, options);
+
+    // Assert.
+    let err_pos = output.find(r#""id": "ERR""#).unwrap();
+    let warn_pos = output.find(r#""id": "WARN""#).unwrap();
+    assert!(
+        err_pos < warn_pos
+            && output.contains(concat!(
+                "          \"rules\": [\n",
+                "            {\n",
+                "              \"id\": \"ERR\",\n",
+                "              \"properties\": {\n",
+                "                \"tags\": [\n",
+                "                  \"security\"\n",
+                "                ]\n",
+                "              }\n",
+                "            },\n",
+                "            {\n",
+                "              \"id\": \"WARN\",\n",
+                "              \"properties\": {\n",
+                "                \"tags\": [\n",
+                "                  \"style\",\n",
+                "                  \"ci\"\n",
+                "                ]\n",
+                "              }\n",
+                "            }\n",
+                "          ]"
+            ))
+            && !output.contains(r#""id": "INFO""#)
+    );
+}
+
+#[test]
+fn format_sarif_rule_tags_excludes_unreported_rules() {
+    // Arrange.
+    let (diagnostics, sources, mut interner) = reports();
+    let unused: Symbol = interner.intern("UNUSED");
+    let rule_tags = BTreeMap::from([(unused, vec!["security".into()])]);
+    let options = ReportOptions {
+        show_snippets: false,
+        rule_tags: Some(&rule_tags),
+    };
+
+    // Act.
+    let output = format_sarif(&diagnostics[..1], &sources, &interner, options);
+
+    // Assert.
+    assert!(!output.contains(r#""rules""#) && !output.contains("UNUSED"));
+}
+
+#[test]
 fn format_html_findings_embeds_report_and_offline_assets() {
     // Arrange.
     let (diagnostics, sources, interner) = reports();
@@ -201,6 +267,29 @@ fn format_html_no_findings_embeds_empty_results() {
 
     // Assert.
     assert!(output.contains(&format_sarif(&[], &sources, &interner, ReportOptions::default())));
+}
+
+#[test]
+fn format_html_rule_tags_escapes_hostile_tag_names() {
+    // Arrange.
+    let (diagnostics, sources, interner) = reports();
+    let rule_tags = BTreeMap::from([(
+        diagnostics[0].rule_id,
+        vec!["</script><img src=x onerror=alert(1)>".into()],
+    )]);
+    let options = ReportOptions {
+        show_snippets: false,
+        rule_tags: Some(&rule_tags),
+    };
+
+    // Act.
+    let output = format_html(&diagnostics[..1], &sources, &interner, options);
+
+    // Assert.
+    assert!(
+        output.contains(r"\u003c/script\u003e\u003cimg src=x onerror=alert(1)\u003e")
+            && !output.contains("<img src=x")
+    );
 }
 
 #[test]

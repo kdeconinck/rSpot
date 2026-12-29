@@ -13,18 +13,22 @@ mod snippet_tests;
 #[cfg(test)]
 mod tests;
 
-use rspot_core::{Diagnostic, Interner, Severity, SourceTable};
+use std::collections::BTreeMap;
+
+use rspot_core::{Diagnostic, Interner, Severity, SourceTable, Symbol};
 
 pub use github::format_github;
 pub use html::format_html;
 use json::{array, object, string};
 pub use sarif::format_sarif;
 
-/// Optional source content included in analysis reports.
+/// Optional source content and rule metadata included in analysis reports.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct ReportOptions {
+pub struct ReportOptions<'a> {
     /// Includes matched source text and nearby lines in SARIF and HTML reports.
     pub show_snippets: bool,
+    /// Optional rule-tag lookup keyed by interned rule identifier for SARIF and HTML reports.
+    pub rule_tags: Option<&'a BTreeMap<Symbol, Vec<String>>>,
 }
 
 /// Supported analysis report formats.

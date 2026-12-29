@@ -97,14 +97,28 @@ test("open_report_without_embedded_source_keeps_location_without_preview", async
   assert.equal(await page.locator(".source-snippet").count(), 0);
 });
 
-test("open_dashboard_default_displays_ungrouped_findings", async t => {
+test("open_dashboard_default_groups_by_diagnostic", async t => {
   // Arrange.
   const page = await openPage(t);
   // Act.
   const group = await page.locator("#group").inputValue();
   // Assert.
   assert.deepEqual([group, await page.locator(".finding-group").count(), await page.locator(".finding").count()],
-    ["", 0, 3]);
+    ["diagnostic", 2, 3]);
+});
+
+test("toggle_finding_group_collapses_and_expands_findings", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  const group = page.locator(".finding-group").first();
+  const card = group.locator(".finding").first();
+  // Act.
+  await group.locator(".group-heading").click();
+  const collapsedVisible = await card.isVisible();
+  await group.locator(".group-heading").click();
+  const expandedVisible = await card.isVisible();
+  // Assert.
+  assert.deepEqual([collapsedVisible, expandedVisible], [false, true]);
 });
 
 test("group_diagnostic_collects_findings_under_rule_headings", async t => {
@@ -182,14 +196,16 @@ test("filter_severity_and_query_resets_to_all_findings", async t => {
   // Arrange.
   const page = await openPage(t);
   // Act.
-  await page.locator("#level").selectOption("error");
+  await page.locator('#level-filters input[value="error"]').check();
   const errorCount = await page.locator(".finding").count();
+  await page.locator('#level-filters input[value="warning"]').check();
+  const combinedCount = await page.locator(".finding").count();
   await page.locator("#query").fill("missing text");
   const empty = await page.locator(".empty").textContent();
   await page.locator("#clear").click();
   // Assert.
-  assert.deepEqual([errorCount, empty, await page.locator(".finding").count()],
-    [1, "No findings match these filters.", 3]);
+  assert.deepEqual([errorCount, combinedCount, empty, await page.locator(".finding").count()],
+    [1, 3, "No findings match these filters.", 3]);
 });
 
 test("filter_grouped_findings_updates_counts_and_keeps_grouping", async t => {
@@ -197,7 +213,7 @@ test("filter_grouped_findings_updates_counts_and_keeps_grouping", async t => {
   const page = await openPage(t);
   await page.locator("#group").selectOption("diagnostic");
   // Act.
-  await page.locator("#level").selectOption("warning");
+  await page.locator('#level-filters input[value="warning"]').check();
   const filtered = await page.locator(".group-heading").allTextContents();
   await page.locator("#clear").click();
   // Assert.
@@ -313,6 +329,44 @@ test("open_mobile_source_preview_scrolls_long_lines_inside_dashboard", async t =
     [node.scrollWidth > node.clientWidth, document.documentElement.scrollWidth <= innerWidth]);
   // Assert.
   assert.deepEqual(layout, [true, true]);
+});
+
+test("import_tagged_report_renders_tags_and_filters_by_tag", async t => {
+  // Arrange.
+  const page = await openPage(t);
+  const hostile = "<img src=x>";
+  const sarif = {
+    version: "2.1.0",
+    runs: [{
+      tool: {
+        driver: {
+          name: "Tag scanner",
+          rules: [
+            { id: "SEC", properties: { tags: ["security", hostile] } },
+            { id: "STY", properties: { tags: ["style"] } },
+          ],
+        },
+      },
+      results: [
+        { ruleId: "SEC", level: "error", message: { text: "Security finding" } },
+        { ruleId: "STY", level: "warning", message: { text: "Style finding" } },
+      ],
+    }],
+  };
+  await page.locator("#sarif-files").setInputFiles(sarifFile(sarif, "tagged.sarif"));
+  await page.locator("#status").filter({ hasText: "Imported 1 report" }).waitFor();
+  // Act.
+  await page.locator('#tag-filters input[value="security"]').check();
+  const visible = await page.locator(".finding").count();
+  const tags = await page.locator(".finding .tag").allTextContents();
+  await page.locator('#tag-filters input[value="style"]').check();
+  const bothVisible = await page.locator(".finding").count();
+  await page.locator("#clear").click();
+  // Assert.
+  assert.deepEqual(
+    [visible, bothVisible, tags, await page.locator("img").count(), await page.locator(".finding").count()],
+    [1, 2, ["security", hostile], 0, 5],
+  );
 });
 
 test("toggle_theme_switches_dashboard_palette", async t => {

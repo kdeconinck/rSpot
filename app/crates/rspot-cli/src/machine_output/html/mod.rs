@@ -16,7 +16,7 @@ pub fn format_html(
     diagnostics: &[Diagnostic],
     sources: &SourceTable,
     interner: &Interner,
-    options: ReportOptions,
+    options: ReportOptions<'_>,
 ) -> String {
     let sarif = format_sarif(diagnostics, sources, interner, options);
     let data = format!(r#"[{{"name":"rSpot analysis","sarif":{sarif}}}]"#);

@@ -5,9 +5,10 @@
 //! SARIF 2.1.0 results with Unicode columns and URI-encoded source-relative paths.
 mod context;
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use rspot_core::{Diagnostic, Interner, SourceTable};
+use rspot_core::{Diagnostic, Interner, SourceTable, Symbol};
 
 use super::json::{array, object, string};
 use super::{ReportOptions, level};
@@ -18,9 +19,14 @@ pub fn format_sarif(
     diagnostics: &[Diagnostic],
     sources: &SourceTable,
     interner: &Interner,
-    options: ReportOptions,
+    options: ReportOptions<'_>,
 ) -> String {
-    let driver = object(&[("name", string("rSpot")), ("version", string(rspot_core::version()))]);
+    let mut driver_fields = vec![("name", string("rSpot")), ("version", string(rspot_core::version()))];
+    let rules = rule_descriptors(diagnostics, interner, options.rule_tags);
+    if !rules.is_empty() {
+        driver_fields.push(("rules", array(rules.into_iter())));
+    }
+    let driver = object(&driver_fields);
     let run = object(&[
         ("tool", object(&[("driver", driver)])),
         ("columnKind", string("unicodeCodePoints")),
@@ -36,7 +42,39 @@ pub fn format_sarif(
     ])
 }
 
-fn result(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner, options: ReportOptions) -> String {
+fn rule_descriptors(
+    diagnostics: &[Diagnostic],
+    interner: &Interner,
+    rule_tags: Option<&BTreeMap<Symbol, Vec<String>>>,
+) -> Vec<String> {
+    let Some(rule_tags) = rule_tags else {
+        return Vec::new();
+    };
+    let mut tagged: BTreeMap<&str, &[String]> = BTreeMap::new();
+    for diagnostic in diagnostics {
+        if let Some(tags) = rule_tags.get(&diagnostic.rule_id)
+            && !tags.is_empty()
+        {
+            tagged
+                .entry(interner.resolve(diagnostic.rule_id))
+                .or_insert(tags.as_slice());
+        }
+    }
+    tagged
+        .into_iter()
+        .map(|(id, tags)| {
+            object(&[
+                ("id", string(id)),
+                (
+                    "properties",
+                    object(&[("tags", array(tags.iter().map(|t| string(t))))]),
+                ),
+            ])
+        })
+        .collect()
+}
+
+fn result(diagnostic: &Diagnostic, sources: &SourceTable, interner: &Interner, options: ReportOptions<'_>) -> String {
     let mut fields = vec![
         ("ruleId", string(interner.resolve(diagnostic.rule_id))),
         ("level", string(level(diagnostic.severity))),

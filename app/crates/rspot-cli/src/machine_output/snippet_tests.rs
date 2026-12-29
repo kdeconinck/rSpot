@@ -23,7 +23,15 @@ fn fixture(text: &str, span: Span) -> (Vec<Diagnostic>, SourceTable, Interner) {
 
 fn sarif(text: &str, span: Span) -> String {
     let (diagnostics, sources, interner) = fixture(text, span);
-    format_sarif(&diagnostics, &sources, &interner, ReportOptions { show_snippets: true })
+    format_sarif(
+        &diagnostics,
+        &sources,
+        &interner,
+        ReportOptions {
+            show_snippets: true,
+            ..Default::default()
+        },
+    )
 }
 
 #[test]
@@ -97,7 +105,15 @@ fn format_html_snippets_enabled_escapes_embedded_source_markup() {
     let text = "</script><img src=x onerror=alert(1)>";
     let (diagnostics, sources, interner) = fixture(text, Span::new(0, text.len() as u32));
     // Act.
-    let report = format_html(&diagnostics, &sources, &interner, ReportOptions { show_snippets: true });
+    let report = format_html(
+        &diagnostics,
+        &sources,
+        &interner,
+        ReportOptions {
+            show_snippets: true,
+            ..Default::default()
+        },
+    );
     // Assert.
     assert!(report.contains(r"\u003c/script\u003e\u003cimg") && !report.contains("<img src=x"));
 }

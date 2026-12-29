@@ -64,6 +64,13 @@ function messageText(result, rule, driver) {
   return message;
 }
 
+function findingTags(rule, result) {
+  const values = [rule.properties?.tags, result.properties?.tags]
+    .flatMap(list => Array.isArray(list) ? list : [])
+    .filter(value => typeof value === "string" && value.trim().length > 0);
+  return [...new Set(values)];
+}
+
 function finding(result, run, name) {
   if (!record(result)) throw new Error("A run contains an invalid result.");
   const driver = run.tool.driver;
@@ -76,7 +83,7 @@ function finding(result, run, name) {
   if (level === "none") level = "note";
   return { tool: driver.name, rule: ruleId || text(rule.id, "Unspecified rule"), level,
     message: messageText(result, rule, driver), why: text(result.properties?.why),
-    locations: resultLocations(result, run), reports: [name] };
+    tags: findingTags(rule, result), locations: resultLocations(result, run), reports: [name] };
 }
 
 /** Reads SARIF 2.1.0 runs, retaining tool identity and all physical result locations. */
@@ -106,6 +113,7 @@ function identity(item) {
 
 function mergeFinding(previous, incoming) {
   previous.reports = [...new Set([...previous.reports, ...incoming.reports])];
+  previous.tags = [...new Set([...previous.tags, ...incoming.tags])];
   previous.locations = previous.locations.map((location, index) => {
     const snippet = incoming.locations[index].snippet;
     return snippet && (!location.snippet || snippet.text.length > location.snippet.text.length)
@@ -143,12 +151,46 @@ export function summarize(findings) {
   return counts;
 }
 
-/** Filters findings by literal text, severity, and tool without mutating report data. */
-export function filterFindings(findings, { query = "", level = "", tool = "" } = {}) {
+function selectionSet(values) {
+  return new Set(values instanceof Set ? values : values ?? []);
+}
+
+/** Filters findings by literal text, severities, tools, and tags without mutating report data. */
+export function filterFindings(findings, { query = "", levels = [], tools = [], tags = [] } = {}) {
   const search = query.trim().toLocaleLowerCase();
-  return findings.filter(item => (!level || item.level === level) && (!tool || item.tool === tool)
-    && [item.rule, item.message, item.why, item.tool, ...item.locations.map(location => location.path),
-      ...item.reports].join("\n").toLocaleLowerCase().includes(search));
+  const selectedLevels = selectionSet(levels);
+  const selectedTools = selectionSet(tools);
+  const selectedTags = selectionSet(tags);
+  return findings.filter(item =>
+    (!selectedLevels.size || selectedLevels.has(item.level))
+    && (!selectedTools.size || selectedTools.has(item.tool))
+    && (!selectedTags.size || item.tags.some(tag => selectedTags.has(tag)))
+    && [item.rule, item.message, item.why, item.tool, ...item.tags,
+      ...item.locations.map(location => location.path), ...item.reports].join("\n").toLocaleLowerCase()
+      .includes(search));
+}
+
+/** Returns sorted facet values paired with their finding counts across the full collection. */
+export function facetCounts(findings) {
+  const levels = { error: 0, warning: 0, note: 0 };
+  const tools = new Map();
+  const tags = new Map();
+  for (const item of findings) {
+    levels[item.level]++;
+    tools.set(item.tool, (tools.get(item.tool) ?? 0) + 1);
+    for (const tag of item.tags) tags.set(tag, (tags.get(tag) ?? 0) + 1);
+  }
+  const sorted = map => [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([value, count]) => ({ value, count }));
+  return {
+    levels: [
+      { value: "error", label: "Errors", count: levels.error },
+      { value: "warning", label: "Warnings", count: levels.warning },
+      { value: "note", label: "Notes", count: levels.note },
+    ],
+    tools: sorted(tools),
+    tags: sorted(tags),
+  };
 }
 
 /** Groups filtered findings by tool/rule or primary file, retaining their order inside each group. */

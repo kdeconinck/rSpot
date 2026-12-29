@@ -5,7 +5,7 @@
 /** Public dashboard data behavior without a browser or external dependencies. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterFindings, groupFindings, mergeReports, readSarif, serializeReports, summarize }
+import { facetCounts, filterFindings, groupFindings, mergeReports, readSarif, serializeReports, summarize }
   from "../src/machine_output/html/model.mjs";
 import { snippetLines } from "../src/machine_output/html/snippets.mjs";
 
@@ -53,6 +53,26 @@ test("read_sarif_rule_index_resolves_rule_id_and_default_severity", () => {
   const [finding] = readSarif(sarif, "import.sarif");
   // Assert.
   assert.deepEqual([finding.rule, finding.level], ["RULE", "note"]);
+});
+
+test("read_sarif_rule_tags_reads_driver_rule_properties", () => {
+  // Arrange.
+  const sarif = report([result({ ruleId: "NO_EVAL" })]);
+  sarif.runs[0].tool.driver.rules = [{ id: "NO_EVAL", properties: { tags: ["security", "ci"] } }];
+  // Act.
+  const [finding] = readSarif(sarif, "import.sarif");
+  // Assert.
+  assert.deepEqual(finding.tags, ["security", "ci"]);
+});
+
+test("read_sarif_result_tags_merges_and_deduplicates_non_empty_strings", () => {
+  // Arrange.
+  const sarif = report([result({ ruleId: "NO_EVAL", properties: { tags: ["ci", " ", 42, "audit"] } })]);
+  sarif.runs[0].tool.driver.rules = [{ id: "NO_EVAL", properties: { tags: ["security", "ci"] } }];
+  // Act.
+  const [finding] = readSarif(sarif, "import.sarif");
+  // Assert.
+  assert.deepEqual(finding.tags, ["security", "ci", "audit"]);
 });
 
 test("read_sarif_artifact_index_resolves_base_uri", () => {
@@ -181,6 +201,17 @@ for (const [scenario, sourceFirst] of [["source_first", true], ["source_last", f
   });
 }
 
+test("merge_reports_duplicate_result_merges_tags_without_adding_finding", () => {
+  // Arrange.
+  const plain = { name: "plain", sarif: report() };
+  const tagged = { name: "tagged", sarif: report() };
+  tagged.sarif.runs[0].tool.driver.rules = [{ id: "NO_TODO", properties: { tags: ["security", "ci"] } }];
+  // Act.
+  const findings = mergeReports([plain, tagged]);
+  // Assert.
+  assert.deepEqual([findings.length, findings[0].tags], [1, ["security", "ci"]]);
+});
+
 test("summarize_mixed_severities_counts_unique_paths", () => {
   // Arrange.
   const findings = readSarif(report([result(), result({ level: "warning" }), result({ level: "none" })]), "one");
@@ -194,9 +225,90 @@ test("filter_findings_combined_filters_matches_literal_text", () => {
   // Arrange.
   const findings = readSarif(report([result(), result({ level: "note" })]), "one");
   // Act.
-  const selected = filterFindings(findings, { query: "A #É", level: "error", tool: "rSpot" });
+  const selected = filterFindings(findings, { query: "A #É", levels: ["error"], tools: ["rSpot"] });
   // Assert.
   assert.deepEqual(selected, [findings[0]]);
+});
+
+test("filter_findings_multiple_levels_tools_and_tags_matches_union_within_facets", () => {
+  // Arrange.
+  const rspot = report([
+    result({ ruleId: "SEC_ERR", level: "error" }),
+    result({ ruleId: "STYLE_WARN", level: "warning" }),
+    result({ ruleId: "INFO_NOTE", level: "note" }),
+  ]);
+  rspot.runs[0].tool.driver.rules = [
+    { id: "SEC_ERR", properties: { tags: ["security"] } },
+    { id: "STYLE_WARN", properties: { tags: ["style"] } },
+    { id: "INFO_NOTE", properties: { tags: ["ci"] } },
+  ];
+  const other = report([result({ ruleId: "OTHER_ERR", level: "error" })], "Other");
+  other.runs[0].tool.driver.rules = [{ id: "OTHER_ERR", properties: { tags: ["security"] } }];
+  const findings = [...readSarif(rspot, "one"), ...readSarif(other, "two")];
+  // Act.
+  const selected = filterFindings(findings, {
+    levels: ["error", "warning"],
+    tools: ["rSpot", "Other"],
+    tags: ["security", "style"],
+  });
+  // Assert.
+  assert.deepEqual(selected.map(item => item.rule), ["SEC_ERR", "STYLE_WARN", "OTHER_ERR"]);
+});
+
+test("filter_findings_tag_filter_matches_selected_tag", () => {
+  // Arrange.
+  const sarif = report([
+    result({ ruleId: "SEC" }),
+    result({ ruleId: "STYLE" }),
+  ]);
+  sarif.runs[0].tool.driver.rules = [
+    { id: "SEC", properties: { tags: ["security"] } },
+    { id: "STYLE", properties: { tags: ["style"] } },
+  ];
+  const findings = readSarif(sarif, "one");
+  // Act.
+  const selected = filterFindings(findings, { tags: ["security"] });
+  // Assert.
+  assert.deepEqual(selected.map(item => item.rule), ["SEC"]);
+});
+
+test("facet_counts_mixed_findings_returns_sorted_counts_per_facet", () => {
+  // Arrange.
+  const sarif = report([
+    result({ ruleId: "A", level: "error" }),
+    result({ ruleId: "B", level: "warning" }),
+  ]);
+  sarif.runs[0].tool.driver.rules = [
+    { id: "A", properties: { tags: ["security", "ci"] } },
+    { id: "B", properties: { tags: ["ci"] } },
+  ];
+  const findings = readSarif(sarif, "one");
+  // Act.
+  const facets = facetCounts(findings);
+  // Assert.
+  assert.deepEqual(facets, {
+    levels: [
+      { value: "error", label: "Errors", count: 1 },
+      { value: "warning", label: "Warnings", count: 1 },
+      { value: "note", label: "Notes", count: 0 },
+    ],
+    tools: [{ value: "rSpot", count: 2 }],
+    tags: [{ value: "ci", count: 2 }, { value: "security", count: 1 }],
+  });
+});
+
+test("filter_findings_query_matches_tag_text", () => {
+  // Arrange.
+  const sarif = report([result({ ruleId: "SEC" }), result({ ruleId: "STYLE" })]);
+  sarif.runs[0].tool.driver.rules = [
+    { id: "SEC", properties: { tags: ["security"] } },
+    { id: "STYLE", properties: { tags: ["style"] } },
+  ];
+  const findings = readSarif(sarif, "one");
+  // Act.
+  const selected = filterFindings(findings, { query: "SECUR" });
+  // Assert.
+  assert.deepEqual(selected.map(item => item.rule), ["SEC"]);
 });
 
 test("group_findings_no_grouping_retains_finding_order", () => {

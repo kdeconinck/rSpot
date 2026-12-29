@@ -625,6 +625,35 @@ fn analyze_snippet_reports_disabled_omits_source_content() {
 }
 
 #[test]
+fn analyze_sarif_and_html_tagged_rules_emit_rule_descriptor_tags() {
+    // Arrange.
+    let ws = TempWorkspace::new("tagged_reports");
+    ws.write(
+        "rules.rspot",
+        r#"source txt from "*.txt" {
+  error NO_EVAL forbid "eval" message "Avoid eval." tags "security", "ci"
+}"#,
+    );
+    ws.write("a.txt", "eval");
+    let formats = ["sarif", "html"];
+
+    // Act.
+    let reports = formats.map(|format| {
+        let output = ws.run_analyze_with_flags("rules.rspot", &["--format", format]);
+        String::from_utf8(output.stdout).unwrap()
+    });
+
+    // Assert.
+    assert!(reports.iter().all(|report| {
+        report.contains(r#""rules""#)
+            && report.contains(r#""id": "NO_EVAL""#)
+            && report.contains(r#""tags""#)
+            && report.contains(r#""security""#)
+            && report.contains(r#""ci""#)
+    }));
+}
+
+#[test]
 fn analyze_machine_formats_clean_file_matches_empty_snapshots() {
     // Arrange.
     let ws = report_workspace("clean_report", "clean");
