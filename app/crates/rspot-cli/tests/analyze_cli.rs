@@ -1288,3 +1288,135 @@ source S from "**/*.cs" {
         output.status.code() == Some(0) && stdout.contains("0 error(s), 1 warning(s), 0 info") && stdout.contains("R")
     );
 }
+
+#[test]
+fn analyze_resolve_path_joins_parent_reference_and_root_file_to_target() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_resolve_path_join");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Files from "**/*.t" {
+  fact File match "module" name:ident
+  fact Ref match "source" "=" path:str {
+    target = path.unquote().resolvePath(file.dir)
+  }
+}
+
+derive Links.Resolved from Files.Ref
+  left join Files.File as target_file on (target == file.path)
+
+error MISSING_MODULE
+  for each r in Links.Resolved
+  where !r.target_file.matched
+  message "Missing module '{r.target}' referenced from '{r.file.path}'."
+"#,
+    );
+    ws.write("x/mods/m.t", "module m\n");
+    ws.write("x/y/app.t", "source = \"../mods/m.t\"\n");
+    ws.write("root.t", "source = \"./x/mods/m.t\"\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(output.status.code() == Some(0) && stdout.contains("0 error(s), 0 warning(s), 0 info"));
+}
+
+#[test]
+fn analyze_resolve_path_flags_missing_and_escaping_targets() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_resolve_path_missing");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Files from "**/*.t" {
+  fact File match "module" name:ident
+  fact Ref match "source" "=" path:str {
+    target = path.unquote().resolvePath(file.dir)
+  }
+}
+
+derive Links.Resolved from Files.Ref
+  left join Files.File as target_file on (target == file.path)
+
+error MISSING_MODULE
+  for each r in Links.Resolved
+  where !r.target_file.matched
+  message "Missing '{r.target}'."
+"#,
+    );
+    ws.write("m.t", "module root_m\n");
+    ws.write(
+        "x/y/app.t",
+        "source = \"../mods/missing.t\"\nsource = \"../../../m.t\"\n",
+    );
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(1)
+            && stdout.contains("2 error(s), 0 warning(s), 0 info")
+            && stdout.contains("Missing 'x/mods/missing.t'.")
+            && stdout.contains("Missing '../m.t'.")
+    );
+}
+
+#[test]
+fn analyze_resolve_path_in_where_clause_accepts_base_expression() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_resolve_path_where");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Files from "**/*.t" {
+  fact Ref match "source" "=" path:str
+  warn EXTERNAL_REF
+    for each r in Ref
+    where r.path.unquote().resolvePath(r.file.dir).startsWith("../")
+    message "Reference '{r.path.unquote()}' escapes root."
+}
+"#,
+    );
+    ws.write("x/app.t", "source = \"../ok.t\"\nsource = \"../../escape.t\"\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    // Assert.
+    assert!(
+        output.status.code() == Some(0)
+            && stdout.contains("0 error(s), 1 warning(s), 0 info")
+            && stdout.contains("Reference '../../escape.t' escapes root.")
+    );
+}
+
+#[test]
+fn analyze_resolve_path_in_template_rejects_non_literal_base_arg() {
+    // Arrange.
+    let ws = TempWorkspace::new("cli_resolve_path_template_err");
+    ws.write(
+        "rules.rspot",
+        r#"
+source Files from "**/*.t" {
+  fact Ref match "source" "=" path:str
+  warn R
+    for each r in Ref
+    message "{r.path.resolvePath(r.file.dir)}"
+}
+"#,
+    );
+    ws.write("app.t", "source = \"a.t\"\n");
+
+    // Act.
+    let output = ws.run_analyze_with_flags("rules.rspot", &["--no-cache"]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+
+    // Assert.
+    assert!(output.status.code() == Some(1) && stderr.contains("must be a quoted string or an integer"));
+}

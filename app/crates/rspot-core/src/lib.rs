@@ -11,6 +11,7 @@ mod glob;
 mod interner;
 mod lexer;
 mod line_map;
+mod path;
 mod plan;
 mod source;
 mod span;
@@ -41,6 +42,7 @@ pub use lexer::{
     lex_literals_with_comments, lex_literals_with_skipped, split_top_level,
 };
 pub use line_map::{LineCol, LineMap};
+pub use path::resolve_path;
 pub use plan::{
     CommentSpec, CompiledDefinition, ComputedField, CrossEvalPlan, CrossEvalStep, CrossFactCtx, CrossFactQuery,
     DerivedKeyPair, DerivedRule, ErrorOrigin, EvalCtx, FactDef, FactRule, ForbidRule, GroupCountRef, GroupRule,

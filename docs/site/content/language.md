@@ -449,10 +449,17 @@ Precedence (highest to lowest):
 | `.length()` | Returns the number of characters (not bytes), as an integer. |
 | `.replace("from", "to")` | Replaces every `"from"` with `"to"`; `"from"` must not be empty. |
 | `.matches("pattern")` | Returns `true` if the whole text matches; `*` is any characters (including `/`), `?` one. |
+| `.resolvePath(base)` | Resolves a relative path against `base` using `/` (no filesystem access). |
 
 For a capture such as `ref:(ident ("." ident)*)`, `ref.compact()` removes spacing around dots before comparisons.
 `ref.first(".")`, `ref.last(".")`, `ref.part(".", 1)`, and `ref.parts(".")` expose its segments. Integer literals
 may be negative (`-1`). Separators must not be empty.
+
+`.resolvePath(base)` treats `\` as `/`, collapses `.`, `..`, and repeated separators, preserves case, and keeps
+leading `..` when a relative path escapes past the root (so it cannot match an analyzed file by accident).
+Absolute paths (`/x`, `C:\x`, `\\server\share\x`) and URLs (`https://...`) ignore `base` and never become relative.
+`base` accepts any expression (such as `file.dir`) in computed fields and `where`; message templates still accept
+only literal arguments.
 
 
 ### `message` & `why` Templates

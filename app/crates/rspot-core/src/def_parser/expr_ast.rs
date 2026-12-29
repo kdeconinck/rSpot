@@ -72,6 +72,9 @@ pub enum StringMethod {
 
     /// Returns the separator-delimited part at an index (negative counts from the end, empty if out of range).
     Part,
+
+    /// Resolves a relative path against a base directory using forward slashes without filesystem access.
+    ResolvePath,
 }
 
 impl StringMethod {
@@ -92,6 +95,7 @@ impl StringMethod {
             "length" => Some((Self::Length, 0)),
             "replace" => Some((Self::Replace, 2)),
             "matches" => Some((Self::Matches, 1)),
+            "resolvePath" => Some((Self::ResolvePath, 1)),
             _ => None,
         }
     }
@@ -113,6 +117,7 @@ impl StringMethod {
             Self::Length => "length",
             Self::Replace => "replace",
             Self::Matches => "matches",
+            Self::ResolvePath => "resolvePath",
         }
     }
 }

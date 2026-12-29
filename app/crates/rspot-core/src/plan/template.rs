@@ -292,9 +292,28 @@ fn read_placeholder(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, span: 
     ))
 }
 
-/// Splits on `.` characters that are not inside a double-quoted argument.
+/// Splits on `.` characters outside double-quoted arguments and parenthesized call arguments.
 fn split_outside_quotes(raw: &str) -> Vec<&str> {
-    split_outside_quotes_on(raw, '.')
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    let mut paren_depth = 0usize;
+
+    for (idx, ch) in raw.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            '(' if !quoted => paren_depth += 1,
+            ')' if !quoted => paren_depth = paren_depth.saturating_sub(1),
+            '.' if !quoted && paren_depth == 0 => {
+                parts.push(&raw[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+
+    parts.push(&raw[start..]);
+    parts
 }
 
 fn split_outside_quotes_on(raw: &str, separator: char) -> Vec<&str> {

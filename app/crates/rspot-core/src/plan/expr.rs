@@ -11,7 +11,7 @@ use crate::lexer::strip_outer_delimiters;
 use crate::split_top_level;
 use crate::{
     CmpOp, FactInstance, IgnoreRules, JoinRelation, QuantifierKind, Span, StringMethod, lex_literals_ignoring,
-    wildcard_match,
+    resolve_path, wildcard_match,
 };
 
 /// Cross-fact lookup context passed when evaluating `exists`, `count`, or `lookup` expressions.
@@ -563,6 +563,7 @@ pub fn apply_string_method(method: StringMethod, text: &str, args: &[Value]) -> 
         StringMethod::Replace => replace_all(text, str_arg(args, 0, "replace")?, str_arg(args, 1, "replace")?),
         StringMethod::Matches => Ok(Value::Bool(wildcard_match(str_arg(args, 0, "matches")?, text))),
         StringMethod::Part => part_at(text, separator(args, "part")?, int_arg(args, 1, "part")?),
+        StringMethod::ResolvePath => Ok(Value::Str(resolve_path(text, str_arg(args, 0, "resolvePath")?))),
     }
 }
 
