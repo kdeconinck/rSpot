@@ -3,6 +3,14 @@
 Build a policy for a small route language by observing one stage at a time. Every step has a runnable definition,
 a concrete question, and a checkpoint you can verify before moving on.
 
+::: playground Open any stage of the Debugger Lab live
+Start from scratch with **[Starting point ↗](playground/?example=debugger_start)**, or jump straight to
+**[Step 1: Lexing ↗](playground/?example=debugger_step_1)**,
+**[Step 2: Parse tree ↗](playground/?example=debugger_step_2)**,
+**[Step 3: Facts ↗](playground/?example=debugger_step_3)**, or
+**[Step 4: Rules & tests ↗](playground/?example=debugger_step_4)**.
+:::
+
 ## What you will build
 
 Our language declares routes with a verb, a quoted path, and a body. The policy must report public routes and reject
@@ -42,8 +50,10 @@ stage something specific to recognize.
 You are not trying to reach zero unknown bytes. Whitespace and irrelevant text need no complete grammar, but unknown
 non-whitespace text between required adjacent tokens can prevent a match. Inspect the first unexpected span.
 
-> Do not add a catch-all custom token to make the unknown list disappear. It can overlap useful tokens and hide
-> the exact boundary you need to understand.
+::: warning Never add a catch-all custom token
+Do not add a catch-all custom token to make the unknown list disappear. It can overlap useful tokens and hide
+the exact boundary you need to understand.
+:::
 
 ## 2. Make a forbidden pattern visible
 

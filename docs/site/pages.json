@@ -1,98 +1,146 @@
 [
-	{
-		"slug": "",
-		"title": "Introduction",
-		"group": "Start here",
-		"description": "Turn repository conventions into executable policies, in any text language."
-	},
-	{
-		"slug": "installation",
-		"title": "Installation",
-		"group": "Start here",
-		"description": "Download a prebuilt binary, try the CLI with Docker, or build from source."
-	},
-	{
-		"slug": "first-policy",
-		"title": "Your first policy",
-		"group": "Start here",
-		"description": "Go from a text file to a tested policy in a few minutes."
-	},
-	{
-		"slug": "debugger",
-		"title": "The debugger lab",
-		"group": "Learn by building",
-		"description": "Build a route policy one observable step at a time."
-	},
-	{
-		"slug": "application-code",
-		"title": "Policies for application code",
-		"group": "Learn by building",
-		"description": "Check C# conventions without building a compiler."
-	},
-	{
-		"slug": "custom-dsl",
-		"title": "Design checks for a custom DSL",
-		"group": "Learn by building",
-		"description": "Extract policy records and enforce contracts across files."
-	},
-	{
-		"slug": "configuration",
-		"title": "Configuration contracts",
-		"group": "Learn by building",
-		"description": "Find nested configuration risks and missing companion files."
-	},
-	{
-		"slug": "testing",
-		"title": "Test your policies",
-		"group": "How-to guides",
-		"description": "Protect your rules with small, focused inline tests."
-	},
-	{
-		"slug": "rule-suites",
-		"title": "Compose rule suites",
-		"group": "How-to guides",
-		"description": "Split definitions into modules while keeping one entry point."
-	},
-	{
-		"slug": "ci",
-		"title": "Run in CI",
-		"group": "How-to guides",
-		"description": "Choose exit behavior, export reports, and make scans reproducible."
-	},
-	{
-		"slug": "playground-guide",
-		"title": "Use the playground",
-		"group": "How-to guides",
-		"description": "Explore rules and files in the browser, then take them to the CLI."
-	},
-	{
-		"slug": "language",
-		"title": "Policy language",
-		"group": "Reference",
-		"description": "Sources, patterns, facts, expressions, joins, and lexical presets."
-	},
-	{
-		"slug": "cli",
-		"title": "CLI reference",
-		"group": "Reference",
-		"description": "All six commands, their flags, scope, output, and exit codes."
-	},
-	{
-		"slug": "browser-api",
-		"title": "WebAssembly API",
-		"group": "Reference",
-		"description": "Embed the engine with virtual files and no backend service."
-	},
-	{
-		"slug": "troubleshooting",
-		"title": "Troubleshooting",
-		"group": "Reference",
-		"description": "Follow the first missing observation to the smallest useful fix."
-	},
-	{
-		"slug": "commercial",
-		"title": "Commercial use and support",
-		"group": "Project",
-		"description": "Free 30-day commercial evaluation, €10/developer/month annual pricing."
-	}
+  {
+    "slug": "",
+    "title": "Introduction",
+    "group": "Start here",
+    "description": "Turn repository conventions into executable policies, in any text language."
+  },
+  {
+    "slug": "installation",
+    "title": "Installation",
+    "group": "Start here",
+    "description": "Download a prebuilt binary, run with Docker, build from source, or try the browser."
+  },
+  {
+    "slug": "first-policy",
+    "title": "Your first policy",
+    "group": "Start here",
+    "description": "Go from a text file to a tested, enforced policy in five minutes."
+  },
+  {
+    "slug": "tutorial-01-foundation",
+    "title": "1. Suites & sources",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Architect a polyglot policy suite with imports, file sets, sources, and define helpers."
+  },
+  {
+    "slug": "tutorial-02-lexical-surface",
+    "title": "2. Lexical surface",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Configure presets, ignores, doc comments, interpolations, built-ins, and custom tokens."
+  },
+  {
+    "slug": "tutorial-03-patterns-and-fixes",
+    "title": "3. Patterns & auto-fixes",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Write balanced patterns, lookarounds, shared patterns, report spans, and safe fixes."
+  },
+  {
+    "slug": "tutorial-04-expressions-and-helpers",
+    "title": "4. Expressions & helpers",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Master operators, quantifiers, has_comment, format, and all 16 string helper methods."
+  },
+  {
+    "slug": "tutorial-05-facts-and-joins",
+    "title": "5. Facts & joins",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Extract facts, detect duplicates, join across sources, and carve out unless waivers."
+  },
+  {
+    "slug": "tutorial-06-graphs-and-aggregation",
+    "title": "6. Graphs & aggregation",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Group totals, cross-fact lookups, resolve, derive joins, transitive reachability, and union."
+  },
+  {
+    "slug": "tutorial-07-testing-and-debugging",
+    "title": "7. Testing & debugging",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Protect every rule with inline tests, multi-file fixtures, debugger stages, and the playground."
+  },
+  {
+    "slug": "tutorial-08-ci-and-governance",
+    "title": "8. Governance & CI",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Roll out safely with suppressions, tags, baselines, 5 report formats, GitHub Actions, and WASM."
+  },
+  {
+    "slug": "debugger",
+    "title": "The debugger lab",
+    "group": "Learn by scenario",
+    "description": "Build a route policy one observable stage at a time."
+  },
+  {
+    "slug": "application-code",
+    "title": "Policies for C#",
+    "group": "Learn by scenario",
+    "description": "Check C# conventions and chained API registrations without a compiler."
+  },
+  {
+    "slug": "custom-dsl",
+    "title": "Custom DSL checks",
+    "group": "Learn by scenario",
+    "description": "Extract records for an internal language and enforce contracts across files."
+  },
+  {
+    "slug": "configuration",
+    "title": "Configuration contracts",
+    "group": "Learn by scenario",
+    "description": "Catch nested configuration risks and missing companion files."
+  },
+  {
+    "slug": "testing",
+    "title": "Test your policies",
+    "group": "How-to guides",
+    "description": "Write focused single-file, multi-file, repository, and auto-fix inline tests."
+  },
+  {
+    "slug": "rule-suites",
+    "title": "Compose rule suites",
+    "group": "How-to guides",
+    "description": "Split imports, file sets, define helpers, and shared patterns across modules."
+  },
+  {
+    "slug": "ci",
+    "title": "Run in CI",
+    "group": "How-to guides",
+    "description": "Choose formats, baselines, filters, auto-fixes, HTML dashboards, and PR annotations."
+  },
+  {
+    "slug": "playground-guide",
+    "title": "Use the playground",
+    "group": "How-to guides",
+    "description": "Explore guided ShipGuard, Debugger Lab, and scenario workspaces in the browser."
+  },
+  {
+    "slug": "language",
+    "title": "Policy language",
+    "group": "Reference",
+    "description": "Complete syntax reference for sources, patterns, fixes, facts, joins, expressions, and presets."
+  },
+  {
+    "slug": "cli",
+    "title": "CLI reference",
+    "group": "Reference",
+    "description": "All six commands, flags, output formats, exit codes, caching, and UTF-8 behavior."
+  },
+  {
+    "slug": "browser-api",
+    "title": "WebAssembly API",
+    "group": "Reference",
+    "description": "Embed rSpot in the browser with virtual workspaces and zero backend."
+  },
+  {
+    "slug": "troubleshooting",
+    "title": "Troubleshooting",
+    "group": "Reference",
+    "description": "Find the earliest unexpected observation and understand current boundaries."
+  },
+  {
+    "slug": "commercial",
+    "title": "Commercial use and support",
+    "group": "Project",
+    "description": "Free 30-day commercial evaluation and €10/developer/month annual pricing."
+  }
 ]

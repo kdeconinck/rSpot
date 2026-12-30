@@ -116,5 +116,8 @@ after changes to the engine binary or playground files. The bundler embeds the e
 
 ## Next step
 
-Create a directory outside the source checkout for [your first policy](first-policy.md), or open the
-[debugger lab](debugger.md) to learn the inspection and testing workflow with a complete sample.
+::: tip Next step
+Create a directory outside the source checkout for [your first policy](first-policy.md), open the
+[debugger lab](debugger.md), or start the 8-part
+[ShipGuard Master Tutorial](tutorial-01-foundation.md) covering every single feature of rSpot.
+:::

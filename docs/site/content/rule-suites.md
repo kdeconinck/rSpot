@@ -35,11 +35,12 @@ Source globs resolve relative to `repository` here. They are independent of wher
 
 Dependencies load depth-first in import order before local declarations. Each canonical file loads once, including
 shared dependencies. Cycles and missing files are errors. Source names must be unique across the full suite.
-Top-level `define` expressions, `files` declarations, and joins compile after all files are loaded, so they work in
-any order across imports. Tests from all reachable definitions run together.
+Top-level `define` expressions, `files` declarations, shared `pattern` declarations, and joins compile after all
+files are loaded, so they work in any order across imports. Tests from all reachable definitions run together.
 
-Keep reusable `pattern` and `token` declarations inside their owning source. Imports compose definitions; they do
-not create language namespaces for source names or make a pattern declared in one source available in another.
+Keep custom `token` declarations inside their owning source. Reusable `pattern` declarations can live either inside
+their owning source or at the top level to share across imported files. Imports compose definitions; they do not
+create language namespaces for source names.
 
 ## Debug an imported definition
 

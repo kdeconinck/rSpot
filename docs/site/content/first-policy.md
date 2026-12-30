@@ -79,6 +79,9 @@ keeps the finding visible but no longer makes that finding fail the command.
 
 ## Make the policy useful
 
-Keep the identifier stable so tests and report consumers can refer to it. Add a clean case for each exception you
-intend to allow. As patterns become structural, use the [debugger lab](debugger.md) to inspect tokens, balanced
-matches, and extracted fields before adding more conditions.
+::: tip Keep identifiers stable
+Keep the rule ID stable so tests, `spot:ignore` suppressions, baselines, and report consumers can refer to it. Add a
+clean case for every exception you intend to allow. When you are ready to go deep, continue to the
+[debugger lab](debugger.md) or dive into the
+[ShipGuard Master Tutorial](tutorial-01-foundation.md) covering 100% of rSpot.
+:::

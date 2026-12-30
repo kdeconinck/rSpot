@@ -3,6 +3,11 @@
 Use balanced scopes for nested settings and file metadata for relationships between configuration files.
 This guide separates a local security check from a repository-wide companion-file contract.
 
+::: playground Try these configuration contracts live in the Playground
+Open **[Configuration contracts ↗](playground/?example=scenario_config)** with `services/auth` and
+`services/billing` `appsettings.json` files and all 3 inline tests preloaded!
+:::
+
 ## Check a nested section
 
 A key can be valid in one section and forbidden in another. Match the section first, then inspect its balanced body:

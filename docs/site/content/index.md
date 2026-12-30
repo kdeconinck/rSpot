@@ -1,91 +1,149 @@
+::: hero eyebrow="v1.7.0 · Declarative Static Analysis Engine"
 # Your codebase. Your conventions.
 
-Build policies for the patterns your team cares about. See what the engine sees, test your assumptions, and check
-an entire repository with the same rules.
+Write readable `.rspot` policies for C#, JSON, Python, Rego, Terraform, or your own internal DSL. Inspect what the
+engine sees, test every rule beside its code, apply safe auto-fixes, and enforce contracts across an entire repo.
 
-![rSpot. One engine. Any language. Declarative static analysis.](../assets/banner.webp)
-
-**[Build your first policy →](first-policy.md)** · **[Open the playground ↗](playground/)**
-
-## Start with the problem you have
-
-| You want to… | Start here |
-| --- | --- |
-| Try rSpot without installing a CLI | [The browser playground](playground-guide.md) |
-| Write and run a small check | [Your first policy](first-policy.md) |
-| Understand why a rule does or does not match | [The debugger lab](debugger.md) |
-| Check application code | [Policies for C#](application-code.md) |
-| Enforce rules for an internal language | [Custom DSL walkthrough](custom-dsl.md) |
-| Keep configuration consistent across services | [Configuration contracts](configuration.md) |
-
-## One engine, a small policy language
-
-rSpot is a Rust static analysis engine that reads text through policies you write in `.rspot` files. A policy can
-recognize a forbidden call, extract structured records, check naming conventions, or compare records across files.
-You decide which syntax matters; you do not need to describe an entire language before writing a useful check.
-
-```rspot
+**[Start the full tutorial →](tutorial-01-foundation.md)**
+**[Open playground ↗](playground/)**
+**[Install CLI](installation.md)**
+---
+```rspot title="policies/clock.rspot" playground="csharp_duplicate_routes"
 source Code from "**/*.cs" {
   preset csharp
 
   warn USE_UTC
-    forbid "DateTime" "." "Now"
-    message "Use DateTime.UtcNow."
-    why "Keep stored timestamps independent of local time."
+    forbid "DateTime" "." prop:ident
+    where prop == "Now"
+    report prop
+    message "Use DateTime.UtcNow instead of '{prop}'."
+    why "Keep timestamps independent of local time."
+    fix "UtcNow"
+    tags "reliability", "ci"
 }
+
+test "Replaces local time with UTC." on Code """
+  var ts = DateTime.Now;
+""" expect USE_UTC at 1 fix """
+  var ts = DateTime.UtcNow;
+"""
 ```
+:::
 
-This policy selects C# files, skips comments and ordinary strings using a bundled lexical preset, and reports
-`DateTime.Now` in executable text. It also examines expressions inside supported interpolated strings.
+![rSpot — One engine. Any language. Declarative static analysis.](../assets/banner.webp)
 
-## A workflow you can inspect
+## Why teams reach for rSpot
 
-You can observe each stage before enforcing a policy:
+Most teams either rely on fragile regexes that drown in comments and false positives, or build and maintain heavy
+compiler plugins per language. rSpot sits squarely in the sweet spot: **one fast Rust engine** with lexical
+awareness, balanced structural matching, cross-file graph joins, safe auto-fixes, and inline regression tests.
 
-| Stage | Question | CLI command | Playground view |
-| --- | --- | --- | --- |
-| Recognize | Which pieces of text are visible? | `tokenize` | Tokens |
-| Match | Which forbidden patterns matched? | `parse` | Parse tree |
-| Extract | Which records and fields exist? | `inspect` | Facts |
-| Verify | Does the policy behave on examples? | `test` | Tests |
-| Enforce | What breaks the repository contract? | `analyze` | Findings |
+::: cards cols=3
+::: card icon="target" title="Zero compiler required"
+Model only the syntax your rule cares about. Skip comments, strings, and interpolation noise while keeping balanced
+`()`, `{}`, and `[]` boundaries intact.
+:::
+::: card icon="wrench" title="Safe, indent-aware fixes"
+Attach `fix` clauses to `forbid` rules — replace, insert before/after, or delete — with cycle-safe rollback,
+`line_indent`, `next_indent`, and `rspot analyze --fix`.
+:::
+::: card icon="layers" title="Cross-file graphs"
+Extract structured facts, join across languages, aggregate with `count` and `sum`, expand placeholders with
+`resolve`, and find cycles with `transitive` reachability.
+:::
+::: card icon="flask" title="Inline tests beside rules"
+Prove every positive, negative, multi-file, repository-level, and auto-fix case directly inside your `.rspot` files
+and run them in milliseconds with `rspot test`.
+:::
+::: card icon="globe" title="Offline WASM playground"
+Explore **17 guided workspaces** (ShipGuard Tutorial, Debugger Lab, and Learn by scenario) plus focused deep
+links, inspect every stage in your browser, and export a ZIP straight to the CLI. No backend, no uploads.
+:::
+::: card icon="shield" title="Built for real CI rollouts"
+Emit `text`, `json`, `sarif` 2.1.0, offline `html` dashboards, or `github` PR annotations. Roll out safely with
+`spot:ignore`, rule `tags`, and content-fingerprinted baselines.
+:::
+:::
 
-The [debugger lab](debugger.md) follows this sequence with downloadable inputs and expected observations. The CLI
-and playground use the same core engine, so a policy developed in the browser can run in your build pipeline.
+## One transparent pipeline
 
-## What you can express
+Every `.rspot` policy lowers into a clear, inspectable pipeline. Whenever a rule surprises you, you never have to
+guess — a dedicated CLI command and playground tab expose each stage verbatim.
 
-- **Local conventions:** forbidden calls, missing attributes, naming rules, and scoped content checks.
-- **Structured records:** captures, computed fields, and file metadata for the parts of a language you need.
-- **Repository contracts:** duplicates across files, missing companion records, and forbidden cross-source matches.
-- **Executable examples:** passing and failing cases stored next to your rules, including multi-file fixtures.
+::: pipeline
+- Select | Globs & `files` sets | `from`, `excluding`
+- Lex | Presets, `ignore`, tokens | `rspot tokenize`
+- Match | Patterns & lookarounds | `rspot parse`
+- Extract | Facts & computed fields | `rspot inspect`
+- Derive | Joins, `transitive`, `union` | `rspot plan`
+- Enforce | `forbid`, `unique`, `group` | `rspot analyze`
+- Fix | Safe edits & `--fix` | `rspot test`
+:::
 
-Use a JSON, C#, or Python preset as a lexical starting point, or describe the relevant tokens and patterns yourself.
-See the [language reference](language.md) for precise syntax and boundaries.
+::: spotlight eyebrow="Flagship Walkthrough · 8 Chapters" cta="Begin Part 1 →" href="tutorial-01-foundation.md"
+## Build **ShipGuard**: the complete rSpot master tutorial
 
-## Choose a learning path
+Instead of memorizing disconnected syntax tables, walk through one cohesive engineering story from start to finish.
+**Acme Cloud** operates *OrderFlow* — a polyglot platform with C# services, JSON configs, a custom `.flow` DSL,
+OPA Rego policies, Terraform permissions, and Python scripts. Over eight hands-on chapters, you will build
+**ShipGuard**, a production-grade policy suite that exercises **every single feature** of rSpot v1.7.0.
+:::
 
-For a quick result, follow [installation](installation.md) and [your first policy](first-policy.md).
-For deeper understanding, work through the [debugger lab](debugger.md), then adapt the
-[custom DSL guide](custom-dsl.md) to a real language in your repository.
+::: cards cols=4
+::: card icon="puzzle" badge="Part 1" href="tutorial-01-foundation.md" title="Suites & sources"
+`import`, `files`, `source`, `excluding`, `define`, and `rspot plan`.
+:::
+::: card icon="code" badge="Part 2" href="tutorial-02-lexical-surface.md" title="Lexical surface"
+Presets, `ignore`, `doc_comment`, interpolations, all 8 built-ins, and custom `token`.
+:::
+::: card icon="wrench" badge="Part 3" href="tutorial-03-patterns-and-fixes.md" title="Patterns & fixes"
+Lookarounds, shared `pattern`, nested `match`, `report`, and all 5 `fix` forms.
+:::
+::: card icon="bolt" badge="Part 4" href="tutorial-04-expressions-and-helpers.md" title="Expressions & helpers"
+Operators, `format`, quantifiers, `has_comment`, and all 16 string methods.
+:::
+::: card icon="layers" badge="Part 5" href="tutorial-05-facts-and-joins.md" title="Facts & joins"
+`fact`, `per file`, metadata, `unique`, joins, positional relations, and `unless`.
+:::
+::: card icon="git" badge="Part 6" href="tutorial-06-graphs-and-aggregation.md" title="Graphs & totals"
+`group`, `sum`, `exists`, `lookup`, `resolve`, `derive`, `left join`, `transitive`, `union`.
+:::
+::: card icon="flask" badge="Part 7" href="tutorial-07-testing-and-debugging.md" title="Testing & debug"
+Single/multi-file/repo/fix tests, 5 debugger stages, and the playground.
+:::
+::: card icon="shield" badge="Part 8" href="tutorial-08-ci-and-governance.md" title="Governance & CI"
+`spot:ignore`, `tags`, baselines, 5 report formats, GitHub Actions, and WASM.
+:::
+:::
 
-These docs describe the current implementation. rSpot is in active development; it does not provide compiler type
-resolution or whole-program semantics. Patterns recognize text and structure, and facts let you reason about the
-records you explicitly extract. The [troubleshooting guide](troubleshooting.md) explains common matching surprises.
+## Choose your starting point
 
-## Commercial use and support
+::: cards cols=3
+::: card icon="play" badge="0 install" href="playground-guide.md" title="Try it in the browser"
+Open the WebAssembly playground with ShipGuard, Debugger Lab, and scenario labs ready to run.
+:::
+::: card icon="rocket" badge="5 min" href="first-policy.md" title="Write your first policy"
+Create a tiny `NO_FIXME` check, prove it with two inline tests, and enforce it via CLI.
+:::
+::: card icon="terminal" badge="Hands-on" href="debugger.md" title="The debugger lab"
+Walk through tokens, balanced groups, facts, and duplicates step by step with downloads.
+:::
+::: card icon="code" badge="C#" href="application-code.md" title="Policies for C#"
+Enforce `DateTime.UtcNow` and chained Minimal API route rules with the `csharp` preset.
+:::
+::: card icon="book" badge="Lookup" href="language.md" title="Policy language reference"
+Every keyword, operator, precedence rule, helper method, metadata field, and boundary.
+:::
+::: card icon="compass" badge="CLI" href="cli.md" title="CLI & report reference"
+All six commands, flags, exit codes, caching, parallelism, and strict UTF-8 behavior.
+:::
+:::
 
-rSpot is free for non-commercial use under its license. Commercial teams can evaluate it **free for 30 days** with
-no sign-up required; continued commercial use is **€10/developer/month** (billed annually at €120/dev/year) based
-on 30-day active human committers.
+## Commercial use and license
 
-See [commercial use and support](commercial.md) for pricing, what counts as a developer, and contact details, or
-[email Kevin De Coninck](mailto:kevin.dconinck@gmail.com?subject=rSpot%20commercial%20license).
+rSpot is free for non-commercial use under **`LicenseRef-PolyForm-Noncommercial-1.0.0`**. Commercial teams receive
+a **free 30-day evaluation** with no sign-up required; continued commercial use is **€10/developer/month** (billed
+annually at €120/dev/year), counted by unique human committers in the last 30 days on analyzed repositories.
 
-## Project and license
-
-rSpot is maintained by Kevin De Coninck. Source, issues, and contribution discussions live on
-[GitHub](https://github.com/kdeconinck/rSpot).
-It is licensed under `LicenseRef-PolyForm-Noncommercial-1.0.0`; see the
-[license terms](https://github.com/kdeconinck/rSpot/blob/main/LICENSE) for non-commercial use and
-[commercial use and support](commercial.md) for the 30-day evaluation and commercial licensing.
+Read [commercial use and support](commercial.md) for full terms, monorepo guidance, and contact details, or email
+[Kevin De Coninck](mailto:kevin.dconinck@gmail.com?subject=rSpot%20commercial%20license).

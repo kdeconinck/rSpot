@@ -170,12 +170,16 @@ export function wireProject(app) {
   });
   const examples = document.getElementById("example");
   function describe() {
-    document.getElementById("example-description").textContent = exampleDescriptions[examples.value];
+    document.getElementById("example-description").textContent =
+      exampleDescriptions[examples.value] ?? "Blank workspace — choose an example or write a rule.";
   }
   examples.addEventListener("change", describe);
   describe();
   const confirm = document.getElementById("confirm-example");
-  function load() { app.replace(exampleWorkspace(examples.value)); confirm.close(); }
+  function load() {
+    app.replace(examples.value ? exampleWorkspace(examples.value) : { definition: "", files: [] });
+    confirm.close();
+  }
   document.getElementById("load-example").addEventListener("click", () => app.dirty ? confirm.showModal() : load());
   document.getElementById("confirm-load").addEventListener("click", load);
   document.getElementById("cancel-example").addEventListener("click", () => confirm.close());

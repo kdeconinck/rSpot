@@ -18,12 +18,17 @@ function initialExample() {
     const name = new URLSearchParams(globalThis.location?.search ?? "").get("example");
     if (name && Object.hasOwn(exampleDescriptions, name)) return name;
   } catch { /* Ignore unavailable or malformed location objects. */ }
-  return "routes";
+  return "";
+}
+
+function isBlankWorkspace(workspace) {
+  return !workspace.definition.trim() && !(workspace.definitions?.length) && !workspace.files.length;
 }
 
 const get = id => document.getElementById(id);
 const startExample = initialExample();
-const app = { workspace: exampleWorkspace(startExample), selected: 0, dirty: false, activeEditor: "definition" };
+const initialWorkspace = startExample ? exampleWorkspace(startExample) : { definition: "", files: [] };
+const app = { workspace: initialWorkspace, selected: 0, dirty: false, activeEditor: "definition" };
 app.definitionPath = "rules.rspot";
 resetOpenTabs(app);
 let operation = "analyze";
@@ -137,6 +142,19 @@ function openView() {
 async function run() {
   clearTimeout(debounce);
   if (!engine) return;
+  if (isBlankWorkspace(app.workspace)) {
+    lastResponse = null;
+    lastSuppressed = [];
+    get("elapsed").textContent = "—";
+    get("result-summary").textContent = "";
+    get("diagnostic-count").textContent = "0";
+    get("suppressed-toggle").hidden = true;
+    get("output").replaceChildren();
+    emptyResults(get("output"), "Start from scratch",
+      "Choose an example above or write a rule in rules.rspot.", "✦");
+    status("Ready · choose an example or write a rule");
+    return;
+  }
   const current = ++revision;
   const started = performance.now();
   status("Running locally…");

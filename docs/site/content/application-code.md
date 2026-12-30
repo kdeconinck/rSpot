@@ -3,6 +3,12 @@
 Use a small lexical preset to focus on executable text, then inspect the precise constructs your convention needs.
 This guide builds a C# timestamp policy and explains how to grow into route-level checks.
 
+::: playground Try this C# policy live in the Playground
+Open **[Policies for C# ↗](playground/?example=scenario_csharp)** with `Clock.cs`, `Tests/ClockTests.cs`, and all 4
+inline tests preloaded — or explore **[Duplicate C# routes ↗](playground/?example=csharp_duplicate_routes)** and
+**[C# Web API + OPA Rego ↗](playground/?example=csharp_opa_routes)**.
+:::
+
 ## Choose a convention with a clear boundary
 
 The rule will flag `DateTime.Now` in production code. It will allow comments, ordinary strings, and test helpers.

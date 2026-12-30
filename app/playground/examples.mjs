@@ -48,6 +48,16 @@ import { inlineSuppressionsExampleWorkspace } from "./examples/inline-suppressio
 import { ruleTagsExampleWorkspace } from "./examples/rule-tags.mjs";
 import { csharpDuplicateRoutesExampleWorkspace } from "./examples/csharp-duplicate-routes.mjs";
 import { csharpOpaRoutesExampleWorkspace } from "./examples/csharp-opa-routes.mjs";
+import { shipguardStartWorkspace, shipguardPart1Workspace } from "./examples/shipguard/index.mjs";
+import { shipguardPart2Workspace, shipguardPart3Workspace } from "./examples/shipguard/index.mjs";
+import { shipguardPart4Workspace, shipguardPart5Workspace } from "./examples/shipguard/index.mjs";
+import { shipguardPart6Workspace, shipguardPart7Workspace } from "./examples/shipguard/index.mjs";
+import { shipguardPart8Workspace } from "./examples/shipguard/index.mjs";
+import { debuggerStartWorkspace, debuggerStep1Workspace } from "./examples/debugger-lab.mjs";
+import { debuggerStep2Workspace, debuggerStep3Workspace } from "./examples/debugger-lab.mjs";
+import { debuggerStep4Workspace } from "./examples/debugger-lab.mjs";
+import { scenarioCSharpWorkspace, scenarioCustomDslWorkspace } from "./examples/scenarios.mjs";
+import { scenarioConfigWorkspace } from "./examples/scenarios.mjs";
 
 /** Descriptions shown before replacing a workspace with a demo. */
 export const exampleDescriptions = {
@@ -99,6 +109,23 @@ export const exampleDescriptions = {
   rule_tags: "Categorize rules by error, warn, info, and tags for selective CLI/CI filtering.",
   csharp_duplicate_routes: "Detect duplicate routes across C# controllers and minimal API endpoints.",
   csharp_opa_routes: "Detect missing and stale OPA Rego authorization rules for C# Web API routes.",
+  shipguard_start: "Start the ShipGuard tutorial from scratch on the full OrderFlow polyglot repo.",
+  shipguard_part_1: "ShipGuard Part 1: Modular imports, file sets, excluding, and define helpers.",
+  shipguard_part_2: "ShipGuard Part 2: Presets, doc_comment, interpolations, built-ins, and custom tokens.",
+  shipguard_part_3: "ShipGuard Part 3: Shared patterns, lookarounds, nested match, report, and fixes.",
+  shipguard_part_4: "ShipGuard Part 4: Operators, quantifiers, has_comment, and string helpers.",
+  shipguard_part_5: "ShipGuard Part 5: Facts, nested match, per file, unique, joins, unless, require any.",
+  shipguard_part_6: "ShipGuard Part 6: group, sum, resolve, derive join/left join, transitive, and union.",
+  shipguard_part_7: "ShipGuard Part 7: Single-file, multi-file, repo-level, and auto-fix inline tests.",
+  shipguard_part_8: "ShipGuard Part 8: Complete polyglot suite with spot:ignore, tags, and all rules.",
+  debugger_start: "Debugger Lab starting point with routes.conf ready to inspect stage by stage.",
+  debugger_step_1: "Debugger Lab step 1: Observe tokens, comments, and strings in routes.conf.",
+  debugger_step_2: "Debugger Lab step 2: Match PUBLIC_ROUTE and inspect its balanced parse tree.",
+  debugger_step_3: "Debugger Lab step 3: Extract Route facts and inspect the is_public field.",
+  debugger_step_4: "Debugger Lab step 4: Enforce PUBLIC_ROUTE, DUPLICATE_ROUTE, and inline tests.",
+  scenario_csharp: "Policies for C#: DateTime.UtcNow with preset csharp, interpolation holes, and Tests exclusion.",
+  scenario_custom_dsl: "Custom DSL checks: unique rules, unused imports, and filename rules with 9 inline tests.",
+  scenario_config: "Configuration contracts: nested JSON Security key check and companion-file join.",
 };
 
 const routeRules = `// API route guardrails — one source, one pass, no compiler required.
@@ -288,6 +315,23 @@ GET "/health".WithGroupName("v1")
   rule_tags: ruleTagsExampleWorkspace,
   csharp_duplicate_routes: csharpDuplicateRoutesExampleWorkspace,
   csharp_opa_routes: csharpOpaRoutesExampleWorkspace,
+  shipguard_start: shipguardStartWorkspace,
+  shipguard_part_1: shipguardPart1Workspace,
+  shipguard_part_2: shipguardPart2Workspace,
+  shipguard_part_3: shipguardPart3Workspace,
+  shipguard_part_4: shipguardPart4Workspace,
+  shipguard_part_5: shipguardPart5Workspace,
+  shipguard_part_6: shipguardPart6Workspace,
+  shipguard_part_7: shipguardPart7Workspace,
+  shipguard_part_8: shipguardPart8Workspace,
+  debugger_start: debuggerStartWorkspace,
+  debugger_step_1: debuggerStep1Workspace,
+  debugger_step_2: debuggerStep2Workspace,
+  debugger_step_3: debuggerStep3Workspace,
+  debugger_step_4: debuggerStep4Workspace,
+  scenario_csharp: scenarioCSharpWorkspace,
+  scenario_custom_dsl: scenarioCustomDslWorkspace,
+  scenario_config: scenarioConfigWorkspace,
 };
 
 /** Returns a fresh editable demo, without sharing mutable file models between workspaces. */

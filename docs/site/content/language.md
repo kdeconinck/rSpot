@@ -47,8 +47,9 @@ source Code from "**/*.cs" {
 - Definitions work across `import` in any order, and files may contain only `define` declarations.
 - `define` and definition names stay usable as capture, field, and fact names (only `name(...)` parses as a call).
 - Compile-time errors report the exact position for duplicate names, collisions with built-in functions (`count`,
-  `sum`, `lookup`, `format`, `resolve`, `item`, `item_count`), reserved expression names (`exists`, `all`, `any`,
-  `none`, `in`, `not`, `true`, `false`) used as definition or parameter names, duplicate parameters, unknown names in
+  `sum`, `lookup`, `format`, `resolve`, `item`, `item_count`, `has_comment`), reserved expression names (`exists`,
+  `all`, `any`, `none`, `in`, `not`, `true`, `false`) used as definition or parameter names, duplicate parameters,
+  unknown names in
   the body, unknown definitions, wrong argument counts, and direct or indirect recursion. Errors caused by arguments
   point to the argument itself.
 
@@ -105,12 +106,13 @@ code inside interpolated holes (`$"...{expr}"` or `` `...${expr}` ``). [Try in p
 Inside a `source` block:
 
 ```rspot
-ignore comments "//", "#", "/*".."*/"
+ignore comments "//", "#", "/*".."*/" except "///", "/**".."*/"
 ignore strings "\"", "@\"".."\"" except "$\"".."{"
 ```
 
 - Single-string markers (`"//"`, `"#"`) skip until the end of the line (or end of file).
 - Paired markers (`"/*".."*/"`) skip until the closing marker (or end of file).
+- `except` on `ignore comments` keeps matching documentation comments visible as whole `doc_comment` tokens.
 - String escaping depends on the delimiter: paired delimiters (e.g. `@"`..`"`) use doubled closing quotes (`""`) only,
   single delimiters other than backticks use backslash escapes (`\"`) only, and backtick strings (`` ` ``) have no
   escape handling.
@@ -174,7 +176,7 @@ parenthesized grouping, and quantifiers (`?`, `*`, `+`).
 | Lookahead | `[not] followed by "if"` | Zero-width forward; no captures | [Try it →][pg-unclosed-files] |
 | Lookbehind | `[not] preceded by "unsafe"` | Zero-width backward; no captures | [Try it →][pg-unclosed-files] |
 | Named capture | `name:ident`, `args:parens` | Span for `where`, templates, `fact` | [Try it →][pg-report] |
-| Reusable pattern | `pattern verb = "GET" \| "POST"` | Reusable; supports recursion | [Try it →][pg-nested-calls] |
+| Reusable pattern | `pattern verb = "GET" \| "POST"` | Local or top-level; cycle-safe | [Try →][pg-nested-calls] |
 
 If a named capture appears in only *some* branches of an alternation (`(a:ident | "none")`), rSpot reports a
 compile-time error so messages and conditions can never read an unbound variable.
@@ -644,9 +646,15 @@ derive All.Permission from CSharp.Permission
   - `item(<target>, "<sep>", <index>)` returns the 0-based top-level item (negative counts from the end; `""` if
     out of range).
   - `item_count(<target>, "<sep>")` returns the count of non-empty top-level items as an integer.
+- Pattern-match quantifiers (non-overlapping matches inside `<target>`, stripping outer delimiters):
+  - `all|any|none <var> in <target> matching (<pattern>) (<expr>)` binds `<var>` to each matched slice and any
+    guaranteed named capture `<cap>` inside `<pattern>` to `<var>.<cap>`.
+- Comment inspection: `has_comment(<target>)` returns `true` when `<target>` contains a comment matching the
+  source's `ignore comments` rules (while honoring `ignore strings` and interpolation holes), returning `false` when
+  none are declared. `has_comment` stays usable as a capture name when not followed by `(`.
 - Cross-fact lookup & expansion: `exists`, `count(<relation> ...)`, `sum(<relation> ..., field)`, `lookup(...)`,
   and bounded `resolve(...)` (see [`fact` & `for each`](#2-fact-for-each-structured-extraction-rules)). `format`,
-  `resolve`, and `sum` remain valid capture names when not followed by `(`.
+  `resolve`, `sum`, and `has_comment` remain valid capture names when not followed by `(`.
 - Group aggregation (in `group` rule `where` clauses only): `count()`, `count(Source.Fact)`, and `sum(field)`.
 
 Precedence (highest to lowest):
@@ -740,6 +748,9 @@ Absolute paths (`/x`, `C:\x`, `\\server\share\x`) and URLs (`https://...`) ignor
 `base` accepts any expression (such as `file.dir`) in computed fields and `where`; message templates still accept
 only literal arguments (plus `line_indent(...)` and `next_indent(...)`).
 
+
+- **Use `doc_comment`:** Pair `ignore comments "//" except "///"` with `doc_comment` when documentation comments must
+  be validated separately from ordinary comments. See [Part 2 of the tutorial](tutorial-02-lexical-surface.md).
 
 ### `message` & `why` Templates
 

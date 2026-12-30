@@ -3,6 +3,11 @@
 A language does not need a compiler plugin to have repository policies. Extract the records that express your
 conventions, inspect them, and compare them with simple joins.
 
+::: playground Try this custom DSL suite live in the Playground
+Open **[Custom DSL checks ↗](playground/?example=scenario_custom_dsl)** with `access_policy.policy`, uniqueness,
+unused imports, filename rules, and all 9 inline tests preloaded!
+:::
+
 ## Define the contract before the grammar
 
 Our policy DSL has packages, imports with aliases, and named rules. We want three checks:

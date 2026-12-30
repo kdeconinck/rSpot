@@ -43,69 +43,29 @@
       <div class="example-picker">
         <label for="example" class="sr-only">Choose an example</label>
         <select id="example" aria-describedby="example-description">
-          <optgroup label="Getting started">
-            <option value="routes">API route guardrails</option>
-            <option value="modular">Split a rule suite into files (import)</option>
-            <option value="config">Required companion config files</option>
-            <option value="todo">Your first rule</option>
+          <option value="" selected>Choose an example…</option>
+          <optgroup label="ShipGuard Tutorial">
+            <option value="shipguard_start">Starting point (OrderFlow repo)</option>
+            <option value="shipguard_part_1">Part 1: Suites &amp; sources</option>
+            <option value="shipguard_part_2">Part 2: Lexical surface</option>
+            <option value="shipguard_part_3">Part 3: Patterns &amp; auto-fixes</option>
+            <option value="shipguard_part_4">Part 4: Expressions &amp; helpers</option>
+            <option value="shipguard_part_5">Part 5: Facts &amp; joins</option>
+            <option value="shipguard_part_6">Part 6: Graphs &amp; aggregation</option>
+            <option value="shipguard_part_7">Part 7: Testing &amp; debugging</option>
+            <option value="shipguard_part_8">Part 8: Complete suite</option>
           </optgroup>
-          <optgroup label="Scanning code safely">
-            <option value="presets">C#, JSON &amp; Python defaults (preset)</option>
-            <option value="ignore_strings">Skip comments, check string holes (ignore)</option>
-            <option value="hex_secrets">Detect hardcoded hex keys (custom token)</option>
-            <option value="timeout_limits">Check numbers, blocks &amp; attributes</option>
-            <option value="exclude_generated">Skip generated &amp; test folders (excluding)</option>
-            <option value="file_sets">Share named glob lists (files)</option>
+          <optgroup label="Debugger Lab">
+            <option value="debugger_start">Starting point (routes.conf)</option>
+            <option value="debugger_step_1">Step 1: Lexical surface</option>
+            <option value="debugger_step_2">Step 2: Forbidden pattern</option>
+            <option value="debugger_step_3">Step 3: Structured facts</option>
+            <option value="debugger_step_4">Step 4: Rules &amp; inline tests</option>
           </optgroup>
-          <optgroup label="Matching patterns">
-            <option value="nested_calls">Match nested dotted calls (recursive pattern)</option>
-            <option value="unclosed_files">Catch open() without with (lookaround)</option>
-            <option value="highlight_offender">Underline only the bad token (report)</option>
-            <option value="empty_justifications">Inspect attribute arguments (nested match)</option>
-            <option value="shell_true">Flag shell=True calls (flat skip ...)</option>
-          </optgroup>
-          <optgroup label="Checking arguments &amp; text">
-            <option value="method_parameters">Validate method parameters (all/any/none)</option>
-            <option value="async_without_await">Find async without await (count)</option>
-            <option value="endpoint_naming">Enforce dotted key naming (string helpers)</option>
-            <option value="route_labels">Format route labels (+, format, {{}})</option>
-            <option value="block_length">Flag oversized functions (int + / -)</option>
-            <option value="comparisons">Validate config thresholds (==, !=, &lt;, &lt;=, &gt;, &gt;=)</option>
-            <option value="booleans">Guard sensitive routes (!, &amp;&amp;, ||)</option>
-            <option value="allowed_regions">Allowlist deployment regions (in / not in)</option>
-            <option value="named_expressions">Reuse expression helpers (define)</option>
-          </optgroup>
-          <optgroup label="Cross-file checks">
-            <option value="duplicate_rules">Prevent duplicate names (unique ... by)</option>
-            <option value="unused_imports">Find unused policy imports (require matching)</option>
-            <option value="env_var_reads">Report unread env vars (matching message fields)</option>
-            <option value="deprecated_helpers">Block deprecated helpers (forbid matching)</option>
-            <option value="helpers_in_allow">Flag helpers in allow blocks (within)</option>
-            <option value="declaration_order">Require package headers first (before/after)</option>
-            <option value="audit_annotations">Keep audit notes adjacent (same line/adjacent)</option>
-            <option value="same_line_order">Order same-line facts (start / end)</option>
-            <option value="rule_exemptions">Allow targeted rule waivers (unless)</option>
-            <option value="package_quotas">Count rules per package (group ... by)</option>
-            <option value="pool_weights">Total routing weights (sum)</option>
-            <option value="per_file_facts">Require companion README files (per file)</option>
-            <option value="require_any">Require a LICENSE file (require any)</option>
-          </optgroup>
-          <optgroup label="Dependencies &amp; lookups">
-            <option value="route_to_service">Trace routes to services (derive ... join)</option>
-            <option value="missing_handlers">Find missing handlers (left join)</option>
-            <option value="circular_deps">Find circular deps &amp; leaks (transitive)</option>
-            <option value="union_permissions">Combine facts across sources (union)</option>
-            <option value="enrich_endpoints">Look up owners across files (lookup/exists)</option>
-            <option value="expand_placeholders">Expand nested ${var} URLs (resolve)</option>
-            <option value="resolve_path">Resolve relative module paths (resolvePath)</option>
-          </optgroup>
-          <optgroup label="Governance &amp; filtering">
-            <option value="inline_suppressions">Suppress findings in comments (spot:ignore)</option>
-            <option value="rule_tags">Categorize by severity &amp; tags</option>
-          </optgroup>
-          <optgroup label="Showcase">
-            <option value="csharp_duplicate_routes">Duplicate C# attribute routes</option>
-            <option value="csharp_opa_routes">C# Web API - OPA Routes</option>
+          <optgroup label="Learn by scenario">
+            <option value="scenario_csharp">Policies for C#</option>
+            <option value="scenario_custom_dsl">Custom DSL checks</option>
+            <option value="scenario_config">Configuration contracts</option>
           </optgroup>
         </select>
         <button id="load-example" class="quiet" title="Load selected example">Load</button>

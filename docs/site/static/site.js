@@ -2,7 +2,7 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-/** Progressive enhancements: local search, code copying, mobile navigation, and heading tracking. */
+/** Progressive enhancements: search, code copying, progress bar, theme toggle, mobile nav, outline tracking. */
 (() => {
   const root = document.currentScript.dataset.root;
   const get = id => document.getElementById(id);
@@ -36,7 +36,7 @@
     const text = button.closest('.code-block').querySelector('code').textContent;
     try {
       await navigator.clipboard.writeText(text);
-      button.textContent = 'Copied';
+      button.textContent = 'Copied ✓';
       get('announcement').textContent = 'Code copied to clipboard.';
       setTimeout(() => { button.textContent = 'Copy'; }, 1800);
     } catch {
@@ -55,8 +55,8 @@
   function renderSearch() {
     const matches = searchDocumentation(globalThis.RSPOT_SEARCH || [], input.value);
     results.replaceChildren();
-    get('search-status').textContent = !input.value.trim() ? 'Search guides, concepts, and command reference.' :
-      matches.length ? `${matches.length} matching sections` : 'No results. Try a shorter phrase or a command name.';
+    get('search-status').textContent = !input.value.trim() ? 'Search guides, tutorials, concepts, and commands.' :
+      matches.length ? `${matches.length} matching sections` : 'No results. Try a shorter phrase or command name.';
     for (const match of matches) {
       const link = document.createElement('a');
       link.href = root + match.href;
@@ -106,7 +106,8 @@
     }
   });
   const anchors = [...document.querySelectorAll('.outline a')];
-  function updateOutline() {
+  const progress = get('reading-progress');
+  function updateScroll() {
     let active = anchors[0];
     for (const anchor of anchors) {
       if (document.getElementById(anchor.hash.slice(1))?.getBoundingClientRect().top <= 130) active = anchor;
@@ -115,7 +116,11 @@
       if (anchor === active) anchor.setAttribute('aria-current', 'location');
       else anchor.removeAttribute('aria-current');
     }
+    if (progress) {
+      const total = document.documentElement.scrollHeight - window.innerHeight;
+      progress.style.width = total > 0 ? `${Math.min(100, Math.max(0, (window.scrollY / total) * 100))}%` : '0%';
+    }
   }
-  window.addEventListener('scroll', updateOutline, { passive: true });
-  updateOutline();
+  window.addEventListener('scroll', updateScroll, { passive: true });
+  updateScroll();
 })();

@@ -56,6 +56,8 @@ export function createOverview(app, getEngine) {
     if (refreshing?.generation === generation) return refreshing.promise;
     const engine = getEngine();
     if (!engine) return Promise.resolve();
+    const ws = app.workspace;
+    if (!ws.definition.trim() && !(ws.definitions?.length) && !ws.files.length) return Promise.resolve();
     const current = generation;
     const definition = definitionRequest(app.workspace);
     const file = app.workspace.files[app.selected];

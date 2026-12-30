@@ -7,6 +7,7 @@ configuration files, or a custom DSL; inspect what the engine sees, test your ru
 an entire repository.
 
 **[Read the documentation →](https://kdeconinck.github.io/rSpot/)** ·
+**[Start the ShipGuard Master Tutorial →](https://kdeconinck.github.io/rSpot/tutorial-01-foundation/)** ·
 **[Try the playground ↗](https://kdeconinck.github.io/rSpot/playground/)**
 
 ## Get started

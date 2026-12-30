@@ -76,6 +76,7 @@ async function loadUI(overrides = {}) {
   await runInNewContext(bundle, {
     document, URL, URLSearchParams, WebAssembly, TextEncoder, TextDecoder, Uint8Array, DataView, Blob,
     DecompressionStream, atob, setTimeout, clearTimeout, performance,
+    location: { search: "?example=routes" },
     navigator: { clipboard: { async writeText(value) { downloads.push(value); } } },
     getComputedStyle: () => ({ lineHeight: "18px" }),
     ...overrides,
@@ -97,19 +98,30 @@ test("load_bundle_query_example_loads_requested_workspace", async () => {
   assert.match(get("definition").value, /DISALLOWED_REGION/);
 });
 
-test("load_bundle_unknown_query_example_falls_back_to_routes", async () => {
+test("load_bundle_unknown_query_example_opens_blank_workspace", async () => {
   // Arrange.
   const location = { search: "?example=does_not_exist" };
   // Act.
   const { get } = await loadUI({ location });
   // Assert.
-  assert.equal(get("example").value, "routes");
-  assert.match(get("definition").value, /DUPLICATE_ROUTE/);
+  assert.equal(get("example").value, "");
+  assert.equal(get("definition").value, "");
 });
 
-test("load_bundle_offline_starter_renders_diagnostic", async () => {
-  // Arrange. No fetch, network, or module loader is provided to the bundle.
-  const { get } = await loadUI();
+test("load_bundle_without_query_opens_blank_workspace", async () => {
+  // Arrange. No fetch, network, or query parameter is provided to the bundle.
+  const { get } = await loadUI({ location: { search: "" } });
+  // Act.
+  const output = text(get("output"));
+  // Assert.
+  assert.equal(get("definition").value, "");
+  assert.match(output, /Start from scratch/);
+});
+
+test("load_bundle_routes_query_renders_diagnostic", async () => {
+  // Arrange.
+  const location = { search: "?example=routes" };
+  const { get } = await loadUI({ location });
   // Act.
   const output = text(get("output"));
   // Assert.
@@ -118,8 +130,9 @@ test("load_bundle_offline_starter_renders_diagnostic", async () => {
 
 test("load_routes_example_hides_suppressed_toggle_when_none_exist", async () => {
   // Arrange.
+  const location = { search: "?example=routes" };
   // Act.
-  const { get } = await loadUI();
+  const { get } = await loadUI({ location });
   // Assert.
   assert.equal(get("suppressed-toggle").hidden, true);
 });
@@ -140,7 +153,7 @@ for (const [operation, expected] of [
 ]) {
   test(`click_${operation}_renders_engine_result`, async () => {
     // Arrange.
-    const { get } = await loadUI();
+    const { get } = await loadUI({ location: { search: "?example=routes" } });
     // Act.
     await get("views").children.find(node => node.dataset.operation === operation).click();
     // Assert.

@@ -126,9 +126,8 @@ for (const width of [390, 768, 1280]) {
 
 test('open_bundled_playground_runs_real_engine', async t => {
   // Arrange.
-  const page = await openPage(t);
+  const page = await openPage(t, 'playground/?example=routes');
   // Act.
-  await page.getByRole('link', { name: 'Open playground' }).click();
   await page.waitForFunction(() => document.getElementById('status')?.textContent.startsWith('Analysis complete'));
   // Assert.
   assert.equal(await page.locator('#diagnostic-count').innerText(), '3');
