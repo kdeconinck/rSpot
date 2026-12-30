@@ -131,6 +131,7 @@ test("analyze_unicode_positions_returns_full_diagnostic", () => {
   assert.deepEqual(response, { ok: true, result: [{
     ruleId: "NO_TODO", severity: "warn", path: "a.txt", span: { start: 5, end: 9 },
     startLine: 2, startColumn: 3, endLine: 2, endColumn: 7, message: "Remove TODO.", why: "Finish it.",
+    fix: null,
   }] });
 });
 
