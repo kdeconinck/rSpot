@@ -56,6 +56,7 @@ def build(wasm_path):
         "examples/route-to-service.mjs", "examples/missing-handlers.mjs", "examples/circular-deps.mjs",
         "examples/union-permissions.mjs", "examples/enrich-endpoints.mjs", "examples/expand-placeholders.mjs",
         "examples/resolve-path.mjs", "examples/inline-suppressions.mjs", "examples/rule-tags.mjs",
+        "examples/csharp-duplicate-routes.mjs", "examples/csharp-opa-routes.mjs",
         "examples.mjs", "editor.mjs", "transport.mjs", "render.mjs", "diagnostics.mjs", "results.mjs",
         "facts.mjs", "plan.mjs", "layout.mjs", "rule-import.mjs", "project.mjs", "tabs.mjs", "overview.mjs", "main.mjs",
     ])

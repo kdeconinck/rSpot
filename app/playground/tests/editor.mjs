@@ -38,6 +38,15 @@ test("highlight_segments_definition_keyword_has_keyword_style", () => {
   assert.deepEqual(segments[0], { text, kind: "keyword" });
 });
 
+test("highlight_segments_define_keyword_has_keyword_style", () => {
+  // Arrange.
+  const text = "define";
+  // Act.
+  const segments = highlightSegments(text);
+  // Assert.
+  assert.deepEqual(segments[0], { text, kind: "keyword" });
+});
+
 test("selection_offsets_multibyte_prefix_returns_utf16_selection", () => {
   // Arrange.
   const text = "é 😀 TODO";
@@ -60,7 +69,7 @@ const allExamples = [
   "pool_weights", "per_file_facts", "require_any",
   "route_to_service", "missing_handlers", "circular_deps", "union_permissions",
   "enrich_endpoints", "expand_placeholders", "resolve_path",
-  "inline_suppressions", "rule_tags",
+  "inline_suppressions", "rule_tags", "csharp_duplicate_routes", "csharp_opa_routes",
 ];
 
 for (const name of allExamples) {

@@ -46,6 +46,8 @@ import { poolWeightsExampleWorkspace } from "./examples/pool-weights.mjs";
 import { requireAnyExampleWorkspace } from "./examples/require-any.mjs";
 import { inlineSuppressionsExampleWorkspace } from "./examples/inline-suppressions.mjs";
 import { ruleTagsExampleWorkspace } from "./examples/rule-tags.mjs";
+import { csharpDuplicateRoutesExampleWorkspace } from "./examples/csharp-duplicate-routes.mjs";
+import { csharpOpaRoutesExampleWorkspace } from "./examples/csharp-opa-routes.mjs";
 
 /** Descriptions shown before replacing a workspace with a demo. */
 export const exampleDescriptions = {
@@ -95,6 +97,8 @@ export const exampleDescriptions = {
   require_any: "Report once under Repository when a fact has zero instances anywhere.",
   inline_suppressions: "Silence approved exceptions in source comments using spot:ignore.",
   rule_tags: "Categorize rules by error, warn, info, and tags for selective CLI/CI filtering.",
+  csharp_duplicate_routes: "Detect duplicate routes across C# controllers and minimal API endpoints.",
+  csharp_opa_routes: "Detect missing and stale OPA Rego authorization rules for C# Web API routes.",
 };
 
 const routeRules = `// API route guardrails — one source, one pass, no compiler required.
@@ -282,6 +286,8 @@ GET "/health".WithGroupName("v1")
   require_any: requireAnyExampleWorkspace,
   inline_suppressions: inlineSuppressionsExampleWorkspace,
   rule_tags: ruleTagsExampleWorkspace,
+  csharp_duplicate_routes: csharpDuplicateRoutesExampleWorkspace,
+  csharp_opa_routes: csharpOpaRoutesExampleWorkspace,
 };
 
 /** Returns a fresh editable demo, without sharing mutable file models between workspaces. */
