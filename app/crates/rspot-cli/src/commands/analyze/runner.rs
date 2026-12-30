@@ -235,20 +235,27 @@ fn evaluate_cross_rules(
     }
 }
 
-pub(super) fn run_suite_cached(
+pub(super) type MovedEval = (usize, CacheOptions, SourceEval);
+
+pub(super) fn need_facts_for_suite(suite: &CompiledSuite) -> bool {
+    CrossFlags::from_suite(suite).has_cross_source()
+}
+
+pub(super) fn finalize_cached_analysis(
     suite: &CompiledSuite,
     discovered: &[DiscoveredFile],
-    cache: &AnalysisCache,
+    cache: Option<&AnalysisCache>,
+    moved_evals: Vec<MovedEval>,
+    texts: Vec<Mutex<Option<String>>>,
     rule_filter: &RuleFilter,
+    mut errors: Vec<EvalError>,
 ) -> Result<(SourceTable, Vec<Diagnostic>, Vec<SuppressedDiagnostic>), RunFailure> {
     let mut diagnostics = Vec::new();
-    let mut errors = Vec::new();
     let flags = CrossFlags::from_suite(suite);
-    let has_cross_source = flags.has_cross_source();
-    let texts: Vec<Mutex<Option<String>>> = (0..discovered.len()).map(|_| Mutex::new(None)).collect();
-    let moved_evals = evaluate_all_plans_cached(suite, discovered, cache, &texts, has_cross_source, &mut errors)?;
 
-    flush_cached_evals(cache, discovered, &moved_evals);
+    if let Some(cache) = cache {
+        flush_cached_evals(cache, discovered, &moved_evals);
+    }
 
     let mut facts_by_source = finalize_cached_facts(suite, &flags, moved_evals, &mut diagnostics, &mut errors);
 
@@ -270,7 +277,19 @@ pub(super) fn run_suite_cached(
     Ok((files, diagnostics, suppressed))
 }
 
-type MovedEval = (usize, CacheOptions, SourceEval);
+pub(super) fn run_suite_cached(
+    suite: &CompiledSuite,
+    discovered: &[DiscoveredFile],
+    cache: &AnalysisCache,
+    rule_filter: &RuleFilter,
+) -> Result<(SourceTable, Vec<Diagnostic>, Vec<SuppressedDiagnostic>), RunFailure> {
+    let mut errors = Vec::new();
+    let has_cross_source = CrossFlags::from_suite(suite).has_cross_source();
+    let texts: Vec<Mutex<Option<String>>> = (0..discovered.len()).map(|_| Mutex::new(None)).collect();
+    let moved_evals = evaluate_all_plans_cached(suite, discovered, cache, &texts, has_cross_source, &mut errors)?;
+
+    finalize_cached_analysis(suite, discovered, Some(cache), moved_evals, texts, rule_filter, errors)
+}
 
 fn evaluate_all_plans_cached(
     suite: &CompiledSuite,
@@ -557,7 +576,7 @@ impl CachedFileEvaluation<'_> {
     }
 }
 
-fn remap_source_id(mut eval: SourceEval, target: SourceId) -> SourceEval {
+pub(super) fn remap_source_id(mut eval: SourceEval, target: SourceId) -> SourceEval {
     for diagnostic in &mut eval.diagnostics {
         if let Some(location) = diagnostic.location.as_mut() {
             location.source = target;

@@ -30,7 +30,7 @@ use crate::playground_bundle::build_playground_bundles;
 
 use discovery::discover_sources;
 pub(super) use discovery::load_sources;
-use fix::{FixSummary, apply_suite_fixes};
+use fix::{FixSummary, run_fix_and_analyze};
 use render::{
     FindingOptions, SeverityCounts, SummaryNotes, TextReport, count_severities, format_summary, render_output,
     render_suppressed,
@@ -95,19 +95,9 @@ impl Command for AnalyzeCommand {
         let target_dir = Path::new(&args.positionals()[1]);
         let started = Instant::now();
         let suite = &loaded.suite;
-        let fix_summary = if opts.apply_fixes {
-            let Some(summary) = apply_suite_fixes(suite, target_dir, &opts, io) else {
-                return ExitCode::FAILURE;
-            };
-
-            summary
-        } else {
-            FixSummary::default()
-        };
-
-        let cache = (opts.use_cache && !opts.apply_fixes).then(|| AnalysisCache::new(target_dir, &loaded.text));
-        let Some((files, mut diagnostics, suppressed_entries)) =
-            run_analysis(suite, target_dir, cache.as_ref(), &opts.rule_filter, io)
+        let cache = opts.use_cache.then(|| AnalysisCache::new(target_dir, &loaded.text));
+        let Some((fix_summary, files, mut diagnostics, suppressed_entries)) =
+            execute_analyze(suite, target_dir, cache.as_ref(), &opts, io)
         else {
             return ExitCode::FAILURE;
         };
@@ -242,6 +232,33 @@ fn parse_group_by(value: Option<&str>) -> Result<GroupBy, String> {
             "Invalid value for '--group-by': '{other}'. Expected 'file' or 'diagnostic'."
         )),
     }
+}
+
+fn execute_analyze(
+    suite: &CompiledSuite,
+    target_dir: &Path,
+    cache: Option<&AnalysisCache>,
+    opts: &AnalyzeOptions<'_>,
+    io: &mut CommandIo<'_>,
+) -> Option<(FixSummary, SourceTable, Vec<Diagnostic>, Vec<SuppressedDiagnostic>)> {
+    if !opts.apply_fixes {
+        let (files, diagnostics, suppressed) = run_analysis(suite, target_dir, cache, &opts.rule_filter, io)?;
+
+        return Some((FixSummary::default(), files, diagnostics, suppressed));
+    }
+
+    let discovered = match discover_sources(suite, target_dir) {
+        Ok(items) => items,
+        Err(message) => {
+            io.write_error(&message);
+
+            return None;
+        }
+    };
+
+    let result = run_fix_and_analyze(suite, &discovered, cache, opts, io)?;
+
+    Some((result.summary, result.files, result.diagnostics, result.suppressed))
 }
 
 fn run_analysis(

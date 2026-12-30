@@ -1918,3 +1918,108 @@ fn analyze_with_fix_and_write_baseline_fails() {
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr.contains("Cannot combine '--fix' and '--write-baseline'."));
 }
+
+#[test]
+fn analyze_with_fix_and_warm_cache_updates_only_fixable_file_and_keeps_findings() {
+    // Arrange.
+    let ws = TempWorkspace::new("fix_warm_cache");
+
+    ws.write(
+        "rules.rspot",
+        r#"
+source s from "**/*.s" {
+  warn OLD_NAME forbid "Get" message "Use MapGet." fix "MapGet"
+  warn MANUAL_TODO forbid "TODO" message "Resolve TODO."
+}
+"#,
+    );
+
+    ws.write("clean.s", "ok();\n");
+    ws.write("manual.s", "TODO\n");
+    ws.write("fixable.s", "Get();\n");
+    let warm = ws.run_analyze_with_flags("rules.rspot", &["--no-color"]);
+
+    assert_eq!(warm.status.code(), Some(0));
+
+    // Act.
+    let fixed = ws.run_analyze_with_flags("rules.rspot", &["--fix", "--no-color"]);
+    let fixed_stdout = String::from_utf8(fixed.stdout).unwrap();
+    let second = ws.run_analyze_with_flags("rules.rspot", &["--fix", "--no-color"]);
+    let second_stdout = String::from_utf8(second.stdout).unwrap();
+
+    // Assert.
+    assert_eq!(fixed.status.code(), Some(0));
+    assert_eq!(fs::read_to_string(ws.root.join("clean.s")).unwrap(), "ok();\n");
+    assert_eq!(fs::read_to_string(ws.root.join("manual.s")).unwrap(), "TODO\n");
+    assert_eq!(fs::read_to_string(ws.root.join("fixable.s")).unwrap(), "MapGet();\n");
+    assert!(
+        fixed_stdout.contains("MANUAL_TODO")
+            && !fixed_stdout.contains("OLD_NAME")
+            && fixed_stdout.contains("Fixed 1 issue(s) in 1 file(s).")
+    );
+
+    assert!(second_stdout.contains("MANUAL_TODO") && !second_stdout.contains("Fixed "));
+}
+
+#[test]
+fn analyze_with_fix_on_many_files_applies_fixes_deterministically() {
+    // Arrange.
+    let ws = TempWorkspace::new("fix_parallel_batch");
+
+    ws.write(
+        "rules.rspot",
+        r#"
+source s from "**/*.s" {
+  error USE_MAP_GET forbid "Get" message "Use MapGet." fix "MapGet"
+}
+"#,
+    );
+    for idx in 0..20 {
+        let content = if idx % 2 == 0 { "Get();\n" } else { "ok();\n" };
+        ws.write(&format!("f{idx:02}.s"), content);
+    }
+
+    // Act.
+    let out = ws.run_analyze_with_flags("rules.rspot", &["--fix", "--no-color"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+
+    // Assert.
+    assert_eq!(out.status.code(), Some(0));
+    assert!(stdout.contains("Fixed 10 issue(s) in 10 file(s)."));
+    for idx in 0..20 {
+        let expected = if idx % 2 == 0 { "MapGet();\n" } else { "ok();\n" };
+        assert_eq!(fs::read_to_string(ws.root.join(format!("f{idx:02}.s"))).unwrap(), expected);
+    }
+}
+
+#[test]
+fn analyze_with_fix_cycle_with_warm_cache_preserves_file_and_reports_diagnostic() {
+    // Arrange.
+    let ws = TempWorkspace::new("fix_cycle_warm_cache");
+
+    ws.write(
+        "rules.rspot",
+        r#"
+source s from "**/*.s" {
+  warn A_TO_B forbid "a" message "m" fix "b"
+  warn B_TO_A forbid "b" message "m" fix "a"
+}
+"#,
+    );
+
+    ws.write("app.s", "a\n");
+    let warm = ws.run_analyze_with_flags("rules.rspot", &["--no-color"]);
+
+    assert_eq!(warm.status.code(), Some(0));
+
+    // Act.
+    let out = ws.run_analyze_with_flags("rules.rspot", &["--fix", "--format", "json"]);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+
+    // Assert.
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(fs::read_to_string(ws.root.join("app.s")).unwrap(), "a\n");
+    assert!(stderr.contains("cycle detected") && stderr.contains("A_TO_B") && stderr.contains("B_TO_A"));
+    assert!(stdout.contains(r#""ruleId": "A_TO_B""#) && !stdout.contains(r#""fixes":"#));
+}
