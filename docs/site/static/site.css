@@ -143,6 +143,8 @@ article strong { color: var(--text); font-weight: 650; }
 code { font: 13px/1.6 var(--code-font); font-variant-ligatures: none; }
 :not(pre) > code { color: var(--accent); background: var(--selected); border: 1px solid var(--selected-border);
   border-radius: 5px; padding: 1px 6px; font-size: 12.5px; overflow-wrap: anywhere; }
+:is(h1, h2, h3, h4) > code { font-size: .82em; font-weight: 600; line-height: 1.1; letter-spacing: 0;
+  padding: .06em .32em; border-radius: .28em; vertical-align: .06em; }
 
 /* Tutorial stepper */
 .tutorial-stepper { margin: 6px 0 28px; padding: 14px 16px; border: 1px solid var(--border);
