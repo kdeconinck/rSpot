@@ -17,21 +17,46 @@
 <body>
   <a class="skip-link" href="#content">Skip to findings</a>
   <header class="topbar">
-    <div class="brand">{{icon}}<strong>rSpot</strong><span class="brand-label">reports</span></div>
-    <span class="header-caption">One engine. Any language.</span>
+    <div class="brand">
+      {{icon}}
+      <div class="brand-text">
+        <div class="brand-row"><strong>rSpot</strong><span class="brand-label">reports</span></div>
+        <span class="header-caption">One engine. Any language.</span>
+      </div>
+    </div>
     <div class="header-actions">
-      <button id="theme" type="button" aria-label="Switch to dark theme">◐</button>
-      <button id="save" type="button">Save dashboard</button>
-      <button id="import" type="button" class="primary">Import SARIF <span aria-hidden="true">+</span></button>
+      <span id="fix-summary" class="fix-summary" hidden></span>
+      <button id="theme" type="button" class="icon-btn" aria-label="Switch to dark theme"
+        title="Toggle theme">◐</button>
+      <button id="save" type="button" title="Download standalone HTML with all imported reports">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span>Save dashboard</span>
+      </button>
+      <button id="import" type="button" class="primary">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+        <span>Import SARIF</span>
+      </button>
       <input id="sarif-files" type="file" accept=".sarif,.json,application/json" multiple hidden>
     </div>
   </header>
   <div class="layout">
     <aside class="sidebar" aria-label="Report collection">
-      <p class="eyebrow">Your workspace</p>
-      <h2>Report collection</h2>
-      <p class="muted">Bring findings together.<br>Keep the context.</p>
-      <ul id="reports" class="report-list"></ul>
+      <div class="sidebar-card">
+        <div class="sidebar-card-head">
+          <p class="eyebrow">Workspace</p>
+          <span id="report-total" class="sidebar-pill">1</span>
+        </div>
+        <h2>Report collection</h2>
+        <p class="muted sidebar-lead">Bring findings together offline with full source context.</p>
+        <ul id="reports" class="report-list"></ul>
+      </div>
       <section class="facet-panel" aria-label="Filter findings">
         <p class="eyebrow">Filters</p>
         <fieldset class="facet-group">
@@ -43,45 +68,116 @@
           <div id="tool-filters" class="facet-list"></div>
         </fieldset>
         <fieldset id="tag-group" class="facet-group" hidden>
-          <legend>Tag</legend>
+          <legend>Tag(s)</legend>
           <div id="tag-filters" class="facet-list"></div>
         </fieldset>
       </section>
-      <div class="sidebar-note"><span class="status-dot"></span> Local files. Nothing uploaded.</div>
-      <p class="sidebar-help">Imports are merged in this tab. Save the dashboard to keep the combined reports.</p>
+      <div class="sidebar-shortcuts" aria-hidden="true">
+        <p class="eyebrow">Shortcuts</p>
+        <div class="shortcut-row"><span>Search findings</span><kbd>/</kbd></div>
+        <div class="shortcut-row"><span>Expand / collapse</span><kbd>e</kbd></div>
+        <div class="shortcut-row"><span>Toggle theme</span><kbd>t</kbd></div>
+      </div>
+      <div class="sidebar-privacy">
+        <div class="sidebar-note"><span class="status-dot"></span> Offline · Zero uploads</div>
+        <p class="sidebar-help">Imports merge in memory. Save the dashboard to keep combined reports.</p>
+      </div>
     </aside>
     <main id="content">
-      <div class="page-heading">
-        <p class="eyebrow">Repository health</p>
-        <h1>Analysis overview<span class="accent">.</span></h1>
-        <p class="muted">A clear view of your findings, across rules, files, and tools.</p>
-      </div>
+      <section class="hero-card">
+        <div class="hero-copy">
+          <div class="hero-eyebrow"><span class="status-dot"></span> Offline Static Analysis Report</div>
+          <h1>Analysis overview<span class="accent">.</span></h1>
+          <p class="muted">Actionable findings across rules, files, and tools — searchable, mergeable,
+            and <span class="nowrap">zero-telemetry</span>.</p>
+        </div>
+        <div id="health-pill" class="health-pill" aria-live="polite"></div>
+      </section>
       <section class="metrics" aria-label="Report totals">
-        <div class="metric"><span class="metric-label">Errors</span><strong id="errors">0</strong>
-          <span class="metric-hint error">Needs attention</span></div>
-        <div class="metric"><span class="metric-label">Warnings</span><strong id="warnings">0</strong>
-          <span class="metric-hint warning">Worth a closer look</span></div>
-        <div class="metric"><span class="metric-label">Notes</span><strong id="notes">0</strong>
-          <span class="metric-hint">For your information</span></div>
-        <div class="metric"><span class="metric-label">Affected files</span><strong id="files">0</strong>
-          <span class="metric-hint">Distinct reported paths</span></div>
+        <div class="metric metric-error">
+          <div class="metric-head"><span class="metric-label">Errors</span>
+            <span class="metric-icon" aria-hidden="true">✕</span></div>
+          <strong id="errors">0</strong>
+          <span class="metric-hint error">Needs attention</span>
+        </div>
+        <div class="metric metric-warning">
+          <div class="metric-head"><span class="metric-label">Warnings</span>
+            <span class="metric-icon" aria-hidden="true">!</span></div>
+          <strong id="warnings">0</strong>
+          <span class="metric-hint warning">Worth a closer look</span>
+        </div>
+        <div class="metric metric-note">
+          <div class="metric-head"><span class="metric-label">Notes</span>
+            <span class="metric-icon" aria-hidden="true">i</span></div>
+          <strong id="notes">0</strong>
+          <span class="metric-hint info">For your information</span>
+        </div>
+        <div class="metric metric-files">
+          <div class="metric-head"><span class="metric-label">Affected files</span>
+            <span class="metric-icon" aria-hidden="true">◈</span></div>
+          <strong id="files">0</strong>
+          <span class="metric-hint">Distinct reported paths</span>
+        </div>
+      </section>
+      <section id="insights" class="insights-card" aria-label="Severity breakdown and hotspots" hidden>
+        <div class="breakdown-row">
+          <div class="breakdown-head">
+            <span class="eyebrow">Severity distribution</span>
+            <span id="breakdown-label" class="muted"></span>
+          </div>
+          <div id="severity-bar" class="severity-bar" role="img" aria-label="Severity distribution bar"></div>
+        </div>
+        <div class="hotspots-grid">
+          <div class="hotspot-col">
+            <p class="eyebrow">Top rules</p>
+            <div id="top-rules" class="hotspot-list"></div>
+          </div>
+          <div class="hotspot-col">
+            <p class="eyebrow">Top files</p>
+            <div id="top-files" class="hotspot-list"></div>
+          </div>
+        </div>
       </section>
       <section class="findings-panel" aria-labelledby="findings-title">
-        <div class="panel-heading"><h2 id="findings-title">Findings</h2><span id="shown" class="muted"></span></div>
+        <div class="panel-heading">
+          <div class="panel-title-wrap">
+            <h2 id="findings-title">Findings</h2>
+          </div>
+          <div class="panel-actions">
+            <button id="toggle-all" type="button" class="subtle-btn">Expand all</button>
+          </div>
+        </div>
         <div class="filters">
-          <label class="search">Search findings<input id="query" type="search"
-            placeholder="Search rules, paths, tags, or messages…"></label>
-          <label>Group by<select id="group"><option value="">None</option>
-            <option value="diagnostic" selected>Diagnostic</option><option value="file">File</option></select></label>
+          <label class="search">Search findings
+            <span class="search-wrap">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input id="query" type="search" placeholder="Search rules, paths, tags, or messages…">
+            </span>
+          </label>
+          <label>Group by
+            <select id="group">
+              <option value="">None</option>
+              <option value="diagnostic" selected>Diagnostic</option>
+              <option value="file">File</option>
+            </select>
+          </label>
           <button id="clear" type="button">Reset filters</button>
         </div>
         <p id="status" role="status" aria-live="polite"></p>
         <div id="findings"></div>
-        <div class="pagination"><button id="previous" type="button">← Previous</button>
-          <span id="page" class="muted"></span><button id="next" type="button">Next →</button></div>
+        <div class="pagination">
+          <button id="previous" type="button">← Previous</button>
+          <span id="page" class="muted"></span>
+          <button id="next" type="button">Next →</button>
+        </div>
       </section>
-      <footer><span>rSpot · One engine. Any language.</span>
-        <span>Duplicate findings are combined automatically.</span></footer>
+      <footer>
+        <span>rSpot · One engine. Any language.</span>
+        <span>Duplicate findings merge automatically · Offline &amp; private</span>
+      </footer>
     </main>
   </div>
   <noscript><p class="noscript">Enable JavaScript to view findings and import SARIF reports.

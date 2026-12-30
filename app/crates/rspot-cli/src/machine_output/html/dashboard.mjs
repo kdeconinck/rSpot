@@ -46,6 +46,22 @@ function sourcePreview(location) {
   return preview;
 }
 
+function copyLocationButton(label) {
+  const button = element("button", "copy-loc", "Copy path");
+  button.type = "button";
+  button.setAttribute("aria-label", `Copy ${label}`);
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(label);
+      button.textContent = "Copied ✓";
+      setTimeout(() => { button.textContent = "Copy path"; }, 1400);
+    } catch {
+      button.textContent = "Unavailable";
+    }
+  });
+  return button;
+}
+
 function downloadBundle(bundle, filename, label) {
   try {
     const zip = buildPlaygroundZip(bundle, playground.blobs ?? []);
@@ -114,21 +130,26 @@ function findingCard(item) {
   heading.append(element("span", "finding-message", item.message));
   const meta = element("span", "finding-meta");
   const fallback = item.tool === "rSpot" ? "Repository" : "No physical location";
-  meta.append(element("span", "tool-name", item.tool),
-    element("code", "path", item.locations[0] ? locationLabel(item.locations[0]) : fallback));
+  meta.append(element("code", "path", item.locations[0] ? locationLabel(item.locations[0]) : fallback),
+    element("span", "tool-name", item.tool));
+  summary.append(heading, meta);
   if (item.tags.length) {
     const tags = element("span", "tags");
     tags.setAttribute("aria-label", "Tags");
     for (const tag of item.tags) tags.append(element("span", "tag", tag));
-    meta.append(tags);
+    summary.append(tags);
   }
-  summary.append(heading, meta);
   card.append(summary);
   const detail = element("div", "finding-detail");
   detail.append(element("p", "full-message", item.message));
   if (item.why) detail.append(element("p", "explanation", item.why));
-  for (const location of item.locations) {
-    detail.append(element("code", "location", locationLabel(location)));
+  for (const [index, location] of item.locations.entries()) {
+    if (index > 0) {
+      const label = locationLabel(location);
+      const row = element("div", "location-row");
+      row.append(element("code", "location", label), copyLocationButton(label));
+      detail.append(row);
+    }
     if (location.snippet) detail.append(sourcePreview(location));
   }
   detail.append(element("p", "muted provenance", `Reported in: ${item.reports.join(" · ")}`));
@@ -176,6 +197,74 @@ function findingGroup(group, cards, mode) {
   return section;
 }
 
+function renderHotspots(containerId, items, filterValue) {
+  const counts = new Map();
+  for (const item of items) {
+    const key = filterValue(item);
+    if (!key) continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5);
+  const max = top[0]?.[1] ?? 1;
+  byId(containerId).replaceChildren(...top.map(([name, count]) => {
+    const button = element("button", "hotspot-item");
+    button.type = "button";
+    button.title = `Filter findings for ${name}`;
+    const row = element("span", "hotspot-row");
+    row.append(element("span", "hotspot-name", name), element("span", "hotspot-count", String(count)));
+    const track = element("span", "hotspot-track");
+    const fill = element("span", "hotspot-fill");
+    fill.style.width = `${Math.max(8, Math.round((count / max) * 100))}%`;
+    track.append(fill);
+    button.append(row, track);
+    button.addEventListener("click", () => {
+      byId("query").value = name;
+      page = 0;
+      renderFindings();
+      byId("findings-title").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return button;
+  }));
+}
+
+function renderInsights(totals) {
+  const total = totals.errors + totals.warnings + totals.notes;
+  const pill = byId("health-pill");
+  const fixCount = findings.filter(item => item.fixAvailable).length;
+  const fixBadge = byId("fix-summary");
+  fixBadge.hidden = fixCount === 0;
+  fixBadge.textContent = `${fixCount} auto-fixable`;
+  if (!total) {
+    pill.className = "health-pill is-clean";
+    pill.replaceChildren(element("strong", "", "All clear"), element("span", "", "0 findings detected"));
+    byId("insights").hidden = true;
+    return;
+  }
+  if (totals.errors > 0) {
+    pill.className = "health-pill is-error";
+    pill.replaceChildren(element("strong", "", `${totals.errors} error${totals.errors === 1 ? "" : "s"}`),
+      element("span", "", `${total} total findings`));
+  } else {
+    pill.className = "health-pill is-warn";
+    pill.replaceChildren(element("strong", "", "No errors"),
+      element("span", "", `${total} warning${total === 1 ? "" : "s"} / note${total === 1 ? "" : "s"}`));
+  }
+  byId("insights").hidden = false;
+  const segments = [
+    ["error", totals.errors], ["warning", totals.warnings], ["note", totals.notes],
+  ].filter(([, count]) => count > 0);
+  byId("breakdown-label").textContent = segments
+    .map(([name, count]) => `${Math.round((count / total) * 100)}% ${name}`).join(" · ");
+  byId("severity-bar").replaceChildren(...segments.map(([name, count]) => {
+    const seg = element("span", `bar-seg ${name}`);
+    seg.style.width = `${(count / total) * 100}%`;
+    seg.title = `${count} ${name}`;
+    return seg;
+  }));
+  renderHotspots("top-rules", findings, item => item.rule);
+  renderHotspots("top-files", findings, item => item.locations[0]?.path || "");
+}
+
 function renderFacetOptions(containerId, items, selected, groupId = "") {
   const container = byId(containerId);
   if (groupId) byId(groupId).hidden = items.length === 0;
@@ -193,10 +282,18 @@ function renderFacetOptions(containerId, items, selected, groupId = "") {
     });
     const name = element("span", `facet-label ${item.label ? item.value : ""}`.trim(), item.label ?? item.value);
     const count = element("span", "facet-count", String(item.count));
-    label.append(checkbox, name, count);
+    if (item.label) label.append(checkbox, element("span", `facet-dot ${item.value}`), name, count);
+    else label.append(checkbox, name, count);
     return label;
   });
   container.replaceChildren(...options);
+}
+
+function syncExpandButton() {
+  const cards = [...document.querySelectorAll(".finding")];
+  const anyClosed = cards.some(card => !card.open);
+  byId("toggle-all").textContent = anyClosed ? "Expand all" : "Collapse all";
+  byId("toggle-all").hidden = cards.length === 0;
 }
 
 function renderFindings() {
@@ -205,7 +302,6 @@ function renderFindings() {
   const pages = Math.max(1, Math.ceil(selected.length / pageSize));
   page = Math.min(page, pages - 1);
   const start = page * pageSize;
-  byId("shown").textContent = `${selected.length} of ${findings.length}`;
   const mode = byId("group").value;
   renderGroups(groupFindings(selected, mode), start, mode);
   if (!selected.length) {
@@ -215,15 +311,19 @@ function renderFindings() {
   byId("page").textContent = `Page ${page + 1} of ${pages}`;
   byId("previous").disabled = page === 0;
   byId("next").disabled = page + 1 === pages;
+  syncExpandButton();
 }
 
 function renderCollection() {
   const totals = summarize(findings);
   for (const [id, count] of Object.entries(totals)) byId(id).textContent = String(count);
+  renderInsights(totals);
+  byId("report-total").textContent = String(reports.length);
   byId("reports").replaceChildren(...reports.map(report => {
     const entry = element("li");
+    const count = readSarif(report.sarif, report.name).length;
     entry.append(element("span", "report-name", report.name),
-      element("span", "report-count", `${readSarif(report.sarif, report.name).length} results`));
+      element("span", "report-count", String(count)));
     return entry;
   }));
   const facets = facetCounts(findings);
@@ -285,6 +385,13 @@ function toggleTheme() {
   byId("theme").setAttribute("aria-label", `Switch to ${dark ? "light" : "dark"} theme`);
 }
 
+function toggleAllCards() {
+  const cards = [...document.querySelectorAll(".finding")];
+  const open = cards.some(card => !card.open);
+  for (const card of cards) card.open = open;
+  syncExpandButton();
+}
+
 for (const id of ["query", "group"]) {
   byId(id).addEventListener("input", () => { page = 0; renderFindings(); });
 }
@@ -297,11 +404,18 @@ byId("clear").addEventListener("click", () => {
   page = 0;
   renderFindings();
 });
+byId("toggle-all").addEventListener("click", toggleAllCards);
 byId("previous").addEventListener("click", () => { page--; renderFindings(); });
 byId("next").addEventListener("click", () => { page++; renderFindings(); });
 byId("import").addEventListener("click", () => byId("sarif-files").click());
 byId("sarif-files").addEventListener("change", importFiles);
 byId("save").addEventListener("click", saveDashboard);
 byId("theme").addEventListener("click", toggleTheme);
+document.addEventListener("keydown", event => {
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+  if (event.key === "/") { event.preventDefault(); byId("query").focus(); }
+  if (event.key === "e") toggleAllCards();
+  if (event.key === "t") toggleTheme();
+});
 if (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches) toggleTheme();
 renderCollection();
