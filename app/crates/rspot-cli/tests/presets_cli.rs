@@ -49,11 +49,9 @@ fn analyze_bundled_json_preset_reports_member() {
     let output = run(command);
 
     // Assert.
-    assert!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .contains("JSON_MEMBER - Review this JSON member.")
-    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("JSON_MEMBER (") && stdout.contains(" - Review this JSON member."));
 }
 
 #[test]

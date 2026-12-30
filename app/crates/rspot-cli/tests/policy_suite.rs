@@ -101,10 +101,9 @@ fn analyze_policy_suite_reports_package_scoped_duplicate_rule() {
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
     let dup_msg = "Duplicate rule 'allow_admin' in package 'policies/billing'.";
-    let has_dup = stdout.contains("policies/billing/refunds_policy.policy (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("7:1") && line.contains(dup_msg));
+    let has_dup = stdout
+        .lines()
+        .any(|line| line.contains("policies/billing/refunds_policy.policy@7:1") && line.contains(dup_msg));
 
     let has_auth = stdout.contains("policies/auth/");
 
@@ -128,15 +127,13 @@ fn analyze_policy_suite_reports_unused_imports_ignoring_strings_and_comments() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     let metrics_msg = "Import alias 'metrics' in 'policies/billing/invoices_policy.policy' is never used.";
     let audit_msg = "Import alias 'audit' in 'policies/billing/refunds_policy.policy' is never used.";
-    let has_metrics = stdout.contains("policies/billing/invoices_policy.policy (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("5:1") && line.contains(metrics_msg));
+    let has_metrics = stdout
+        .lines()
+        .any(|line| line.contains("policies/billing/invoices_policy.policy@5:1") && line.contains(metrics_msg));
 
-    let has_audit = stdout.contains("policies/billing/refunds_policy.policy (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("5:1") && line.contains(audit_msg));
+    let has_audit = stdout
+        .lines()
+        .any(|line| line.contains("policies/billing/refunds_policy.policy@5:1") && line.contains(audit_msg));
 
     let has_audit_dir = stdout.contains("policies/audit/");
 
@@ -160,15 +157,13 @@ fn analyze_policy_suite_reports_invalid_policy_filenames() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     let credits_msg = "Policy file 'Credits.policy' must be lowercase and end with '_policy.policy'.";
     let exports_msg = "Policy file 'exports.policy' must be lowercase and end with '_policy.policy'.";
-    let has_credits = stdout.contains("policies/billing/Credits.policy (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("2:1") && line.contains(credits_msg));
+    let has_credits = stdout
+        .lines()
+        .any(|line| line.contains("policies/billing/Credits.policy@2:1") && line.contains(credits_msg));
 
-    let has_exports = stdout.contains("policies/reporting/exports.policy (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("2:1") && line.contains(exports_msg));
+    let has_exports = stdout
+        .lines()
+        .any(|line| line.contains("policies/reporting/exports.policy@2:1") && line.contains(exports_msg));
 
     assert!(has_credits && has_exports);
 }

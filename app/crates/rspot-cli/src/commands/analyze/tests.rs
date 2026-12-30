@@ -175,7 +175,7 @@ source Txt from "**/*.txt" {
 }
 
 #[test]
-fn parse_group_by_defaults_to_file() {
+fn parse_group_by_defaults_to_diagnostic() {
     // Arrange.
     let value = None;
 
@@ -183,19 +183,19 @@ fn parse_group_by_defaults_to_file() {
     let mode = parse_group_by(value).unwrap();
 
     // Assert.
-    assert_eq!(mode, GroupBy::File);
+    assert_eq!(mode, GroupBy::Diagnostic);
 }
 
 #[test]
-fn parse_group_by_accepts_diagnostic_mode() {
+fn parse_group_by_accepts_file_mode() {
     // Arrange.
-    let value = Some("diagnostic");
+    let value = Some("file");
 
     // Act.
     let mode = parse_group_by(value).unwrap();
 
     // Assert.
-    assert_eq!(mode, GroupBy::Diagnostic);
+    assert_eq!(mode, GroupBy::File);
 }
 
 #[test]

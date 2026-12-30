@@ -50,7 +50,7 @@ impl Command for AnalyzeCommand {
                 "format",
                 "Output format: text (default), json, sarif, html, or github.",
             ))
-            .flag(FlagSpec::option("group-by", "Group text findings by 'file' (default) or 'diagnostic'.").short('g'))
+            .flag(FlagSpec::option("group-by", "Group text findings by 'diagnostic' (default) or 'file'.").short('g'))
             .flag(FlagSpec::flag(
                 "show-snippets",
                 "Include source snippets in text, SARIF, or HTML reports.",
@@ -226,8 +226,8 @@ pub(super) enum GroupBy {
 
 fn parse_group_by(value: Option<&str>) -> Result<GroupBy, String> {
     match value {
-        None | Some("file") => Ok(GroupBy::File),
-        Some("diagnostic") => Ok(GroupBy::Diagnostic),
+        None | Some("diagnostic") => Ok(GroupBy::Diagnostic),
+        Some("file") => Ok(GroupBy::File),
         Some(other) => Err(format!(
             "Invalid value for '--group-by': '{other}'. Expected 'file' or 'diagnostic'."
         )),

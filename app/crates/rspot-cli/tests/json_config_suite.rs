@@ -102,15 +102,13 @@ fn analyze_json_config_suite_reports_missing_companion_directories() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     let billing_msg = "Directory 'services/billing' is missing 'appsettings.Development.json'.";
     let notif_msg = "Directory 'services/notifications' is missing 'appsettings.Development.json'.";
-    let has_billing = stdout.contains("services/billing/appsettings.json (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("1:1") && line.contains(billing_msg));
+    let has_billing = stdout
+        .lines()
+        .any(|line| line.contains("services/billing/appsettings.json@1:1") && line.contains(billing_msg));
 
-    let has_notif = stdout.contains("services/notifications/appsettings.json (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("1:1") && line.contains(notif_msg));
+    let has_notif = stdout
+        .lines()
+        .any(|line| line.contains("services/notifications/appsettings.json@1:1") && line.contains(notif_msg));
 
     assert!(has_billing && has_notif);
 }
@@ -131,15 +129,13 @@ fn analyze_json_config_suite_reports_banned_nested_keys_only_under_security() {
     // Assert.
     let stdout = String::from_utf8(output.stdout).unwrap();
     let banned_msg = "Banned key 'AllowPlainText' under 'Security'.";
-    let has_billing = stdout.contains("services/billing/appsettings.json (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("7:3") && line.contains(banned_msg));
+    let has_billing = stdout
+        .lines()
+        .any(|line| line.contains("services/billing/appsettings.json@7:3") && line.contains(banned_msg));
 
-    let has_orders = stdout.contains("services/orders/appsettings.json (")
-        && stdout
-            .lines()
-            .any(|line| line.contains("2:3") && line.contains(banned_msg));
+    let has_orders = stdout
+        .lines()
+        .any(|line| line.contains("services/orders/appsettings.json@2:3") && line.contains(banned_msg));
 
     let has_catalog = stdout.contains("services/catalog/");
 

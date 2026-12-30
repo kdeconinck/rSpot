@@ -96,7 +96,7 @@ fn analyze_error_rule_reports_finding_line() {
     let stdout = String::from_utf8(output.stdout).unwrap();
 
     assert!(stdout.contains(concat!(
-        "notes/todo.txt (1)\n\n  [Error] 2:3 NO_TODO - Remove TODO.\n\n",
+        "[Error] NO_TODO (1)\n\n  notes/todo.txt@2:3 - Remove TODO.\n\n",
         "    2 |   TODO\n      |   ^^^^"
     )));
 }
@@ -229,7 +229,7 @@ fn analyze_multi_source_join_reports_missing_companion_file() {
     let stdout = String::from_utf8(output.stdout).unwrap();
 
     assert!(
-        stdout.contains("svc-b/appsettings.json (1)\n\n  [Warn] 1:1 MISSING_DEV - Missing dev settings in 'svc-b'.")
+        stdout.contains("[Warn] MISSING_DEV (1)\n\n  svc-b/appsettings.json@1:1 - Missing dev settings in 'svc-b'.")
     );
 }
 
@@ -1172,7 +1172,8 @@ source Code from "**/*.cs" {
     assert!(
         output.status.code() == Some(1)
             && stdout.contains("Analyzed 1 file(s): 1 error(s), 0 warning(s), 0 info (2 suppressed)")
-            && stdout.contains("4:1 NO_TODO")
+            && stdout.contains("[Error] NO_TODO (1)")
+            && stdout.contains("a.cs@4:1")
             && !stdout.contains("NO_FIXME")
     );
 }
@@ -1232,7 +1233,8 @@ fn analyze_baseline_suppresses_existing_and_flags_new_finding_after_line_shift()
     assert!(
         added.status.code() == Some(1)
             && added_stdout.contains("1 error(s), 0 warning(s), 0 info (1 baselined)")
-            && added_stdout.contains("4:1 NO_TODO")
+            && added_stdout.contains("[Error] NO_TODO (1)")
+            && added_stdout.contains("a.txt@4:1")
     );
 }
 
@@ -1715,7 +1717,10 @@ error MISSING_LICENSE
     ws.write("README.md", "hello\n");
 
     // Act.
-    let text = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--no-color", "--show-snippets"]);
+    let text = ws.run_analyze_with_flags(
+        "rules.rspot",
+        &["--no-cache", "--no-color", "--group-by", "file", "--show-snippets"],
+    );
     let diag_text = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--no-color", "--group-by", "diagnostic"]);
     let json = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "json"]);
     let sarif = ws.run_analyze_with_flags("rules.rspot", &["--no-cache", "--format", "sarif"]);

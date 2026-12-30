@@ -39,7 +39,7 @@ and exit-code calculation. See [rule tags](language.md#rule-tags) for declaratio
 | Option | Default | Behavior |
 | --- | --- | --- |
 | `--format` | `text` | Text findings, versioned JSON, SARIF 2.1.0, offline HTML dashboard, or GitHub annotations. |
-| `-g`, `--group-by` | `file` | Organize text findings by file or diagnostic. |
+| `-g`, `--group-by` | `diagnostic` | Organize text findings by diagnostic or file. |
 | `--select` | All | Comma-separated rule IDs or tags to include (`tag:<name>` matches tags only). |
 | `--ignore` | None | Comma-separated rule IDs or tags to exclude (overrides `--select`). |
 | `--severity` | `info` | Minimum severity to report: `info`, `warn` (or `warning`), or `error`. |

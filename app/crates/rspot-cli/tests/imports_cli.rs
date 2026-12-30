@@ -81,11 +81,9 @@ fn analyze_imported_rule_reports_finding() {
     let output = ws.run("analyze", Some("data"), &[]);
 
     // Assert.
-    assert!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .contains("NO_TODO - Remove TODO.")
-    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("[Warn] NO_TODO (1)") && stdout.contains(" - Remove TODO."));
 }
 
 #[test]
@@ -138,11 +136,9 @@ warn MISSING require Left.Item matching Right.Item on (name) message "Missing {n
     let output = ws.run("analyze", Some("data"), &[]);
 
     // Assert.
-    assert!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .contains("MISSING - Missing example.")
-    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("[Warn] MISSING (1)") && stdout.contains(" - Missing example."));
 }
 
 #[test]
@@ -185,11 +181,9 @@ fn analyze_warm_cache_import_change_reports_new_rule() {
     let output = ws.run("analyze", Some("data"), &[]);
 
     // Assert.
-    assert!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .contains("CHANGED - Changed rule.")
-    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+
+    assert!(stdout.contains("[Error] CHANGED (1)") && stdout.contains(" - Changed rule."));
 }
 
 #[test]
