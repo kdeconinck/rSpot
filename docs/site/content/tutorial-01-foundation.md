@@ -2,7 +2,7 @@
 
 In this eight-part tutorial, you will build **ShipGuard** — a complete, production-grade rSpot policy suite for
 **Acme Cloud's** polyglot platform, *OrderFlow*. Every single chapter builds on the last, and together they cover
-**100% of rSpot v1.7.0**.
+**100% of rSpot v1.8.0**.
 
 ::: playground Follow Part 1 live in the Playground
 Start from scratch with **[ShipGuard · Starting point ↗](playground/?example=shipguard_start)** (full *OrderFlow*
