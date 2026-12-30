@@ -168,11 +168,16 @@ pub(super) fn format_grouped_by_file(
 fn format_file_group(path: &str, findings: &[&Diagnostic], env: &RenderEnv<'_>) -> String {
     let color = env.options.color;
     let detail_style = Style::new().fg(Color::BrightBlack);
+    let path_style = Style::new().bold();
     let header = format!(
         "{} {}",
-        Style::new().bold().paint(path, color),
+        path_style.paint(path, color),
         detail_style.paint(&format!("({})", findings.len()), color)
     );
+
+    if color {
+        return format_colored_file_group(format!("  {header}"), findings, env, detail_style);
+    }
 
     let mut table = Table::new().column_gap(1);
 
@@ -186,17 +191,76 @@ fn format_file_group(path: &str, findings: &[&Diagnostic], env: &RenderEnv<'_>) 
     )
 }
 
+fn format_colored_file_group(header: String, findings: &[&Diagnostic], env: &RenderEnv<'_>, dim: Style) -> String {
+    let mut entries = Vec::with_capacity(findings.len());
+
+    for diagnostic in findings {
+        let badge = severity_style(diagnostic.severity).paint(severity_symbol(diagnostic.severity), true);
+        let rule = Style::new().bold().paint(env.interner.resolve(diagnostic.rule_id), true);
+        let mut block = match diagnostic.location {
+            Some(loc) => {
+                let pos = env.sources.get(loc.source).position(loc.span.start);
+                let location = dim.paint(&format!("{}:{}", pos.line, pos.column), true);
+
+                format!("    {badge} {rule}  {location}")
+            }
+            None => format!("    {badge} {rule}"),
+        };
+
+        block.push_str("\n\n");
+        block.push_str(&format!(
+            "      {}",
+            Style::new().fg(Color::White).paint(&diagnostic.message, true)
+        ));
+
+        if let Some(why) = &diagnostic.why {
+            block.push('\n');
+            block.push_str(&format!("      {}", dim.paint(why, true)));
+        }
+
+        if env.options.show_snippets
+            && let Some(loc) = diagnostic.location
+        {
+            let mut copy = (*diagnostic).clone();
+            copy.why = None;
+
+            let snippet = format_snippet(&copy, env.sources.get(loc.source), true);
+
+            block.push_str(&format!("\n\n{}", indent_lines(&snippet, "        ")));
+        }
+
+        entries.push(block);
+    }
+
+    format!("{header}\n\n{}", entries.join("\n\n"))
+}
+
 fn format_file_row(diagnostic: &Diagnostic, env: &RenderEnv<'_>, detail_style: Style) -> [String; 5] {
     let color = env.options.color;
-    let badge = severity_style(diagnostic.severity).paint(&format!("[{}]", diagnostic.severity), color);
+    let badge = if color {
+        severity_style(diagnostic.severity).paint(severity_symbol(diagnostic.severity), true)
+    } else {
+        severity_style(diagnostic.severity).paint(&format!("[{}]", diagnostic.severity), false)
+    };
     let location = diagnostic.location.map_or_else(String::new, |loc| {
         let pos = env.sources.get(loc.source).position(loc.span.start);
+        let text = format!("{}:{}", pos.line, pos.column);
 
-        format!("{}:{}", pos.line, pos.column)
+        detail_style.paint(&text, color)
     });
-    let rule = env.interner.resolve(diagnostic.rule_id).to_string();
-    let sep = detail_style.paint("-", color);
-    let message = detail_style.paint(&diagnostic.message, color);
+    let raw_rule = env.interner.resolve(diagnostic.rule_id);
+    let rule = Style::new().bold().paint(raw_rule, color);
+    let sep = if color {
+        detail_style.paint("·", true)
+    } else {
+        detail_style.paint("-", false)
+    };
+    let message = if color {
+        diagnostic.message.clone()
+    } else {
+        detail_style.paint(&diagnostic.message, false)
+    };
+
     [badge, location, rule, sep, message]
 }
 
@@ -240,23 +304,97 @@ fn format_diagnostic_group(
 ) -> String {
     let color = options.color;
     let detail_style = Style::new().fg(Color::BrightBlack);
-    let badge = severity_style(group.severity).paint(&format!("[{}]", group.severity), color);
+    let badge = if color {
+        severity_style(group.severity).paint(severity_symbol(group.severity), true)
+    } else {
+        severity_style(group.severity).paint(&format!("[{}]", group.severity), false)
+    };
     let header = format!(
         "{badge} {} {}",
         Style::new().bold().paint(group.rule, color),
         detail_style.paint(&format!("({})", findings.len()), color)
     );
 
+    if color {
+        return format_colored_diagnostic_group(format!("  {header}"), findings, sources, options, detail_style);
+    }
+
     let mut table = Table::new().column_gap(1);
 
     for diagnostic in findings {
-        table.row(format_diagnostic_row(diagnostic, sources, detail_style, color));
+        table.row(format_diagnostic_row(diagnostic, sources, detail_style, false));
     }
 
     format!(
         "{header}\n\n{}",
         indent_lines(&format_findings(&table, findings, sources, options), "  ")
     )
+}
+
+fn format_colored_diagnostic_group(
+    header: String,
+    findings: &[&Diagnostic],
+    sources: &SourceTable,
+    options: FindingOptions,
+    dim: Style,
+) -> String {
+    let first_msg = &findings[0].message;
+    let first_why = &findings[0].why;
+    let shared = findings
+        .iter()
+        .all(|item| &item.message == first_msg && &item.why == first_why);
+    let mut blocks = vec![header];
+
+    if shared {
+        let mut desc = format!("    {}", Style::new().fg(Color::White).paint(first_msg, true));
+
+        if let Some(why) = first_why {
+            desc.push('\n');
+            desc.push_str(&format!("    {}", dim.paint(why, true)));
+        }
+
+        blocks.push(desc);
+    }
+
+    let mut list = Vec::with_capacity(findings.len());
+
+    for diagnostic in findings {
+        let loc_text = diagnostic.location.map_or_else(
+            || "Repository".to_string(),
+            |loc| {
+                let file = sources.get(loc.source);
+                let pos = file.position(loc.span.start);
+
+                format!("{}:{}:{}", file.path(), pos.line, pos.column)
+            },
+        );
+        let styled_loc = dim.paint(&loc_text, true);
+        let mut row = if shared {
+            format!("      {styled_loc}")
+        } else {
+            format!("      {styled_loc}  {}  {}", dim.paint("·", true), diagnostic.message)
+        };
+
+        if options.show_snippets
+            && let Some(loc) = diagnostic.location
+        {
+            let mut copy = (*diagnostic).clone();
+
+            if shared {
+                copy.why = None;
+            }
+
+            let snippet = format_snippet(&copy, sources.get(loc.source), true);
+
+            row.push_str(&format!("\n\n{}\n", indent_lines(&snippet, "        ")));
+        }
+
+        list.push(row);
+    }
+
+    blocks.push(list.join("\n").trim_end().to_string());
+
+    blocks.join("\n\n")
 }
 
 fn format_diagnostic_row(
@@ -270,13 +408,27 @@ fn format_diagnostic_row(
         |loc| {
             let file = sources.get(loc.source);
             let pos = file.position(loc.span.start);
+            let text = format!("{}@{}:{}", file.path(), pos.line, pos.column);
 
-            format!("{}@{}:{}", file.path(), pos.line, pos.column)
+            if color {
+                Style::new().fg(Color::BrightCyan).paint(&text, true)
+            } else {
+                text
+            }
         },
     );
 
-    let sep = detail_style.paint("-", color);
-    let message = detail_style.paint(&diagnostic.message, color);
+    let sep = if color {
+        detail_style.paint("·", true)
+    } else {
+        detail_style.paint("-", false)
+    };
+    let message = if color {
+        Style::new().fg(Color::BrightWhite).paint(&diagnostic.message, true)
+    } else {
+        detail_style.paint(&diagnostic.message, false)
+    };
+
     [location, sep, message]
 }
 
@@ -304,8 +456,9 @@ fn format_findings(table: &Table, items: &[&Diagnostic], sources: &SourceTable, 
         };
 
         let snippet = format_snippet(diagnostic, sources.get(location.source), options.color);
+        let pad = if options.color { "   " } else { "  " };
 
-        blocks.push(format!("{heading}\n\n{}", indent_lines(&snippet, "  ")));
+        blocks.push(format!("{heading}\n\n{}", indent_lines(&snippet, pad)));
     }
 
     blocks.join("\n\n")
@@ -362,10 +515,54 @@ pub(super) fn format_summary(
         format!(" ({})", parts.join(", "))
     };
 
-    format!(
+    let summary = format!(
         "Analyzed {file_count} file(s): {errors}, {warnings}, {info}{note} - Analysis took {:.3} seconds.",
         elapsed.as_secs_f64()
-    )
+    );
+
+    if color {
+        let dim = Style::new().fg(Color::BrightBlack);
+        let rule = dim.paint("────────────────────────────────────────────────────────────", true);
+        let dot = dim.paint("·", true);
+        let title = if counts.errors > 0 {
+            format!(
+                "{} {}",
+                Style::new().bold().fg(Color::Red).paint("×", true),
+                Style::new().bold().paint("Summary", true)
+            )
+        } else if counts.warnings > 0 {
+            format!(
+                "{} {}",
+                Style::new().bold().fg(Color::Yellow).paint("▲", true),
+                Style::new().bold().paint("Summary", true)
+            )
+        } else {
+            format!(
+                "{} {}",
+                Style::new().bold().fg(Color::Green).paint("✓", true),
+                Style::new().bold().fg(Color::Green).paint("All clear", true)
+            )
+        };
+        let files = format!("{file_count} file(s)");
+        let time = dim.paint(&format!("{:.3}s", elapsed.as_secs_f64()), true);
+        let extras = if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" {dot} {}", dim.paint(&parts.join(", "), true))
+        };
+
+        format!("{rule}\n{title}  {errors} {dot} {warnings} {dot} {info} {dot} {files}{extras} {dot} {time}")
+    } else {
+        summary
+    }
+}
+
+fn severity_symbol(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "×",
+        Severity::Warn => "▲",
+        Severity::Info => "ℹ",
+    }
 }
 
 fn format_count(count: usize, label: &str, severity: Severity, color: bool) -> String {

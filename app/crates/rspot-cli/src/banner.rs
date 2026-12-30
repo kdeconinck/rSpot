@@ -28,12 +28,24 @@ pub fn format_banner(version: &str, color: bool) -> String {
 
     let mut meta = Table::new().column_gap(1);
 
-    meta.row([label_style.paint("    Version:   ", color), version.to_string()]);
-    meta.row([label_style.paint("    Author:    ", color), AUTHOR.to_string()]);
-    meta.row([
-        label_style.paint("    Repository:", color),
-        link_style.paint(REPOSITORY, color),
-    ]);
+    if color {
+        let rail = label_style.paint("│", true);
+
+        meta.row([format!("  {rail}"), label_style.paint("Version:   ", true), version.to_string()]);
+        meta.row([format!("  {rail}"), label_style.paint("Author:    ", true), AUTHOR.to_string()]);
+        meta.row([
+            format!("  {rail}"),
+            label_style.paint("Repository:", true),
+            link_style.paint(REPOSITORY, true),
+        ]);
+    } else {
+        meta.row([label_style.paint("    Version:   ", false), version.to_string()]);
+        meta.row([label_style.paint("    Author:    ", false), AUTHOR.to_string()]);
+        meta.row([
+            label_style.paint("    Repository:", false),
+            link_style.paint(REPOSITORY, false),
+        ]);
+    }
 
     format!("{art}\n\n{}\n\n{tagline}", meta.render())
 }

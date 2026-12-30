@@ -89,13 +89,42 @@ fn render_results(results: &[TestResult], counts: &TestCounts, elapsed: Duration
         let _ = writeln!(io.stdout, "{}\n", build_result_table(results, io.color).render());
     }
 
-    let _ = writeln!(
-        io.stdout,
+    let summary = format!(
         "Tests: {} passed, {} failed - Finished in {:.3} seconds.",
         counts.passed,
         counts.failed,
         elapsed.as_secs_f64()
     );
+
+    if io.color {
+        let dim = Style::new().fg(Color::BrightBlack);
+        let rule = dim.paint("────────────────────────────────────────────────────────────", true);
+        let dot = dim.paint("·", true);
+        let title = if counts.failed > 0 {
+            format!(
+                "{} {}",
+                Style::new().bold().fg(Color::Red).paint("×", true),
+                Style::new().bold().paint("Summary", true)
+            )
+        } else {
+            format!(
+                "{} {}",
+                Style::new().bold().fg(Color::Green).paint("✓", true),
+                Style::new().bold().fg(Color::Green).paint("Summary", true)
+            )
+        };
+        let passed = Style::new().bold().fg(Color::Green).paint(&format!("{} passed", counts.passed), true);
+        let failed = if counts.failed > 0 {
+            Style::new().bold().fg(Color::Red).paint(&format!("{} failed", counts.failed), true)
+        } else {
+            dim.paint("0 failed", true)
+        };
+        let time = dim.paint(&format!("{:.3}s", elapsed.as_secs_f64()), true);
+
+        let _ = writeln!(io.stdout, "{rule}\n{title}  {passed} {dot} {failed} {dot} {time}");
+    } else {
+        let _ = writeln!(io.stdout, "{summary}");
+    }
 }
 
 fn build_result_table(results: &[TestResult], color: bool) -> Table {
@@ -107,15 +136,26 @@ fn build_result_table(results: &[TestResult], color: bool) -> Table {
     for result in results {
         match &result.outcome {
             TestOutcome::Passed => {
-                let badge = format!("{}:", pass_style.paint("[PASS]", color));
+                let badge = if color {
+                    format!("  {}", pass_style.paint("✓", true))
+                } else {
+                    format!("{}:", pass_style.paint("[PASS]", false))
+                };
 
                 table.row([badge, result.name.clone()]);
             }
             TestOutcome::Failed(reason) => {
-                let badge = format!("{}:", fail_style.paint("[FAIL]", color));
-                let detail = detail_style.paint(&format!("- {reason}"), color);
+                if color {
+                    let badge = format!("  {}", fail_style.paint("×", true));
+                    let detail = detail_style.paint(&format!("╰─ {reason}"), true);
 
-                table.row([badge, result.name.clone(), detail]);
+                    table.row([badge, Style::new().bold().paint(&result.name, true), detail]);
+                } else {
+                    let badge = format!("{}:", fail_style.paint("[FAIL]", false));
+                    let detail = detail_style.paint(&format!("- {reason}"), false);
+
+                    table.row([badge, result.name.clone(), detail]);
+                }
             }
         }
     }

@@ -228,7 +228,7 @@ fn format_grouped_by_file_groups_and_dims_descriptions() {
                 span: Span::new(0, 5),
             }),
             message: "Missing check.".to_string(),
-            why: None,
+            why: Some("Guards every request.".to_string()),
             fix: None,
         },
         Diagnostic {
@@ -259,13 +259,16 @@ fn format_grouped_by_file_groups_and_dims_descriptions() {
     assert_eq!(
         rendered,
         concat!(
-            "\x1b[1mapp.rego\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
-            "  \x1b[1;31m[Error]\x1b[0m 1:1 REQ  \x1b[90m-\x1b[0m \x1b[90mMissing check.\x1b[0m\n\n",
-            "    \x1b[90m1 |\x1b[0m input\n",
-            "      | \x1b[1;31m^^^^^\x1b[0m\n\n",
-            "  \x1b[1;33m[Warn]\x1b[0m  2:1 HINT \x1b[90m-\x1b[0m \x1b[90mCheck style.\x1b[0m\n\n",
-            "    \x1b[90m2 |\x1b[0m other\n",
-            "      | \x1b[1;33m^^^^^\x1b[0m"
+            "  \x1b[1mapp.rego\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
+            "    \x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m  \x1b[90m1:1\x1b[0m\n\n",
+            "      \x1b[37mMissing check.\x1b[0m\n",
+            "      \x1b[90mGuards every request.\x1b[0m\n\n",
+            "        \x1b[90m1 |\x1b[0m input\n",
+            "          | \x1b[1;31m^^^^^\x1b[0m\n\n",
+            "    \x1b[1;33m▲\x1b[0m \x1b[1mHINT\x1b[0m  \x1b[90m2:1\x1b[0m\n\n",
+            "      \x1b[37mCheck style.\x1b[0m\n\n",
+            "        \x1b[90m2 |\x1b[0m other\n",
+            "          | \x1b[1;33m^^^^^\x1b[0m"
         )
     );
 }
@@ -326,6 +329,63 @@ fn format_grouped_by_diagnostic_orders_errors_before_warnings() {
 }
 
 #[test]
+fn format_grouped_by_diagnostic_color_indents_shared_details_and_files() {
+    // Arrange.
+    let mut sources = SourceTable::new();
+    let first = sources.add("a.rego", "x");
+    let second = sources.add("b.rego", "y");
+    let mut interner = Interner::new();
+    let rule_id = interner.intern("REQ");
+    let diagnostics = [
+        Diagnostic {
+            rule_id,
+            severity: Severity::Error,
+            location: Some(rspot_core::DiagnosticLocation {
+                source: first,
+                span: Span::new(0, 1),
+            }),
+            message: "Missing check.".to_string(),
+            why: Some("Guards every request.".to_string()),
+            fix: None,
+        },
+        Diagnostic {
+            rule_id,
+            severity: Severity::Error,
+            location: Some(rspot_core::DiagnosticLocation {
+                source: second,
+                span: Span::new(0, 1),
+            }),
+            message: "Missing check.".to_string(),
+            why: Some("Guards every request.".to_string()),
+            fix: None,
+        },
+    ];
+
+    // Act.
+    let rendered = format_grouped_by_diagnostic(
+        &diagnostics,
+        &sources,
+        &interner,
+        FindingOptions {
+            color: true,
+            show_snippets: false,
+        },
+    );
+
+    // Assert.
+    assert_eq!(
+        rendered,
+        concat!(
+            "  \x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
+            "    \x1b[37mMissing check.\x1b[0m\n",
+            "    \x1b[90mGuards every request.\x1b[0m\n\n",
+            "      \x1b[90ma.rego:1:1\x1b[0m\n",
+            "      \x1b[90mb.rego:1:1\x1b[0m"
+        )
+    );
+}
+
+#[test]
 fn format_summary_without_color_emits_plain_text() {
     // Arrange.
     let counts = SeverityCounts {
@@ -360,11 +420,12 @@ fn format_summary_with_nonzero_counts_styles_each_severity() {
     assert_eq!(
         line,
         concat!(
-            "Analyzed 156 file(s): ",
-            "\x1b[1;31m1 error(s)\x1b[0m, ",
-            "\x1b[1;33m2 warning(s)\x1b[0m, ",
-            "\x1b[36m3 info\x1b[0m ",
-            "- Analysis took 0.422 seconds."
+            "\x1b[90m────────────────────────────────────────────────────────────\x1b[0m\n",
+            "\x1b[1;31m×\x1b[0m \x1b[1mSummary\x1b[0m  ",
+            "\x1b[1;31m1 error(s)\x1b[0m \x1b[90m·\x1b[0m ",
+            "\x1b[1;33m2 warning(s)\x1b[0m \x1b[90m·\x1b[0m ",
+            "\x1b[36m3 info\x1b[0m \x1b[90m·\x1b[0m ",
+            "156 file(s) \x1b[90m·\x1b[0m \x1b[90m0.422s\x1b[0m"
         )
     );
 }
@@ -385,11 +446,12 @@ fn format_summary_with_zero_counts_dims_counts() {
     assert_eq!(
         line,
         concat!(
-            "Analyzed 10 file(s): ",
-            "\x1b[90m0 error(s)\x1b[0m, ",
-            "\x1b[90m0 warning(s)\x1b[0m, ",
-            "\x1b[90m0 info\x1b[0m ",
-            "- Analysis took 0.012 seconds."
+            "\x1b[90m────────────────────────────────────────────────────────────\x1b[0m\n",
+            "\x1b[1;32m✓\x1b[0m \x1b[1;32mAll clear\x1b[0m  ",
+            "\x1b[90m0 error(s)\x1b[0m \x1b[90m·\x1b[0m ",
+            "\x1b[90m0 warning(s)\x1b[0m \x1b[90m·\x1b[0m ",
+            "\x1b[90m0 info\x1b[0m \x1b[90m·\x1b[0m ",
+            "10 file(s) \x1b[90m·\x1b[0m \x1b[90m0.012s\x1b[0m"
         )
     );
 }
