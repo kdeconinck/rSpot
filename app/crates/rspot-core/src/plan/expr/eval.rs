@@ -204,6 +204,7 @@ pub fn apply_string_method(method: StringMethod, text: &str, args: &[Value]) -> 
         StringMethod::Matches => Ok(Value::Bool(wildcard_match(str_arg(args, 0, "matches")?, text))),
         StringMethod::Part => part_at(text, separator(args, "part")?, int_arg(args, 1, "part")?),
         StringMethod::ResolvePath => Ok(Value::Str(resolve_path(text, str_arg(args, 0, "resolvePath")?))),
+        StringMethod::Indent => Ok(Value::Str(indent_lines(text, str_arg(args, 0, "indent")?))),
     }
 }
 
@@ -241,6 +242,27 @@ fn replace_all(text: &str, from: &str, to: &str) -> Result<Value, String> {
     }
 
     Ok(Value::Str(text.replace(from, to)))
+}
+
+/// Prepends `prefix` to every non-empty line while preserving line endings (`\n` and `\r\n`).
+fn indent_lines(text: &str, prefix: &str) -> String {
+    if prefix.is_empty() {
+        return text.to_string();
+    }
+
+    let mut output = String::with_capacity(text.len());
+
+    for segment in text.split_inclusive('\n') {
+        let content = segment.trim_end_matches(['\r', '\n']);
+
+        if !content.trim().is_empty() {
+            output.push_str(prefix);
+        }
+
+        output.push_str(segment);
+    }
+
+    output
 }
 
 fn part_at(text: &str, sep: &str, index: i64) -> Result<Value, String> {

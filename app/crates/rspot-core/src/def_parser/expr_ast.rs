@@ -75,6 +75,9 @@ pub enum StringMethod {
 
     /// Resolves a relative path against a base directory using forward slashes without filesystem access.
     ResolvePath,
+
+    /// Prepends the given prefix to every non-empty line, leaving blank lines empty.
+    Indent,
 }
 
 impl StringMethod {
@@ -96,6 +99,7 @@ impl StringMethod {
             "replace" => Some((Self::Replace, 2)),
             "matches" => Some((Self::Matches, 1)),
             "resolvePath" => Some((Self::ResolvePath, 1)),
+            "indent" => Some((Self::Indent, 1)),
             _ => None,
         }
     }
@@ -118,6 +122,7 @@ impl StringMethod {
             Self::Replace => "replace",
             Self::Matches => "matches",
             Self::ResolvePath => "resolvePath",
+            Self::Indent => "indent",
         }
     }
 }

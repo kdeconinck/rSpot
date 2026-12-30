@@ -224,8 +224,9 @@ or templates.
 `forbid` rules also accept an optional single-edit `fix` clause after `message` (and optional `why`), before optional
 `tags`: `fix "<template>"`, `fix <capture> with "<template>"`, `fix before [<capture>] "<template>"`,
 `fix after [<capture>] "<template>"`, or `fix delete [<capture>]`. All declared fixes are treated as safe, templates
-stay strictly literal (decoding `\n`, `\r`, `\t`, `\\`, `\"` and supporting `"""..."""`), and `rspot plan` prints
-each lowered `fix:` clause. Inline tests can assert fixed output and convergence with
+stay strictly literal (decoding `\n`, `\r`, `\t`, `\\`, `\"` and supporting `"""..."""`; use `.indent(prefix)`,
+`line_indent(capture)`, and `next_indent(capture[, "fallback"])` to match existing indentation), and `rspot plan`
+prints each lowered `fix:` clause. Inline tests can assert fixed output and convergence with
 `expect RULE at <line> fix """..."""`.
 
 ### 2. `fact` & `for each` (structured extraction + rules)
@@ -596,22 +597,35 @@ derive All.Permission from CSharp.Permission
 | `.replace("from", "to")` | Replaces every `"from"` with `"to"`; `"from"` must not be empty |
 | `.matches("pattern")` | Returns `true` if the whole text matches; `*` is any characters (including `/`), `?` one |
 | `.resolvePath(base)` | Resolves a relative path against `base` using `/` (no filesystem access) |
+| `.indent(prefix)` | Prepends `prefix` to every non-empty line, preserving blank lines and `\n`/`\r\n` |
 
 For a dotted reference captured as `ref:(ident ("." ident)*)`, `ref.first(".")` is the root, `ref.last(".")` the
 final segment, `ref.part(".", 1)` the second, and `ref.parts(".") == 3` tests its depth. Integer literals may
 be negative (`-1`). The separator must not be empty.
 
+`.indent(prefix)` prepends `prefix` to every non-empty line, leaving blank and whitespace-only lines empty and
+preserving `\n` and `\r\n` line endings.
+
 `.resolvePath(base)` treats `\` as `/`, collapses `.`, `..`, and repeated separators, preserves case, and keeps
 leading `..` when a relative path escapes past the root (so it cannot match an analyzed file by accident).
 Absolute paths (`/x`, `C:\x`, `\\server\share\x`) and URLs (`https://...`) ignore `base` and never become relative.
 `base` accepts any expression (such as `file.dir`) in computed fields and `where`; message templates still accept
-only literal arguments.
+only literal arguments (plus `line_indent(...)` and `next_indent(...)`).
 
 ### `message` & `why` Templates
 
 - Use `{name}`, `{r.field}`, or `{path.unquote()}` to insert a binding (optionally dotted) with chained string
   helper calls taking literal string or integer arguments. Method arguments are taken literally without escape
   decoding.
+- In capture-backed templates (such as `forbid` `fix`, `message`, and `why`), two indentation helpers are available:
+  - `line_indent(capture)` — leading `' '` / `'\t'` sequence of the line containing `capture.start`. Usable
+    standalone (`{line_indent(first)}`) or as a method argument (`{text.indent(line_indent(first))}`).
+  - `next_indent(capture[, "fallback"])` — leading `' '` / `'\t'` sequence of the first non-empty line below
+    `capture.end` (skipping blank lines), returning `"fallback"` (default `""`) when none follows. Usable as a
+    method argument (`{usings.indent(next_indent(block))}`).
+  - Both fail at compile time for unknown capture names or invalid arguments, and `format()` / strict value-only
+    rendering (`try_render_values`) reports an error without a capture context.
+  - `line_indent` stays usable as a capture name when not followed by `(`.
 - Escape literal braces with `{{` and `}}`.
 - Square brackets `[` and `]` are plain literal text.
 - Unknown placeholders fail at compile time with an exact source location.

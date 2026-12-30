@@ -379,6 +379,209 @@ fn message_template_with_integer_method_arg_renders_and_displays() {
 }
 
 #[test]
+fn message_template_indent_prefixes_non_empty_lines_and_preserves_blank_lines() {
+    // Arrange.
+    let allowed = BTreeSet::from(["text".to_string()]);
+    let tpl = MessageTemplate::compile("{text.indent(\"    \")}", &allowed, Span::new(0, 20)).expect("compile");
+    let values = BTreeMap::from([("text".to_string(), Value::Str("a\n\nb\n  \nc".to_string()))]);
+
+    // Act.
+    let actual = tpl.render_values(&values);
+
+    // Assert.
+    assert_eq!(actual, "    a\n\n    b\n  \n    c".to_string());
+}
+
+#[test]
+fn message_template_indent_preserves_crlf_and_mixed_tabs_and_spaces() {
+    // Arrange.
+    let allowed = BTreeSet::from(["text".to_string()]);
+    let tpl = MessageTemplate::compile("{text.indent(\"\t  \")}", &allowed, Span::new(0, 19)).expect("compile");
+    let values = BTreeMap::from([("text".to_string(), Value::Str("a\r\n\r\nb".to_string()))]);
+
+    // Act.
+    let actual = tpl.render_values(&values);
+
+    // Assert.
+    assert_eq!(actual, "\t  a\r\n\r\n\t  b".to_string());
+}
+
+#[test]
+fn message_template_indent_with_next_indent_matches_line_below() {
+    // Arrange.
+    let source = "a\n\nb\n{\n\t  next\n}";
+    let captures = BTreeMap::from([
+        ("usings".to_string(), Span::new(0, 4)),
+        ("block".to_string(), Span::new(0, 6)),
+    ]);
+    let allowed: BTreeSet<String> = captures.keys().cloned().collect();
+    let tpl = MessageTemplate::compile("{usings.indent(next_indent(block))}", &allowed, Span::new(0, 35))
+        .expect("compile");
+
+    // Act.
+    let actual = tpl.render(&captures, source);
+
+    // Assert.
+    assert_eq!(actual, "\t  a\n\n\t  b".to_string());
+}
+
+#[test]
+fn message_template_next_indent_uses_fallback_when_no_line_follows() {
+    // Arrange.
+    let source = "a\n{\n\n";
+    let captures = BTreeMap::from([
+        ("usings".to_string(), Span::new(0, 1)),
+        ("block".to_string(), Span::new(0, 3)),
+    ]);
+    let allowed: BTreeSet<String> = captures.keys().cloned().collect();
+    let tpl = MessageTemplate::compile("{usings.indent(next_indent(block, \"  \"))}", &allowed, Span::new(0, 41))
+        .expect("compile");
+
+    // Act.
+    let actual = tpl.render(&captures, source);
+
+    // Assert.
+    assert_eq!(actual, "  a".to_string());
+}
+
+#[test]
+fn message_template_next_indent_skips_blank_lines_below() {
+    // Arrange.
+    let source = "a\n{\n\n   \n  next\n}";
+    let captures = BTreeMap::from([
+        ("usings".to_string(), Span::new(0, 1)),
+        ("block".to_string(), Span::new(0, 3)),
+    ]);
+    let allowed: BTreeSet<String> = captures.keys().cloned().collect();
+    let tpl = MessageTemplate::compile("{usings.indent(next_indent(block))}", &allowed, Span::new(0, 35))
+        .expect("compile");
+
+    // Act.
+    let actual = tpl.render(&captures, source);
+
+    // Assert.
+    assert_eq!(actual, "  a".to_string());
+}
+
+#[test]
+fn message_template_next_indent_displays_cleanly_with_and_without_fallback() {
+    // Arrange.
+    let allowed = BTreeSet::from(["usings".to_string(), "block".to_string()]);
+    let plain = MessageTemplate::compile("{usings.indent(next_indent(block))}", &allowed, Span::new(0, 35))
+        .expect("compile");
+    let with_fallback = MessageTemplate::compile(
+        "{usings.indent(next_indent(block, \"  \"))}",
+        &allowed,
+        Span::new(0, 41),
+    )
+    .expect("compile");
+
+    // Act.
+    let actual = (plain.display_text(), with_fallback.display_text());
+
+    // Assert.
+    assert_eq!(
+        actual,
+        (
+            "{usings.indent(next_indent(block))}".to_string(),
+            "{usings.indent(next_indent(block, \"  \"))}".to_string(),
+        )
+    );
+}
+
+#[test]
+fn message_template_next_indent_rejects_unknown_capture_and_invalid_args() {
+    // Arrange.
+    let allowed = BTreeSet::from(["usings".to_string(), "block".to_string()]);
+    let cases = [
+        ("{usings.indent(next_indent(missing))}", "unknown capture 'missing'"),
+        ("{usings.indent(next_indent())}", "takes 1 or 2 argument(s), got 0"),
+        (
+            "{usings.indent(next_indent(block, \"a\", \"b\"))}",
+            "takes 1 or 2 argument(s), got 3",
+        ),
+        (
+            "{usings.indent(next_indent(block, 4))}",
+            "must be a quoted string",
+        ),
+    ];
+
+    // Act.
+    let results: Vec<bool> = cases
+        .iter()
+        .map(|(tpl, expected)| {
+            MessageTemplate::compile(tpl, &allowed, Span::new(0, tpl.len() as u32))
+                .is_err_and(|err| err.message.contains(expected))
+        })
+        .collect();
+
+    // Assert.
+    assert!(results.iter().all(|&ok| ok));
+}
+
+#[test]
+fn message_template_try_render_values_errors_on_next_indent_without_captures() {
+    // Arrange.
+    let allowed = BTreeSet::from(["usings".to_string(), "block".to_string()]);
+    let tpl = MessageTemplate::compile("{usings.indent(next_indent(block))}", &allowed, Span::new(0, 35))
+        .expect("compile");
+    let values = BTreeMap::from([("usings".to_string(), Value::Str("a".to_string()))]);
+
+    // Act.
+    let err = tpl.try_render_values(&values).unwrap_err();
+
+    // Assert.
+    assert!(err.contains("next_indent requires a rule capture context"));
+}
+
+#[test]
+fn message_template_line_indent_renders_leading_whitespace_of_capture_line() {
+    // Arrange.
+    let source = "{\n\t  first;\n    second;\n}";
+    let captures = BTreeMap::from([
+        ("first".to_string(), Span::new(5, 11)),
+        ("second".to_string(), Span::new(16, 23)),
+    ]);
+    let allowed: BTreeSet<String> = captures.keys().cloned().collect();
+    let tpl = MessageTemplate::compile("{second}\n\n{line_indent(first)}{first}", &allowed, Span::new(0, 37))
+        .expect("compile");
+
+    // Act.
+    let actual = tpl.render(&captures, source);
+
+    // Assert.
+    assert_eq!(actual, "second;\n\n\t  first;".to_string());
+}
+
+#[test]
+fn message_template_line_indent_displays_and_rejects_unknown_capture() {
+    // Arrange.
+    let allowed = BTreeSet::from(["first".to_string()]);
+    let valid = MessageTemplate::compile("{line_indent(first)}", &allowed, Span::new(0, 20)).expect("compile");
+
+    // Act.
+    let err = MessageTemplate::compile("{line_indent(missing)}", &allowed, Span::new(0, 22)).unwrap_err();
+
+    // Assert.
+    assert_eq!(valid.display_text(), "{line_indent(first)}");
+    assert!(err.message.contains("unknown capture 'missing'"));
+}
+
+#[test]
+fn message_template_try_render_values_errors_on_line_indent_without_captures() {
+    // Arrange.
+    let allowed = BTreeSet::from(["first".to_string()]);
+    let tpl = MessageTemplate::compile("{line_indent(first)}", &allowed, Span::new(0, 20)).expect("compile");
+    let values = BTreeMap::from([("first".to_string(), Value::Str("a".to_string()))]);
+
+    // Act.
+    let err = tpl.try_render_values(&values).unwrap_err();
+
+    // Assert.
+    assert!(err.contains("line_indent requires a rule capture context"));
+}
+
+#[test]
 fn lower_derived_rules_rejects_alias_key_field_and_union_mismatches() {
     // Arrange.
     let cases = [

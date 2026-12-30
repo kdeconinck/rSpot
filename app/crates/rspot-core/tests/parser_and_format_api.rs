@@ -517,6 +517,7 @@ fn string_method_from_name_and_name_roundtrip_all_variants() {
         ("replace", 2),
         ("matches", 1),
         ("resolvePath", 1),
+        ("indent", 1),
     ];
 
     // Act.

@@ -254,9 +254,10 @@ Supported forms (with `fix`, `delete`, `before`, `after`, and `with` as contextu
 | `fix delete [<capture>]` | Deletes the target span. |
 
 Templates reuse `message` interpolation (`{capture}` and chained string helpers), stay strictly literal with no
-automatic indentation, decode `\n`, `\r`, `\t`, `\\`, and `\"`, and accept dedented `"""..."""` strings. Target
-captures and placeholders must be guaranteed bound on every match. Apply fixes with `rspot analyze --fix`; default
-runs never modify files. `rspot plan` prints each lowered `fix:` clause.
+automatic indentation (use `.indent(prefix)` with `line_indent(capture)` or `next_indent(capture[, fallback])` to
+match existing indentation), decode `\n`, `\r`, `\t`, `\\`, and `\"`, and accept dedented `"""..."""` strings.
+Target captures and placeholders must be guaranteed bound on every match. Apply fixes with `rspot analyze --fix`;
+default runs never modify files. `rspot plan` prints each lowered `fix:` clause.
 
 ### 2. `fact` & `for each` (structured extraction + rules)
 
@@ -724,16 +725,20 @@ Choose the right operator for the task:
 | `.replace("a", "b")` | Replaces `"a"` with `"b"` | Suggest `https://` fix | [Try it →][pg-endpoint-naming] |
 | `.matches("pat")` | Glob match (`*` incl. `/`, `?`) | Require `https://*` | [Try it →][pg-endpoint-naming] |
 | `.resolvePath(base)` | Resolves path vs `base` with `/` | Resolve `../mods/m.t` | [Try it →][pg-resolve-path] |
+| `.indent(prefix)` | Prepends `prefix` to non-empty lines | Match surrounding indent in `fix` | |
 
 For a capture such as `ref:(ident ("." ident)*)`, `ref.compact()` removes spacing around dots before comparisons.
 `ref.first(".")`, `ref.last(".")`, `ref.part(".", 1)`, and `ref.parts(".")` expose its segments. Integer literals
 may be negative (`-1`). Separators must not be empty.
 
+`.indent(prefix)` prepends `prefix` to every non-empty line, leaving blank and whitespace-only lines empty and
+preserving `\n` and `\r\n` line endings.
+
 `.resolvePath(base)` treats `\` as `/`, collapses `.`, `..`, and repeated separators, preserves case, and keeps
 leading `..` when a relative path escapes past the root (so it cannot match an analyzed file by accident).
 Absolute paths (`/x`, `C:\x`, `\\server\share\x`) and URLs (`https://...`) ignore `base` and never become relative.
 `base` accepts any expression (such as `file.dir`) in computed fields and `where`; message templates still accept
-only literal arguments.
+only literal arguments (plus `line_indent(...)` and `next_indent(...)`).
 
 
 ### `message` & `why` Templates
@@ -744,6 +749,15 @@ explain what failed and how to fix it. [Try in playground →][pg-route-labels]
 - Use `{name}`, `{r.field}`, or `{path.unquote()}` to insert a binding (optionally dotted) with chained string
   helper calls taking literal string or integer arguments. Method arguments are taken literally without escape
   decoding.
+- In capture-backed templates (such as `forbid` `fix`, `message`, and `why`), two indentation helpers are available:
+  - `line_indent(capture)` — leading horizontal whitespace (`' '` / `'\t'`) of the line containing `capture.start`.
+    Usable both standalone (`{line_indent(first)}`) and as a method argument (`{text.indent(line_indent(first))}`).
+  - `next_indent(capture[, "fallback"])` — leading horizontal whitespace (`' '` / `'\t'`) of the first non-empty
+    line below `capture.end` (skipping blank lines), returning `"fallback"` (default `""`) when none follows. Usable
+    as a method argument (`{usings.indent(next_indent(block))}`).
+  - Both fail at compile time for unknown capture names or invalid arguments, and `format()` / value-only rendering
+    (`try_render_values`) reports an error when called without a capture context.
+  - `line_indent` remains usable as a capture name when not followed by `(`.
 - Escape literal braces with `{{` and `}}`.
 - Square brackets `[` and `]` are plain literal text.
 - Unknown placeholders fail at compile time with an exact source location.

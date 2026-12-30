@@ -70,7 +70,7 @@ pub use require_any_rule::RequireAnyRule;
 pub use rule_step::RuleStep;
 pub use source_plan::SourcePlan;
 pub use string_spec::{StringEscape, StringSpec};
-pub use template::{MessageTemplate, TemplateCall, TemplatePart};
+pub use template::{MessageTemplate, TemplateArg, TemplateCall, TemplatePart};
 pub use token_def::TokenDef;
 pub use token_expr::TokenExpr;
 pub use token_pattern::TokenPattern;

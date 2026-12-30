@@ -9,14 +9,36 @@ use std::fmt::Write;
 use super::{LowerError, Value, apply_string_method};
 use crate::{Span, StringMethod};
 
+/// Argument passed to a chained string helper call inside a template placeholder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemplateArg {
+    /// Literal quoted string or integer value.
+    Literal(Value),
+
+    /// Leading horizontal whitespace (`' '` / `'\t'`) of the line containing `target.start`.
+    LineIndent {
+        /// Capture binding name whose start offset anchors the line scan.
+        target: String,
+    },
+
+    /// Leading horizontal whitespace (`' '` / `'\t'`) of the first non-empty line below `target`.
+    NextIndent {
+        /// Capture binding name whose end offset anchors the downward scan.
+        target: String,
+
+        /// Fallback returned when no non-empty line follows `target`.
+        fallback: String,
+    },
+}
+
 /// Single chained string helper call inside a template placeholder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateCall {
     /// Helper method invoked on the current string value.
     pub method: StringMethod,
 
-    /// Literal arguments (quoted strings or integers), in call order.
-    pub args: Vec<Value>,
+    /// Arguments (literal values or `next_indent(...)` calls), in call order.
+    pub args: Vec<TemplateArg>,
 }
 
 /// Single segment of a compiled [`MessageTemplate`].
@@ -32,6 +54,12 @@ pub enum TemplatePart {
 
         /// Chained string helper calls applied in order.
         calls: Vec<TemplateCall>,
+    },
+
+    /// Leading horizontal whitespace (`' '` / `'\t'`) of the line containing `target.start`.
+    LineIndent {
+        /// Capture binding name whose start offset anchors the line scan.
+        target: String,
     },
 }
 
@@ -84,16 +112,26 @@ impl MessageTemplate {
             .iter()
             .map(|(k, span)| (k.clone(), Value::Str(span.slice(source).to_string())))
             .collect();
+        let ctx = RenderCtx {
+            values: &values,
+            captures: Some((captures, source)),
+        };
 
-        self.render_values(&values)
+        self.render_with_ctx(ctx)
     }
 
     /// Renders this template by substituting `{name}` placeholders from pre-evaluated `values`.
     pub fn render_values(&self, values: &BTreeMap<String, Value>) -> String {
+        let ctx = RenderCtx { values, captures: None };
+
+        self.render_with_ctx(ctx)
+    }
+
+    fn render_with_ctx(&self, ctx: RenderCtx<'_>) -> String {
         let mut output = String::new();
 
         for part in &self.parts {
-            render_part_lenient(part, values, &mut output);
+            render_part_lenient(part, ctx, &mut output);
         }
 
         output
@@ -115,6 +153,7 @@ impl MessageTemplate {
     pub fn placeholder_names(&self) -> impl Iterator<Item = &str> {
         self.parts.iter().filter_map(|part| match part {
             TemplatePart::Placeholder { name, .. } => Some(name.as_str()),
+            TemplatePart::LineIndent { target } => Some(target.as_str()),
             TemplatePart::Literal(_) => None,
         })
     }
@@ -150,6 +189,17 @@ fn compile_placeholder(
     let expr_text = read_placeholder(chars, span)?;
     let trimmed = expr_text.trim();
 
+    if let Some(target) = parse_line_indent_call(trimmed, span)? {
+        if !allowed.contains(&target) {
+            return Err(LowerError::new(
+                format!("unknown capture '{target}' in 'line_indent'"),
+                span,
+            ));
+        }
+
+        return Ok(TemplatePart::LineIndent { target });
+    }
+
     if allowed.contains(trimmed) {
         return Ok(TemplatePart::Placeholder {
             name: trimmed.to_string(),
@@ -166,34 +216,71 @@ fn compile_placeholder(
         ));
     }
 
+    validate_call_args(&calls, allowed, span)?;
+
     Ok(TemplatePart::Placeholder { name, calls })
 }
 
-fn render_part_lenient(part: &TemplatePart, values: &BTreeMap<String, Value>, output: &mut String) {
-    let TemplatePart::Placeholder { name, calls } = part else {
-        if let TemplatePart::Literal(text) = part {
-            output.push_str(text);
+fn validate_call_args(calls: &[TemplateCall], allowed: &BTreeSet<String>, span: Span) -> Result<(), LowerError> {
+    for call in calls {
+        for arg in &call.args {
+            match arg {
+                TemplateArg::LineIndent { target } if !allowed.contains(target) => {
+                    return Err(LowerError::new(
+                        format!("unknown capture '{target}' in 'line_indent'"),
+                        span,
+                    ));
+                }
+                TemplateArg::NextIndent { target, .. } if !allowed.contains(target) => {
+                    return Err(LowerError::new(
+                        format!("unknown capture '{target}' in 'next_indent'"),
+                        span,
+                    ));
+                }
+                _ => {}
+            }
         }
+    }
 
-        return;
-    };
-
-    let Some(initial) = values.get(name) else {
-        return;
-    };
-
-    let current = apply_calls_lenient(initial.clone(), calls);
-
-    push_value(current, output);
+    Ok(())
 }
 
-fn apply_calls_lenient(mut current: Value, calls: &[TemplateCall]) -> Value {
+#[derive(Clone, Copy)]
+struct RenderCtx<'a> {
+    values: &'a BTreeMap<String, Value>,
+    captures: Option<(&'a BTreeMap<String, Span>, &'a str)>,
+}
+
+fn render_part_lenient(part: &TemplatePart, ctx: RenderCtx<'_>, output: &mut String) {
+    match part {
+        TemplatePart::Literal(text) => output.push_str(text),
+        TemplatePart::LineIndent { target } => {
+            if let Some((captures, source)) = ctx.captures
+                && let Some(span) = captures.get(target)
+            {
+                output.push_str(&line_indent_of(source, span.start as usize));
+            }
+        }
+        TemplatePart::Placeholder { name, calls } => {
+            let Some(initial) = ctx.values.get(name) else {
+                return;
+            };
+
+            let current = apply_calls_lenient(initial.clone(), calls, ctx);
+
+            push_value(current, output);
+        }
+    }
+}
+
+fn apply_calls_lenient(mut current: Value, calls: &[TemplateCall], ctx: RenderCtx<'_>) -> Value {
     for call in calls {
         let (Value::Str(ref text) | Value::IntText(ref text)) = current else {
             break;
         };
 
-        let Ok(next) = apply_string_method(call.method, text, &call.args) else {
+        let args: Vec<Value> = call.args.iter().map(|arg| eval_arg_lenient(arg, ctx)).collect();
+        let Ok(next) = apply_string_method(call.method, text, &args) else {
             break;
         };
 
@@ -203,28 +290,93 @@ fn apply_calls_lenient(mut current: Value, calls: &[TemplateCall]) -> Value {
     current
 }
 
+fn eval_arg_lenient(arg: &TemplateArg, ctx: RenderCtx<'_>) -> Value {
+    match arg {
+        TemplateArg::Literal(value) => value.clone(),
+        TemplateArg::LineIndent { target } => match ctx.captures {
+            Some((captures, source)) => captures
+                .get(target)
+                .map_or_else(|| Value::Str(String::new()), |span| {
+                    Value::Str(line_indent_of(source, span.start as usize))
+                }),
+            None => Value::Str(String::new()),
+        },
+        TemplateArg::NextIndent { target, fallback } => match ctx.captures {
+            Some((captures, source)) => captures
+                .get(target)
+                .map_or_else(|| Value::Str(fallback.clone()), |span| {
+                    Value::Str(next_indent_from(source, span.end as usize, fallback))
+                }),
+            None => Value::Str(fallback.clone()),
+        },
+    }
+}
+
+/// Returns the leading `' '` / `'\t'` sequence of the line containing `start_offset`.
+fn line_indent_of(source: &str, start_offset: usize) -> String {
+    let pos = start_offset.min(source.len());
+    let line_start = source[..pos].rfind('\n').map_or(0, |idx| idx + 1);
+    let rest = &source[line_start..];
+    let indent_len = rest
+        .bytes()
+        .take_while(|byte| *byte == b' ' || *byte == b'\t')
+        .count();
+
+    rest[..indent_len].to_string()
+}
+
+/// Returns the leading `' '` / `'\t'` sequence of the first non-empty line below `start_offset`.
+fn next_indent_from(source: &str, start_offset: usize, fallback: &str) -> String {
+    let pos = start_offset.min(source.len());
+    let Some(newline_rel) = source[pos..].find('\n') else {
+        return fallback.to_string();
+    };
+
+    let mut cursor = pos + newline_rel + 1;
+
+    while cursor < source.len() {
+        let rest = &source[cursor..];
+        let line_len = rest.find('\n').map_or(rest.len(), |idx| idx + 1);
+        let content = rest[..line_len].trim_end_matches(['\r', '\n']);
+        let indent_len = content
+            .bytes()
+            .take_while(|byte| *byte == b' ' || *byte == b'\t')
+            .count();
+
+        if indent_len < content.len() {
+            return content[..indent_len].to_string();
+        }
+
+        cursor += line_len;
+    }
+
+    fallback.to_string()
+}
+
 fn render_part_strict(
     part: &TemplatePart,
     values: &BTreeMap<String, Value>,
     output: &mut String,
 ) -> Result<(), String> {
-    let TemplatePart::Placeholder { name, calls } = part else {
-        if let TemplatePart::Literal(text) = part {
+    match part {
+        TemplatePart::Literal(text) => {
             output.push_str(text);
+
+            Ok(())
         }
+        TemplatePart::LineIndent { .. } => Err("line_indent requires a rule capture context".to_string()),
+        TemplatePart::Placeholder { name, calls } => {
+            let Some(initial) = values.get(name) else {
+                return Err(format!("unbound placeholder '{{{name}}}' in format template"));
+            };
 
-        return Ok(());
-    };
+            let current = apply_calls_strict(initial.clone(), calls)?;
 
-    let Some(initial) = values.get(name) else {
-        return Err(format!("unbound placeholder '{{{name}}}' in format template"));
-    };
+            push_value(current, output);
 
-    let current = apply_calls_strict(initial.clone(), calls)?;
-
-    push_value(current, output);
-
-    Ok(())
+            Ok(())
+        }
+    }
 }
 
 fn apply_calls_strict(mut current: Value, calls: &[TemplateCall]) -> Result<Value, String> {
@@ -233,10 +385,22 @@ fn apply_calls_strict(mut current: Value, calls: &[TemplateCall]) -> Result<Valu
             return Err(format!("string method receiver must be a string, got '{current:?}'"));
         };
 
-        current = apply_string_method(call.method, text, &call.args)?;
+        let args = eval_args_strict(&call.args)?;
+
+        current = apply_string_method(call.method, text, &args)?;
     }
 
     Ok(current)
+}
+
+fn eval_args_strict(args: &[TemplateArg]) -> Result<Vec<Value>, String> {
+    args.iter()
+        .map(|arg| match arg {
+            TemplateArg::Literal(value) => Ok(value.clone()),
+            TemplateArg::LineIndent { .. } => Err("line_indent requires a rule capture context".to_string()),
+            TemplateArg::NextIndent { .. } => Err("next_indent requires a rule capture context".to_string()),
+        })
+        .collect()
 }
 
 fn push_value(value: Value, output: &mut String) {
@@ -250,6 +414,11 @@ fn push_value(value: Value, output: &mut String) {
 fn push_part_display(part: &TemplatePart, output: &mut String) {
     match part {
         TemplatePart::Literal(text) => output.push_str(text),
+        TemplatePart::LineIndent { target } => {
+            output.push_str("{line_indent(");
+            output.push_str(target);
+            output.push_str(")}");
+        }
         TemplatePart::Placeholder { name, calls } => {
             output.push('{');
             output.push_str(name);
@@ -279,16 +448,33 @@ fn push_call_display(call: &TemplateCall, output: &mut String) {
     output.push(')');
 }
 
-fn push_arg_display(arg: &Value, output: &mut String) {
+fn push_arg_display(arg: &TemplateArg, output: &mut String) {
     match arg {
-        Value::Str(text) => {
+        TemplateArg::Literal(Value::Str(text)) => {
             output.push('"');
             output.push_str(text);
             output.push('"');
         }
-        Value::IntText(text) => output.push_str(text),
-        Value::Int(num) => write!(output, "{num}").expect("writing to String cannot fail"),
-        Value::Bool(flag) => output.push_str(if *flag { "true" } else { "false" }),
+        TemplateArg::Literal(Value::IntText(text)) => output.push_str(text),
+        TemplateArg::Literal(Value::Int(num)) => write!(output, "{num}").expect("writing to String cannot fail"),
+        TemplateArg::Literal(Value::Bool(flag)) => output.push_str(if *flag { "true" } else { "false" }),
+        TemplateArg::LineIndent { target } => {
+            output.push_str("line_indent(");
+            output.push_str(target);
+            output.push(')');
+        }
+        TemplateArg::NextIndent { target, fallback } => {
+            output.push_str("next_indent(");
+            output.push_str(target);
+
+            if !fallback.is_empty() {
+                output.push_str(", \"");
+                output.push_str(fallback);
+                output.push('"');
+            }
+
+            output.push(')');
+        }
     }
 }
 
@@ -396,6 +582,7 @@ fn split_outside_quotes_on(raw: &str, separator: char) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut quoted = false;
+    let mut paren_depth = 0usize;
 
     for (idx, ch) in raw.char_indices() {
         if ch == '"' {
@@ -404,7 +591,15 @@ fn split_outside_quotes_on(raw: &str, separator: char) -> Vec<&str> {
             continue;
         }
 
-        if ch == separator && !quoted {
+        if quoted {
+            continue;
+        }
+
+        if ch == '(' {
+            paren_depth += 1;
+        } else if ch == ')' {
+            paren_depth = paren_depth.saturating_sub(1);
+        } else if ch == separator && paren_depth == 0 {
             parts.push(&raw[start..idx]);
             start = idx + 1;
         }
@@ -415,16 +610,98 @@ fn split_outside_quotes_on(raw: &str, separator: char) -> Vec<&str> {
     parts
 }
 
-/// Parses comma-separated literal arguments: double-quoted strings or integers.
-fn parse_call_args(text: &str, span: Span) -> Result<Vec<Value>, LowerError> {
+/// Parses comma-separated call arguments: literal values or `next_indent(capture[, "fallback"])`.
+fn parse_call_args(text: &str, span: Span) -> Result<Vec<TemplateArg>, LowerError> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
 
     split_outside_quotes_on(text, ',')
         .into_iter()
-        .map(|raw| parse_literal(raw.trim(), span))
+        .map(|raw| parse_template_arg(raw.trim(), span))
         .collect()
+}
+
+fn parse_template_arg(raw: &str, span: Span) -> Result<TemplateArg, LowerError> {
+    if let Some(target) = parse_line_indent_call(raw, span)? {
+        return Ok(TemplateArg::LineIndent { target });
+    }
+
+    if let Some(rest) = raw.strip_prefix("next_indent")
+        && let Some(inner) = rest.trim_start().strip_prefix('(')
+        && let Some(arg_text) = inner.strip_suffix(')')
+    {
+        return parse_next_indent_arg(arg_text, span);
+    }
+
+    parse_literal(raw, span).map(TemplateArg::Literal)
+}
+
+fn parse_line_indent_call(raw: &str, span: Span) -> Result<Option<String>, LowerError> {
+    let Some(rest) = raw.strip_prefix("line_indent") else {
+        return Ok(None);
+    };
+
+    let Some(inner) = rest.trim_start().strip_prefix('(') else {
+        return Ok(None);
+    };
+
+    let Some(arg_text) = inner.strip_suffix(')') else {
+        return Err(LowerError::new("unterminated 'line_indent(' call in message template", span));
+    };
+
+    let target = arg_text.trim();
+
+    if target.is_empty() || !target.chars().all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.') {
+        return Err(LowerError::new(
+            format!("'line_indent' requires a single capture name, got '{target}'"),
+            span,
+        ));
+    }
+
+    Ok(Some(target.to_string()))
+}
+
+fn parse_next_indent_arg(arg_text: &str, span: Span) -> Result<TemplateArg, LowerError> {
+    if arg_text.trim().is_empty() {
+        return Err(LowerError::new("'next_indent' takes 1 or 2 argument(s), got 0", span));
+    }
+
+    let raw_args = split_outside_quotes_on(arg_text, ',');
+
+    if raw_args.len() > 2 {
+        return Err(LowerError::new(
+            format!("'next_indent' takes 1 or 2 argument(s), got {}", raw_args.len()),
+            span,
+        ));
+    }
+
+    let target = raw_args[0].trim();
+
+    if target.is_empty() || !target.chars().all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.') {
+        return Err(LowerError::new(
+            format!("first argument '{target}' to 'next_indent' must be a capture name"),
+            span,
+        ));
+    }
+
+    let fallback = match raw_args.get(1) {
+        None => String::new(),
+        Some(raw) => match parse_literal(raw.trim(), span)? {
+            Value::Str(text) => text,
+            _ => {
+                return Err(LowerError::new(
+                    "second argument to 'next_indent' must be a quoted string",
+                    span,
+                ));
+            }
+        },
+    };
+
+    Ok(TemplateArg::NextIndent {
+        target: target.to_string(),
+        fallback,
+    })
 }
 
 fn parse_literal(raw: &str, span: Span) -> Result<Value, LowerError> {
