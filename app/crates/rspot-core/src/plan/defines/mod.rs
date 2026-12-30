@@ -159,7 +159,9 @@ fn expr_has_define_call(expr: &ExprAst) -> bool {
         | ExprAst::Sub(left, right) => expr_has_define_call(left) || expr_has_define_call(right),
         ExprAst::In { value, items, .. } => expr_has_define_call(value) || items.iter().any(expr_has_define_call),
         ExprAst::Call { receiver, args, .. } => expr_has_define_call(receiver) || args.iter().any(expr_has_define_call),
-        ExprAst::Quantify { predicate, .. } => expr_has_define_call(predicate),
+        ExprAst::Quantify { predicate, .. } | ExprAst::QuantifyPattern { predicate, .. } => {
+            expr_has_define_call(predicate)
+        }
         ExprAst::Item { index, .. } => expr_has_define_call(index),
         ExprAst::Resolve { text, .. } => expr_has_define_call(text),
         ExprAst::String(_)
@@ -171,6 +173,7 @@ fn expr_has_define_call(expr: &ExprAst) -> bool {
         | ExprAst::GroupCount { .. }
         | ExprAst::GroupSum { .. }
         | ExprAst::ItemCount { .. }
+        | ExprAst::HasComment { .. }
         | ExprAst::ExistsFact { .. }
         | ExprAst::CountFact { .. }
         | ExprAst::SumFact { .. }
@@ -268,9 +271,10 @@ impl DefineEnv {
                 args,
                 span,
             } => self.expand_call(receiver, *method, args, *span, bindings),
-            ExprAst::Quantify { .. } | ExprAst::Item { .. } | ExprAst::Resolve { .. } => {
-                self.expand_structured(expr, bindings)
-            }
+            ExprAst::Quantify { .. }
+            | ExprAst::QuantifyPattern { .. }
+            | ExprAst::Item { .. }
+            | ExprAst::Resolve { .. } => self.expand_structured(expr, bindings),
             ExprAst::CallDefine { name, span, args } => self.expand_call_define(name, *span, args, bindings),
             _ => Ok(expr.clone()),
         }
@@ -344,6 +348,7 @@ impl DefineEnv {
     fn expand_structured(&self, expr: &ExprAst, bindings: &BTreeMap<String, ExprAst>) -> Result<ExprAst, LowerError> {
         match expr {
             ExprAst::Quantify { .. } => self.expand_quantify(expr, bindings),
+            ExprAst::QuantifyPattern { .. } => self.expand_quantify_pattern(expr, bindings),
             ExprAst::Item {
                 target,
                 target_span,
@@ -401,6 +406,41 @@ impl DefineEnv {
             target_span: *target_span,
             separator: separator.clone(),
             separator_span: *separator_span,
+            predicate: Box::new(self.expand_with(predicate, &inner_bindings)?),
+        })
+    }
+
+    fn expand_quantify_pattern(
+        &self,
+        expr: &ExprAst,
+        bindings: &BTreeMap<String, ExprAst>,
+    ) -> Result<ExprAst, LowerError> {
+        let ExprAst::QuantifyPattern {
+            kind,
+            var,
+            target,
+            target_span,
+            pattern,
+            pattern_span,
+            predicate,
+        } = expr
+        else {
+            unreachable!("called only for QuantifyPattern");
+        };
+
+        let mut inner_bindings = bindings.clone();
+        let cap_prefix = format!("{var}.");
+
+        inner_bindings.remove(var);
+        inner_bindings.retain(|key, _| !key.starts_with(&cap_prefix));
+
+        Ok(ExprAst::QuantifyPattern {
+            kind: *kind,
+            var: var.clone(),
+            target: target.clone(),
+            target_span: *target_span,
+            pattern: pattern.clone(),
+            pattern_span: *pattern_span,
             predicate: Box::new(self.expand_with(predicate, &inner_bindings)?),
         })
     }

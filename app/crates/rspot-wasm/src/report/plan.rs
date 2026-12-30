@@ -5,8 +5,8 @@
 //! JSON serialization for compiled definition plans and cross-source evaluation steps.
 use rspot_core::{
     CommentSpec, CompiledDefine, CompiledFileSet, CrossEvalPlan, CrossEvalStep, DefineExpansion, DerivedJoinKind,
-    DerivedRule, FactDef, GroupRule, Interner, JoinKind, JoinRule, QueryRule, RequireAnyRule, SourcePlan,
-    format_expr_ast,
+    DerivedRule, FactDef, GroupRule, Interner, JoinKind, JoinRule, PatternDeclAst, QueryRule, RequireAnyRule,
+    SourcePlan, format_expr_ast, format_pattern_decl,
 };
 
 use super::{format_exemption, opt_string, optional_template, relation_label, severity_label};
@@ -17,6 +17,7 @@ pub(crate) struct PlanReport<'a> {
     pub imports: &'a [ImportEntry],
     pub defines: &'a [CompiledDefine],
     pub file_sets: &'a [CompiledFileSet],
+    pub patterns: &'a [PatternDeclAst],
     pub expansions: &'a [DefineExpansion],
     pub plans: &'a [SourcePlan],
     pub derives: &'a [DerivedRule],
@@ -33,6 +34,7 @@ pub(crate) fn plan(report: &PlanReport<'_>) -> String {
         ("imports", plan_imports(report.imports)),
         ("defines", plan_defines(report.defines)),
         ("fileSets", plan_file_sets(report.file_sets)),
+        ("patterns", plan_patterns(report.patterns)),
         ("expansions", plan_expansions(report.expansions)),
         ("sources", plan_sources(report.plans, report.interner)),
         (
@@ -63,6 +65,15 @@ fn plan_file_sets(file_sets: &[CompiledFileSet]) -> String {
             ("name", string(&file_set.name)),
             ("includes", array(file_set.includes.iter().map(|glob| string(glob)))),
             ("excludes", array(file_set.excludes.iter().map(|glob| string(glob)))),
+        ])
+    }))
+}
+
+fn plan_patterns(patterns: &[PatternDeclAst]) -> String {
+    array(patterns.iter().map(|decl| {
+        object([
+            ("name", string(&decl.name)),
+            ("body", string(&format_pattern_decl(decl))),
         ])
     }))
 }

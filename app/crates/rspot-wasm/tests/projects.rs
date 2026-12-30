@@ -396,6 +396,86 @@ fn plan_imported_file_sets_reports_sets_and_resolved_sources() {
 }
 
 #[test]
+fn analyze_imported_shared_pattern_evaluates_rule() {
+    // Arrange.
+    let project = DefinitionProject {
+        entry: "rules.rspot",
+        files: &[
+            (
+                "rules.rspot",
+                concat!(
+                    "import \"patterns.rspot\"\n",
+                    "source Api from \"*.cs\" {\n",
+                    "  warn NO_CALL forbid call_expr message \"Avoid call.\"\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "patterns.rspot",
+                concat!(
+                    "pattern qual = ident (\".\" ident)*\n",
+                    "pattern call_expr = qual parens\n",
+                ),
+            ),
+        ],
+    };
+
+    // Act.
+    let response = execute_project("analyze", &project, &[("a.cs", "Foo.Bar();")]);
+
+    // Assert.
+    assert!(response.contains(r#""ruleId":"NO_CALL""#));
+}
+
+#[test]
+fn plan_imported_shared_patterns_reports_patterns() {
+    // Arrange.
+    let project = DefinitionProject {
+        entry: "rules.rspot",
+        files: &[
+            (
+                "rules.rspot",
+                concat!(
+                    "import \"patterns.rspot\"\n",
+                    "source Api from \"*.cs\" {\n",
+                    "  warn NO_QUAL forbid qual message \"no qual\"\n",
+                    "}\n",
+                ),
+            ),
+            ("patterns.rspot", "pattern qual = ident (\".\" ident)*\n"),
+        ],
+    };
+
+    // Act.
+    let response = execute_project("plan", &project, &[]);
+
+    // Assert.
+    assert!(
+        response.contains(r#""patterns":[{"name":"qual","body":"qual = ident (\".\" ident)*"}]"#),
+        "unexpected response: {response}"
+    );
+}
+
+#[test]
+fn analyze_invalid_imported_pattern_reports_originating_file() {
+    // Arrange.
+    let project = DefinitionProject {
+        entry: "rules.rspot",
+        files: &[
+            ("rules.rspot", "import \"patterns.rspot\"\nsource Api from \"*.cs\" {}\n"),
+            ("patterns.rspot", "pattern bad = missing\n"),
+        ],
+    };
+
+    // Act.
+    let response = execute_project("analyze", &project, &[]);
+
+    // Assert.
+    assert!(response.contains(r#""path":"patterns.rspot""#));
+    assert!(response.contains("unknown pattern 'missing'"));
+}
+
+#[test]
 fn analyze_imported_file_set_error_reports_originating_file() {
     // Arrange.
     let definitions = [

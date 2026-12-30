@@ -6,7 +6,7 @@
 use super::PatternItemAst;
 use crate::Span;
 
-/// Named reusable pattern declared inside a `source` block.
+/// Named reusable pattern declared at top level or inside a `source` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatternDeclAst {
     /// Declared pattern name.

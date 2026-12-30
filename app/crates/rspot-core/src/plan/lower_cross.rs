@@ -284,7 +284,9 @@ pub(super) fn validate_expr_cross_refs(
 
             validate_cross_slice(args, plans, derives, interner)
         }
-        WhereExpr::Quantify { predicate, .. } => validate_expr_cross_refs(predicate, plans, derives, interner),
+        WhereExpr::Quantify { predicate, .. } | WhereExpr::QuantifyPattern { predicate, .. } => {
+            validate_expr_cross_refs(predicate, plans, derives, interner)
+        }
         WhereExpr::Item { index, .. } => validate_expr_cross_refs(index, plans, derives, interner),
         _ => Ok(()),
     }
@@ -620,7 +622,9 @@ fn collect_expr_deps<'a>(
             collect_expr_deps(receiver, captures, queries, resolves);
             collect_expr_deps_slice(args, captures, queries, resolves);
         }
-        WhereExpr::Quantify { predicate, .. } => collect_expr_deps(predicate, captures, queries, resolves),
+        WhereExpr::Quantify { predicate, .. } | WhereExpr::QuantifyPattern { predicate, .. } => {
+            collect_expr_deps(predicate, captures, queries, resolves)
+        }
         WhereExpr::Item { index, .. } => collect_expr_deps(index, captures, queries, resolves),
         _ => {}
     }
@@ -656,7 +660,9 @@ fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
         WhereExpr::Call { receiver, args, .. } => {
             first_cross_span(receiver).or_else(|| args.iter().find_map(first_cross_span))
         }
-        WhereExpr::Quantify { predicate, .. } => first_cross_span(predicate),
+        WhereExpr::Quantify { predicate, .. } | WhereExpr::QuantifyPattern { predicate, .. } => {
+            first_cross_span(predicate)
+        }
         WhereExpr::Item { index, .. } => first_cross_span(index),
         WhereExpr::String(_)
         | WhereExpr::Int(_)
@@ -665,6 +671,7 @@ fn first_cross_span(expr: &WhereExpr) -> Option<Span> {
         | WhereExpr::Contains { .. }
         | WhereExpr::Count { .. }
         | WhereExpr::ItemCount { .. }
+        | WhereExpr::HasComment { .. }
         | WhereExpr::Format(_) => None,
     }
 }

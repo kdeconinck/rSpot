@@ -240,6 +240,22 @@ fn format_expr_ast_formats_group_quantifiers_items_and_cross_fact_forms() {
             separator: "/".to_string(),
             separator_span: sp(),
         },
+        ExprAst::HasComment {
+            target: "t".to_string(),
+            target_span: sp(),
+        },
+        ExprAst::QuantifyPattern {
+            kind: QuantifierKind::None,
+            var: "u".to_string(),
+            target: "t".to_string(),
+            target_span: sp(),
+            pattern: vec![PatternItemAst::Named {
+                name: "item_pat".to_string(),
+                span: sp(),
+            }],
+            pattern_span: sp(),
+            predicate: Box::new(ExprAst::Bool(false)),
+        },
         ExprAst::ExistsFact {
             query: query(JoinRelation::Within, vec![]),
         },
@@ -313,6 +329,8 @@ fn format_expr_ast_formats_group_quantifiers_items_and_cross_fact_forms() {
             r#"none x in t by "," (false)"#,
             r#"item(t, "/", 0)"#,
             r#"item_count(t, "/")"#,
+            "has_comment(t)",
+            "none u in t matching (item_pat) (false)",
             "exists within Src.Fact",
             "count(before Src.Fact on (a))",
             "sum(after Src.Fact on (a == b), val)",

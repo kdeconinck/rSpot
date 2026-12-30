@@ -10,7 +10,16 @@ use super::CompiledDefine;
 use crate::{DefineDeclAst, ExprAst, Span};
 
 /// Built-in callable expression functions that cannot be shadowed by `define`.
-const BUILTIN_FUNCTIONS: [&str; 7] = ["count", "sum", "lookup", "format", "resolve", "item", "item_count"];
+const BUILTIN_FUNCTIONS: [&str; 8] = [
+    "count",
+    "sum",
+    "lookup",
+    "format",
+    "resolve",
+    "item",
+    "item_count",
+    "has_comment",
+];
 
 /// Reserved expression keywords and literals that cannot be used as `define` names or parameters.
 const RESERVED_NAMES: [&str; 8] = ["exists", "all", "any", "none", "in", "not", "true", "false"];
@@ -104,9 +113,12 @@ pub(super) fn validate_body(expr: &ExprAst, ctx: &BodyCheckCtx<'_>) -> Result<()
         ExprAst::Count { target_span, .. } => Err(disallowed_body_op("count", *target_span)),
         ExprAst::GroupCount { span, .. } => Err(disallowed_body_op("count", *span)),
         ExprAst::GroupSum { span, .. } => Err(disallowed_body_op("sum", *span)),
-        ExprAst::Quantify { target_span, .. } => Err(disallowed_body_op("quantifier", *target_span)),
+        ExprAst::Quantify { target_span, .. } | ExprAst::QuantifyPattern { target_span, .. } => {
+            Err(disallowed_body_op("quantifier", *target_span))
+        }
         ExprAst::Item { target_span, .. } => Err(disallowed_body_op("item", *target_span)),
         ExprAst::ItemCount { target_span, .. } => Err(disallowed_body_op("item_count", *target_span)),
+        ExprAst::HasComment { target_span, .. } => Err(disallowed_body_op("has_comment", *target_span)),
         ExprAst::ExistsFact { query }
         | ExprAst::CountFact { query }
         | ExprAst::SumFact { query, .. }

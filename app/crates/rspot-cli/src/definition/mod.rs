@@ -57,6 +57,8 @@ pub struct CompiledSuite {
     pub defines: Vec<CompiledDefine>,
     /// Validated `files` declarations shared across all imported files.
     pub file_sets: Vec<CompiledFileSet>,
+    /// Validated top-level `pattern` declarations shared across all imported files.
+    pub patterns: Vec<rspot_core::PatternDeclAst>,
     /// Recorded call expansions for `rspot plan`.
     pub expansions: Vec<DefineExpansion>,
     /// Lowered plans for every `source` block in declaration order.
@@ -152,6 +154,7 @@ fn merge_definitions(files: &[DefinitionFile]) -> DefinitionAst {
         imports: Vec::new(),
         defines: Vec::new(),
         file_sets: Vec::new(),
+        patterns: Vec::new(),
         source: None,
         extra_sources: Vec::new(),
         derive_rules: Vec::new(),
@@ -182,6 +185,7 @@ fn extend_definition(ast: &mut DefinitionAst, local: &DefinitionAst) {
     ast.derive_rules.extend(local.derive_rules.iter().cloned());
     ast.defines.extend(local.defines.iter().cloned());
     ast.file_sets.extend(local.file_sets.iter().cloned());
+    ast.patterns.extend(local.patterns.iter().cloned());
     ast.join_rules.extend(local.join_rules.iter().cloned());
     ast.group_rules.extend(local.group_rules.iter().cloned());
     ast.query_rules.extend(local.query_rules.iter().cloned());

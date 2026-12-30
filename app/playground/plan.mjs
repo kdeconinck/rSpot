@@ -217,6 +217,21 @@ function renderFileSets(container, fileSets, query) {
   return visible.length;
 }
 
+function renderPatterns(container, patterns, query) {
+  if (!patterns?.length) return 0;
+  const visible = patterns.filter(item => includesQuery(item, query));
+  if (!visible.length) return 0;
+  const section = planSection("Patterns", visible.length,
+    "Top-level reusable patterns shared across sources and imports.");
+  for (const pattern of visible) {
+    const node = dom("div", undefined, "plan-card");
+    node.append(dom("strong", pattern.body));
+    section.append(node);
+  }
+  container.append(section);
+  return visible.length;
+}
+
 function renderSources(container, sources, query) {
   const visible = sources.filter(item => includesQuery(item, query));
   if (!visible.length) return 0;
@@ -317,6 +332,7 @@ export function renderPlanResults(container, plan, context) {
   count += renderImports(container, plan.imports ?? [], context.query);
   count += renderPlanDefinitions(container, plan.defines ?? [], plan.expansions ?? [], context.query);
   count += renderFileSets(container, plan.fileSets ?? [], context.query);
+  count += renderPatterns(container, plan.patterns ?? [], context.query);
   count += renderSources(container, plan.sources ?? [], context.query);
   let stepNumber = 2;
   if (plan.crossPlan?.length) {

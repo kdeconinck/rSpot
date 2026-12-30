@@ -27,6 +27,10 @@ pub(super) fn is_pattern_clause_terminator(text: &str) -> bool {
     )
 }
 
+pub(super) fn is_top_level_pattern_terminator(text: &str) -> bool {
+    matches!(text, "import" | "define" | "files" | "source" | "derive" | "test")
+}
+
 pub(super) fn pattern_item_from_ident(text: &str, span: Span) -> PatternItemAst {
     let kind = match text {
         "ident" => BuiltinToken::Ident,
@@ -171,7 +175,7 @@ impl<'a> Parser<'a> {
 
         let text = token.span.slice(self.source);
 
-        if is_pattern_clause_terminator(text) {
+        if is_pattern_clause_terminator(text) || (self.in_top_level_pattern && is_top_level_pattern_terminator(text)) {
             return Ok(None);
         }
 

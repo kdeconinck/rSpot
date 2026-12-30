@@ -7,9 +7,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use rspot_core::{
-    DefineEnv, ErrorOrigin, FileSetEnv, Interner, LineMap, LocatedLowerError, Span, collect_define_expansions,
-    lower_cross_fact_plan_located, lower_derived_rules_located_with_defines, lower_group_rules_with_defines,
-    lower_join_rules_with_defines, lower_query_rules_with_defines, lower_require_any_rules, lower_source_with_defines,
+    DefineEnv, ErrorOrigin, FileSetEnv, Interner, LineMap, LocatedLowerError, PatternEnv, Span,
+    collect_define_expansions, lower_cross_fact_plan_located, lower_derived_rules_located_with_defines,
+    lower_group_rules_with_defines, lower_join_rules_with_defines, lower_query_rules_with_defines,
+    lower_require_any_rules, lower_source_with_defines,
 };
 
 use super::CompiledSuite;
@@ -27,6 +28,7 @@ pub(super) fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, S
     Ok(CompiledSuite {
         defines: envs.defines.defs().to_vec(),
         file_sets: envs.file_sets.sets().to_vec(),
+        patterns: envs.patterns.decls().to_vec(),
         expansions,
         plans,
         derives,
@@ -42,8 +44,10 @@ pub(super) fn compile_suite(files: &[DefinitionFile]) -> Result<CompiledSuite, S
 struct GlobalEnvs {
     defines: DefineEnv,
     file_sets: FileSetEnv,
+    patterns: PatternEnv,
     define_files: Vec<usize>,
     file_set_files: Vec<usize>,
+    pattern_files: Vec<usize>,
 }
 
 fn compile_global_envs(files: &[DefinitionFile]) -> Result<GlobalEnvs, String> {
@@ -51,6 +55,8 @@ fn compile_global_envs(files: &[DefinitionFile]) -> Result<GlobalEnvs, String> {
     let mut define_files = Vec::new();
     let mut all_file_set_asts = Vec::new();
     let mut file_set_files = Vec::new();
+    let mut all_pattern_asts = Vec::new();
+    let mut pattern_files = Vec::new();
 
     for (file_idx, file) in files.iter().enumerate() {
         for decl in &file.ast.defines {
@@ -62,6 +68,11 @@ fn compile_global_envs(files: &[DefinitionFile]) -> Result<GlobalEnvs, String> {
             all_file_set_asts.push(decl.clone());
             file_set_files.push(file_idx);
         }
+
+        for decl in &file.ast.patterns {
+            all_pattern_asts.push(decl.clone());
+            pattern_files.push(file_idx);
+        }
     }
 
     let origins = ErrorFiles {
@@ -69,17 +80,22 @@ fn compile_global_envs(files: &[DefinitionFile]) -> Result<GlobalEnvs, String> {
         derives: &[],
         defines: &define_files,
         file_sets: &file_set_files,
+        patterns: &pattern_files,
     };
 
     let defines = DefineEnv::compile(&all_define_asts).map_err(|err| format_located_error(files, &origins, &err))?;
     let file_sets =
         FileSetEnv::compile(&all_file_set_asts).map_err(|err| format_located_error(files, &origins, &err))?;
+    let patterns =
+        PatternEnv::compile(&all_pattern_asts).map_err(|err| format_located_error(files, &origins, &err))?;
 
     Ok(GlobalEnvs {
         defines,
         file_sets,
+        patterns,
         define_files,
         file_set_files,
+        pattern_files,
     })
 }
 
@@ -127,6 +143,7 @@ fn lower_file_sources<'a>(
             .file_sets
             .resolve_source(source)
             .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
+        let resolved = envs.patterns.expand_source(&resolved);
 
         let plan = lower_source_with_defines(&resolved, &envs.defines, interner)
             .map_err(|err| format_span_error(&file.path, &file.text, &err.message, err.span))?;
@@ -167,6 +184,7 @@ fn lower_derives_and_cross(
         derives: &derive_ast_files,
         defines: &envs.define_files,
         file_sets: &envs.file_set_files,
+        patterns: &envs.pattern_files,
     };
 
     let (derives, derive_order) =
@@ -179,6 +197,7 @@ fn lower_derives_and_cross(
         derives: &derive_files,
         defines: &envs.define_files,
         file_sets: &envs.file_set_files,
+        patterns: &envs.pattern_files,
     };
 
     let cross_plan = lower_cross_fact_plan_located(plans, &derives, interner)
@@ -265,6 +284,7 @@ struct ErrorFiles<'a> {
     derives: &'a [usize],
     defines: &'a [usize],
     file_sets: &'a [usize],
+    patterns: &'a [usize],
 }
 
 fn format_located_error(files: &[DefinitionFile], origins: &ErrorFiles<'_>, err: &LocatedLowerError) -> String {
@@ -273,6 +293,7 @@ fn format_located_error(files: &[DefinitionFile], origins: &ErrorFiles<'_>, err:
         ErrorOrigin::Derive(idx) => origins.derives[idx],
         ErrorOrigin::Define(idx) => origins.defines[idx],
         ErrorOrigin::FileSet(idx) => origins.file_sets[idx],
+        ErrorOrigin::Pattern(idx) => origins.patterns[idx],
     };
 
     let file = &files[file_idx];

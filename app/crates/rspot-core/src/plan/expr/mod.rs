@@ -16,8 +16,8 @@ use crate::{CmpOp, FactInstance, IgnoreRules, JoinRelation, QuantifierKind, Span
 
 pub use eval::apply_string_method;
 use eval::{
-    PatternSearch, QuantifySpec, contains_target_text, eval_capture, eval_compare, eval_concat, eval_contains,
-    eval_count, eval_in, eval_item, eval_quantify, eval_sub, template_values,
+    PatternSearch, QuantifyPatternSpec, QuantifySpec, contains_target_text, eval_capture, eval_compare, eval_concat,
+    eval_contains, eval_count, eval_in, eval_item, eval_quantify, eval_quantify_pattern, eval_sub, template_values,
 };
 
 /// Cross-fact lookup context passed when evaluating `exists`, `count`, or `lookup` expressions.
@@ -213,6 +213,30 @@ pub enum WhereExpr {
         predicate: Box<WhereExpr>,
     },
 
+    /// Quantifier over non-overlapping sub-pattern matches inside a capture or field.
+    QuantifyPattern {
+        /// Quantifier mode (`all`, `any`, or `none`).
+        kind: QuantifierKind,
+
+        /// Loop variable bound to each matched slice (with named captures as `var.<cap>`).
+        var: String,
+
+        /// Capture or field name whose text is scanned.
+        target: String,
+
+        /// Lowered sub-pattern steps matched inside `target`.
+        steps: Vec<RuleStep>,
+
+        /// Token definitions local to the sub-pattern.
+        tokens: Vec<TokenDef>,
+
+        /// Reusable pattern bodies local to the sub-pattern.
+        patterns: Vec<RuleStep>,
+
+        /// Predicate evaluated for each match.
+        predicate: Box<WhereExpr>,
+    },
+
     /// Top-level item at `index` inside a balanced delimiter group.
     Item {
         /// Capture or field name supplying the balanced group text.
@@ -232,6 +256,12 @@ pub enum WhereExpr {
 
         /// Top-level separator string.
         separator: String,
+    },
+
+    /// Returns `true` when the target text contains a comment matching the source's `ignore comments` rules.
+    HasComment {
+        /// Capture or field name whose text is scanned for comments.
+        target: String,
     },
 
     /// Cross-fact existence check (`exists <relation> Source.Fact [on (...)]`).
@@ -342,12 +372,15 @@ impl WhereExpr {
             Self::Call { receiver, args, .. } => {
                 receiver.collect_referenced_captures(out) && args.iter().all(|arg| arg.collect_referenced_captures(out))
             }
-            Self::Contains { target, .. } | Self::Count { target, .. } | Self::ItemCount { target, .. } => {
+            Self::Contains { target, .. }
+            | Self::Count { target, .. }
+            | Self::ItemCount { target, .. }
+            | Self::HasComment { target } => {
                 out.insert(target.clone());
 
                 true
             }
-            Self::Quantify { target, predicate, .. } => {
+            Self::Quantify { target, predicate, .. } | Self::QuantifyPattern { target, predicate, .. } => {
                 out.insert(target.clone());
 
                 predicate.collect_referenced_captures(out)
@@ -400,8 +433,10 @@ impl WhereExpr {
             Self::Contains { .. }
             | Self::Count { .. }
             | Self::Quantify { .. }
+            | Self::QuantifyPattern { .. }
             | Self::Item { .. }
             | Self::ItemCount { .. }
+            | Self::HasComment { .. }
             | Self::Format(_) => false,
         }
     }
@@ -501,12 +536,33 @@ impl WhereExpr {
                 },
                 ctx,
             ),
+            Self::QuantifyPattern {
+                kind,
+                var,
+                target,
+                steps,
+                tokens,
+                patterns,
+                predicate,
+            } => eval_quantify_pattern(
+                QuantifyPatternSpec {
+                    kind: *kind,
+                    var,
+                    target,
+                    steps,
+                    tokens,
+                    patterns,
+                    predicate,
+                },
+                ctx,
+            ),
             Self::Item {
                 target,
                 separator,
                 index,
             } => eval_item(target, separator, index, ctx),
             Self::ItemCount { target, separator } => eval_item_count(target, separator, ctx),
+            Self::HasComment { target } => eval_has_comment(target, ctx),
             Self::ExistsFact { query } => crate::eval::eval_cross_fact_exists(query, &ctx),
             Self::CountFact { query } => crate::eval::eval_cross_fact_count(query, &ctx),
             Self::SumFact { query, field, .. } => crate::eval::eval_cross_fact_sum(query, field, &ctx),
@@ -559,6 +615,13 @@ fn eval_item_count(target: &str, separator: &str, ctx: EvalCtx<'_>) -> Result<Va
     let count = split_top_level(&text, separator, ctx.ignore).len() as i64;
 
     Ok(Value::Int(count))
+}
+
+fn eval_has_comment(target: &str, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, target)?;
+    let found = !crate::lexer::scan_comments(&text, ctx.ignore).is_empty();
+
+    Ok(Value::Bool(found))
 }
 
 fn eval_resolve_expr(text: &WhereExpr, query: &ResolveQuery, ctx: EvalCtx<'_>) -> Result<Value, String> {

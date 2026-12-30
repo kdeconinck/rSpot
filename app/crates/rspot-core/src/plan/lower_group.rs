@@ -197,16 +197,22 @@ impl GroupExprLowerer<'_> {
                 "'contains' cannot be used in a 'group' rule",
                 *target_span,
             )),
-            ExprAst::Quantify { target_span, .. } => Err(LowerError::new(
-                "balanced-group quantifiers cannot be used in a 'group' rule",
-                *target_span,
-            )),
+            ExprAst::Quantify { target_span, .. } | ExprAst::QuantifyPattern { target_span, .. } => {
+                Err(LowerError::new(
+                    "balanced-group quantifiers cannot be used in a 'group' rule",
+                    *target_span,
+                ))
+            }
             ExprAst::Item { target_span, .. } => Err(LowerError::new(
                 "'item(...)' cannot be used in a 'group' rule",
                 *target_span,
             )),
             ExprAst::ItemCount { target_span, .. } => Err(LowerError::new(
                 "'item_count(...)' cannot be used in a 'group' rule",
+                *target_span,
+            )),
+            ExprAst::HasComment { target_span, .. } => Err(LowerError::new(
+                "'has_comment(...)' cannot be used in a 'group' rule",
                 *target_span,
             )),
             ExprAst::ExistsFact { query }

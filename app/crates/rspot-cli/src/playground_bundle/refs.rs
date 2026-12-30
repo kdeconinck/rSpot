@@ -27,8 +27,14 @@ pub(super) fn collect_expr_sources(expr: &WhereExpr, out: &mut BTreeSet<String>)
             collect_expr_sources(receiver, out);
             collect_expr_slice_sources(args, out);
         }
-        WhereExpr::Contains { .. } | WhereExpr::Count { .. } | WhereExpr::ItemCount { .. } | WhereExpr::Format(_) => {}
-        WhereExpr::Quantify { predicate, .. } => collect_expr_sources(predicate, out),
+        WhereExpr::Contains { .. }
+        | WhereExpr::Count { .. }
+        | WhereExpr::ItemCount { .. }
+        | WhereExpr::HasComment { .. }
+        | WhereExpr::Format(_) => {}
+        WhereExpr::Quantify { predicate, .. } | WhereExpr::QuantifyPattern { predicate, .. } => {
+            collect_expr_sources(predicate, out)
+        }
         WhereExpr::Item { index, .. } => collect_expr_sources(index, out),
         WhereExpr::ExistsFact { query }
         | WhereExpr::CountFact { query }
@@ -126,6 +132,7 @@ fn collect_ast_defines(expr: &ExprAst, out: &mut BTreeSet<String>) {
         | ExprAst::GroupCount { .. }
         | ExprAst::GroupSum { .. }
         | ExprAst::ItemCount { .. }
+        | ExprAst::HasComment { .. }
         | ExprAst::ExistsFact { .. }
         | ExprAst::CountFact { .. }
         | ExprAst::SumFact { .. }
@@ -148,7 +155,9 @@ fn collect_ast_defines(expr: &ExprAst, out: &mut BTreeSet<String>) {
             collect_ast_defines(receiver, out);
             collect_ast_defines_slice(args, out);
         }
-        ExprAst::Quantify { predicate, .. } => collect_ast_defines(predicate, out),
+        ExprAst::Quantify { predicate, .. } | ExprAst::QuantifyPattern { predicate, .. } => {
+            collect_ast_defines(predicate, out)
+        }
         ExprAst::Item { index, .. } => collect_ast_defines(index, out),
         ExprAst::Resolve { text, .. } => collect_ast_defines(text, out),
         ExprAst::CallDefine { name, args, .. } => {
@@ -245,6 +254,7 @@ fn collect_ast_sources(expr: &ExprAst, out: &mut BTreeSet<String>) {
         | ExprAst::Count { .. }
         | ExprAst::GroupSum { .. }
         | ExprAst::ItemCount { .. }
+        | ExprAst::HasComment { .. }
         | ExprAst::Format { .. } => {}
         ExprAst::GroupCount { fact: Some(fact), .. } => {
             out.insert(fact.source_name.clone());
@@ -268,7 +278,9 @@ fn collect_ast_sources(expr: &ExprAst, out: &mut BTreeSet<String>) {
             collect_ast_sources_slice(args, out);
         }
         ExprAst::CallDefine { args, .. } => collect_ast_sources_slice(args, out),
-        ExprAst::Quantify { predicate, .. } => collect_ast_sources(predicate, out),
+        ExprAst::Quantify { predicate, .. } | ExprAst::QuantifyPattern { predicate, .. } => {
+            collect_ast_sources(predicate, out)
+        }
         ExprAst::Item { index, .. } => collect_ast_sources(index, out),
         ExprAst::ExistsFact { query }
         | ExprAst::CountFact { query }

@@ -333,6 +333,53 @@ fn load_definition_file_sets_work_across_imports_in_any_order() {
 }
 
 #[test]
+fn load_definition_shared_patterns_work_across_imports_in_any_order() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write(
+        "rules.rspot",
+        concat!(
+            "import \"sources.rspot\"\n",
+            "pattern qual = ident (\".\" ident)*\n",
+            "pattern call = qual parens\n",
+        ),
+    );
+
+    ws.write(
+        "sources.rspot",
+        "source Api from \"*.cs\" {\n  warn R forbid call message \"m\"\n}\n",
+    );
+
+    // Act.
+    let loaded = load_definition(&root).unwrap();
+
+    // Assert.
+    assert_eq!(loaded.suite.patterns.len(), 2);
+    assert_eq!(loaded.suite.plans[0].patterns.len(), 2);
+}
+
+#[test]
+fn load_definition_duplicate_shared_pattern_reports_second_file() {
+    // Arrange.
+    let ws = Workspace::new();
+    let root = ws.write(
+        "rules.rspot",
+        concat!("import \"second.rspot\"\n", "pattern qual = ident\n"),
+    );
+
+    ws.write("second.rspot", "pattern qual = str\n");
+
+    // Act.
+    let error = load_definition(&root).err().unwrap();
+
+    // Assert.
+    assert_eq!(
+        error,
+        format!("{}@2:9 - duplicate pattern 'qual'.", root.display())
+    );
+}
+
+#[test]
 fn load_definition_duplicate_file_set_reports_second_declaration() {
     // Arrange.
     let ws = Workspace::new();

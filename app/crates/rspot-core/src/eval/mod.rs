@@ -37,7 +37,7 @@ pub use fix::{
     EditPassResult, FixOptions, FixOutcome, FixStatus, apply_edits, apply_fixes_to_source, apply_fixes_to_source_with,
 };
 
-pub(crate) use forbid::{MatchCtx, StartFilter, StreamCache, match_from};
+pub(crate) use forbid::{MatchCtx, MatchState, StartFilter, StreamCache, match_from};
 pub use forbid::{SourceEval, evaluate_forbid, evaluate_source, evaluate_source_with_facts, parse_source};
 pub use group::evaluate_groups;
 pub use inspect_trace::{GroupTrace, JoinTrace, JoinTraceEntry, UniqueBucket, trace_groups, trace_joins, trace_unique};

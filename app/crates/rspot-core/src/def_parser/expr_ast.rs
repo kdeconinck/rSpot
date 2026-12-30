@@ -292,6 +292,31 @@ pub enum ExprAst {
         predicate: Box<ExprAst>,
     },
 
+    /// Quantifier over non-overlapping pattern matches inside a capture or field
+    /// (`all|any|none var in target matching (pattern) (predicate)`).
+    QuantifyPattern {
+        /// Quantifier mode (`all`, `any`, or `none`).
+        kind: QuantifierKind,
+
+        /// Loop variable bound to each matched slice (with named captures as `var.<cap>`).
+        var: String,
+
+        /// Capture or field name whose text is scanned for pattern matches.
+        target: String,
+
+        /// Span covering the target identifier in the definition file.
+        target_span: Span,
+
+        /// Sub-pattern matched non-overlappingly inside `target`.
+        pattern: Vec<PatternItemAst>,
+
+        /// Span covering the sub-pattern in the definition file.
+        pattern_span: Span,
+
+        /// Predicate evaluated for each match.
+        predicate: Box<ExprAst>,
+    },
+
     /// Top-level item inside a balanced group (`item(target, "sep", index)`).
     Item {
         /// Capture or field name supplying the balanced group text.
@@ -323,6 +348,15 @@ pub enum ExprAst {
 
         /// Span covering the separator literal in the definition file.
         separator_span: Span,
+    },
+
+    /// Comment check over a capture or field using the source's `ignore comments` rules (`has_comment(target)`).
+    HasComment {
+        /// Capture or field name whose text is scanned for comments.
+        target: String,
+
+        /// Span covering the target identifier in the definition file.
+        target_span: Span,
     },
 
     /// Cross-fact existence check (`exists <relation> Source.Fact [on (...)]`).

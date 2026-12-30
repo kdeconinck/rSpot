@@ -64,7 +64,9 @@ pub(crate) fn reject_span_ordering(expr: &ExprAst, span_meta: &BTreeSet<String>)
 
             reject_span_ordering_all(args, span_meta)
         }
-        ExprAst::Quantify { var, predicate, .. } => reject_span_ordering_quantify(var, predicate, span_meta),
+        ExprAst::Quantify { var, predicate, .. } | ExprAst::QuantifyPattern { var, predicate, .. } => {
+            reject_span_ordering_quantify(var, predicate, span_meta)
+        }
         ExprAst::Item { index, .. } => reject_span_ordering(index, span_meta),
         ExprAst::Resolve { text, .. } => reject_span_ordering(text, span_meta),
         ExprAst::CallDefine { args, .. } => reject_span_ordering_all(args, span_meta),
@@ -161,6 +163,12 @@ pub(crate) fn lower_expr(
         ExprAst::Contains { .. } | ExprAst::Count { .. } => lower_scoped_pattern_expr(ast, allowed, ctx),
         ExprAst::Quantify { .. } | ExprAst::Item { .. } | ExprAst::ItemCount { .. } => {
             lower_group_item_expr(ast, allowed, ctx)
+        }
+        ExprAst::QuantifyPattern { .. } => lower_quantify_pattern_expr(ast, allowed, ctx),
+        ExprAst::HasComment { target, target_span } => {
+            check_capture_allowed(target, *target_span, allowed)?;
+
+            Ok(WhereExpr::HasComment { target: target.clone() })
         }
         ExprAst::GroupSum { span, .. } => Err(LowerError::new(
             "group 'sum(field)' can only be used in a 'group' rule",
@@ -365,6 +373,46 @@ fn lower_quantify_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx
     })
 }
 
+fn lower_quantify_pattern_expr(
+    ast: &ExprAst,
+    allowed: &BTreeSet<String>,
+    ctx: &LowerCtx<'_>,
+) -> Result<WhereExpr, LowerError> {
+    let ExprAst::QuantifyPattern {
+        kind,
+        var,
+        target,
+        target_span,
+        pattern,
+        pattern_span,
+        predicate,
+    } = ast
+    else {
+        unreachable!("called only for QuantifyPattern");
+    };
+
+    check_capture_allowed(target, *target_span, allowed)?;
+    let captures = super::pattern::validate_guaranteed_captures(pattern, *pattern_span)?;
+    let sub = lower_subpattern(pattern, ctx)?;
+    let mut inner_allowed = allowed.clone();
+
+    inner_allowed.insert(var.clone());
+
+    for cap in captures {
+        inner_allowed.insert(format!("{var}.{cap}"));
+    }
+
+    Ok(WhereExpr::QuantifyPattern {
+        kind: *kind,
+        var: var.clone(),
+        target: target.clone(),
+        steps: sub.steps,
+        tokens: sub.tokens,
+        patterns: sub.patterns,
+        predicate: Box::new(lower_expr(predicate, &inner_allowed, ctx)?),
+    })
+}
+
 fn lower_resolve_expr(ast: &ExprAst, allowed: &BTreeSet<String>, ctx: &LowerCtx<'_>) -> Result<WhereExpr, LowerError> {
     let ExprAst::Resolve {
         text,
@@ -447,7 +495,9 @@ pub(super) fn expr_has_cross_fact(expr: &ExprAst) -> bool {
         ExprAst::In { value, items, .. } => expr_has_cross_fact(value) || items.iter().any(expr_has_cross_fact),
         ExprAst::Call { receiver, args, .. } => expr_has_cross_fact(receiver) || args.iter().any(expr_has_cross_fact),
         ExprAst::CallDefine { args, .. } => args.iter().any(expr_has_cross_fact),
-        ExprAst::Quantify { predicate, .. } => expr_has_cross_fact(predicate),
+        ExprAst::Quantify { predicate, .. } | ExprAst::QuantifyPattern { predicate, .. } => {
+            expr_has_cross_fact(predicate)
+        }
         ExprAst::Item { index, .. } => expr_has_cross_fact(index),
         ExprAst::String(_)
         | ExprAst::Int(_)
@@ -458,6 +508,7 @@ pub(super) fn expr_has_cross_fact(expr: &ExprAst) -> bool {
         | ExprAst::GroupCount { .. }
         | ExprAst::GroupSum { .. }
         | ExprAst::ItemCount { .. }
+        | ExprAst::HasComment { .. }
         | ExprAst::Format { .. } => false,
     }
 }
@@ -482,7 +533,9 @@ pub(super) fn expr_reads_any(expr: &ExprAst, names: &BTreeSet<String>) -> bool {
             expr_reads_any(receiver, names) || args.iter().any(|arg| expr_reads_any(arg, names))
         }
         ExprAst::CallDefine { args, .. } => args.iter().any(|arg| expr_reads_any(arg, names)),
-        ExprAst::Quantify { predicate, .. } => expr_reads_any(predicate, names),
+        ExprAst::Quantify { predicate, .. } | ExprAst::QuantifyPattern { predicate, .. } => {
+            expr_reads_any(predicate, names)
+        }
         ExprAst::Item { index, .. } => expr_reads_any(index, names),
         ExprAst::Format { template } => super::super::template::extract_placeholder_names(&template.value)
             .iter()
@@ -520,7 +573,9 @@ pub(crate) fn reject_cross_fact_ops(expr: &ExprAst, context: &str) -> Result<(),
             reject_cross_fact_all(args, context)
         }
         ExprAst::CallDefine { args, .. } => reject_cross_fact_all(args, context),
-        ExprAst::Quantify { predicate, .. } => reject_cross_fact_ops(predicate, context),
+        ExprAst::Quantify { predicate, .. } | ExprAst::QuantifyPattern { predicate, .. } => {
+            reject_cross_fact_ops(predicate, context)
+        }
         ExprAst::Item { index, .. } => reject_cross_fact_ops(index, context),
         _ => Ok(()),
     }

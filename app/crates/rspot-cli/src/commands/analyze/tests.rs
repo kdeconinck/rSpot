@@ -40,6 +40,7 @@ fn compile_suite(definition: &str) -> CompiledSuite {
     CompiledSuite {
         defines: Vec::new(),
         file_sets: Vec::new(),
+        patterns: Vec::new(),
         expansions: Vec::new(),
         plans,
         derives,

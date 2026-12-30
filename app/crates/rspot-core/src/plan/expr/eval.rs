@@ -9,7 +9,7 @@ use super::super::{RuleStep, TokenDef};
 use super::{EvalCtx, Value, WhereExpr};
 use crate::lexer::strip_outer_delimiters;
 use crate::split_top_level;
-use crate::{CmpOp, QuantifierKind, StringMethod, lex_literals_ignoring, resolve_path, wildcard_match};
+use crate::{CmpOp, QuantifierKind, Span, StringMethod, lex_literals_ignoring, resolve_path, wildcard_match};
 
 pub(super) fn eval_capture(name: &str, ctx: EvalCtx<'_>) -> Result<Value, String> {
     if let Some(val) = ctx.values.and_then(|map| map.get(name)) {
@@ -134,6 +134,90 @@ pub(super) fn eval_quantify(spec: QuantifySpec<'_>, ctx: EvalCtx<'_>) -> Result<
     }
 
     Ok(Value::Bool(!matches!(spec.kind, QuantifierKind::Any)))
+}
+
+pub(super) struct QuantifyPatternSpec<'a> {
+    pub(super) kind: QuantifierKind,
+    pub(super) var: &'a str,
+    pub(super) target: &'a str,
+    pub(super) steps: &'a [RuleStep],
+    pub(super) tokens: &'a [TokenDef],
+    pub(super) patterns: &'a [RuleStep],
+    pub(super) predicate: &'a WhereExpr,
+}
+
+pub(super) fn eval_quantify_pattern(spec: QuantifyPatternSpec<'_>, ctx: EvalCtx<'_>) -> Result<Value, String> {
+    let text = contains_target_text(&ctx, spec.target)?;
+    let inner = strip_outer_delimiters(&text);
+    let stream = lex_literals_ignoring(inner, spec.tokens, ctx.ignore);
+    let match_ctx = crate::eval::MatchCtx {
+        tokens: stream.tokens(),
+        token_defs: spec.tokens,
+        patterns: spec.patterns,
+        ignore: ctx.ignore,
+        source: inner,
+    };
+
+    let mut scoped_values = ctx.values.cloned().unwrap_or_default();
+    let mut idx = 0;
+
+    while idx < stream.len() {
+        let Some(state) = crate::eval::match_from(match_ctx, idx, spec.steps).filter(|state| state.tok_idx > idx)
+        else {
+            idx += 1;
+
+            continue;
+        };
+
+        let match_span = Span::new(
+            stream.tokens()[idx].span.start,
+            stream.tokens()[state.tok_idx - 1].span.end,
+        );
+
+        bind_pattern_match(spec.var, match_span, &state, inner, &mut scoped_values);
+        let item_ctx = EvalCtx {
+            captures: ctx.captures,
+            values: Some(&scoped_values),
+            source: ctx.source,
+            ignore: ctx.ignore,
+            patterns: ctx.patterns,
+            cross_facts: ctx.cross_facts,
+        };
+
+        let matched = spec.predicate.eval_with(item_ctx)?.into_bool()?;
+
+        match spec.kind {
+            QuantifierKind::All if !matched => return Ok(Value::Bool(false)),
+            QuantifierKind::Any if matched => return Ok(Value::Bool(true)),
+            QuantifierKind::None if matched => return Ok(Value::Bool(false)),
+            _ => {}
+        }
+
+        idx = state.tok_idx;
+    }
+
+    Ok(Value::Bool(!matches!(spec.kind, QuantifierKind::Any)))
+}
+
+fn bind_pattern_match(
+    var: &str,
+    match_span: Span,
+    state: &crate::eval::MatchState,
+    inner: &str,
+    values: &mut BTreeMap<String, Value>,
+) {
+    values.insert(var.to_string(), Value::Str(match_span.slice(inner).to_string()));
+
+    for (cap, cap_span) in &state.captures {
+        let raw = cap_span.slice(inner).to_string();
+        let val = if state.int_captures.contains(cap) {
+            Value::IntText(raw)
+        } else {
+            Value::Str(raw)
+        };
+
+        values.insert(format!("{var}.{cap}"), val);
+    }
 }
 
 pub(super) fn eval_item(target: &str, separator: &str, index: &WhereExpr, ctx: EvalCtx<'_>) -> Result<Value, String> {

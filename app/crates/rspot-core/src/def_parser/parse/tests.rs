@@ -811,7 +811,8 @@ fn parse_definition_quantifier_and_item_words_remain_valid_captures() {
     // Arrange.
     let source = r#"
 source s from "*.s" {
-  warn R forbid all:ident any:ident none:ident item:ident item_count:ident where item == "x" message "m"
+  warn R forbid all:ident any:ident none:ident item:ident item_count:ident has_comment:ident
+    where item == "x" message "m"
 }
 "#;
 
@@ -823,6 +824,52 @@ source s from "*.s" {
         parsed.rules[0].filter,
         Some(crate::ExprAst::Compare { left: ref inner, .. })
             if matches!(inner.as_ref(), crate::ExprAst::Capture { name, .. } if name == "item")
+    ));
+}
+
+#[test]
+fn parse_definition_has_comment_call_produces_has_comment_ast() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid block:braces where !has_comment(block) message "m"
+}
+"#;
+
+    // Act.
+    let parsed = parse_definition(source).unwrap();
+
+    // Assert.
+    assert!(matches!(
+        parsed.rules[0].filter,
+        Some(crate::ExprAst::Not(ref inner))
+            if matches!(inner.as_ref(), crate::ExprAst::HasComment { target, .. } if target == "block")
+    ));
+}
+
+#[test]
+fn parse_definition_quantify_pattern_produces_quantify_pattern_ast() {
+    // Arrange.
+    let source = r#"
+source s from "*.s" {
+  warn R forbid block:braces
+    where none u in block matching (k:ident ";") (u.k == "bad")
+    message "m"
+}
+"#;
+
+    // Act.
+    let parsed = parse_definition(source).unwrap();
+
+    // Assert.
+    assert!(matches!(
+        parsed.rules[0].filter,
+        Some(crate::ExprAst::QuantifyPattern {
+            kind: crate::QuantifierKind::None,
+            ref var,
+            ref target,
+            ..
+        }) if var == "u" && target == "block"
     ));
 }
 
@@ -1038,6 +1085,37 @@ fn parse_definition_file_files_only_is_valid() {
     assert_eq!(parsed.file_sets[0].name, "ProductionCode");
     assert_eq!(parsed.file_sets[0].includes, vec!["**/*.cs"]);
     assert_eq!(parsed.file_sets[0].excludes, vec!["**/obj/**", "**/bin/**"]);
+}
+
+#[test]
+fn parse_definition_file_patterns_only_is_valid() {
+    // Arrange.
+    let source = r#"pattern qual = ident ("." ident)*"#;
+
+    // Act.
+    let parsed = super::parse_definition_file(source).unwrap();
+
+    // Assert.
+    assert_eq!(parsed.patterns.len(), 1);
+    assert_eq!(parsed.patterns[0].name, "qual");
+}
+
+#[test]
+fn parse_definition_file_top_level_pattern_terminates_before_source() {
+    // Arrange.
+    let source = r#"
+pattern qual = ident
+source Api from "*.cs" {
+  warn R forbid qual message "m"
+}
+"#;
+
+    // Act.
+    let parsed = super::parse_definition_file(source).unwrap();
+
+    // Assert.
+    assert_eq!(parsed.patterns.len(), 1);
+    assert!(parsed.source.is_some());
 }
 
 #[test]

@@ -167,3 +167,205 @@ warn LONG_BLOCK
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].message, "Block 'long' spans too many lines.");
 }
+
+#[test]
+fn eval_with_has_comment_respects_source_comment_and_string_rules() {
+    // Arrange.
+    let def = r##"
+source Py from "*.py" {
+  ignore comments "#"
+  ignore strings "\""
+  warn EMPTY_BLOCK
+    forbid block:("def" ident parens ":" newline+ "pass")
+    where !has_comment(block)
+    message "Empty function."
+}
+test "Skips block with hash comment." on Py """
+  def commented():
+      # intentional
+      pass
+""" expect none
+test "Flags block with hash only inside string." on Py """
+  def real():
+      pass
+""" expect EMPTY_BLOCK at 1
+"##;
+    let parsed = parse_definition_file(def).unwrap();
+    let mut interner = Interner::new();
+    let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
+
+    // Act.
+    let results = crate::run_tests(&plan, &parsed.tests, &interner);
+
+    // Assert.
+    assert!(results.iter().all(|result| result.is_passed()));
+}
+
+#[test]
+fn eval_with_has_comment_ignores_markers_inside_strings() {
+    // Arrange.
+    let def = r#"
+source Code from "*.cs" {
+  ignore comments "//", "/*".."*/"
+  ignore strings "\"" except "$\"".."{"
+  warn HAS_COMMENT
+    forbid block:braces
+    where has_comment(block)
+    message "Found comment."
+}
+"#;
+    let parsed = parse_definition_file(def).unwrap();
+    let mut interner = Interner::new();
+    let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
+    let mut sources = SourceTable::new();
+    let str_id = sources.add("url.cs", r#"{ var u = "http://example.com"; }"#);
+    let interp_id = sources.add("interp.cs", r#"{ var u = $"{x /* real */}"; }"#);
+
+    // Act.
+    let str_diags = crate::evaluate_source(&plan, sources.get(str_id)).unwrap();
+    let interp_diags = crate::evaluate_source(&plan, sources.get(interp_id)).unwrap();
+
+    // Assert.
+    assert!(str_diags.is_empty());
+    assert_eq!(interp_diags.len(), 1);
+}
+
+#[test]
+fn eval_with_has_comment_without_ignore_comments_returns_false() {
+    // Arrange.
+    let def = r#"
+source Plain from "*.txt" {
+  warn HAS_COMMENT
+    forbid block:braces
+    where has_comment(block)
+    message "Found comment."
+}
+"#;
+    let parsed = parse_definition_file(def).unwrap();
+    let mut interner = Interner::new();
+    let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
+    let mut sources = SourceTable::new();
+    let id = sources.add("a.txt", "{ // not ignored }");
+
+    // Act.
+    let diags = crate::evaluate_source(&plan, sources.get(id)).unwrap();
+
+    // Assert.
+    assert!(diags.is_empty());
+}
+
+#[test]
+fn lower_group_rule_rejects_has_comment() {
+    // Arrange.
+    let def = r#"
+source Code from "*.cs" {
+  fact Block match "x"
+}
+warn BAD
+  group Code.Block by (file.dir)
+  where has_comment(file.dir)
+  message "bad"
+"#;
+    let parsed = parse_definition_file(def).unwrap();
+    let mut interner = Interner::new();
+    let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
+
+    // Act.
+    let err = crate::lower_group_rules(&parsed.group_rules, &[plan], &mut interner).unwrap_err();
+
+    // Assert.
+    assert_eq!(err.message, "'has_comment(...)' cannot be used in a 'group' rule");
+}
+
+#[test]
+fn eval_with_quantify_pattern_none_checks_every_middle_match_with_define() {
+    // Arrange.
+    let def = r#"
+define same_root(a, b) = a.first(".") == b.first(".")
+source S from "*.s" {
+  pattern stmt = "use" ident ("." ident)* ";"
+  warn SPLIT_GROUP
+    forbid first:("use" f:ident ("." ident)* ";")
+      newline+
+      mid:(stmt (newline+ stmt)*)
+      newline newline+
+      second:("use" s:ident ("." ident)* ";")
+    where same_root(f, s)
+      && none u in mid matching ("use" r:(ident ("." ident)*) ";") (same_root(f, u.r))
+    message "split"
+}
+test "Flags simple split group." on S """
+  use A.One;
+
+  use B.One;
+
+  use A.Two;
+""" expect SPLIT_GROUP at 1
+test "Flags inner split starting at A.Middle without moving A.Two past it." on S """
+  use A.One;
+
+  use B.One;
+  use A.Middle;
+  use C.One;
+
+  use A.Two;
+""" expect SPLIT_GROUP at 4
+"#;
+    let parsed = parse_definition_file(def).unwrap();
+    let defines = crate::DefineEnv::compile(&parsed.defines).unwrap();
+    let mut interner = Interner::new();
+    let plan = crate::lower_source_with_defines(parsed.source.as_ref().unwrap(), &defines, &mut interner).unwrap();
+
+    // Act.
+    let results = crate::run_tests(&plan, &parsed.tests, &interner);
+
+    // Assert.
+    assert!(results.iter().all(|result| result.is_passed()), "{results:?}");
+}
+
+#[test]
+fn eval_with_quantify_pattern_handles_zero_matches_and_int_captures() {
+    // Arrange.
+    let def = r#"
+source S from "*.s" {
+  warn ALL_EMPTY forbid b:braces where all u in b matching (ident) (false) message "all"
+  warn ANY_EMPTY forbid b:braces where any u in b matching (ident) (true) message "any"
+  warn BIG_NUM forbid b:braces where any u in b matching (n:int) (u.n > 10) message "big"
+}
+"#;
+    let parsed = parse_definition_file(def).unwrap();
+    let mut interner = Interner::new();
+    let plan = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap();
+    let mut sources = SourceTable::new();
+    let empty_id = sources.add("empty.s", "{}");
+    let nums_id = sources.add("nums.s", "{ 2 20 }");
+
+    // Act.
+    let empty_diags = crate::evaluate_source(&plan, sources.get(empty_id)).unwrap();
+    let nums_diags = crate::evaluate_source(&plan, sources.get(nums_id)).unwrap();
+
+    // Assert.
+    assert_eq!(empty_diags.len(), 1);
+    assert_eq!(empty_diags[0].message, "all");
+    let msgs: Vec<&str> = nums_diags.iter().map(|d| d.message.as_str()).collect();
+
+    assert_eq!(msgs, vec!["all", "big"]);
+}
+
+#[test]
+fn lower_quantify_pattern_rejects_optional_capture() {
+    // Arrange.
+    let def = r#"
+source S from "*.s" {
+  warn BAD forbid b:braces where any u in b matching ((k:ident)?) (u.k == "x") message "m"
+}
+"#;
+    let parsed = parse_definition_file(def).unwrap();
+    let mut interner = Interner::new();
+
+    // Act.
+    let err = lower_source(parsed.source.as_ref().unwrap(), &mut interner).unwrap_err();
+
+    // Assert.
+    assert!(err.message.contains("not guaranteed to match"));
+}

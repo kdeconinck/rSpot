@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rspot_core::{
     CompiledDefine, CompiledFileSet, CrossEvalPlan, CrossSourceRules, DefineExpansion, DerivedRule, EvalError,
-    FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, QueryRule, RequireAnyRule, SourcePlan, SourceTable,
-    TestAst, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins, evaluate_queries,
+    FactInstance, GroupRule, Interner, JoinRule, MultiTestAst, PatternDeclAst, QueryRule, RequireAnyRule, SourcePlan,
+    SourceTable, TestAst, evaluate_cross_plan, evaluate_deferred_fact_rules, evaluate_groups, evaluate_joins,
+    evaluate_queries,
     evaluate_require_any, evaluate_source_with_facts, evaluate_unique, extract_facts,
     filter_suppressed_diagnostics_detailed, run_multi_tests_with_rules, run_tests_on_plans, trace_groups, trace_joins,
     trace_unique,
@@ -27,6 +28,7 @@ pub(crate) struct Engine {
     imports: Vec<ImportEntry>,
     defines: Vec<CompiledDefine>,
     file_sets: Vec<CompiledFileSet>,
+    patterns: Vec<PatternDeclAst>,
     expansions: Vec<DefineExpansion>,
     tests: Vec<TestAst>,
     multi_tests: Vec<MultiTestAst>,
@@ -58,6 +60,7 @@ impl Engine {
                 imports: &self.imports,
                 defines: &self.defines,
                 file_sets: &self.file_sets,
+                patterns: &self.patterns,
                 expansions: &self.expansions,
                 plans: &self.plans,
                 derives: &self.derives,

@@ -301,6 +301,34 @@ source Api from ProductionCode excluding "**/Generated/**" {
 }
 
 #[test]
+fn plan_command_displays_shared_patterns() {
+    // Arrange.
+    let dir = temp_dir("plan_shared_patterns");
+    let def_path = dir.join("rules.rspot");
+    fs::write(
+        &def_path,
+        r#"
+pattern qual = ident ("." ident)*
+source Api from "**/*.cs" {
+  warn NO_QUAL forbid qual message "no qual"
+}
+"#,
+    )
+    .unwrap();
+
+    // Act.
+    let out = rspot(&["plan", "--no-color", def_path.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let _ = fs::remove_dir_all(&dir);
+
+    // Assert.
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("Patterns"));
+    assert!(stdout.contains(r#"qual = ident ("." ident)*"#));
+    assert!(stdout.contains("1 pattern"));
+}
+
+#[test]
 fn plan_command_displays_fix_clauses_for_forbid_rules() {
     // Arrange.
     let dir = temp_dir("plan_fix");

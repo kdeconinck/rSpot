@@ -39,7 +39,7 @@ pub fn parse_definition_file(source: &str) -> Result<DefinitionAst, DefParseErro
 
     if file.is_empty() {
         return Err(DefParseError::new(
-            "expected 'source', 'define', 'files', or 'import'",
+            "expected 'source', 'define', 'files', 'pattern', or 'import'",
             parser.eof_span(),
         ));
     }
@@ -52,6 +52,7 @@ struct ParsedFile {
     imports: Vec<LiteralAst>,
     defines: Vec<super::DefineDeclAst>,
     file_sets: Vec<super::FileSetDeclAst>,
+    patterns: Vec<PatternDeclAst>,
     sources: Vec<SourceAst>,
     derive_rules: Vec<super::DeriveRuleAst>,
     join_rules: Vec<JoinRuleAst>,
@@ -64,7 +65,11 @@ struct ParsedFile {
 
 impl ParsedFile {
     fn is_empty(&self) -> bool {
-        self.imports.is_empty() && self.defines.is_empty() && self.file_sets.is_empty() && self.sources.is_empty()
+        self.imports.is_empty()
+            && self.defines.is_empty()
+            && self.file_sets.is_empty()
+            && self.patterns.is_empty()
+            && self.sources.is_empty()
     }
 
     fn into_ast(self) -> DefinitionAst {
@@ -74,6 +79,7 @@ impl ParsedFile {
             imports: self.imports,
             defines: self.defines,
             file_sets: self.file_sets,
+            patterns: self.patterns,
             source: sources.next(),
             extra_sources: sources.collect(),
             derive_rules: self.derive_rules,
@@ -100,6 +106,7 @@ fn parse_top_level_item(parser: &mut Parser<'_>, file: &mut ParsedFile) -> Resul
         "import" => file.imports.push(parser.parse_import()?),
         "define" => file.defines.push(parser.parse_define_decl()?),
         "files" => file.file_sets.push(parser.parse_file_set_decl()?),
+        "pattern" => file.patterns.push(parser.parse_top_level_pattern_decl()?),
         "source" => file.sources.push(parser.parse_source()?),
         "derive" => file.derive_rules.push(parser.parse_derive_rule()?),
         "error" | "warn" | "info" => parse_top_level_rule(parser, file)?,
@@ -166,6 +173,7 @@ pub(super) struct Parser<'a> {
     pub(super) source: &'a str,
     pub(super) tokens: &'a [DefToken],
     pub(super) cursor: usize,
+    pub(super) in_top_level_pattern: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -174,6 +182,7 @@ impl<'a> Parser<'a> {
             source,
             tokens,
             cursor: 0,
+            in_top_level_pattern: false,
         }
     }
 

@@ -100,6 +100,22 @@ fn compile_builtin_function_name_reports_name_span() {
 }
 
 #[test]
+fn compile_has_comment_builtin_name_reports_conflict() {
+    // Arrange.
+    let source = "define has_comment(x) = x\n";
+    let parsed = parse_definition_file(source).unwrap();
+
+    // Act.
+    let err = DefineEnv::compile(&parsed.defines).unwrap_err();
+
+    // Assert.
+    assert_eq!(
+        err.error.message,
+        "definition name 'has_comment' conflicts with built-in function 'has_comment'"
+    );
+}
+
+#[test]
 fn compile_reserved_definition_name_reports_name_span() {
     for name in ["exists", "all", "any", "none", "in", "not", "true", "false"] {
         // Arrange.

@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use rspot_ansi::{Color, Style};
 use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
-use rspot_core::{CrossEvalStep, Severity, format_define, format_file_set};
+use rspot_core::{CrossEvalStep, Severity, format_define, format_file_set, format_pattern_decl};
 use rspot_output::TreeNode;
 
 use crate::definition::{CompiledSuite, ImportRecord, load_definition};
@@ -99,6 +99,10 @@ fn render_full_plan(
         render_file_sets(&loaded.suite, opts.color, io);
     }
 
+    if !loaded.suite.patterns.is_empty() {
+        render_patterns(&loaded.suite, opts.color, io);
+    }
+
     render_extract_phase(&ctx, io);
     let mut step = 2;
 
@@ -180,6 +184,17 @@ fn render_file_sets(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) 
 
     for file_set in &suite.file_sets {
         root = root.child(TreeNode::new(format_file_set(file_set)));
+    }
+
+    let _ = writeln!(io.stdout, "{}\n", root.render());
+}
+
+fn render_patterns(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) {
+    let header = Style::new().bold();
+    let mut root = TreeNode::new(header.paint("Patterns", color));
+
+    for decl in &suite.patterns {
+        root = root.child(TreeNode::new(format_pattern_decl(decl)));
     }
 
     let _ = writeln!(io.stdout, "{}\n", root.render());
@@ -407,6 +422,10 @@ fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
 
     if !suite.file_sets.is_empty() {
         parts.push(plural(suite.file_sets.len(), "file set", "file sets"));
+    }
+
+    if !suite.patterns.is_empty() {
+        parts.push(plural(suite.patterns.len(), "pattern", "patterns"));
     }
 
     parts.push(format_rule_totals(total_rules, errors, warnings, infos));

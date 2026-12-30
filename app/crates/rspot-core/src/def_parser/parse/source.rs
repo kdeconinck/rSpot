@@ -305,6 +305,17 @@ impl<'a> Parser<'a> {
         }))
     }
 
+    pub(super) fn parse_top_level_pattern_decl(&mut self) -> Result<PatternDeclAst, DefParseError> {
+        let prev = self.in_top_level_pattern;
+
+        self.in_top_level_pattern = true;
+        let result = self.parse_pattern_decl();
+
+        self.in_top_level_pattern = prev;
+
+        result
+    }
+
     pub(super) fn parse_pattern_decl(&mut self) -> Result<PatternDeclAst, DefParseError> {
         self.expect_keyword("pattern")?;
 

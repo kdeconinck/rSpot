@@ -24,6 +24,7 @@ mod lower_cross;
 mod lower_derive;
 mod lower_group;
 mod lower_require_any;
+mod patterns;
 mod require_any_rule;
 mod rule_step;
 mod source_plan;
@@ -40,7 +41,7 @@ pub use defines::{CompiledDefine, DefineEnv, DefineExpansion, collect_define_exp
 pub use derive_rule::{DerivedKeyPair, DerivedRule, QueryRule};
 pub use error::{ErrorOrigin, LocatedLowerError, LowerError};
 pub use expr::{CrossFactCtx, CrossFactQuery, EvalCtx, ResolveQuery, Value, WhereExpr, apply_string_method};
-pub use expr_fmt::{format_define, format_expr_ast};
+pub use expr_fmt::{format_define, format_expr_ast, format_pattern_decl};
 pub use fact_def::{ComputedField, FactDef};
 pub use fact_rule::FactRule;
 pub use file_sets::{CompiledFileSet, FileSetEnv, format_file_set};
@@ -66,6 +67,7 @@ pub use lower_derive::{
 
 pub use lower_group::{lower_group_rules, lower_group_rules_with_defines, lower_group_rules_with_derived};
 pub use lower_require_any::lower_require_any_rules;
+pub use patterns::PatternEnv;
 pub use require_any_rule::RequireAnyRule;
 pub use rule_step::RuleStep;
 pub use source_plan::SourcePlan;

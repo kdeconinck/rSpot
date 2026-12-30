@@ -325,6 +325,7 @@ impl<'a> Parser<'a> {
             "all" | "any" | "none" if self.starts_quantifier() => self.parse_quantify_ident(text),
             "item" if starts_call => self.parse_item_expr(),
             "item_count" if starts_call => self.parse_item_count_expr(),
+            "has_comment" if starts_call => self.parse_has_comment_expr(),
             _ if starts_call => self.parse_define_call(text.to_string(), token.span),
             _ => {
                 let (name, span) = self.read_dotted_field_suffix(text.to_string(), token.span);
@@ -528,6 +529,10 @@ impl<'a> Parser<'a> {
             .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
             .0;
 
+        if self.peek_is_keyword("matching") {
+            return self.parse_quantify_pattern_tail(kind, var_tok.span, target, target_tok.span);
+        }
+
         self.expect_keyword("by")?;
 
         let sep = self.expect_literal("a separator string")?;
@@ -545,6 +550,40 @@ impl<'a> Parser<'a> {
             target_span: target_tok.span,
             separator: sep.value,
             separator_span: sep.span,
+            predicate: Box::new(predicate),
+        })
+    }
+
+    fn parse_quantify_pattern_tail(
+        &mut self,
+        kind: QuantifierKind,
+        var_span: Span,
+        target: String,
+        target_span: Span,
+    ) -> Result<ExprAst, DefParseError> {
+        self.expect_keyword("matching")?;
+
+        let open_tok = self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+        let sub = self.parse_pattern_alt()?;
+        let close_tok = self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+        let pattern = match sub {
+            PatternItemAst::Seq(items) => items,
+            other => vec![other],
+        };
+
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
+        let predicate = self.parse_expr_or()?;
+
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::QuantifyPattern {
+            kind,
+            var: var_span.slice(self.source).to_string(),
+            target,
+            target_span,
+            pattern,
+            pattern_span: Span::new(open_tok.span.start, close_tok.span.end),
             predicate: Box::new(predicate),
         })
     }
@@ -595,6 +634,22 @@ impl<'a> Parser<'a> {
             target_span: target_tok.span,
             separator: sep.value,
             separator_span: sep.span,
+        })
+    }
+
+    pub(super) fn parse_has_comment_expr(&mut self) -> Result<ExprAst, DefParseError> {
+        self.expect_kind(DefTokenKind::OpenParen, "'('")?;
+
+        let target_tok = self.expect_kind(DefTokenKind::Ident, "a capture or field name")?;
+        let target = self
+            .read_dotted_field_suffix(target_tok.span.slice(self.source).to_string(), target_tok.span)
+            .0;
+
+        self.expect_kind(DefTokenKind::CloseParen, "')'")?;
+
+        Ok(ExprAst::HasComment {
+            target,
+            target_span: target_tok.span,
         })
     }
 

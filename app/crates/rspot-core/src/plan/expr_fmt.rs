@@ -4,7 +4,7 @@
 // =====================================================================================================================
 //! Formats parsed expression AST nodes and `define` declarations into readable source syntax.
 use super::CompiledDefine;
-use crate::{CmpOp, ExprAst, PatternItemAst, QuantifierKind};
+use crate::{CmpOp, ExprAst, PatternDeclAst, PatternItemAst, QuantifierKind};
 
 /// Formats a compiled `define` declaration as `name(params...) = body`.
 pub fn format_define(def: &CompiledDefine) -> String {
@@ -14,6 +14,11 @@ pub fn format_define(def: &CompiledDefine) -> String {
         def.params.join(", "),
         format_expr_ast(&def.body)
     )
+}
+
+/// Formats a reusable `pattern` declaration as `name = body`.
+pub fn format_pattern_decl(decl: &PatternDeclAst) -> String {
+    format!("{} = {}", decl.name, format_pattern_item(&decl.body))
 }
 
 /// Formats an [`ExprAst`] expression back into readable rSpot syntax.
@@ -94,6 +99,14 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
             separator,
             predicate,
         }),
+        ExprAst::QuantifyPattern {
+            kind,
+            var,
+            target,
+            pattern,
+            predicate,
+            ..
+        } => format_quantify_pattern(*kind, var, target, pattern, predicate),
         ExprAst::Item {
             target,
             separator,
@@ -105,6 +118,7 @@ fn format_expr_prec(expr: &ExprAst, parent_prec: u8) -> String {
             format_expr_ast(index)
         ),
         ExprAst::ItemCount { target, separator, .. } => format!("item_count({target}, {})", quote_string(separator)),
+        ExprAst::HasComment { target, .. } => format!("has_comment({target})"),
         ExprAst::ExistsFact { query } => format!("exists {}", format_query(query)),
         ExprAst::CountFact { query } => format!("count({})", format_query(query)),
         ExprAst::SumFact { query, field } => format!("sum({}, {})", format_query(query), field.value),
@@ -196,11 +210,7 @@ struct QuantifyFmt<'a> {
 }
 
 fn format_quantify(fmt: QuantifyFmt<'_>) -> String {
-    let kw = match fmt.kind {
-        QuantifierKind::All => "all",
-        QuantifierKind::Any => "any",
-        QuantifierKind::None => "none",
-    };
+    let kw = quantifier_kw(fmt.kind);
 
     format!(
         "{kw} {} in {} by {} ({})",
@@ -209,6 +219,29 @@ fn format_quantify(fmt: QuantifyFmt<'_>) -> String {
         quote_string(fmt.separator),
         format_expr_ast(fmt.predicate)
     )
+}
+
+fn format_quantify_pattern(
+    kind: QuantifierKind,
+    var: &str,
+    target: &str,
+    pattern: &[PatternItemAst],
+    predicate: &ExprAst,
+) -> String {
+    format!(
+        "{} {var} in {target} matching ({}) ({})",
+        quantifier_kw(kind),
+        format_pattern_list(pattern),
+        format_expr_ast(predicate)
+    )
+}
+
+fn quantifier_kw(kind: QuantifierKind) -> &'static str {
+    match kind {
+        QuantifierKind::All => "all",
+        QuantifierKind::Any => "any",
+        QuantifierKind::None => "none",
+    }
 }
 
 struct ResolveFmt<'a> {
@@ -296,9 +329,9 @@ fn format_pattern_item(item: &PatternItemAst) -> String {
 
             format!("({})", parts.join(" | "))
         }
-        PatternItemAst::Optional(inner) => format!("{}?", format_pattern_item(inner)),
-        PatternItemAst::ZeroOrMore(inner) => format!("{}*", format_pattern_item(inner)),
-        PatternItemAst::OneOrMore(inner) => format!("{}+", format_pattern_item(inner)),
+        PatternItemAst::Optional(inner) => format!("{}?", format_pattern_atom(inner)),
+        PatternItemAst::ZeroOrMore(inner) => format!("{}*", format_pattern_atom(inner)),
+        PatternItemAst::OneOrMore(inner) => format!("{}+", format_pattern_atom(inner)),
         PatternItemAst::Capture { name, inner, .. } => format!("{name}:{}", format_pattern_item(inner)),
         PatternItemAst::Lookahead { negated, inner, .. } => {
             let prefix = if *negated { "not followed by" } else { "followed by" };
@@ -310,6 +343,14 @@ fn format_pattern_item(item: &PatternItemAst) -> String {
 
             format!("{prefix} {}", format_pattern_item(inner))
         }
+    }
+}
+
+fn format_pattern_atom(item: &PatternItemAst) -> String {
+    if matches!(item, PatternItemAst::Seq(_)) {
+        format!("({})", format_pattern_item(item))
+    } else {
+        format_pattern_item(item)
     }
 }
 

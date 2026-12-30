@@ -65,10 +65,10 @@ source Code from "**/*.cs" {
 - Works across `import` in any order; `define`-only files are allowed.
 - `define` and definition names remain usable as capture, field, and fact names.
 - Compile-time errors with exact positions cover duplicate names, built-in function collisions (`count`, `sum`,
-  `lookup`, `format`, `resolve`, `item`, `item_count`), reserved expression names (`exists`, `all`, `any`, `none`,
-  `in`, `not`, `true`, `false`) as definition or parameter names, duplicate parameters, unknown names in bodies,
-  unknown definitions, wrong argument counts, and direct/indirect recursion. Errors caused by arguments point to the
-  argument itself.
+  `lookup`, `format`, `resolve`, `item`, `item_count`, `has_comment`), reserved expression names (`exists`, `all`,
+  `any`, `none`, `in`, `not`, `true`, `false`) as definition or parameter names, duplicate parameters, unknown names
+  in bodies, unknown definitions, wrong argument counts, and direct/indirect recursion. Errors caused by arguments
+  point to the argument itself.
 
 ## File Selection (`source`, `from`, `excluding`, `files`)
 
@@ -170,7 +170,7 @@ parenthesized grouping, and quantifiers (`?`, `*`, `+`).
 | Lookahead | `[not] followed by "if"` | Zero-width forward check; no tokens consumed, no captures inside |
 | Lookbehind | `[not] preceded by "unsafe"` | Zero-width backward check; no tokens consumed, no captures inside |
 | Named capture | `name:ident`, `args:parens` | Captures span for `where`, `message`, `why`, or `fact` |
-| Reusable pattern | `pattern verb = "GET" \| "POST"` | Reusable across rules/facts in the same source; cycle-safe |
+| Reusable pattern | `pattern verb = "GET" \| "POST"` | Source-local, or top level across `import`s; cycle-safe |
 
 If a named capture appears in only *some* branches of an alternation (`(a:ident | "none")`), rSpot reports a
 compile-time error so messages and conditions can never read an unbound variable.
@@ -573,6 +573,12 @@ derive All.Permission from CSharp.Permission
   - `item(<target>, "<sep>", <index>)` — returns the 0-based top-level item (negative counts from the end; `""` if
     out of range).
   - `item_count(<target>, "<sep>")` — returns the number of non-empty top-level items as an integer.
+- Pattern-match quantifiers (non-overlapping matches inside `<target>`, stripping outer delimiters):
+  - `all|any|none <var> in <target> matching (<pattern>) (<expr>)` — binds `<var>` to each matched slice and any
+    guaranteed named capture `<cap>` inside `<pattern>` to `<var>.<cap>`.
+- Comment inspection: `has_comment(<target>)` — returns `true` when `<target>` contains a comment matching the
+  source's `ignore comments` rules (while honoring `ignore strings` and interpolation holes), returning `false` when
+  no `ignore comments` rules are declared. `has_comment` remains usable as a capture name when not followed by `(`.
 - Cross-fact lookup & expansion: `exists`, `count(<relation> ...)`, `lookup(...)`, and bounded `resolve(...)`
   (see [`fact` & `for each`](#2-fact--for-each-structured-extraction--rules)). `format` and `resolve` remain valid
   capture names when not followed by `(`.
