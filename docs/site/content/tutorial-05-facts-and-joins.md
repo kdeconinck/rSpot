@@ -1,54 +1,88 @@
 # Part 5: Structured Facts, Uniqueness & Joins
 
-Local `forbid` rules inspect one match at a time. When you want to check duplicates across files, ensure every
-config has a companion file, or enforce declaration order and containment, **extract a `fact` once** and reason
-over the records.
+Local `forbid` rules inspect one match at a time. When you need to catch duplicates across files, check companion
+files, verify containment inside a block, or require a repository `LICENSE`, **extract a `fact` once** and run
+cross-file rules over the records.
 
-::: playground Open Part 5 in the Playground
-Load **[ShipGuard · Part 5 ↗](playground/?example=shipguard_part_5)** to inspect extracted facts, `unique`,
-`require`/`forbid matching`, `within` (`parent.*`), `unless`, and `require any` live.
+In this chapter you will create `policies/facts.rspot` and add ShipGuard's first **top-level join rules** directly
+inside `rules.rspot`.
+
+::: playground Compare against the Part 5 checkpoint
+Keep building from Part 4, or load **[ShipGuard · Part 5 ↗](playground/?example=shipguard_part_5)** to inspect
+the finished files and the **Facts** tab live.
 :::
 
-## Extract facts three ways
+## Step 1: Create `policies/facts.rspot`
 
-rSpot gives you three ways to emit `fact` records inside a `source`:
+rSpot extracts facts inside a `source` in three ways:
 
 1. **`fact Name match <pattern> { ... }`** — one record per pattern match, with optional computed fields.
-2. **`fact Name match <outer> braces match (<inner>)`** — one record per inner match inside a balanced delimiter,
-   carrying both outer and inner captures.
-3. **`fact Name per file { ... }`** — exactly one record for every matching file (even empty or comment-only
-   files!), anchored at line `1` with span `0..0`.
+2. **`fact Name match <outer> braces match (<inner>)`** — one record per inner match inside a balanced delimiter.
+3. **`fact Name per file { ... }`** — exactly one record per matching file (even empty files), at line `1`.
 
-```rspot
-source FactsDemo from "**/*.json" {
+1. Click **`+`** next to **RULE DEFINITIONS** and create `policies/facts.rspot`.
+2. Paste these five sources covering JSON, Rego, `.flow`, and `LICENSE`:
+
+```rspot title="policies/facts.rspot"
+// policies/facts.rspot — Part 5: Facts, nested match, per file, unique, joins.
+
+source JsonConfig from "**/appsettings.json" {
   preset json
 
   fact FlagOverride match "\"feature_flags\"" ":" braces match (key:str ":") {
     clean_key = key.unquote()
   }
 
-  fact ConfigFile per file {
-    is_root = file.dir == ""
-  }
+  fact Settings per file
 
   warn BANNED_FLAG
     for each f in FlagOverride
     where f.clean_key == "allowPlainText"
     message "Banned feature flag '{f.clean_key}' in '{f.file.name}'."
+    tags "security", "ci"
 }
 
-test "Extracts nested flag override inside balanced object." on FactsDemo """
-  { "feature_flags": { "allowPlainText": true } }
-""" expect BANNED_FLAG at 1
+source DevConfig from "**/appsettings.Development.json" {
+  fact Settings per file
+}
 
-test "Ignores same key outside feature_flags." on FactsDemo """
-  { "examples": { "allowPlainText": false } }
-""" expect none
+source RegoPolicy from "**/*.rego" {
+  ignore comments "#"
+  fact Rule match "rule" name:ident "{"
+  fact AllowRule match "allow" name:ident body:braces
+  fact SharedCall match "shared" "." fn:ident
+
+  error DUPLICATE_RULE
+    unique Rule by (file.dir, name)
+    message "Duplicate rule '{name}' in package '{file.dir}'."
+    tags "policy"
+}
+
+source FlowDocs from "**/*.flow" {
+  ignore comments "#"
+  fact Endpoint match "route" verb:ident path:str handler:ident
+  fact DocEntry match "doc" verb:ident path:str
+}
+
+source RepoLicense from "LICENSE" {
+  fact File per file
+}
 ```
 
-## All nine implicit metadata fields
+**What this step is doing:**
 
-Every extracted fact automatically carries implicit metadata fields. Availability depends on where you read them:
+- **`JsonConfig.FlagOverride`** extracts keys strictly inside `"feature_flags": { ... }`. In
+  `services/orders/appsettings.json`, `"allowPlainText": true` on line 3 triggers `BANNED_FLAG`, while
+  `"allowPlainText": false` inside `"examples": { ... }` on line 6 is ignored!
+- **`JsonConfig.Settings` & `DevConfig.Settings`** emit one `per file` record for every `appsettings.json` and
+  `appsettings.Development.json` so Step 2 can compare directories.
+- **`RegoPolicy`** checks `unique Rule by (file.dir, name)` across all `.rego` files. Both `rego/authz/a.rego` and
+  `rego/authz/b.rego` declare `rule allow_read { }`, so it keeps the first (sorted by `file.path`, then byte offset)
+  and flags `b.rego@2:1`. (`unique` templates may reference only fields listed in `by (...)`.)
+- **`FlowDocs`** extracts `Endpoint` and `DocEntry` records for cross-referencing in Step 2.
+- **`RepoLicense`** emits a `per file` record for `LICENSE` so Step 2 can verify the repository has one.
+
+### All nine implicit metadata fields
 
 | Field | Meaning | Local field | `for each` | `unique` | Join / `group` / `derive` |
 | --- | --- | --- | --- | --- | --- |
@@ -67,86 +101,57 @@ Text `span` sorts `"7..14"` **after** `"15..24"`. Integer `start` compares `7 < 
 on `span` are rejected at compile time.
 :::
 
-## Catch duplicates with `unique ... by (...)`
+## Step 2: Add top-level joins and `require any` to `rules.rspot`
 
-`unique` checks a fact across **every matching file** in its `source`. It sorts deterministically by `file.path` and
-byte offset, keeps the first occurrence, and flags every later duplicate:
+Cross-source rules run **after** every `source` finishes extracting, so they live at the top level (outside any
+`source` block). Update `rules.rspot`:
 
-```rspot
-source Policy from "**/*.rego" {
-  ignore comments "#"
-  fact Rule match "rule" name:ident "{"
+```rspot title="rules.rspot"
+// ShipGuard · Part 5: Facts, uniqueness & joins
+import "policies/shared.rspot"
+import "policies/facts.rspot"
 
-  error DUPLICATE_RULE
-    unique Rule by (file.dir, name)
-    message "Duplicate rule '{name}' in package '{file.dir}'."
-    why "Rule names must be unique within each package directory."
-}
-
-test "Reports duplicate across files in same directory." {
-  file "authz/a.rego" = """
-    rule allow_read { }
-  """;
-  file "authz/b.rego" = """
-    rule allow_read { }
-  """;
-  expect DUPLICATE_RULE at 1
-}
-
-test "Allows same name in different directories." {
-  file "authz/a.rego" = """
-    rule allow_read { }
-  """;
-  file "billing/b.rego" = """
-    rule allow_read { }
-  """;
-  expect none
-}
-```
-
-Templates on `unique` rules may only reference fields listed in `by (...)`.
-
-## Cross-source joins: `require` & `forbid matching`
-
-Place joins **outside** `source` blocks so they run after every referenced source finishes extracting:
-
-- **`require Left matching Right on (keys)`** — flags any left fact with **no** matching right fact.
-- **`forbid Left matching Right on (keys)`** — flags any left fact that **does** match a right fact.
-
-In top-level `require`/`forbid ... matching`, join keys must share the same field name on both sides. Messages and
-`why` templates can read **every field and metadata** of the left fact — not just the join keys!
-
-```rspot
-source ProdCfg from "**/appsettings.json" {
-  fact Settings per file
-}
-
-source DevCfg from "**/appsettings.Development.json" {
-  fact Settings per file
-}
+// Top-level joins & repository presence (Part 5).
 
 warn MISSING_DEV_CONFIG
-  require ProdCfg.Settings matching DevCfg.Settings on (file.dir)
+  require JsonConfig.Settings matching DevConfig.Settings on (file.dir)
   message "Directory '{file.dir}' is missing 'appsettings.Development.json'."
+  tags "config"
 
-test "Reports directory missing dev config." {
-  file "services/billing/appsettings.json" = """{}""";
-  expect MISSING_DEV_CONFIG at 1
-}
+info SHARED_IN_ALLOW
+  forbid RegoPolicy.SharedCall within RegoPolicy.AllowRule
+  message "shared.{fn} called inside '{parent.name}' (line {line})."
+  tags "policy"
 
-test "Passes when both files exist." {
-  file "services/orders/appsettings.json" = """{}""";
-  file "services/orders/appsettings.Development.json" = """{}""";
-  expect none
-}
+error UNDOCUMENTED_ENDPOINT
+  require FlowDocs.Endpoint matching FlowDocs.DocEntry on (verb, path)
+  unless verb == "OPTIONS"
+  message "Endpoint '{verb} {path.unquote()}' is undocumented."
+  tags "api"
+
+error MISSING_LICENSE
+  require any RepoLicense.File
+  message "The repository has no LICENSE file."
+  why "Every repository must declare a license."
+  tags "compliance"
 ```
 
-## All five positional relations
+**What this step is doing:**
 
-Replace `matching ... on (...)` with a positional relation to relate two facts inside the **same file** (when both
-sides reference the same `Source.Fact`, a fact never matches itself):
+- **`MISSING_DEV_CONFIG`** uses `require Left matching Right on (file.dir)`. `services/orders` has both files, so
+  it passes; `services/billing` only has `appsettings.json`, so it flags `services/billing/appsettings.json@1:1`.
+  (Join messages can read *every* field and metadata of the left fact, not just join keys.)
+- **`SHARED_IN_ALLOW`** uses a positional relation (`within`). In `forbid ... within`, templates and `unless` also
+  gain **`parent.<field>`** from the innermost enclosing right fact — reporting `called inside 'check' (line 3)`.
+- **`UNDOCUMENTED_ENDPOINT`** checks every `FlowDocs.Endpoint` against `FlowDocs.DocEntry` and carves out an
+  explicit waiver with `unless verb == "OPTIONS"`. So `route OPTIONS "/health"` passes, while `route GET "/orders"`
+  fires `UNDOCUMENTED_ENDPOINT`.
+- **`MISSING_LICENSE`** uses `require any` to enforce repository-wide presence. It stays silent while `LICENSE`
+  exists; if missing, it emits an **unlocated** finding under `Repository` (JSON `null`, SARIF omits `locations`).
 
-| Relation | True when (same `file.path`) |
+### All five positional relations & `unless` waivers
+
+| Relation | True when (same `file.path`; never matches self) |
 | --- | --- |
 | `within <Right>` | `right.start <= left.start && left.end <= right.end` |
 | `before <Right>` | `left.end <= right.start` |
@@ -154,112 +159,42 @@ sides reference the same `Source.Fact`, a fact never matches itself):
 | `same line as <Right>` | `left.line <= right.end_line && right.line <= left.end_line` |
 | `adjacent to <Right>` | `left.end_line + 1 == right.line \|\| right.end_line + 1 == left.line` |
 
-For **`forbid ... within`**, templates and `unless` clauses also gain `parent.<field>` (fields and metadata of the
-innermost enclosing right fact). `parent.*` is not available on `require ... within` because no container matched.
+You can attach one or more `unless` clauses before `message` using an expression (`unless verb == "OPTIONS"`),
+a key match (`unless matching Waivers.Waiver on (path)`), or any positional relation (`unless within ...`).
 
-```rspot
-source Rego from "**/*.rego" {
-  ignore comments "#"
-  fact AllowRule match "allow" name:ident body:braces
-  fact SharedCall match "shared" "." fn:ident
-}
-
-info SHARED_IN_ALLOW
-  forbid Rego.SharedCall within Rego.AllowRule
-  message "shared.{fn} called inside '{parent.name}' (line {line})."
-
-test "Reports shared helper inside allow rule." {
-  file "policy.rego" = """
-    allow check { shared.is_admin }
-  """;
-  expect SHARED_IN_ALLOW at 1
-}
-```
-
-## Carve out explicit waivers with `unless`
-
-Attach one or more `unless` clauses before `message` on any `require` or `forbid` join. If **any** `unless`
-matches the left fact, it is skipped:
-
-1. **Expression:** `unless verb == "OPTIONS"` (over left-fact fields, metadata, and `parent.*` for
-   `forbid ... within`).
-2. **Matching:** `unless matching Waivers.Waiver on (path)`.
-3. **Positional:** `unless within Api.GeneratedBlock` (also `before`, `after`, `same line as`, `adjacent to`).
-
-```rspot
-source ApiDoc from "**/*.api" {
-  ignore comments "//"
-  fact Endpoint match verb:ident path:str
-  fact DocEntry match "doc" verb:ident path:str
-  fact Generated match "@generated" br:braces
-}
-
-error UNDOCUMENTED_ENDPOINT
-  require ApiDoc.Endpoint matching ApiDoc.DocEntry on (verb, path)
-  unless verb == "OPTIONS"
-  unless within ApiDoc.Generated
-  message "Endpoint '{verb} {path.unquote()}' is undocumented."
-
-test "Exempts OPTIONS endpoints." {
-  file "routes.api" = """
-    OPTIONS "/health"
-  """;
-  expect none
-}
-
-test "Flags undocumented GET endpoint." {
-  file "routes.api" = """
-    GET "/orders"
-  """;
-  expect UNDOCUMENTED_ENDPOINT at 1
-}
-```
-
-## Repository-level presence: `require any`
-
-Some requirements apply to the repository as a whole, not a specific line — like guaranteeing a `LICENSE` file:
-
-```rspot
-source RepoLicense from "LICENSE" {
-  fact File per file
-}
-
-error MISSING_LICENSE
-  require any RepoLicense.File
-  message "The repository has no LICENSE file."
-  why "Every repository must declare a license."
-  tags "compliance"
-
-test "Reports missing LICENSE file." {
-  file "README.md" = """# OrderFlow""";
-  expect MISSING_LICENSE
-}
-
-test "Passes when LICENSE exists." {
-  file "LICENSE" = """Copyright 2026""";
-  expect none
-}
-```
-
-- Pairs cleanly with `per file` (even an empty file satisfies it) and also accepts derived facts.
-- Emits an **unlocated** repository-level finding: text & HTML group under `Repository`, JSON sets location fields
-  to `null`, SARIF omits `locations`, GitHub omits `file`/`line`/`endLine`.
-- `message` and `why` cannot contain fact placeholders; inline `spot:ignore` cannot suppress it.
-- Inline tests omit `at <line>` and write `expect RULE`.
-
-::: playground Try Part 5 concepts live
-Explore [`per_file_facts`](playground/?example=per_file_facts),
-[`duplicate_rules`](playground/?example=duplicate_rules),
-[`unused_imports`](playground/?example=unused_imports), [`env_var_reads`](playground/?example=env_var_reads),
-[`deprecated_helpers`](playground/?example=deprecated_helpers),
-[`helpers_in_allow`](playground/?example=helpers_in_allow),
-[`declaration_order`](playground/?example=declaration_order),
-[`audit_annotations`](playground/?example=audit_annotations),
-[`same_line_order`](playground/?example=same_line_order), [`rule_exemptions`](playground/?example=rule_exemptions),
-and [`require_any`](playground/?example=require_any).
+::: note `require any` constraints
+`message` and `why` cannot contain fact placeholders, inline `spot:ignore` cannot suppress `require any`, and inline
+tests omit `at <line>` (write `expect MISSING_LICENSE`).
 :::
 
-::: checkpoint Ready for Part 6
-ShipGuard can now extract structured records, catch duplicates, join across files and positions, exempt waivers,
-and verify repository-level presence. Next, we build multi-hop dependency graphs, totals, and recursive lookups!
+## Step 3: Verify findings and inspect the `Facts` tab
+
+1. Open **Findings** (or run `rspot analyze rules.rspot . --no-cache`). You should see **5 findings**
+   (`2` errors, `2` warnings, `1` info) across **7 analyzed files**:
+
+| Rule | Location | Message |
+| --- | --- | --- |
+| `DUPLICATE_RULE` | `rego/authz/b.rego@2:1` | Duplicate rule 'allow_read' in package 'rego/authz'. |
+| `UNDOCUMENTED_ENDPOINT` | `services/orders/routes.flow@6:1` | Endpoint 'GET /orders' is undocumented. |
+| `BANNED_FLAG` | `services/orders/appsettings.json@3:5` | Banned feature flag 'allowPlainText' in 'appsettings.json'. |
+| `MISSING_DEV_CONFIG` | `services/billing/appsettings.json@1:1` | Missing `appsettings.Development.json`. |
+| `SHARED_IN_ALLOW` | `rego/authz/a.rego@3:15` | shared.is_admin called inside 'check' (line 3). |
+
+2. Open the **Facts** tab in the Playground (or run `rspot inspect rules.rspot .`) to verify every extracted record
+   (`FlagOverride`, `Settings`, `Rule`, `AllowRule`, `SharedCall`, `Endpoint`, `File`).
+
+::: playground Explore standalone Part 5 examples
+Try [`per_file_facts`](playground/?example=per_file_facts),
+[`duplicate_rules`](playground/?example=duplicate_rules), [`unused_imports`](playground/?example=unused_imports),
+[`env_var_reads`](playground/?example=env_var_reads), [`deprecated_helpers`](playground/?example=deprecated_helpers),
+[`helpers_in_allow`](playground/?example=helpers_in_allow),
+[`declaration_order`](playground/?example=declaration_order),
+[`audit_annotations`](playground/?example=audit_annotations), [`same_line_order`](playground/?example=same_line_order),
+[`rule_exemptions`](playground/?example=rule_exemptions), and [`require_any`](playground/?example=require_any).
+:::
+
+::: checkpoint Part 5 complete — ready for Part 6
+ShipGuard now extracts structured facts, catches cross-file duplicates, joins across directories and positions,
+exempts waivers with `unless`, and verifies `LICENSE` presence. Next, you build **bucket totals, recursive
+placeholder expansion, multi-source derived graphs, cycle detection, and cross-language unions**!
 :::

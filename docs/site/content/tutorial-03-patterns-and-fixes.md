@@ -1,14 +1,35 @@
 # Part 3: Patterns, Captures & Auto-Fixes
 
-Now that ShipGuard sees clean tokens, let's describe *shapes* — reusable patterns, lookarounds, nested balanced
-matches, pinpoint `report` spans, and **safe automatic fixes** that respect existing indentation.
+With clean tokens in place, ShipGuard can now match *code shapes* — reusable patterns, lookbehinds, nested balanced
+matches, pinpoint `report` spans, and **safe automatic fixes**. In this chapter you will add `pattern http_verb` to
+`policies/shared.rspot` and build `policies/patterns.rspot` to inspect five distinct constructs in
+`services/orders/OrdersController.cs`.
 
-::: playground Open Part 3 in the Playground
-Load **[ShipGuard · Part 3 ↗](playground/?example=shipguard_part_3)** to inspect shared `pattern` rules,
-lookarounds, nested `match`, `report` spans, and auto-fixes live on *OrderFlow*.
+::: playground Compare against the Part 3 checkpoint
+Keep building from Part 2, or open **[ShipGuard · Part 3 ↗](playground/?example=shipguard_part_3)** to compare
+your workspace with the finished checkpoint.
 :::
 
-## Pattern combinators at a glance
+## Step 1: Add a shared `pattern` to `policies/shared.rspot`
+
+Open `policies/shared.rspot` and append a top-level `pattern` declaration for ASP.NET endpoint mapping verbs:
+
+```rspot title="policies/shared.rspot"
+// policies/shared.rspot — Reusable file sets, define helpers, and shared patterns.
+
+files ProductionCode = "**/*.cs"
+  excluding "**/*Tests/**", "**/*.Tests.*/**", "**/obj/**", "**/bin/**"
+
+define component_key(dir) = dir.last("/").lower().replace(".", "_")
+define is_prod_env(env) = env in ("prod", "production")
+
+pattern http_verb = "MapGet" | "MapPost" | "MapPut" | "MapDelete"
+```
+
+**What this step is doing:** Placing `pattern http_verb` at the top level lets any `source` in any imported file
+reuse it (source-local patterns also work). Patterns are cycle-safe and even support recursion.
+
+Quick reference of all pattern combinators you will use:
 
 | Combinator | Syntax | Meaning |
 | --- | --- | --- |
@@ -28,16 +49,24 @@ If a named capture appears in only *some* branches of an alternation — for exa
 raises a compile-time error so `where`, templates, and `fix` can never read an unbound value.
 :::
 
-## Share `pattern` declarations across `import`s
+## Step 2: Create `policies/patterns.rspot`
 
-A `pattern` can be declared inside a `source` (source-local) **or at the top level** so multiple sources across
-imported files reuse the exact same grammar building block. Patterns are cycle-safe and even support recursion:
+Look at the target lines in `services/orders/OrdersController.cs`:
 
-```rspot
-pattern http_verb = "MapGet" | "MapPost" | "MapPut" | "MapDelete"
-pattern dotted_ref = ident ("." ident)*
+- Line 9: `safe http.Get();` (already guarded — must **not** fire)
+- Line 10: `http.Get();` (unguarded — must fire `UNSAFE_HTTP_CALL`)
+- Line 11: `work();;` (redundant semicolon — auto-delete the second `;`)
+- Line 20: `      throw new NotImplementedException();` (stub — replace while keeping indentation!)
+- Line 24: `  app.MapGet("/orders", GetOrders);` (matches shared `http_verb`)
+- Line 26: `[SuppressMessage("Design", "CA1001", Justification = "   ")]` (empty justification inside `(...)`)
 
-source Api from "**/*.cs" {
+1. Click **`+`** next to **RULE DEFINITIONS** and create `policies/patterns.rspot`.
+2. Paste the following `PatternChecks` source:
+
+```rspot title="policies/patterns.rspot"
+// policies/patterns.rspot — Part 3: Shared patterns, lookarounds, report, fixes.
+
+source PatternChecks from ProductionCode excluding "**/Generated/**" {
   preset csharp
 
   info LEGACY_MAP
@@ -45,71 +74,55 @@ source Api from "**/*.cs" {
     where verb == "MapGet"
     report verb
     message "Inspect GET route registration '{verb}'."
-}
-
-test "Matches shared http_verb pattern." on Api """
-  app.MapGet("/orders", GetOrders);
-""" expect LEGACY_MAP at 1
-```
-
-## Precision targeting: `report` and nested `match`
-
-Two features turn noisy highlights into surgical diagnostics:
-
-1. **`report <capture>`** keeps surrounding tokens as matching context while underlining **only** the named
-   capture (cannot be combined with nested `match`; placed after `where` / `excluding`, before `message`).
-2. **Nested `match`** descends into a trailing balanced `parens`, `braces`, or `brackets` group so a flat wildcard
-   cannot jump into the next statement or attribute.
-
-```rspot
-source Attrs from "**/*.cs" {
-  preset csharp
+    tags "api"
 
   info EMPTY_JUSTIFICATION
     forbid "SuppressMessage" parens match ("Justification" "=" reason:str)
     where reason.unquote().trim() == ""
     message "SuppressMessage has an empty justification ({reason})."
-}
-
-test "Highlights only the inner argument." on Attrs """
-  [SuppressMessage("Rule", "ID", Justification = "   ")]
-  class Orders {}
-""" expect EMPTY_JUSTIFICATION at 1
-```
-
-```rspot
-source Guard from "**/*.cs" {
-  preset csharp
+    tags "hygiene"
 
   warn UNSAFE_HTTP_CALL
     forbid not preceded by "safe" call:"http" "." ident
     report call
     message "Wrap '{call}' call with safety guard."
+    tags "security"
+
+  warn DROP_REDUNDANT_SEMICOLON
+    forbid ";" extra:";"
+    report extra
+    message "Remove redundant semicolon."
+    fix delete extra
+    tags "style"
+
+  warn REPLACE_STUB_EXCEPTION
+    forbid stmt:("throw" "new" "NotImplementedException" parens ";")
+    message "Replace stub exception with an explicit guard."
+    fix stmt with """
+      // TODO: implement
+      {line_indent(stmt)}throw new InvalidOperationException("Not yet implemented");
+    """
+    tags "hygiene"
 }
-
-test "Skips call preceded by safe marker." on Guard """
-  safe http.Get();
-""" expect none
-
-test "Flags unguarded call." on Guard """
-  http.Get();
-""" expect UNSAFE_HTTP_CALL at 1
 ```
 
-::: note Avoid flat `...` across delimiters
-In `"(" ... "Justification" ... ")"`, `...` does not balance parentheses — it can leap straight past `)` into the
-next attribute. Prefer `parens`, `braces`, `brackets`, or nested `match`.
-:::
+**What this step is doing:**
 
-## Rule severities & all five `fix` forms
+- **`LEGACY_MAP`** references the shared `http_verb` pattern and uses `report verb` to underline only `MapGet` on
+  line 24 while keeping `"app" "."` as required context.
+- **`EMPTY_JUSTIFICATION`** uses **nested `match`** inside a balanced `parens` group. Unlike flat `"(" ... ")"`
+  (which can leap past `)` into the next attribute), `parens match (...)` stops strictly at the matching `)`.
+  Note: `report` cannot be combined with nested `match`.
+- **`UNSAFE_HTTP_CALL`** uses a negative lookbehind (`not preceded by "safe"`) so line 9 is skipped and only
+  line 10 fires — underlining just `http` thanks to `report call`.
+- **`DROP_REDUNDANT_SEMICOLON`** uses `fix delete extra` to delete only the second `;` on line 11.
+- **`REPLACE_STUB_EXCEPTION`** uses `fix stmt with """..."""` together with **`{line_indent(stmt)}`** so the
+  replacement second line keeps the exact 6-space indentation of line 20!
 
-Every rule starts with a severity:
+### Rule severities & all five `fix` forms
 
-- `error` — causes `rspot analyze` to exit `1`
-- `warn` — reported, exits `0` (unless an error also occurs)
-- `info` — informational finding, exits `0`
-
-`forbid` rules can attach a single safe edit after `message` (and optional `why`), before optional `tags`:
+Every rule starts with a severity (`error` exits `1`; `warn` and `info` exit `0`). `forbid` rules accept a single
+fix right after `message` (and optional `why`), before optional `tags`:
 
 | Form | What it edits |
 | --- | --- |
@@ -119,132 +132,89 @@ Every rule starts with a severity:
 | `fix after [<capture>] "<template>"` | Inserts immediately after the target span |
 | `fix delete [<capture>]` | Deletes the target span |
 
-Let's see **every** fix style in action on *OrderFlow*:
+Fix templates are strictly literal (decoding `\n`, `\r`, `\t`, `\\`, `\"` and dedenting `"""..."""`). Three
+explicit helpers control indentation:
 
-```rspot
-source FixDemo from "**/*.cs" {
-  preset csharp
+- **`.indent(prefix)`** — prepends `prefix` to every non-empty line, preserving blank lines and line endings.
+- **`line_indent(capture)`** — leading spaces/tabs of the line containing `capture.start`.
+- **`next_indent(capture[, "fallback"])`** — leading spaces/tabs of the first non-empty line after `capture.end`.
 
-  warn USE_UTC_NOW
-    forbid "DateTime" "." prop:ident
-    where prop == "Now"
-    report prop
-    message "Use DateTime.UtcNow."
-    why "Keep timestamps independent of server timezone."
-    fix "UtcNow"
-    tags "reliability"
+## Step 3: Import `policies/patterns.rspot` in `rules.rspot`
 
-  warn DROP_REDUNDANT_SEMICOLON
-    forbid ";" extra:";"
-    report extra
-    message "Remove redundant semicolon."
-    fix delete extra
-
-  warn SPACE_BEFORE_RETURN
-    forbid ";" nl:newline not followed by newline kw:"return"
-    report kw
-    message "Add a blank line before 'return'."
-    fix after nl "\n"
-}
-
-test "Replaces DateTime.Now with UtcNow." on FixDemo """
-  var d = DateTime.Now;
-""" expect USE_UTC_NOW at 1 fix """
-  var d = DateTime.UtcNow;
-"""
-
-test "Deletes redundant semicolon." on FixDemo """
-  work();;
-""" expect DROP_REDUNDANT_SEMICOLON at 1 fix """
-  work();
-"""
-
-test "Inserts blank line before return." on FixDemo """
-  let x = 1;
-  return x;
-""" expect SPACE_BEFORE_RETURN at 2 fix """
-  let x = 1;
-
-  return x;
-"""
+```rspot title="rules.rspot"
+// ShipGuard · Part 3: Patterns, captures & auto-fixes
+import "policies/shared.rspot"
+import "policies/patterns.rspot"
 ```
 
-::: compare before="Before (rspot analyze)" after="After (rspot analyze --fix)"
+## Step 4: Verify findings and inspect `Parse tree`
+
+Check the **Findings** tab (or run `rspot analyze rules.rspot . --no-cache`). You should see **5 findings**
+(`3` warnings, `2` info) — all in `services/orders/OrdersController.cs`:
+
+| Rule | Location | Message |
+| --- | --- | --- |
+| `UNSAFE_HTTP_CALL` | `OrdersController.cs@10:5` | Wrap 'http' call with safety guard. |
+| `DROP_REDUNDANT_SEMICOLON` | `OrdersController.cs@11:12` | Remove redundant semicolon. |
+| `REPLACE_STUB_EXCEPTION` | `OrdersController.cs@20:7` | Replace stub exception with an explicit guard. |
+| `LEGACY_MAP` | `OrdersController.cs@24:7` | Inspect GET route registration 'MapGet'. |
+| `EMPTY_JUSTIFICATION` | `OrdersController.cs@26:38` | SuppressMessage has an empty justification ("   "). |
+
+Confirm line 9 (`safe http.Get();`) is **not** reported!
+
+Now inspect *why* each rule matched:
+
+1. In the Playground, set **Target** to `services/orders/OrdersController.cs` and open the **Parse tree** tab.
+2. Locally, run:
+
+```sh
+rspot parse rules.rspot services/orders/OrdersController.cs
+```
+
+You will see every `forbid` match tree, captured spans, `where` pass/fail outcomes, and outer vs `report` spans.
+
+## Step 5: Preview and apply safe auto-fixes locally
+
+With the CLI (after exporting the ZIP or in your local folder), apply the fixes in `policies/patterns.rspot`:
+
+```sh
+rspot analyze rules.rspot . --fix
+```
+
+::: compare before="Before (OrdersController.cs)" after="After (rspot analyze --fix)"
 ```csharp
-var created = DateTime.Now;
-work();;
+    work();;
+    void Stub() {
+      throw new NotImplementedException();
+    }
 ```
 ---
 ```csharp
-var created = DateTime.UtcNow;
-work();
+    work();
+    void Stub() {
+      // TODO: implement
+      throw new InvalidOperationException("Not yet implemented");
+    }
 ```
 :::
 
-## Match existing indentation cleanly
-
-Fix templates are strictly literal (decoding `\n`, `\r`, `\t`, `\\`, `\"` and dedenting `"""..."""`) — rSpot never
-guesses indentation behind your back. Instead, three explicit helpers give you exact control:
-
-- **`.indent(prefix)`** — prepends `prefix` to every non-empty line, keeping blank lines empty and preserving
-  `\n` / `\r\n` line endings.
-- **`line_indent(capture)`** — leading spaces/tabs of the line containing `capture.start`.
-- **`next_indent(capture[, "fallback"])`** — leading spaces/tabs of the first non-empty line after `capture.end`,
-  returning `"fallback"` (default `""`) if none follows.
-
-```rspot
-source IndentFix from "**/*.cs" {
-  preset csharp
-
-  warn REPLACE_STUB_EXCEPTION
-    forbid stmt:("throw" "new" "NotImplementedException" parens ";")
-    message "Replace stub exception with an explicit guard."
-    fix stmt with """
-      // TODO: implement
-      {line_indent(stmt)}throw new InvalidOperationException("Not yet implemented");
-    """
-}
-
-test "Preserves leading indentation when fixing." on IndentFix """
-  void Handle() {
-      throw new NotImplementedException();
-  }
-""" expect REPLACE_STUB_EXCEPTION at 2 fix """
-  void Handle() {
-      // TODO: implement
-      throw new InvalidOperationException("Not yet implemented");
-  }
-"""
-```
-
-### How `--fix` runs safely
-
-```sh
-rspot analyze policies/rules.rspot . --fix
-```
+How `--fix` stays safe:
 
 - Runs in a bounded **10-pass loop** per file so cascading fixes converge cleanly.
 - Detects oscillation/cycles and **rolls back** the affected file instead of corrupting it.
 - Respects `--select`, `--ignore`, `--severity`, inline `spot:ignore`, and `--baseline`.
 - Cannot be combined with `--write-baseline`.
-- Without `--fix`, JSON emits `fix` objects, SARIF emits `fixes`, and the HTML dashboard displays a read-only
+- Without `--fix`, JSON emits `fix` objects, SARIF emits `fixes`, and the HTML dashboard shows a read-only
   `fix available` pill next to the rule ID.
 
-::: tip Inspect every match with `rspot parse`
-```sh
-rspot parse policies/rules.rspot services/orders/OrdersController.cs
-```
-`parse` prints `forbid` and `fact` match trees with captures, `where` pass/fail outcomes, outer vs `report` spans,
-and skipped wildcard counts.
-:::
-
-::: playground Try Part 3 concepts live
-Explore [`nested_calls`](playground/?example=nested_calls), [`unclosed_files`](playground/?example=unclosed_files),
+::: playground Explore standalone Part 3 examples
+Try [`nested_calls`](playground/?example=nested_calls), [`unclosed_files`](playground/?example=unclosed_files),
 [`highlight_offender`](playground/?example=highlight_offender),
 [`empty_justifications`](playground/?example=empty_justifications), and [`shell_true`](playground/?example=shell_true).
 :::
 
-::: checkpoint Ready for Part 4
-You can match nested, lookaround-guarded, shared patterns and ship safe, indentation-aware auto-fixes. Next, we
-unlock every expression operator, quantifier, `has_comment`, `format()`, and all 16 string helper methods.
+::: checkpoint Part 3 complete — ready for Part 4
+You added shared `pattern http_verb` and built `policies/patterns.rspot`, catching **5 findings** with surgical
+`report` spans, nested `match`, lookbehind guards, and indentation-preserving auto-fixes. Next, you unlock
+operators, `count()`, balanced-list quantifiers, `has_comment()`, and all 16 string helpers.
 :::

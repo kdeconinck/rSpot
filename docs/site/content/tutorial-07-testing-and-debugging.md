@@ -1,76 +1,113 @@
 # Part 7: Testing, Debugging & Playground Workflow
 
-A policy without tests is just a guess waiting to break during a refactor. In this chapter you will protect every
-ShipGuard rule with all **four inline test forms**, walk the **5-stage debugging loop**, and move seamlessly
-between the browser playground and the CLI.
+A policy suite without tests breaks silently the next time someone tweaks a pattern or lexical rule. In this
+chapter you will create `policies/tests.rspot` using **every inline test form**, run the suite, walk the
+**5-stage debugging workflow**, and export your workspace to the local CLI.
 
-::: playground Open Part 7 in the Playground
-Load **[ShipGuard · Part 7 ↗](playground/?example=shipguard_part_7)** to run all 5 inline tests (single-file,
-clean, multi-file, repo-level, and auto-fix) directly in the **Tests** tab.
+::: playground Compare against the Part 7 checkpoint
+Keep building in your workspace, or load **[ShipGuard · Part 7 ↗](playground/?example=shipguard_part_7)** to run
+all 5 inline tests directly in the **Tests** tab.
 :::
 
-## The four inline test forms
+## Step 1: Create `policies/tests.rspot`
 
-Store tests right inside your `.rspot` files (or in dedicated imported test files). Triple-quoted `"""..."""`
-snippets are **automatically dedented**, and `at <line>` is 1-based relative to the dedented content:
+Tests live right alongside rules — or in a dedicated file that imports the rules it tests. Triple-quoted
+`"""..."""` snippets are **automatically dedented**, and `at <line>` is 1-based relative to the dedented text.
 
-| Test form | Syntax | Best for |
-| --- | --- | --- |
-| Single-source | `test "..." on <Src> """...""" expect RULE at N` | Fast local checks |
-| Clean (negative) | `test "..." on <Src> """...""" expect none` | Regression guards |
-| Multi-file | `test "..." { file "a" = """..."""; expect RULE at N }` | `unique`, joins, globs |
-| Repository-level | `test "..." { file "a" = """..."""; expect RULE }` | `require any` (no line!) |
-| Auto-fix | `... expect RULE at N fix """..."""` | Verify fix output & convergence |
+1. Click **`+`** next to **RULE DEFINITIONS** and create `policies/tests.rspot`.
+2. Paste these five tests covering **every** inline test form:
 
-```rspot
-source TestLab from "**/*.cs" {
-  preset csharp
+```rspot title="policies/tests.rspot"
+// policies/tests.rspot — Part 7: Single-file, clean, multi-file, repo & fix tests.
+import "lexical.rspot"
+import "facts.rspot"
 
-  warn USE_UTC
-    forbid "DateTime" "." p:ident
-    where p == "Now"
-    report p
-    message "Use UtcNow."
-    fix "UtcNow"
-}
-
-test "Rewrites local clock call." on TestLab """
+test "Replaces DateTime.Now with UtcNow." on OrdersCSharp """
   var d = DateTime.Now;
-""" expect USE_UTC at 1 fix """
+""" expect NO_LOCAL_NOW at 1 fix """
   var d = DateTime.UtcNow;
 """
 
-test "Ignores DateTime.Now in comment." on TestLab """
+test "Ignores DateTime.Now inside comment." on OrdersCSharp """
   // DateTime.Now
 """ expect none
+
+test "Flags hardcoded hex key in Python." on Secrets """
+  api_key = 0xdeadbeef12
+""" expect HARDCODED_HEX_KEY at 1
+
+test "Flags duplicate Rego rule in same directory." {
+  file "LICENSE" = """ok""";
+  file "rego/authz/a.rego" = """rule dup { }""";
+  file "rego/authz/b.rego" = """rule dup { }""";
+  expect DUPLICATE_RULE at 1
+}
+
+test "Reports missing LICENSE file." {
+  file "README.md" = """# OrderFlow""";
+  expect MISSING_LICENSE
+}
 ```
 
-::: warning One expectation per test block
-`expect RULE at <line>` asserts **exactly one** diagnostic in total across the snippet — any extra finding fails the
-test. Prefer small, single-purpose tests over giant mixed snippets. `fix` cannot be combined with `expect none`.
+**What each test is doing:**
+
+| Test | Form | Why it matters |
+| --- | --- | --- |
+| `Replaces DateTime.Now with UtcNow.` | Auto-fix (`expect ... at N fix`) | Asserts line **and** exact rewritten code |
+| `Ignores DateTime.Now inside comment.` | Clean (`expect none`) | Regression guard for `ignore comments` |
+| `Flags hardcoded hex key in Python.` | Single-source (`on Secrets`) | Confirms custom `token hex_key` matches |
+| `Flags duplicate Rego rule in same directory.` | Multi-file (`{ file ... }`) | Exercises `unique` across two files |
+| `Reports missing LICENSE file.` | Repo-level (`expect RULE`) | No `at <line>` (`require any` is unlocated) |
+
+Notice why the fourth test includes `file "LICENSE" = """ok""";` — without it, `MISSING_LICENSE` would also fire,
+and `expect DUPLICATE_RULE at 1` asserts **exactly one** diagnostic in total!
+
+::: warning Remember the single-expectation rule
+Every `expect RULE at <line>` asserts **exactly one** diagnostic across the entire snippet — any extra finding
+fails the test. `fix` cannot be combined with `expect none`. Aim for five small tests per rule: smallest violation,
+smallest clean case, comment/string decoy, nested/adjacent scope, and cross-file/glob case.
 :::
 
-## Build a bulletproof test matrix
+## Step 2: Import `policies/tests.rspot` and run the suite
 
-For each rule in ShipGuard, aim for these five tiny cases:
+Note that `policies/tests.rspot` imports `lexical.rspot` and `facts.rspot` directly. Because rSpot loads each
+canonical file **once**, importing `policies/tests.rspot` in `rules.rspot` never duplicates rules or tests.
 
-1. **Smallest violation** — the minimal input that must trigger `RULE`.
-2. **Smallest clean case** — the canonical allowed input (`expect none`).
-3. **Comment / string decoy** — confirms lexical `ignore` and interpolation boundaries.
-4. **Adjacent / nested scope** — confirms balanced delimiters prevent spillover.
-5. **Cross-file / glob case** — virtual paths exercising `excluding`, `unique`, joins, or `derive`.
+```rspot title="rules.rspot"
+// ShipGuard · Part 7: Testing, debugging & playground workflow
+import "policies/shared.rspot"
+import "policies/lexical.rspot"
+import "policies/facts.rspot"
+import "policies/tests.rspot"
+```
 
-Run the entire suite — local and imported — with:
+(Include the top-level joins from Part 5 in `rules.rspot` so `MISSING_LICENSE` is in scope for the fifth test —
+Part 8 assembles every module and top-level rule together.)
+
+1. In the Playground, open the **Tests** tab.
+2. Locally, run:
 
 ```sh
-rspot test policies/rules.rspot
+rspot test rules.rspot
+```
+
+You should see:
+
+```text
+[PASS]: Replaces DateTime.Now with UtcNow.
+[PASS]: Ignores DateTime.Now inside comment.
+[PASS]: Flags hardcoded hex key in Python.
+[PASS]: Flags duplicate Rego rule in same directory.
+[PASS]: Reports missing LICENSE file.
+
+Tests: 5 passed, 0 failed
 ```
 
 A failed expectation or evaluation error prints the exact failing test name and exits `1`.
 
-## The 5-stage debugging workflow
+## Step 3: Practice the 5-stage debugging workflow
 
-Whenever a rule surprises you, stop guessing and inspect the **earliest** stage that can explain the mismatch:
+Whenever a rule surprises you, stop guessing and check the **earliest** stage that can explain the mismatch:
 
 ::: pipeline
 - Plan | Load order, expansions, topo sort | `rspot plan`
@@ -80,31 +117,30 @@ Whenever a rule surprises you, stop guessing and inspect the **earliest** stage 
 - Test | Reproduce in minimal fixture | `rspot test`
 :::
 
-| Symptom | First command | What to look for |
+| Symptom | First command / tab | What to look for |
 | --- | --- | --- |
-| Rule never fires | `rspot tokenize --show-ignored` | Does the glob match? Is text hidden in an ignored span? |
-| Pattern stops early | `rspot tokenize` | First unexpected non-whitespace unknown gap. |
-| Wrong lines highlighted | `rspot parse` | Outer span vs `report` capture; flat `...` spillover. |
-| `for each` / `join` empty | `rspot inspect <def> <dir>` | Fact records, quotes, `--fact Source.Fact` filter. |
-| Derived order looks wrong | `rspot plan --verbose` | Topological dependencies and `expanded:` helper lines. |
+| Rule never fires | **Tokens** + **Ignored** (`--show-ignored`) | Check glob match and ignored comment/string spans. |
+| Pattern stops early | **Tokens** (`rspot tokenize`) | First unexpected non-whitespace unknown gap. |
+| Wrong lines highlighted | **Parse tree** (`rspot parse`) | Outer span vs `report` capture; flat `...` spillover. |
+| `for each` / `join` empty | **Facts** (`rspot inspect`) | Fact records, quotes, `--fact Source.Fact` filter. |
+| Derived order looks wrong | **Plan** (`rspot plan --verbose`) | Topological dependencies and `expanded:` lines. |
 
-::: tip `rspot inspect` works on a file or a directory
+::: tip `rspot inspect` adapts to file vs directory
 Pass a single file to inspect captured and local computed fields. Pass a directory to also evaluate cross-fact
-computed fields, `derive` / `transitive` / `union` sets, `unique` buckets, `group` traces, and `join` traces. Add
-`--fact Source.Fact` to focus on one record type (hiding trace sections).
+fields, `derive` / `transitive` / `union` sets, `unique` buckets, `group` traces, and `join` traces. Add
+`--fact Source.Fact` to focus on one fact type.
 :::
 
-## Work faster in the browser playground
+## Step 4: Round-trip between the Playground and CLI
 
-Open the **[rSpot Playground](playground/)** for instant feedback with zero installation:
+You can build and debug everything in the **[rSpot Playground](playground/)** with zero installation:
 
-- **17 guided workspaces** (ShipGuard Tutorial, Debugger Lab, and Learn by scenario) in the header picker, plus
-  deep links via `?example=<name>`.
-- **Six live result tabs:** Findings, Plan, Tokens, Parse tree, Facts, and Tests — with **Visual** and **JSON**
-  modes on Plan, Parse tree, and Facts.
-- **Auto-run** reruns after 350 ms; press **Ctrl / Cmd + Enter** to force a run manually.
-- **Multi-file workspaces:** add virtual input files and additional `.rspot` definitions imported by `rules.rspot`.
-- **Round-trip with CLI:** click **Export ZIP** to download `rspot-workspace.zip`, extract it, and run:
+- **17 guided workspaces** in the header picker (ShipGuard Tutorial, Debugger Lab, and Learn by scenario).
+- **Six result tabs:** **Findings**, **Plan**, **Tokens**, **Parse tree**, **Facts**, and **Tests** — with
+  **Visual** and **JSON** modes on **Plan**, **Parse tree**, and **Facts**.
+- **Auto-run** updates after 350 ms; press **Ctrl / Cmd + Enter** to force a run immediately.
+- Click **Export ZIP** in the top bar to download `rspot-workspace.zip` with `rules.rspot`, all `policies/*.rspot`
+  modules, and the `files/` tree, then extract and run:
 
 ```sh
 rspot test rules.rspot
@@ -112,11 +148,12 @@ rspot analyze rules.rspot files --show-snippets
 ```
 
 ::: note Workspaces stay in memory
-Nothing is uploaded to any server, and nothing persists across reloads. Export a ZIP before closing your tab!
+Nothing is uploaded to any server, and nothing persists across reloads. Click **Export ZIP** before closing your
+browser tab!
 :::
 
-::: checkpoint Ready for Part 8
-Every ShipGuard rule is now backed by focused tests and inspectable at every stage. In the final chapter, we roll
-out ShipGuard safely to a real team using suppressions, tags, baselines, all 5 report formats, GitHub Actions, and
-WebAssembly embedding!
+::: checkpoint Part 7 complete — ready for Part 8
+All **5 inline tests** pass and you know how to diagnose any rule across all 5 debugging stages. In Part 8, you
+assemble the **complete ShipGuard suite** and roll it out with suppressions, tags, baselines, all 5 report formats,
+CI, and WebAssembly!
 :::

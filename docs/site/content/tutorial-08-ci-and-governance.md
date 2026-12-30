@@ -1,99 +1,175 @@
-# Part 8: Governance, Reports, Baselines & CI
+# Part 8: Assemble the Complete Suite, Reports & CI
 
-A great policy suite is useless if it breaks builds on day one or buries developers in noise. In this final chapter,
-we roll out **ShipGuard** safely across *OrderFlow* using inline suppressions, rule tags, baselines, all **five
-report formats**, caching, parallelism, GitHub Actions, Docker, and WebAssembly embedding.
+In this final chapter you put **every** module you built in Parts 1–7 together into one production ShipGuard suite,
+verify all **30 active findings**, **1 suppressed finding**, and **5 passing tests**, and learn how to roll it out
+safely with inline suppressions, tags, baselines, all **five report formats**, GitHub Actions, and WebAssembly.
 
-::: playground Open the complete ShipGuard suite in the Playground
-Load **[ShipGuard · Part 8 ↗](playground/?example=shipguard_part_8)** to explore every rule, inline test,
-suppressed `spot:ignore` hit, tag, and auto-fix together on the complete *OrderFlow* repository!
+::: playground Open the finished ShipGuard suite
+Load **[ShipGuard · Part 8 ↗](playground/?example=shipguard_part_8)** to explore the complete assembled suite on
+*OrderFlow* live!
 :::
 
-## Inline suppressions (`spot:ignore`)
+## Step 1: Assemble the final `rules.rspot`
 
-Let engineers approve rare, reviewed exceptions right beside the code inside any comment declared by
-`ignore comments`:
+Replace `rules.rspot` so it imports all eight modules and includes the top-level rules from Parts 5 and 6:
+
+```rspot title="rules.rspot"
+// ShipGuard · Part 8: Complete polyglot policy suite
+import "policies/shared.rspot"
+import "policies/foundation.rspot"
+import "policies/lexical.rspot"
+import "policies/patterns.rspot"
+import "policies/expressions.rspot"
+import "policies/facts.rspot"
+import "policies/graphs.rspot"
+import "policies/tests.rspot"
+
+// Top-level joins & repository presence (Part 5).
+warn MISSING_DEV_CONFIG
+  require JsonConfig.Settings matching DevConfig.Settings on (file.dir)
+  message "Directory '{file.dir}' is missing 'appsettings.Development.json'."
+  tags "config"
+
+info SHARED_IN_ALLOW
+  forbid RegoPolicy.SharedCall within RegoPolicy.AllowRule
+  message "shared.{fn} called inside '{parent.name}' (line {line})."
+  tags "policy"
+
+error UNDOCUMENTED_ENDPOINT
+  require FlowDocs.Endpoint matching FlowDocs.DocEntry on (verb, path)
+  unless verb == "OPTIONS"
+  message "Endpoint '{verb} {path.unquote()}' is undocumented."
+  tags "api"
+
+error MISSING_LICENSE
+  require any RepoLicense.File
+  message "The repository has no LICENSE file."
+  why "Every repository must declare a license."
+  tags "compliance"
+
+// Top-level aggregation, resolve, derive, transitive & union rules (Part 6).
+error POOL_WEIGHT_INVALID
+  group Pools.Backend by (pool)
+  where sum(weight) != 100
+  message "Pool '{pool}' weights sum to {sum(weight)}, expected 100."
+  tags "reliability"
+
+error INSECURE_EXPANDED_URL
+  for each s in Vars.Setting
+  where s.key == "endpoint" && s.expanded.startsWith("http://")
+  message "Resolved endpoint '{s.expanded}' must use https://."
+  tags "security", "ci"
+
+derive Graph.RouteHandler from Pools.RouteLink
+  join HandlerSource.Handler as h on (handler == name) {
+    service = h.svc
+  }
+
+derive Graph.RouteService from Graph.RouteHandler
+  left join Owners.Service as s on (service == name)
+
+error LEGACY_OR_MISSING_SERVICE
+  for each r in Graph.RouteService
+  where !r.s.matched || r.s.tier == "legacy"
+  message "Route '{r.path.unquote()}' targets missing or legacy service '{r.service}'."
+  tags "architecture"
+
+derive Pools.Cycles from Pools.Edge
+  transitive on (to == from) as end
+  max depth 8
+  where from == end.to
+
+error CIRCULAR_DEP
+  for each c in Pools.Cycles
+  message "Circular dependency involving '{c.from}' ({c.depth} hop(s))."
+  tags "architecture"
+
+derive All.Permission from HandlerSource.Permission
+  union RegoPerm.Permission
+  union TfPerm.Permission
+
+error DUPLICATE_PERMISSION
+  group All.Permission by (name)
+  where count() > 1
+  message "Permission '{name}' is declared more than once ({count} times)."
+  tags "security"
+```
+
+**What to verify right now:**
+
+1. Open **Tests** (or run `rspot test rules.rspot`) → **`Tests: 5 passed, 0 failed`**.
+2. Open **Findings** (or run `rspot analyze rules.rspot . --no-cache --show-suppressed`) →
+   **`Analyzed 12 file(s): 11 error(s), 16 warning(s), 3 info (1 suppressed)`**.
+   Notice `LICENSE` and `README.md` are untouched by local rules except `RepoLicense` (which succeeds silently),
+   and `Generated/Client.cs` is excluded by `ProductionCode excluding "**/Generated/**"`.
+
+## Step 2: Review inline suppressions (`spot:ignore`)
+
+In `OrdersController.cs`, line 6 waives line 7's `DateTime.Now`:
 
 ```csharp
-// spot:ignore NO_LOCAL_NOW -- legacy billing snapshot, ticket #482
+// spot:ignore NO_LOCAL_NOW -- legacy snapshot, ticket #482
 var legacy = DateTime.Now;
-
-var other = DateTime.Now; // spot:ignore NO_LOCAL_NOW, USE_UTC : approved
-/* spot:ignore * */ var raw = DateTime.Now;
 ```
 
-- Trailing comments and prefix block comments suppress findings on the **same line**.
-- Standalone line/block comments suppress findings on the **immediately following line**.
-- List multiple IDs separated by commas or spaces, or `*` for all rules. Add an optional reason after `--` or `:`.
-- Applies across `forbid`, `for each`, `unique`, joins, `group`, and `derive` rules in `analyze`, `test`, and
-  `rspot-wasm` (not unlocated `require any` findings).
-- Pass `--show-suppressed` to print suppressed findings and their reasons in text output.
+- Trailing comments and prefix block comments suppress the **same line**.
+- Standalone line/block comments suppress the **immediately following line**.
+- Separate multiple IDs with commas or spaces, or use `*` for all rules. Add a reason after `--` or `:`.
+- Works across `forbid`, `for each`, `unique`, joins, `group`, and `derive` in `analyze`, `test`, and `rspot-wasm`
+  (not unlocated `require any` findings).
+- Toggle **Suppressed** in the Playground or pass `--show-suppressed` on the CLI to audit every waiver.
 
-## Rule `tags` & CLI filtering
+## Step 3: Filter runs with rule `tags` and severities
 
-Attach optional tags after `message` (and optional `why`) on any rule type:
-
-```rspot
-source Sec from "**/*.cs" {
-  preset csharp
-
-  error NO_UNSAFE_EVAL
-    forbid "eval" parens
-    message "Avoid dynamic eval."
-    why "Dynamic execution introduces injection risk."
-    tags "security", "ci"
-}
-
-test "Flags eval call." on Sec """
-  eval(input);
-""" expect NO_UNSAFE_EVAL at 1
-```
-
-Slice any run from the CLI:
+Every ShipGuard rule carries `tags` such as `"security"`, `"ci"`, `"reliability"`, `"api"`, `"policy"`, or
+`"compliance"`. Slice the suite without editing any `.rspot` file:
 
 ```sh
-rspot analyze policies/rules.rspot . --select tag:security --ignore LEGACY_WARN
-rspot analyze policies/rules.rspot . --severity warn
+rspot analyze rules.rspot . --select tag:security --no-cache
+rspot analyze rules.rspot . --select tag:ci --ignore HARDCODED_HEX_KEY --no-cache
+rspot analyze rules.rspot . --severity warn --no-cache
 ```
 
-`--ignore` always takes precedence over `--select`. Only remaining non-suppressed, non-baselined `error` findings
-make `analyze` exit `1`.
+`--ignore` always overrides `--select`. Only remaining non-suppressed, non-baselined `error` findings cause
+`analyze` to exit `1`.
 
-## Incremental adoption with baselines
+## Step 4: Adopt incrementally with baselines
 
-Adopt ShipGuard on a huge legacy repo without fixing 400 old findings on day one:
+When rolling ShipGuard out onto an existing repository with legacy findings, snapshot today's errors first:
 
 ```sh
-# 1. Snapshot today's accepted findings (exits 0 even with errors).
-rspot analyze policies/rules.rspot . --write-baseline .rspot/baseline.json
+# 1. Snapshot accepted findings (exits 0 even when errors exist).
+rspot analyze rules.rspot . --write-baseline .rspot/baseline.json --no-cache
 
-# 2. Commit the baseline, then fail CI only on NEW error findings.
-rspot analyze policies/rules.rspot . --baseline .rspot/baseline.json
+# 2. Commit the baseline; CI now fails only on NEW error findings.
+rspot analyze rules.rspot . --baseline .rspot/baseline.json --no-cache
 ```
 
 Fingerprints hash `(ruleId, normalized matched text, normalized message)` — **not line numbers** — so moving code
 around does not invalidate entries, while adding a new duplicate beyond the recorded `count` still fails!
 `--baseline` and `--write-baseline` cannot be combined, and `--write-baseline` cannot be combined with `--fix`.
 
-## All five report formats
+## Step 5: Generate all five report formats
 
 ```sh
-rspot analyze policies/rules.rspot . --show-snippets --group-by diagnostic
-rspot analyze policies/rules.rspot . --format json --no-cache > findings.json
-rspot analyze policies/rules.rspot . --format sarif --show-snippets --no-cache > findings.sarif
-rspot analyze policies/rules.rspot . --format html --show-snippets --no-cache > findings.html
-rspot analyze policies/rules.rspot . --format github --no-cache
+rspot analyze rules.rspot . --show-snippets --group-by diagnostic
+rspot analyze rules.rspot . --format json --no-cache > findings.json
+rspot analyze rules.rspot . --format sarif --show-snippets --no-cache > findings.sarif
+rspot analyze rules.rspot . --format html --show-snippets --no-cache > findings.html
+rspot analyze rules.rspot . --format github --no-cache
 ```
 
 | Format | Best for | Key detail |
 | --- | --- | --- |
 | `text` | Local terminal | Grouped by `file` or `diagnostic`, ANSI color, snippets, `(N suppressed, M baselined)` |
-| `json` | Custom tooling | `version: 1`, `diagnostics` (with nullable `why` and `fix`), `summary` |
+| `json` | Custom tooling | `version: 1`, `diagnostics` (nullable `why` and `fix`), `summary` |
 | `sarif` | Code scanning | SARIF 2.1.0, `columnKind: "unicodeCodePoints"`, `fixes`, `contextRegion` |
 | `html` | Sharing & triage | Offline dashboard, search/group, SARIF import & merge, `fix available` pill |
 | `github` | Pull requests | `::error` / `::warning` / `::notice` workflow commands, zero extra permissions |
 
-## Production CI workflow
+## Step 6: Automate ShipGuard in CI
+
+Save this workflow as `.github/workflows/shipguard.yml`:
 
 ```yaml
 name: ShipGuard policies
@@ -104,25 +180,24 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Test ShipGuard rules
-        run: docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.8.0 test policies/rules.rspot
+        run: docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.8.0 test rules.rspot
       - name: Analyze repository
         run: >-
           docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.8.0
-          analyze policies/rules.rspot . --format github --baseline .rspot/baseline.json --no-cache
+          analyze rules.rspot . --format github --baseline .rspot/baseline.json --no-cache
 ```
 
-### Runtime behavior you can rely on
+Runtime guarantees in CI:
 
-- **Parallel execution:** When scanning **16 or more files**, per-file work runs in parallel across available CPU
-  threads with deterministic diagnostic ordering.
-- **Caching:** By default, per-file results cache under `<dir>/.spot-cache/`. Any change to a file, path, or
-  imported `.rspot` definition invalidates entries. Use `--no-cache` for disposable CI runs or read-only mounts.
-- **Strict UTF-8:** Non-UTF-8 files fail loudly with exit `1` rather than silently skipping bytes.
+- **Parallel execution:** With **16 or more files**, per-file work runs in parallel with deterministic ordering.
+- **Caching:** Per-file results cache under `<dir>/.spot-cache/` and invalidate when any file or imported `.rspot`
+  definition changes. Use `--no-cache` for disposable CI runs or read-only mounts.
+- **Strict UTF-8:** Non-UTF-8 files fail loudly with exit `1` instead of skipping bytes silently.
 - **Automatic color:** Enabled on TTY stdout; disabled when piped, with `NO_COLOR` non-empty, or `-n`/`--no-color`.
 
-## Embed ShipGuard in the browser (`rspot-wasm`)
+## Step 7: Embed ShipGuard in the browser (`rspot-wasm`)
 
-Use the same engine inside an internal developer portal or docs site with zero backend:
+Run the same compiled policy engine in an internal portal or docs site with zero backend:
 
 ```js
 import { createEngine } from "./browser.mjs";
@@ -144,7 +219,7 @@ See the [WebAssembly API reference](browser-api.md) for all eight methods (`toke
 
 ## 100% ShipGuard feature checklist
 
-| rSpot v1.8.0 feature area | Covered in |
+| rSpot v1.8.0 feature area | Built in |
 | --- | --- |
 | `import`, `files`, `excluding`, `source`, `define`, `plan` | [Part 1](tutorial-01-foundation.md) |
 | `preset`, `ignore`, `doc_comment`, 8 built-ins, `token`, `tokenize` | [Part 2](tutorial-02-lexical-surface.md) |
@@ -159,14 +234,9 @@ See the [WebAssembly API reference](browser-api.md) for all eight methods (`toke
 | Single/multi/repo/fix tests, 5 debug stages, playground, ZIP | [Part 7](tutorial-07-testing-and-debugging.md) |
 | `spot:ignore`, `tags`, filters, baselines, 5 formats, CI, WASM | [Part 8](tutorial-08-ci-and-governance.md) |
 
-::: playground Explore every single feature interactively
-Try [`inline_suppressions`](playground/?example=inline_suppressions), [`rule_tags`](playground/?example=rule_tags),
-[`csharp_duplicate_routes`](playground/?example=csharp_duplicate_routes), and
-[`csharp_opa_routes`](playground/?example=csharp_opa_routes) — or browse every workspace in the
-[playground guide](playground-guide.md)!
-:::
-
 ::: checkpoint Tutorial complete!
-Congratulations — you have walked through **every single feature** of rSpot v1.8.0! Bookmark the
-[policy language reference](language.md) and [CLI reference](cli.md) for quick lookups whenever you write new rules.
+You built the entire **ShipGuard** suite from `Starting point` to **30 active findings**, **1 suppressed finding**,
+and **5 passing inline tests** — covering **100% of rSpot v1.8.0**. Bookmark the
+[policy language reference](language.md) and [CLI reference](cli.md) for quick lookups as you author your own
+rules.
 :::

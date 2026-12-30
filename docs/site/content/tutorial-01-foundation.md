@@ -1,115 +1,95 @@
 # Part 1: Suites, File Sets & Sources
 
-In this eight-part tutorial, you will build **ShipGuard** — a complete, production-grade rSpot policy suite for
-**Acme Cloud's** polyglot platform, *OrderFlow*. Every single chapter builds on the last, and together they cover
-**100% of rSpot v1.8.0**.
+In this eight-part tutorial, you will build **ShipGuard** — a real, working rSpot policy suite for **Acme Cloud's**
+polyglot monorepo, *OrderFlow*. Every chapter walks you through the exact files to create, the code to add, what
+each step does, and the exact findings you should see.
 
-::: playground Follow Part 1 live in the Playground
-Start from scratch with **[ShipGuard · Starting point ↗](playground/?example=shipguard_start)** (full *OrderFlow*
-repo loaded), or jump straight to the completed checkpoint:
+By the end of Part 8, you will have built the complete `ShipGuard` suite using **100% of rSpot v1.8.0** — ending
+with **30 active findings**, **1 suppressed finding**, and **5 passing inline tests**.
+
+::: playground Start from scratch in the Playground
+Open **[ShipGuard · Starting point ↗](playground/?example=shipguard_start)** (it preloads the full *OrderFlow*
+repository on the left). Whenever you want to compare your work against the finished chapter, open
 **[ShipGuard · Part 1 ↗](playground/?example=shipguard_part_1)**.
 :::
 
-::: note What you are protecting
-*OrderFlow* is a realistic monorepo with six different text formats: C# ASP.NET APIs, `appsettings.json` configs,
-a custom internal `.flow` routing DSL, OPA Rego authorization policies, Terraform permissions, and Python deploy
-scripts — plus repository files like `LICENSE` and `README.md`.
+::: note Playground or local CLI — your choice
+In the **Playground**, click **`+`** next to **RULE DEFINITIONS** to create each `.rspot` file and inspect the
+**Findings** and **Plan** tabs. Locally, create the same files in a folder and run `rspot analyze rules.rspot files`
+(or click **Export ZIP** in the Playground at any time to download *OrderFlow* and your rules together).
 :::
 
-## Meet the repository
+## Step 1: Inspect the *OrderFlow* repository
 
-Here is the layout of *OrderFlow* alongside the modular policy suite we will assemble:
+Before writing any rules, look at the **14 input files** already loaded under **INPUT FILES**:
 
 ```text
 orderflow/
-├── LICENSE
-├── policies/
-│   ├── rules.rspot          # Entry point: imports + top-level graphs & joins
-│   ├── shared.rspot         # Reusable file sets, define helpers, shared patterns
-│   ├── csharp.rspot         # C# APIs, doc comments, auto-fixes
-│   ├── config.rspot         # appsettings.json & companion checks
-│   ├── flow.rspot           # Custom .flow DSL, weights, placeholders, deps
-│   ├── security.rspot       # Rego, Terraform, and Python rules
-│   └── compliance.rspot     # LICENSE presence, README per service
-├── infra/
-│   └── permissions.tf
-├── ops/
-│   └── deploy.py
-├── rego/
-│   └── authz/
-│       └── orders_policy.rego
+├── LICENSE                                  # Required repository license
+├── infra/permissions.tf                     # Terraform permissions
+├── ops/deploy.py                            # Python deploy script (hex key)
+├── rego/authz/
+│   ├── a.rego                               # OPA Rego rules & permissions
+│   └── b.rego                               # Duplicate rule in same directory
 └── services/
+    ├── billing/
+    │   └── appsettings.json                 # Missing dev companion config
     └── orders/
-        ├── README.md
-        ├── OrdersController.cs
-        ├── appsettings.json
-        ├── appsettings.Development.json
-        └── routes.flow
+        ├── README.md                        # Service overview
+        ├── OrdersController.cs              # C# API with intentional issues
+        ├── Generated/Client.cs              # Generated code (to exclude)
+        ├── appsettings.json                 # Feature flags config
+        ├── appsettings.Development.json     # Companion dev config
+        ├── routes.flow                      # Custom routing/policy DSL
+        ├── prod.env                         # Env vars with ${proto} expansion
+        └── teams.owners                     # Service ownership & tier
 ```
 
-You do not need a C# compiler, a Rego CLI, a Terraform runner, or a custom DSL parser. **One** `rspot` command
-analyzes the entire tree in milliseconds.
+And here is the exact modular policy suite you will build across Parts 1–8:
 
-## Compose a suite with `import`
-
-Rather than dumping every rule into a single file, split ShipGuard into focused modules with a single entry point,
-`policies/rules.rspot`:
-
-```rspot
-import "shared.rspot"
-import "csharp.rspot"
-import "config.rspot"
-import "flow.rspot"
-import "security.rspot"
-import "compliance.rspot";
+```text
+rules.rspot                    # Entry point: imports + Part 5/6 top-level rules
+policies/
+├── shared.rspot               # Part 1 (+ Part 3): files, define, shared pattern
+├── foundation.rspot           # Part 1: NO_TODO, ServiceMarker, PROD_DEBUG
+├── lexical.rspot              # Part 2: presets, doc_comment, int, custom token
+├── patterns.rspot             # Part 3: shared pattern, match, report, fixes
+├── expressions.rspot          # Part 4: operators, quantifiers, has_comment
+├── facts.rspot                # Part 5: fact extraction, per file, unique
+├── graphs.rspot               # Part 6: sources for group, resolve, derive, union
+└── tests.rspot                # Part 7: 5 inline tests across all test forms
 ```
 
-An optional semicolon may follow each `import`. Keep these loading guarantees in mind:
+**What this step is doing:** Confirming your starting workspace is alive. With `Starting point` loaded, click
+`rules.rspot` and check the **Findings** tab — you should see `1` info finding (`FOUND_README`) on
+`services/orders/README.md@1:1`, proving the engine can read *OrderFlow*.
 
-- **Relative paths:** Imports resolve relative to the file containing the `import`, never the working directory.
-- **Depth-first, once each:** Each canonical file loads once in import order before local declarations. Even if
-  both `csharp.rspot` and `flow.rspot` import `shared.rspot`, rules and tests are never duplicated.
-- **Order-independent linking:** Top-level `files`, `define`, shared `pattern`, `derive`, `group`, and join rules
-  compile after every file finishes loading.
-- **Glob independence:** `source` globs always resolve relative to the `<dir>` passed to `rspot analyze`, no matter
-  where the `.rspot` files live.
-- **Exact error locations:** Missing imports and cycles point to the import string; syntax errors point to the
-  originating file. Changing any imported file automatically invalidates `.spot-cache/`.
+## Step 2: Create `policies/shared.rspot`
 
-::: tip Split tests into their own imported file
-A file can contain **only** imports, **only** `files`, **only** `define`, or **only** shared `pattern`
-declarations. To place tests in a separate file, add its `import` statements at the top first — importing a suite
-runs every reachable inline test together under `rspot test`.
-:::
+Instead of repeating glob exclusions and string-normalization logic in every rule file, put shared declarations in
+one module.
 
-## Reuse glob lists with `files`
+1. Click **`+`** next to **RULE DEFINITIONS** (or create a file locally) named `policies/shared.rspot`.
+2. Paste the following content:
 
-*OrderFlow* has generated code, build outputs, and test projects that should stay out of production C# rules.
-Declare a reusable file set in `policies/shared.rspot` instead of repeating those exclusions on every `source`:
+```rspot title="policies/shared.rspot"
+// policies/shared.rspot — Reusable file sets, define helpers, and shared patterns.
 
-```rspot
-files ProductionCSharp = "**/*.cs"
+files ProductionCode = "**/*.cs"
   excluding "**/*Tests/**", "**/*.Tests.*/**", "**/obj/**", "**/bin/**"
+
+define component_key(dir) = dir.last("/").lower().replace(".", "_")
+define is_prod_env(env) = env in ("prod", "production")
 ```
 
-A `source` references a named file set directly and can append its own extra exclusions:
+**What this step is doing:**
 
-```rspot
-files ProductionCode = "**/*.cs" excluding "**/obj/**", "**/bin/**"
-
-source ApiCode from ProductionCode excluding "**/Generated/**" {
-  warn NO_TODO
-    forbid "TODO"
-    message "Resolve TODO in production API code."
-}
-
-test "Skips generated files." {
-  file "services/orders/Generated/Client.cs" = """
-    // TODO: generated
-  """;
-  expect none
-}
-```
+- **`files ProductionCode`** creates a named glob set matching every `.cs` file while excluding test projects and
+  build folders. A `source` can reference `ProductionCode` and still append its own extra `excluding` globs.
+- **`define component_key(dir)`** extracts the final path segment of a directory, lowercases it, and replaces `.`
+  with `_`.
+- **`define is_prod_env(env)`** centralizes what counts as a production environment name (`"prod"` or
+  `"production"`).
 
 Glob syntax normalizes path separators to `/` and supports:
 
@@ -119,22 +99,33 @@ Glob syntax normalizes path separators to `/` and supports:
 | `*` | Any characters in one path segment | `*Tests` |
 | `?` | Exactly one character | `v?.cs` |
 
-::: warning Remember the two `excluding` placements
-- **Source-level** `excluding` goes right after `from <globs|file_set>` and before `{`.
-- **Rule-level** `excluding` goes **after** `forbid` (or `unique` / `for each`), **before** `message`.
+::: warning Remember `define` and `excluding` rules
+- **Source-level `excluding`** goes right after `from <globs|file_set>` and before `{`; **rule-level `excluding`**
+  goes after `forbid`/`unique`/`for each` and before `message`.
+- A `source` accepts either one named `files` set **or** comma-separated literal globs — never both.
+- `define` bodies may use only parameters, literals, operators, string helpers, and other `define` calls (not
+  fact fields, captures, `format(...)`, or cross-fact queries). Calls work in computed fields, `where`, and
+  `unless` (not `message` / `why`).
 - Symlinked files and directories are always skipped during directory walks.
-- A `source` accepts either one named file set **or** comma-separated literal globs — never both in the same `from`.
 :::
 
-## Share helper logic with `define`
+## Step 3: Create `policies/foundation.rspot`
 
-Several ShipGuard rules normalize service folder names into lowercase snake-case identifiers. Put a top-level
-`define` in `policies/shared.rspot` so every rule computes the exact same key:
+Now create your first real rules using both `ProductionCode` and the two `define` helpers from Step 2.
 
-```rspot
-define component_key(dir) = dir.last("/").lower().replace(".", "_")
-define is_prod_env(env) = env in ("prod", "production")
-define strip_slashes(text) = text.trim().replace("\\", "/")
+1. Add a new definition file named `policies/foundation.rspot`.
+2. Paste these two `source` blocks:
+
+```rspot title="policies/foundation.rspot"
+// policies/foundation.rspot — Part 1: Sources, file sets, excluding, and define.
+
+source ApiCode from ProductionCode excluding "**/Generated/**" {
+  warn NO_TODO
+    forbid "TODO"
+    message "Resolve TODO in production API code."
+    why "Tracked work should reference an issue instead of leaving TODO markers."
+    tags "hygiene"
+}
 
 source Services from "**/*.flow" {
   fact ServiceMarker per file {
@@ -145,61 +136,92 @@ source Services from "**/*.flow" {
     forbid "debug" "=" env:str
     where is_prod_env(env.unquote())
     message "Debug mode must not be enabled in '{env.unquote()}'."
+    tags "security", "ci"
 }
-
-test "Flags debug mode in production." on Services """
-  debug = "prod"
-""" expect PROD_DEBUG at 1
-
-test "Allows debug mode in staging." on Services """
-  debug = "staging"
-""" expect none
 ```
 
-Keep these `define` rules in mind:
+**What this step is doing:**
 
-- Bodies may use only parameters, literals, operators, string helpers, and other `define` calls — not fact fields,
-  captures, `format(...)`, cross-fact queries, or scoped pattern operators.
-- Calls work in computed fields, `where` clauses, and `unless` conditions (not inside `message` / `why` templates).
-- Calls expand before evaluation, so `rspot plan` prints every definition and each call's expanded form.
-- Collisions with built-in functions (`count`, `sum`, `lookup`, `format`, `resolve`, `item`, `item_count`,
-  `has_comment`), reserved words (`exists`, `all`, `any`, `none`, `in`, `not`, `true`, `false`), wrong arity, and
-  direct/indirect recursion all fail loudly at compile time.
+- **`ApiCode`** inherits `ProductionCode` and adds `excluding "**/Generated/**"`. It flags literal `"TODO"` markers
+  in production C# files — skipping `services/orders/Generated/Client.cs` even though line 1 of that file contains
+  `// TODO: generated client excluded by file set`.
+- **`Services`** scans `**/*.flow`, computes a `ServiceMarker` fact per file using `component_key(file.dir)` (which
+  evaluates to `"orders"` for `services/orders`), and runs `PROD_DEBUG` to catch `debug = "prod"` or
+  `debug = "production"` using `is_prod_env(...)`.
+- Notice that `env` is a `str` token that still includes surrounding double quotes, so we call `env.unquote()` before
+  comparing it against `("prod", "production")`.
 
-::: note Contextual keywords stay usable
-`define`, `files`, and `per` remain valid as capture, field, and fact names whenever they are not used in a
-declaration position. Definition names also stay usable unless followed by `(`.
+## Step 4: Wire both modules in `rules.rspot`
+
+Replace the starter rule in `rules.rspot` so it becomes the entry point for your multi-file suite:
+
+```rspot title="rules.rspot"
+// ShipGuard · Part 1: Suites, file sets & sources
+import "policies/shared.rspot"
+import "policies/foundation.rspot"
+```
+
+**What this step is doing:**
+
+- **Relative imports:** Each `import` resolves relative to the file containing it, never the working directory.
+- **Depth-first, once each:** Even when multiple files import `policies/shared.rspot`, rSpot loads each canonical
+  file exactly once — rules and tests are never duplicated.
+- **Order-independent linking:** Top-level `files`, `define`, shared `pattern`, `derive`, `group`, and join rules
+  compile after every imported file finishes loading.
+- **Glob independence:** `source` globs always resolve relative to the target `<dir>` passed to `rspot analyze`.
+- **Exact error locations:** Missing imports and cycles point to the import string; editing any imported file
+  automatically invalidates `.spot-cache/`.
+
+::: note Contextual keywords & optional semicolons
+An optional semicolon may follow each `import`. `define`, `files`, and `per` remain valid as capture, field, and
+fact names outside declaration positions.
 :::
 
-## Verify the suite with `rspot plan`
+## Step 5: Verify findings and inspect the `Plan`
 
-Before scanning a single input file, ask rSpot to explain the compiled pipeline:
+1. In the Playground, open the **Findings** tab (or click **Run analysis** / press **Ctrl + Enter**).
+   With the local CLI, run:
 
 ```sh
-rspot plan policies/rules.rspot
-rspot plan --verbose policies/rules.rspot
+rspot analyze rules.rspot . --no-cache
 ```
 
-`rspot plan` prints ordered phases:
+You should see **2 warnings** across **2 analyzed files** (`0` errors, `0` info):
 
-1. **Definition files (load order)** — every file pulled in by `import`.
-2. **Definitions** — every `define` helper plus inline `expanded:` lines where it is called.
-3. **File sets** — every `files` declaration plus resolved globs on each referencing source.
-4. **Scan & extract** — each `source`, its globs, exclusions, presets, ignores, facts, and local rules.
-5. **Derive & compute** — topologically sorted cross-fact fields and `derive` steps.
-6. **Cross-file & cross-source rules** — `unique`, deferred `for each`, joins, `group`, and top-level `for each`.
+| Rule | Location | Message |
+| --- | --- | --- |
+| `NO_TODO` | `services/orders/OrdersController.cs@1:5` | Resolve TODO in production API code. |
+| `PROD_DEBUG` | `services/orders/routes.flow@2:1` | Debug mode must not be enabled in 'prod'. |
 
-Pass `-v` / `--verbose` to include lowered internal token and pattern IR counts per source.
+Notice that `services/orders/Generated/Client.cs` is **not** flagged because `excluding "**/Generated/**"` skipped
+it!
 
-::: playground Try Part 1 concepts live
-Explore modular imports in [`modular`](playground/?example=modular), reusable glob sets in
-[`file_sets`](playground/?example=file_sets), exclusions in
-[`exclude_generated`](playground/?example=exclude_generated),
-and named expressions in [`named_expressions`](playground/?example=named_expressions).
+2. Now open the **Plan** tab in the Playground (or run `rspot plan`):
+
+```sh
+rspot plan rules.rspot
+rspot plan --verbose rules.rspot
+```
+
+Confirm you see rSpot's six ordered phases:
+
+1. **Definition files (load order):** `rules.rspot`, `policies/shared.rspot`, `policies/foundation.rspot`.
+2. **Definitions:** `component_key(dir)` and `is_prod_env(env)`, plus `expanded:` lines where they are called.
+3. **File sets:** `ProductionCode` and the resolved globs on `ApiCode`.
+4. **Scan & extract:** `ApiCode` and `Services`, with their exclusions, facts, and local rules.
+5. **Derive & compute:** (empty until Part 6).
+6. **Cross-file & cross-source rules:** (empty until Part 5).
+
+Pass `-v` / `--verbose` to also inspect lowered internal token and pattern IR counts per source.
+
+::: playground Explore standalone Part 1 examples
+Want smaller isolated sandboxes? Try [`modular`](playground/?example=modular),
+[`file_sets`](playground/?example=file_sets), [`exclude_generated`](playground/?example=exclude_generated), and
+[`named_expressions`](playground/?example=named_expressions).
 :::
 
-::: checkpoint Ready for Part 2
-You now know how to organize a multi-file `.rspot` suite, reuse glob exclusions with `files`, share expression
-helpers with `define`, and inspect the compiled plan before touching a single source file. Next, we teach ShipGuard
-how to read every language's comments, strings, interpolations, and tokens.
+::: checkpoint Part 1 complete — ready for Part 2
+You built `policies/shared.rspot`, `policies/foundation.rspot`, and `rules.rspot`, and verified **2 warnings**
+(`NO_TODO` and `PROD_DEBUG`) with `Generated/Client.cs` excluded. In Part 2, you teach ShipGuard to see through
+comments, strings, and interpolations so `NO_TODO` and `DateTime.Now` rules stop misfiring on noise.
 :::
