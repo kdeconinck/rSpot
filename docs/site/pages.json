@@ -66,6 +66,24 @@
     "description": "Roll out safely with suppressions, tags, baselines, 5 report formats, GitHub Actions, and WASM."
   },
   {
+    "slug": "tutorial-09-ordering-detection",
+    "title": "9. Ordering detection",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Decompose multi-line using placement, grouping, sorting, and spacing into six small rules."
+  },
+  {
+    "slug": "tutorial-10-ordering-fixes",
+    "title": "10. Swaps, before & after",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Turn ordering detections into convergent swaps with line_indent, fix before, and fix after."
+  },
+  {
+    "slug": "tutorial-11-grouping-and-indent",
+    "title": "11. next_indent & .indent()",
+    "group": "Master Tutorial: ShipGuard",
+    "description": "Move blocks across indent boundaries with next_indent and .indent(), backed by 8 fix tests."
+  },
+  {
     "slug": "debugger",
     "title": "The debugger lab",
     "group": "Learn by scenario",

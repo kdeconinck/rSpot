@@ -2,7 +2,7 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-/** Cumulative ShipGuard .rspot modules aligned with Parts 1-8 of the documentation tutorial. */
+/** Cumulative ShipGuard .rspot modules aligned with Parts 1-11 of the documentation tutorial. */
 
 export const SHIPGUARD_START_ENTRY = `// ShipGuard · Starting Point
 // Follow along with Parts 1-8 of the documentation tutorial!
@@ -373,4 +373,356 @@ test "Reports missing LICENSE file." {
   file "README.md" = """# OrderFlow""";
   expect MISSING_LICENSE
 }
+`;
+
+export const ORDERING_DETECT_MODULE = `// policies/ordering.rspot — Part 9: Detecting using order, grouping & spacing.
+
+define is_system_ns(ns) = ns == "System" || ns.startsWith("System.")
+
+pattern ns_name = ident ("." ident)*
+pattern using_stmt = "using" ns_name ";"
+
+source Ordering from ProductionCode excluding "**/Generated/**" {
+  preset csharp
+
+  warn MOVE_USINGS_INSIDE_NAMESPACE
+    forbid
+      region:(
+        usings:(using_stmt (newline+ using_stmt)*)
+        newline+
+        header:("namespace" ns_name "{")
+      )
+    message "Move using directives inside the namespace declaration."
+    tags "style"
+
+  warn GROUP_SYSTEM_USINGS
+    forbid
+      pair:(
+        first:("using" first_ns:ns_name ";")
+        nl:newline+
+        second:("using" second_ns:ns_name ";")
+      )
+    where !is_system_ns(first_ns.compact()) && is_system_ns(second_ns.compact())
+    message "Move System using '{second_ns.compact()}' before '{first_ns.compact()}'."
+    tags "style"
+
+  warn SORT_USINGS
+    forbid
+      pair:(
+        first:("using" first_ns:ns_name ";")
+        nl:newline+
+        second:("using" second_ns:ns_name ";")
+      )
+    where is_system_ns(first_ns.compact()) == is_system_ns(second_ns.compact())
+      && first_ns.compact().lower() > second_ns.compact().lower()
+    message "Sort '{second_ns.compact()}' before '{first_ns.compact()}'."
+    tags "style"
+
+  warn COMPACT_SAME_USING_GROUP
+    forbid
+      first:("using" first_ns:ns_name ";")
+      gap:(newline newline+)
+      second:("using" second_ns:ns_name ";")
+    where is_system_ns(first_ns.compact()) == is_system_ns(second_ns.compact())
+    report gap
+    message "Remove blank line inside the same using group."
+    tags "style"
+
+  warn SEPARATE_USING_GROUPS
+    forbid
+      first:("using" first_ns:ns_name ";")
+      nl:newline
+      second:("using" second_ns:ns_name ";")
+    where is_system_ns(first_ns.compact()) && !is_system_ns(second_ns.compact())
+    report second
+    message "Insert a blank line before non-System using '{second_ns.compact()}'."
+    tags "style"
+
+  warn BLANK_LINE_AFTER_USINGS
+    forbid
+      last_using:using_stmt
+      nl:newline
+      not followed by ("using" | newline | "}")
+    report last_using
+    message "Add a blank line after the using block."
+    tags "style"
+}
+`;
+
+export const ORDERING_FIXES_MODULE = `// policies/ordering.rspot — Part 10: Swaps, line_indent, fix before & fix after.
+
+define is_system_ns(ns) = ns == "System" || ns.startsWith("System.")
+
+pattern ns_name = ident ("." ident)*
+pattern using_stmt = "using" ns_name ";"
+
+source Ordering from ProductionCode excluding "**/Generated/**" {
+  preset csharp
+
+  warn MOVE_USINGS_INSIDE_NAMESPACE
+    forbid
+      region:(
+        usings:(using_stmt (newline+ using_stmt)*)
+        newline+
+        header:("namespace" ns_name "{")
+      )
+    message "Move using directives inside the namespace declaration."
+    tags "style"
+
+  warn GROUP_SYSTEM_USINGS
+    forbid
+      pair:(
+        first:("using" first_ns:ns_name ";")
+        nl:newline+
+        second:("using" second_ns:ns_name ";")
+      )
+    where !is_system_ns(first_ns.compact()) && is_system_ns(second_ns.compact())
+    message "Move System using '{second_ns.compact()}' before '{first_ns.compact()}'."
+    fix pair with "{second}{nl}{line_indent(first)}{first}"
+    tags "style"
+
+  warn SORT_USINGS
+    forbid
+      pair:(
+        first:("using" first_ns:ns_name ";")
+        nl:newline+
+        second:("using" second_ns:ns_name ";")
+      )
+    where is_system_ns(first_ns.compact()) == is_system_ns(second_ns.compact())
+      && first_ns.compact().lower() > second_ns.compact().lower()
+    message "Sort '{second_ns.compact()}' before '{first_ns.compact()}'."
+    fix pair with "{second}{nl}{line_indent(first)}{first}"
+    tags "style"
+
+  warn COMPACT_SAME_USING_GROUP
+    forbid
+      first:("using" first_ns:ns_name ";")
+      gap:(newline newline+)
+      second:("using" second_ns:ns_name ";")
+    where is_system_ns(first_ns.compact()) == is_system_ns(second_ns.compact())
+    report gap
+    message "Remove blank line inside the same using group."
+    fix gap with "\\n"
+    tags "style"
+
+  warn SEPARATE_USING_GROUPS
+    forbid
+      first:("using" first_ns:ns_name ";")
+      nl:newline
+      second:("using" second_ns:ns_name ";")
+    where is_system_ns(first_ns.compact()) && !is_system_ns(second_ns.compact())
+    report second
+    message "Insert a blank line before non-System using '{second_ns.compact()}'."
+    fix before nl "\\n"
+    tags "style"
+
+  warn BLANK_LINE_AFTER_USINGS
+    forbid
+      last_using:using_stmt
+      nl:newline
+      not followed by ("using" | newline | "}")
+    report last_using
+    message "Add a blank line after the using block."
+    fix after nl "\\n"
+    tags "style"
+}
+`;
+
+export const ORDERING_MODULE = `// policies/ordering.rspot — Part 11: next_indent, .indent & complete ordering.
+
+define is_system_ns(ns) = ns == "System" || ns.startsWith("System.")
+
+pattern ns_name = ident ("." ident)*
+pattern using_stmt = "using" ns_name ";"
+
+source Ordering from ProductionCode excluding "**/Generated/**" {
+  preset csharp
+
+  warn MOVE_USINGS_INSIDE_NAMESPACE
+    forbid
+      region:(
+        usings:(using_stmt (newline+ using_stmt)*)
+        newline+
+        header:("namespace" ns_name "{")
+      )
+    message "Move using directives inside the namespace declaration."
+    fix region with "{header}\\n{usings.indent(next_indent(header, \\"    \\"))}"
+    tags "style"
+
+  warn GROUP_SYSTEM_USINGS
+    forbid
+      pair:(
+        first:("using" first_ns:ns_name ";")
+        nl:newline+
+        second:("using" second_ns:ns_name ";")
+      )
+    where !is_system_ns(first_ns.compact()) && is_system_ns(second_ns.compact())
+    message "Move System using '{second_ns.compact()}' before '{first_ns.compact()}'."
+    fix pair with "{second}{nl}{line_indent(first)}{first}"
+    tags "style"
+
+  warn SORT_USINGS
+    forbid
+      pair:(
+        first:("using" first_ns:ns_name ";")
+        nl:newline+
+        second:("using" second_ns:ns_name ";")
+      )
+    where is_system_ns(first_ns.compact()) == is_system_ns(second_ns.compact())
+      && first_ns.compact().lower() > second_ns.compact().lower()
+    message "Sort '{second_ns.compact()}' before '{first_ns.compact()}'."
+    fix pair with "{second}{nl}{line_indent(first)}{first}"
+    tags "style"
+
+  warn COMPACT_SAME_USING_GROUP
+    forbid
+      first:("using" first_ns:ns_name ";")
+      gap:(newline newline+)
+      second:("using" second_ns:ns_name ";")
+    where is_system_ns(first_ns.compact()) == is_system_ns(second_ns.compact())
+    report gap
+    message "Remove blank line inside the same using group."
+    fix gap with "\\n"
+    tags "style"
+
+  warn SEPARATE_USING_GROUPS
+    forbid
+      first:("using" first_ns:ns_name ";")
+      nl:newline
+      second:("using" second_ns:ns_name ";")
+    where is_system_ns(first_ns.compact()) && !is_system_ns(second_ns.compact())
+    report second
+    message "Insert a blank line before non-System using '{second_ns.compact()}'."
+    fix before nl "\\n"
+    tags "style"
+
+  warn BLANK_LINE_AFTER_USINGS
+    forbid
+      last_using:using_stmt
+      nl:newline
+      not followed by ("using" | newline | "}")
+    report last_using
+    message "Add a blank line after the using block."
+    fix after nl "\\n"
+    tags "style"
+}
+`;
+
+export const ORDERING_TESTS_MODULE = `// policies/ordering-tests.rspot — Part 11: Multi-pass ordering & indent tests.
+import "ordering.rspot"
+
+test "Moves file-level usings inside namespace matching body indent." on Ordering """
+  using OrderFlow.Core;
+
+  namespace OrderFlow.Orders {
+      public sealed class Demo {}
+  }
+""" expect MOVE_USINGS_INSIDE_NAMESPACE at 1 fix """
+  namespace OrderFlow.Orders {
+      using OrderFlow.Core;
+
+      public sealed class Demo {}
+  }
+"""
+
+test "Falls back to 4 spaces when namespace has no following line." on Ordering """
+  using System.Linq;
+
+  namespace OrderFlow.Orders {
+""" expect MOVE_USINGS_INSIDE_NAMESPACE at 1 fix """
+  namespace OrderFlow.Orders {
+      using System.Linq;
+"""
+
+test "Swaps System using above non-System using and separates groups." on Ordering """
+  namespace OrderFlow.Orders {
+      using OrderFlow.Core;
+      using System.Linq;
+
+      public sealed class Demo {}
+  }
+""" expect GROUP_SYSTEM_USINGS at 2 fix """
+  namespace OrderFlow.Orders {
+      using System.Linq;
+
+      using OrderFlow.Core;
+
+      public sealed class Demo {}
+  }
+"""
+
+test "Sorts two System usings alphabetically." on Ordering """
+  namespace OrderFlow.Orders {
+      using System.Linq;
+      using System.Collections.Generic;
+
+      public sealed class Demo {}
+  }
+""" expect SORT_USINGS at 2 fix """
+  namespace OrderFlow.Orders {
+      using System.Collections.Generic;
+      using System.Linq;
+
+      public sealed class Demo {}
+  }
+"""
+
+test "Removes extra blank line inside the same using group." on Ordering """
+  namespace OrderFlow.Orders {
+      using System.Collections.Generic;
+
+      using System.Linq;
+
+      public sealed class Demo {}
+  }
+""" expect COMPACT_SAME_USING_GROUP at 2 fix """
+  namespace OrderFlow.Orders {
+      using System.Collections.Generic;
+      using System.Linq;
+
+      public sealed class Demo {}
+  }
+"""
+
+test "Separates System and non-System groups with a blank line." on Ordering """
+  namespace OrderFlow.Orders {
+      using System.Linq;
+      using OrderFlow.Core;
+
+      public sealed class Demo {}
+  }
+""" expect SEPARATE_USING_GROUPS at 3 fix """
+  namespace OrderFlow.Orders {
+      using System.Linq;
+
+      using OrderFlow.Core;
+
+      public sealed class Demo {}
+  }
+"""
+
+test "Adds a blank line after the final using before a declaration." on Ordering """
+  namespace OrderFlow.Orders {
+      using System.Linq;
+      public sealed class Demo {}
+  }
+""" expect BLANK_LINE_AFTER_USINGS at 2 fix """
+  namespace OrderFlow.Orders {
+      using System.Linq;
+
+      public sealed class Demo {}
+  }
+"""
+
+test "Accepts grouped, sorted, indented, and spaced usings." on Ordering """
+  namespace OrderFlow.Orders {
+      using System.Collections.Generic;
+      using System.Linq;
+
+      using OrderFlow.Core;
+      using Zeta.Tools;
+
+      public sealed class Demo {}
+  }
+""" expect none
 `;

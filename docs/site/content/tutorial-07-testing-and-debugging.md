@@ -135,7 +135,7 @@ fields, `derive` / `transitive` / `union` sets, `unique` buckets, `group` traces
 
 You can build and debug everything in the **[rSpot Playground](playground/)** with zero installation:
 
-- **17 guided workspaces** in the header picker (ShipGuard Tutorial, Debugger Lab, and Learn by scenario).
+- **20 guided workspaces** in the header picker (ShipGuard Tutorial, Debugger Lab, and Learn by scenario).
 - **Six result tabs:** **Findings**, **Plan**, **Tokens**, **Parse tree**, **Facts**, and **Tests** — with
   **Visual** and **JSON** modes on **Plan**, **Parse tree**, and **Facts**.
 - **Auto-run** updates after 350 ms; press **Ctrl / Cmd + Enter** to force a run immediately.

@@ -479,3 +479,41 @@ test("run_engine_worker_failure_later_requests_report_failure", async () => {
   // Assert.
   assert.equal(get("status").textContent, "Worker stopped.");
 });
+
+test("load_routes_example_hides_apply_all_fixes_button", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=routes" } });
+  // Assert.
+  assert.equal(get("apply-all-fixes").hidden, true);
+});
+
+test("load_shipguard_part_11_shows_apply_all_fixes_button", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=shipguard_part_11" } });
+  // Assert.
+  assert.equal(get("apply-all-fixes").hidden, false);
+  assert.equal(get("apply-all-fixes").textContent, "Apply all fixes (4)");
+});
+
+test("click_apply_all_fixes_shipguard_part_11_clears_findings", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=shipguard_part_11" } });
+  // Act.
+  await get("apply-all-fixes").click();
+  // Assert.
+  assert.equal(get("diagnostic-count").textContent, "0");
+  assert.equal(get("apply-all-fixes").hidden, true);
+  assert.match(get("status").textContent, /Fixed 13 issue\(s\) in 1 file\(s\)/);
+});
+
+test("click_apply_fix_on_card_updates_file_and_reruns", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=shipguard_part_11" } });
+  const findFixButton = node => node.className === "fix-action" ? node
+    : node.children.map(findFixButton).find(Boolean);
+  const button = findFixButton(get("output"));
+  // Act.
+  await button.click();
+  // Assert.
+  assert.match(get("status").textContent, /Applied fix for .+OrderModule\.cs/);
+});

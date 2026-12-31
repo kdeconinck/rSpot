@@ -139,6 +139,12 @@ explicit helpers control indentation:
 - **`line_indent(capture)`** — leading spaces/tabs of the line containing `capture.start`.
 - **`next_indent(capture[, "fallback"])`** — leading spaces/tabs of the first non-empty line after `capture.end`.
 
+::: tip Want worked examples of `fix before`, `fix after`, `.indent()`, and `next_indent()`?
+After finishing Part 8, follow the three-part ordering capstone:
+[Part 9](tutorial-09-ordering-detection.md) → [Part 10](tutorial-10-ordering-fixes.md) →
+[Part 11](tutorial-11-grouping-and-indent.md).
+:::
+
 ## Step 3: Import `policies/patterns.rspot` in `rules.rspot`
 
 ```rspot title="rules.rspot"

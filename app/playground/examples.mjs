@@ -52,7 +52,8 @@ import { shipguardStartWorkspace, shipguardPart1Workspace } from "./examples/shi
 import { shipguardPart2Workspace, shipguardPart3Workspace } from "./examples/shipguard/index.mjs";
 import { shipguardPart4Workspace, shipguardPart5Workspace } from "./examples/shipguard/index.mjs";
 import { shipguardPart6Workspace, shipguardPart7Workspace } from "./examples/shipguard/index.mjs";
-import { shipguardPart8Workspace } from "./examples/shipguard/index.mjs";
+import { shipguardPart8Workspace, shipguardPart9Workspace } from "./examples/shipguard/index.mjs";
+import { shipguardPart10Workspace, shipguardPart11Workspace } from "./examples/shipguard/index.mjs";
 import { debuggerStartWorkspace, debuggerStep1Workspace } from "./examples/debugger-lab.mjs";
 import { debuggerStep2Workspace, debuggerStep3Workspace } from "./examples/debugger-lab.mjs";
 import { debuggerStep4Workspace } from "./examples/debugger-lab.mjs";
@@ -118,6 +119,9 @@ export const exampleDescriptions = {
   shipguard_part_6: "ShipGuard Part 6: group, sum, resolve, derive join/left join, transitive, and union.",
   shipguard_part_7: "ShipGuard Part 7: Single-file, multi-file, repo-level, and auto-fix inline tests.",
   shipguard_part_8: "ShipGuard Part 8: Complete polyglot suite with spot:ignore, tags, and all rules.",
+  shipguard_part_9: "ShipGuard Part 9: Detect using order, grouping, and spacing violations.",
+  shipguard_part_10: "ShipGuard Part 10: Multi-pass swaps, line_indent, fix before, and fix after.",
+  shipguard_part_11: "ShipGuard Part 11: next_indent, .indent(), and 8 multi-pass ordering tests.",
   debugger_start: "Debugger Lab starting point with routes.conf ready to inspect stage by stage.",
   debugger_step_1: "Debugger Lab step 1: Observe tokens, comments, and strings in routes.conf.",
   debugger_step_2: "Debugger Lab step 2: Match PUBLIC_ROUTE and inspect its balanced parse tree.",
@@ -324,6 +328,9 @@ GET "/health".WithGroupName("v1")
   shipguard_part_6: shipguardPart6Workspace,
   shipguard_part_7: shipguardPart7Workspace,
   shipguard_part_8: shipguardPart8Workspace,
+  shipguard_part_9: shipguardPart9Workspace,
+  shipguard_part_10: shipguardPart10Workspace,
+  shipguard_part_11: shipguardPart11Workspace,
   debugger_start: debuggerStartWorkspace,
   debugger_step_1: debuggerStep1Workspace,
   debugger_step_2: debuggerStep2Workspace,

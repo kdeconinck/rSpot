@@ -18,22 +18,33 @@ function preview(file, span) {
   return node;
 }
 
-function diagnosticCard(item, context) {
+function diagnosticCard(item, context, options = {}) {
   const card = dom("article", undefined, "diagnostic");
   const severity = ["error", "warn", "info"].includes(item.severity) ? item.severity : "error";
   const symbol = severity === "error" ? "×" : severity === "warn" ? "!" : "i";
   const icon = dom("span", symbol, `severity-icon severity-${severity}`);
   icon.setAttribute("aria-label", severity);
-  const content = dom("div");
-  const title = dom("div", undefined, "diagnostic-title");
-  title.append(dom("span", item.message, "diagnostic-message"), dom("span", item.ruleId, "rule-id"));
-  if (item.fix) title.append(dom("span", "fix available", "fix-pill"));
-  content.append(title);
+  const content = dom("div", undefined, "diagnostic-body");
+  content.append(dom("p", item.message, "diagnostic-message"));
+  const meta = dom("div", undefined, "diagnostic-meta");
+  meta.append(dom("span", item.ruleId, "rule-id"));
   const position = item.startLine ? `${item.startLine}:${item.startColumn}`
     : item.span ? `${item.span.start}..${item.span.end}` : "";
   const label = `${item.path ?? "Workspace"}${position ? `:${position}` : ""}`;
-  content.append(item.span ? spanLink(label, item, context, "diagnostic-location")
-    : dom("p", label, "diagnostic-location"));
+  meta.append(item.span ? spanLink(label, item, context, "diagnostic-location")
+    : dom("span", label, "diagnostic-location"));
+  if (item.fix) {
+    if (!options.suppressed && typeof context.applyFix === "function") {
+      const button = dom("button", "Apply fix", "fix-action");
+      button.type = "button";
+      button.title = `Apply auto-fix for ${item.ruleId}`;
+      button.addEventListener("click", () => context.applyFix(item));
+      meta.append(button);
+    } else {
+      meta.append(dom("span", "fix available", "fix-pill"));
+    }
+  }
+  content.append(meta);
   const file = item.kind === "definition" ? context.definitions?.find(file => file.path === item.path)
     ?? { text: context.definition }
     : context.files.find(file => file.path === item.path);
@@ -61,7 +72,7 @@ export function renderDiagnostics(container, items, context) {
       heading.append(dom("h3", "Suppressed by spot:ignore"), dom("span", String(filtered.length), "count"));
       container.append(heading);
       for (const entry of filtered) {
-        const card = diagnosticCard(entry.diagnostic, context);
+        const card = diagnosticCard(entry.diagnostic, context, { suppressed: true });
         card.className += " suppressed";
         const note = entry.reason ? `suppressed: ${entry.reason}` : `suppressed at line ${entry.directiveLine}`;
         card.querySelector(".diagnostic-why")?.remove();

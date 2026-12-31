@@ -733,7 +733,7 @@ Choose the right operator for the task:
 | `.replace("a", "b")` | Replaces `"a"` with `"b"` | Suggest `https://` fix | [Try it →][pg-endpoint-naming] |
 | `.matches("pat")` | Glob match (`*` incl. `/`, `?`) | Require `https://*` | [Try it →][pg-endpoint-naming] |
 | `.resolvePath(base)` | Resolves path vs `base` with `/` | Resolve `../mods/m.t` | [Try it →][pg-resolve-path] |
-| `.indent(prefix)` | Prepends `prefix` to non-empty lines | Match surrounding indent in `fix` | |
+| `.indent(prefix)` | Prepends `prefix` to non-empty lines | Match surrounding indent in `fix` | [Try it →][pg-indent] |
 
 For a capture such as `ref:(ident ("." ident)*)`, `ref.compact()` removes spacing around dots before comparisons.
 `ref.first(".")`, `ref.last(".")`, `ref.part(".", 1)`, and `ref.parts(".")` expose its segments. Integer literals
@@ -958,6 +958,7 @@ when your input needs a different boundary.
 [pg-rule-tags]: playground/?example=rule_tags
 [pg-same-line-order]: playground/?example=same_line_order
 [pg-shell-true]: playground/?example=shell_true
+[pg-indent]: playground/?example=shipguard_part_11
 [pg-timeout-limits]: playground/?example=timeout_limits
 [pg-todo]: playground/?example=todo
 [pg-unclosed-files]: playground/?example=unclosed_files

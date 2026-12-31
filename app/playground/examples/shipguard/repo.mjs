@@ -49,6 +49,20 @@ export function orderFlowFiles() {
       ].join("\n"),
     },
     {
+      path: "services/orders/OrderModule.cs",
+      text: [
+        "using Zeta.Tools;",
+        "using OrderFlow.Core;",
+        "using System.Linq;",
+        "using System.Collections.Generic;",
+        "",
+        "namespace OrderFlow.Orders {",
+        "    public sealed class OrderModule {}",
+        "}",
+        "",
+      ].join("\n"),
+    },
+    {
       path: "services/orders/Generated/Client.cs",
       text: "// TODO: generated client excluded by file set\npublic sealed class Client {}\n",
     },

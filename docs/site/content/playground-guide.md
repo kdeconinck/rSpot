@@ -11,8 +11,8 @@ The left explorer holds **Rule definitions** and **Input files**. The center edi
 right pane contains six live views: **Findings**, **Plan**, **Tokens**, **Parse tree**, **Facts**, and **Tests**.
 The top overview tracks execution time, findings, target tokens, and passing inline tests.
 
-Choose any of the **17 curated workspaces** in the Playground header (**ShipGuard Tutorial**, **Debugger Lab**, and
-**Learn by scenario**), or jump straight to any of the **65 total built-in examples** via `?example=<name>`:
+Choose any of the **20 curated workspaces** in the Playground header (**ShipGuard Tutorial**, **Debugger Lab**, and
+**Learn by scenario**), or jump straight to any of the **68 total built-in examples** via `?example=<name>`:
 
 | Example | Category | Open live |
 | --- | --- | --- |
@@ -25,6 +25,9 @@ Choose any of the **17 curated workspaces** in the Playground header (**ShipGuar
 | Part 6: Graphs & aggregation | ShipGuard Tutorial | [`shipguard_part_6`](playground/?example=shipguard_part_6) |
 | Part 7: Testing & debugging | ShipGuard Tutorial | [`shipguard_part_7`](playground/?example=shipguard_part_7) |
 | Part 8: Complete suite | ShipGuard Tutorial | [`shipguard_part_8`](playground/?example=shipguard_part_8) |
+| Part 9: Ordering detection | ShipGuard Tutorial | [`shipguard_part_9`](playground/?example=shipguard_part_9) |
+| Part 10: Swaps, before & after | ShipGuard Tutorial | [`shipguard_part_10`](playground/?example=shipguard_part_10) |
+| Part 11: Indentation & tests | ShipGuard Tutorial | [`shipguard_part_11`](playground/?example=shipguard_part_11) |
 | Debugger Lab starting point | Debugger Lab | [`debugger_start`](playground/?example=debugger_start) |
 | Step 1: Lexical surface | Debugger Lab | [`debugger_step_1`](playground/?example=debugger_step_1) |
 | Step 2: Forbidden pattern | Debugger Lab | [`debugger_step_2`](playground/?example=debugger_step_2) |

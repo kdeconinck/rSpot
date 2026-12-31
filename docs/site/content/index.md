@@ -56,7 +56,7 @@ Prove every positive, negative, multi-file, repository-level, and auto-fix case 
 and run them in milliseconds with `rspot test`.
 :::
 ::: card icon="globe" title="Offline WASM playground"
-Explore **17 guided workspaces** (ShipGuard Tutorial, Debugger Lab, and Learn by scenario) plus focused deep
+Explore **20 guided workspaces** (ShipGuard Tutorial, Debugger Lab, and Learn by scenario) plus focused deep
 links, inspect every stage in your browser, and export a ZIP straight to the CLI. No backend, no uploads.
 :::
 ::: card icon="shield" title="Built for real CI rollouts"
@@ -80,13 +80,14 @@ guess — a dedicated CLI command and playground tab expose each stage verbatim.
 - Fix | Safe edits & `--fix` | `rspot test`
 :::
 
-::: spotlight eyebrow="Flagship Walkthrough · 8 Chapters" cta="Begin Part 1 →" href="tutorial-01-foundation.md"
+::: spotlight eyebrow="Flagship Walkthrough · 11 Chapters" cta="Begin Part 1 →" href="tutorial-01-foundation.md"
 ## Build **ShipGuard**: the complete rSpot master tutorial
 
 Instead of memorizing disconnected syntax tables, walk through one cohesive engineering story from start to finish.
 **Acme Cloud** operates *OrderFlow* — a polyglot platform with C# services, JSON configs, a custom `.flow` DSL,
-OPA Rego policies, Terraform permissions, and Python scripts. Over eight hands-on chapters, you will build
-**ShipGuard**, a production-grade policy suite that exercises **every single feature** of rSpot v1.8.0.
+OPA Rego policies, Terraform permissions, and Python scripts. Over eleven hands-on chapters, you will build
+**ShipGuard**, a production-grade policy suite that exercises **every single feature** of rSpot v1.8.0 —
+including a 3-part ordering & indentation auto-fix capstone.
 :::
 
 ::: cards cols=4
@@ -113,6 +114,15 @@ Single/multi-file/repo/fix tests, 5 debugger stages, and the playground.
 :::
 ::: card icon="shield" badge="Part 8" href="tutorial-08-ci-and-governance.md" title="Governance & CI"
 `spot:ignore`, `tags`, baselines, 5 report formats, GitHub Actions, and WASM.
+:::
+::: card icon="code" badge="Part 9" href="tutorial-09-ordering-detection.md" title="Ordering detection"
+Decompose `using` placement, grouping, sorting, and spacing into six rules.
+:::
+::: card icon="wrench" badge="Part 10" href="tutorial-10-ordering-fixes.md" title="Swaps, before & after"
+Multi-pass swaps, `line_indent`, `fix before`, and `fix after` spacing.
+:::
+::: card icon="bolt" badge="Part 11" href="tutorial-11-grouping-and-indent.md" title="next_indent & .indent()"
+Cross-block indentation rewrites plus 8 multi-pass inline fix tests.
 :::
 :::
 

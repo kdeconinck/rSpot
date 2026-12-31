@@ -99,9 +99,10 @@ error DUPLICATE_PERMISSION
 
 1. Open **Tests** (or run `rspot test rules.rspot`) → **`Tests: 5 passed, 0 failed`**.
 2. Open **Findings** (or run `rspot analyze rules.rspot . --no-cache --show-suppressed`) →
-   **`Analyzed 12 file(s): 11 error(s), 16 warning(s), 3 info (1 suppressed)`**.
+   **`Analyzed 13 file(s): 11 error(s), 16 warning(s), 3 info (1 suppressed)`**.
    Notice `LICENSE` and `README.md` are untouched by local rules except `RepoLicense` (which succeeds silently),
-   and `Generated/Client.cs` is excluded by `ProductionCode excluding "**/Generated/**"`.
+   `OrderModule.cs` stays clean until Parts 9–11, and `Generated/Client.cs` is excluded by
+   `ProductionCode excluding "**/Generated/**"`.
 
 ## Step 2: Review inline suppressions (`spot:ignore`)
 
@@ -233,10 +234,14 @@ See the [WebAssembly API reference](browser-api.md) for all eight methods (`toke
 | `derive`, `join`, `left join`, `transitive`, `max depth`, `union` | [Part 6](tutorial-06-graphs-and-aggregation.md) |
 | Single/multi/repo/fix tests, 5 debug stages, playground, ZIP | [Part 7](tutorial-07-testing-and-debugging.md) |
 | `spot:ignore`, `tags`, filters, baselines, 5 formats, CI, WASM | [Part 8](tutorial-08-ci-and-governance.md) |
+| Multi-line ordering, grouping & spacing detection | [Part 9](tutorial-09-ordering-detection.md) |
+| Iterative swap fixes, `fix before`, `fix after` | [Part 10](tutorial-10-ordering-fixes.md) |
+| `next_indent`, `.indent()`, 8 multi-pass fix tests | [Part 11](tutorial-11-grouping-and-indent.md) |
 
-::: checkpoint Tutorial complete!
-You built the entire **ShipGuard** suite from `Starting point` to **30 active findings**, **1 suppressed finding**,
-and **5 passing inline tests** — covering **100% of rSpot v1.8.0**. Bookmark the
-[policy language reference](language.md) and [CLI reference](cli.md) for quick lookups as you author your own
-rules.
+::: checkpoint Part 8 complete — continue to Parts 9–11!
+You built the entire core **ShipGuard** suite from `Starting point` to **30 active findings**, **1 suppressed
+finding**, and **5 passing inline tests** — covering **100% of rSpot v1.8.0**. Ready for a deeper multi-pass
+auto-fix challenge? Continue to **[Part 9: Detecting Order & Group Violations](tutorial-09-ordering-detection.md)**
+to build a full `using` ordering, grouping, and indentation suite using `fix before`, `fix after`,
+`line_indent(...)`, `next_indent(...)`, and `.indent(...)`.
 :::

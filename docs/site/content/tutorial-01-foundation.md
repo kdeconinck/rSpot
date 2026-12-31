@@ -1,11 +1,12 @@
 # Part 1: Suites, File Sets & Sources
 
-In this eight-part tutorial, you will build **ShipGuard** — a real, working rSpot policy suite for **Acme Cloud's**
+In this eleven-part tutorial, you will build **ShipGuard** — a real, working rSpot policy suite for **Acme Cloud's**
 polyglot monorepo, *OrderFlow*. Every chapter walks you through the exact files to create, the code to add, what
 each step does, and the exact findings you should see.
 
 By the end of Part 8, you will have built the complete `ShipGuard` suite using **100% of rSpot v1.8.0** — ending
-with **30 active findings**, **1 suppressed finding**, and **5 passing inline tests**.
+with **30 active findings**, **1 suppressed finding**, and **5 passing inline tests**. Parts 9–11 then add a
+three-chapter ordering, grouping, and indentation auto-fix capstone (**6 rules**, **8 passing fix tests**).
 
 ::: playground Start from scratch in the Playground
 Open **[ShipGuard · Starting point ↗](playground/?example=shipguard_start)** (it preloads the full *OrderFlow*
@@ -21,7 +22,7 @@ In the **Playground**, click **`+`** next to **RULE DEFINITIONS** to create each
 
 ## Step 1: Inspect the *OrderFlow* repository
 
-Before writing any rules, look at the **14 input files** already loaded under **INPUT FILES**:
+Before writing any rules, look at the **15 input files** already loaded under **INPUT FILES**:
 
 ```text
 orderflow/
@@ -37,6 +38,7 @@ orderflow/
     └── orders/
         ├── README.md                        # Service overview
         ├── OrdersController.cs              # C# API with intentional issues
+        ├── OrderModule.cs                   # C# usings for Parts 9–11 ordering
         ├── Generated/Client.cs              # Generated code (to exclude)
         ├── appsettings.json                 # Feature flags config
         ├── appsettings.Development.json     # Companion dev config
@@ -45,7 +47,7 @@ orderflow/
         └── teams.owners                     # Service ownership & tier
 ```
 
-And here is the exact modular policy suite you will build across Parts 1–8:
+And here is the exact modular policy suite you will build across Parts 1–11:
 
 ```text
 rules.rspot                    # Entry point: imports + Part 5/6 top-level rules
@@ -57,7 +59,9 @@ policies/
 ├── expressions.rspot          # Part 4: operators, quantifiers, has_comment
 ├── facts.rspot                # Part 5: fact extraction, per file, unique
 ├── graphs.rspot               # Part 6: sources for group, resolve, derive, union
-└── tests.rspot                # Part 7: 5 inline tests across all test forms
+├── tests.rspot                # Part 7: 5 inline tests across all test forms
+├── ordering.rspot             # Parts 9–11: ordering, grouping & indent fixes
+└── ordering-tests.rspot       # Part 11: 8 multi-pass ordering fix tests
 ```
 
 **What this step is doing:** Confirming your starting workspace is alive. With `Starting point` loaded, click
@@ -186,7 +190,7 @@ fact names outside declaration positions.
 rspot analyze rules.rspot . --no-cache
 ```
 
-You should see **2 warnings** across **2 analyzed files** (`0` errors, `0` info):
+You should see **2 warnings** across **3 analyzed files** (`0` errors, `0` info):
 
 | Rule | Location | Message |
 | --- | --- | --- |

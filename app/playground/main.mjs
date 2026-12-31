@@ -12,6 +12,7 @@ import { fileLanguage, wireProject } from "./project.mjs";
 import { wireLayout } from "./layout.mjs";
 import { resetOpenTabs, showEditor } from "./tabs.mjs";
 import { createOverview } from "./overview.mjs";
+import { applyAllFixes, applySingleFix } from "./fix.mjs";
 
 function initialExample() {
   try {
@@ -52,7 +53,7 @@ function renderCurrent() {
     files: app.workspace.files, file: app.workspace.files[app.selected],
     severity: get("severity").value, query: get("search").value.trim(), mode: representation,
     showIgnored: get("show-ignored").checked, showSuppressed: get("show-suppressed").checked,
-    suppressed: lastSuppressed, navigate,
+    suppressed: lastSuppressed, navigate, applyFix: applyDiagnosticFix,
   });
 }
 
@@ -107,6 +108,14 @@ function scope() {
       : operation === "test" ? "Inline rule tests" : `Entire workspace · ${app.workspace.files.length} files`;
   get("severity").hidden = operation !== "analyze";
   get("suppressed-toggle").hidden = operation !== "analyze" || !lastSuppressed.length;
+  const fixable = operation === "analyze" && lastResponse?.ok
+    ? lastResponse.result.filter(item => item.fix && item.path).length : 0;
+  const fixAll = get("apply-all-fixes");
+  fixAll.hidden = !fixable;
+  if (fixable) {
+    fixAll.textContent = fixable === 1 ? "Apply fix (1)" : `Apply all fixes (${fixable})`;
+    fixAll.title = "Apply all auto-fixes across the workspace (multi-pass)";
+  }
   get("ignored-toggle").hidden = operation !== "tokenize";
   get("representation").hidden = !["parse", "inspectAll", "plan"].includes(operation);
   get("search").disabled = representation === "raw" && ["parse", "inspectAll", "plan"].includes(operation);
@@ -149,6 +158,7 @@ async function run() {
     get("result-summary").textContent = "";
     get("diagnostic-count").textContent = "0";
     get("suppressed-toggle").hidden = true;
+    get("apply-all-fixes").hidden = true;
     get("output").replaceChildren();
     emptyResults(get("output"), "Start from scratch",
       "Choose an example above or write a rule in rules.rspot.", "✦");
@@ -185,6 +195,7 @@ function changed() {
   overview.invalidate();
   get("diagnostic-count").textContent = "·";
   get("result-summary").textContent = "";
+  get("apply-all-fixes").hidden = true;
   get("output").replaceChildren();
   emptyResults(get("output"), get("auto-run").checked ? "Updating analysis…" : "Changes ready to analyze",
     get("auto-run").checked ? "Results refresh after you finish typing."
@@ -263,6 +274,7 @@ function replace(workspace) {
   lastResponse = null;
   lastSuppressed = [];
   overview.invalidate();
+  get("apply-all-fixes").hidden = true;
   get("search").value = "";
   get("severity").value = "all";
   ruleEditor.set(workspace.definition);
@@ -291,6 +303,51 @@ async function copyResults() {
   } catch (error) { status(error.message, true); }
 }
 
+function syncActiveSourceEditor() {
+  const file = app.workspace.files[app.selected];
+  if (!file) return;
+  if (get("source").value !== file.text) sourceEditor.set(file.text);
+  get("source-size").textContent = `${new TextEncoder().encode(file.text).length} bytes · UTF-8`;
+}
+
+async function applyDiagnosticFix(item) {
+  const outcome = applySingleFix(app.workspace, item);
+  if (!outcome.changed) return status(`No change needed for ${item.ruleId}.`);
+  app.dirty = true;
+  overview.invalidate();
+  const targetIndex = app.workspace.files.findIndex(file => file.path === outcome.path);
+  if (targetIndex >= 0 && targetIndex === app.selected) syncActiveSourceEditor();
+  else if (targetIndex >= 0) select(targetIndex);
+  await run();
+  status(`Applied fix for ${item.ruleId} in ${outcome.path}`);
+}
+
+async function applyWorkspaceFixes() {
+  if (!engine) return;
+  const button = get("apply-all-fixes");
+  button.disabled = true;
+  try {
+    const outcome = await applyAllFixes(engine, app.workspace);
+    if (!outcome.ok) return status(outcome.errors?.[0]?.message ?? "Could not apply fixes.", true);
+    if (!outcome.filesUpdated) {
+      if (outcome.cycles.length) {
+        return status(`Rolled back oscillating fix(es) in ${outcome.cycles.join(", ")}`, true);
+      }
+      return status("No auto-fixes changed any files.");
+    }
+    app.dirty = true;
+    overview.invalidate();
+    syncActiveSourceEditor();
+    await run();
+    const notes = [`Fixed ${outcome.appliedCount} issue(s) in ${outcome.filesUpdated} file(s)`];
+    if (outcome.cycles.length) notes.push(`rolled back cycle in ${outcome.cycles.join(", ")}`);
+    if (outcome.maxPassesReached) notes.push("max passes reached");
+    status(notes.join(" · "), outcome.cycles.length > 0);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 Object.assign(app, { status, select, selectDefinition, replace, changed });
 get("example").value = startExample;
 wireProject(app);
@@ -316,6 +373,7 @@ for (const [id, view] of [["metric-findings", "analyze"], ["metric-tokens", "tok
   });
 }
 get("run").addEventListener("click", run);
+get("apply-all-fixes").addEventListener("click", applyWorkspaceFixes);
 get("auto-run").addEventListener("change", () => {
   clearTimeout(debounce);
   if (get("auto-run").checked) run();

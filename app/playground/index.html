@@ -54,6 +54,9 @@
             <option value="shipguard_part_6">Part 6: Graphs &amp; aggregation</option>
             <option value="shipguard_part_7">Part 7: Testing &amp; debugging</option>
             <option value="shipguard_part_8">Part 8: Complete suite</option>
+            <option value="shipguard_part_9">Part 9: Ordering detection</option>
+            <option value="shipguard_part_10">Part 10: Swaps, before &amp; after</option>
+            <option value="shipguard_part_11">Part 11: next_indent &amp; .indent()</option>
           </optgroup>
           <optgroup label="Debugger Lab">
             <option value="debugger_start">Starting point (routes.conf)</option>
@@ -202,7 +205,10 @@
               <input id="search" type="search" placeholder="Filter…" aria-label="Filter results"></div>
           </div>
           <div class="result-summarybar"><span id="result-summary"></span>
-            <span id="view-hint">Click a finding to jump to its source.</span></div>
+            <div class="summary-actions">
+              <span id="view-hint">Click a finding to jump to its source.</span>
+              <button id="apply-all-fixes" type="button" class="fix-all-button" hidden>Apply all fixes</button>
+            </div></div>
           <div id="output" class="result-output" aria-label="Results"></div>
         </section>
       </section>

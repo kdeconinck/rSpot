@@ -2,11 +2,13 @@
 // == LICENSE:                 Copyright (c) 2026 Kevin De Coninck.
 // == SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 // =====================================================================================================================
-/** Workspace builders for ShipGuard Start and tutorial Parts 1-8. */
+/** Workspace builders for ShipGuard Start and tutorial Parts 1-11. */
 import { orderFlowFiles } from "./repo.mjs";
 import { SHIPGUARD_START_ENTRY, SHARED_MODULE, PART1_SOURCE } from "./modules.mjs";
 import { LEXICAL_MODULE, PATTERNS_MODULE, EXPRESSIONS_MODULE } from "./modules.mjs";
 import { FACTS_MODULE, FACTS_JOINS, GRAPHS_MODULE, GRAPHS_RULES, TESTS_MODULE } from "./modules.mjs";
+import { ORDERING_DETECT_MODULE, ORDERING_FIXES_MODULE, ORDERING_MODULE } from "./modules.mjs";
+import { ORDERING_TESTS_MODULE } from "./modules.mjs";
 
 function makeWorkspace(entryLines, definitions) {
   return {
@@ -166,6 +168,53 @@ export function shipguardPart8Workspace() {
       { path: "policies/facts.rspot", text: FACTS_MODULE },
       { path: "policies/graphs.rspot", text: GRAPHS_MODULE },
       { path: "policies/tests.rspot", text: TESTS_MODULE },
+    ],
+  );
+}
+
+/** Part 9: Detecting using order, grouping, and spacing violations before adding fixes. */
+export function shipguardPart9Workspace() {
+  return makeWorkspace(
+    [
+      "// ShipGuard · Part 9: Detecting order & group violations",
+      'import "policies/shared.rspot"',
+      'import "policies/ordering.rspot"',
+    ],
+    [
+      { path: "policies/shared.rspot", text: SHARED_MODULE },
+      { path: "policies/ordering.rspot", text: ORDERING_DETECT_MODULE },
+    ],
+  );
+}
+
+/** Part 10: Iterative swap fixes, line_indent, fix before, and fix after. */
+export function shipguardPart10Workspace() {
+  return makeWorkspace(
+    [
+      "// ShipGuard · Part 10: Swaps, line_indent, fix before & fix after",
+      'import "policies/shared.rspot"',
+      'import "policies/ordering.rspot"',
+    ],
+    [
+      { path: "policies/shared.rspot", text: SHARED_MODULE },
+      { path: "policies/ordering.rspot", text: ORDERING_FIXES_MODULE },
+    ],
+  );
+}
+
+/** Part 11: Indentation-aware rewrites with next_indent, .indent(), and multi-pass tests. */
+export function shipguardPart11Workspace() {
+  return makeWorkspace(
+    [
+      "// ShipGuard · Part 11: Complete ordering & indentation suite",
+      'import "policies/shared.rspot"',
+      'import "policies/ordering.rspot"',
+      'import "policies/ordering-tests.rspot"',
+    ],
+    [
+      { path: "policies/shared.rspot", text: SHARED_MODULE },
+      { path: "policies/ordering.rspot", text: ORDERING_MODULE },
+      { path: "policies/ordering-tests.rspot", text: ORDERING_TESTS_MODULE },
     ],
   );
 }
