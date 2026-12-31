@@ -130,9 +130,11 @@ impl Command for AnalyzeCommand {
         emit_analysis_report(&report, io);
 
         if opts.format == OutputFormat::Text && fix_summary.fixed_edits > 0 {
+            let prefix = if opts.color { "  " } else { "" };
+
             let _ = writeln!(
                 io.stdout,
-                "Fixed {} issue(s) in {} file(s).",
+                "{prefix}Fixed {} issue(s) in {} file(s).",
                 fix_summary.fixed_edits, fix_summary.fixed_files
             );
         }
@@ -348,9 +350,11 @@ fn save_baseline(
     }
 
     if format == OutputFormat::Text {
+        let prefix = if io.color { "  " } else { "" };
+
         let _ = writeln!(
             io.stdout,
-            "Wrote baseline with {} finding(s) to '{}'.",
+            "{prefix}Wrote baseline with {} finding(s) to '{}'.",
             diagnostics.len(),
             path.display()
         );

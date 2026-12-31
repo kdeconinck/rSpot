@@ -81,7 +81,7 @@ fn run_colored_commands_aligns_content_below_banner() {
     // Arrange.
     let fixture = Fixture::new();
 
-    for command in ["plan", "analyze", "test", "tokenize", "parse", "inspect"] {
+    for command in ["plan", "test", "tokenize", "parse", "inspect"] {
         // Act.
         let (code, stdout, stderr) = run(&fixture.args(command), true);
         let (_, content) = stdout.split_once("Any language. Your rules.\x1b[0m\n\n").unwrap();
@@ -98,6 +98,31 @@ fn run_colored_commands_aligns_content_below_banner() {
             "{command}: {stdout:?} {stderr:?}"
         );
     }
+}
+
+#[test]
+fn run_colored_analyze_places_summary_at_top_level() {
+    // Arrange.
+    let fixture = Fixture::new();
+
+    // Act.
+    let (code, stdout, stderr) = run(&fixture.args("analyze"), true);
+    let (_, content) = stdout.split_once("Any language. Your rules.\x1b[0m\n\n").unwrap();
+    let lines: Vec<_> = content.lines().filter(|line| !line.is_empty()).collect();
+    let (summary, findings) = lines.split_last().unwrap();
+
+    // Assert.
+    assert!(
+        code == ExitCode::SUCCESS
+            && stderr.is_empty()
+            && !findings.is_empty()
+            && findings[0].starts_with("  ")
+            && !findings[0].starts_with("   ")
+            && findings.iter().all(|line| line.starts_with("  "))
+            && !summary.starts_with(' ')
+            && summary.contains("Summary"),
+        "{stdout:?} {stderr:?}"
+    );
 }
 
 #[test]

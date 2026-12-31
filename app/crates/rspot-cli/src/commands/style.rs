@@ -37,11 +37,18 @@ pub(super) fn format_severity_count(count: usize, label: &str, severity: Severit
     }
 }
 
+/// Renders the shared summary line with middle-dot-separated items.
+pub(super) fn format_summary_line(title: &str, items: &[String]) -> String {
+    let dim = Style::new().fg(Color::BrightBlack);
+    let dot = format!(" {} ", dim.paint("·", true));
+
+    format!("{title}  {}", items.join(&dot))
+}
+
 /// Renders the shared dimmed hairline divider and middle-dot-separated summary footer.
 pub(super) fn format_summary_footer(title: &str, items: &[String]) -> String {
     let dim = Style::new().fg(Color::BrightBlack);
     let rule = dim.paint(SUMMARY_RULE, true);
-    let dot = format!(" {} ", dim.paint("·", true));
 
-    format!("{rule}\n{title}  {}", items.join(&dot))
+    format!("{rule}\n{}", format_summary_line(title, items))
 }

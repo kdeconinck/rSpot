@@ -12,7 +12,7 @@ use rspot_core::{Diagnostic, Interner, Severity, SourceTable, SuppressedDiagnost
 use rspot_output::Table;
 
 use super::GroupBy;
-use crate::commands::style::{format_severity_count, format_summary_footer, severity_style, severity_symbol};
+use crate::commands::style::{format_severity_count, format_summary_line, severity_style, severity_symbol};
 use crate::snippet::format_snippet;
 
 #[derive(Clone, Copy)]
@@ -84,12 +84,10 @@ pub(super) fn render_suppressed(
         table.row([rule, location, dim.paint(&reason, color)]);
     }
 
-    let _ = writeln!(
-        io.stdout,
-        "\n{}\n{}",
-        header.paint("Suppressed findings", color),
-        table.render()
-    );
+    let block = format!("{}\n{}", header.paint("Suppressed findings", color), table.render());
+    let output = if color { indent_lines(&block, "  ") } else { block };
+
+    let _ = writeln!(io.stdout, "\n{output}");
 }
 
 pub(super) struct TextReport<'a> {
@@ -114,7 +112,13 @@ pub(super) fn render_output(report: &TextReport<'_>, io: &mut CommandIo<'_>) {
             }
         };
 
-        let _ = writeln!(io.stdout, "{rendered}\n");
+        let output = if report.options.color {
+            indent_lines(&rendered, "  ")
+        } else {
+            rendered
+        };
+
+        let _ = writeln!(io.stdout, "{output}\n");
     }
 
     let _ = writeln!(
@@ -361,22 +365,17 @@ fn format_diagnostic_group(
     sources: &SourceTable,
     options: FindingOptions,
 ) -> String {
-    let color = options.color;
+    if options.color {
+        return format_colored_diagnostic_group(group, findings, sources, options);
+    }
+
     let detail_style = Style::new().fg(Color::BrightBlack);
-    let badge = if color {
-        severity_style(group.severity).paint(severity_symbol(group.severity), true)
-    } else {
-        severity_style(group.severity).paint(&format!("[{}]", group.severity), false)
-    };
+    let badge = severity_style(group.severity).paint(&format!("[{}]", group.severity), false);
     let header = format!(
         "{badge} {} {}",
-        Style::new().bold().paint(group.rule, color),
-        detail_style.paint(&format!("({})", findings.len()), color)
+        Style::new().bold().paint(group.rule, false),
+        detail_style.paint(&format!("({})", findings.len()), false)
     );
-
-    if color {
-        return format_colored_diagnostic_group(header, findings, sources, options, detail_style);
-    }
 
     let mut table = Table::new().column_gap(1);
 
@@ -390,70 +389,94 @@ fn format_diagnostic_group(
     )
 }
 
+const DESCRIPTION_LABEL: &str = "Description:";
+const WHY_LABEL: &str = "Why?";
+
 fn format_colored_diagnostic_group(
-    header: String,
+    group: DiagnosticGroupHeader<'_>,
     findings: &[&Diagnostic],
     sources: &SourceTable,
     options: FindingOptions,
-    dim: Style,
 ) -> String {
-    let first_msg = &findings[0].message;
-    let first_why = &findings[0].why;
-    let shared = findings
-        .iter()
-        .all(|item| &item.message == first_msg && &item.why == first_why);
-    let mut blocks = vec![header];
+    let dim = Style::new().fg(Color::BrightBlack);
+    let badge = severity_style(group.severity).paint(severity_symbol(group.severity), true);
+    let header = format!(
+        "{badge} {} {}",
+        Style::new().bold().paint(group.rule, true),
+        dim.paint(&format!("({})", findings.len()), true)
+    );
+    let mut lines = vec![header, String::new()];
 
-    if shared {
-        let mut desc = format!("  {}", Style::new().fg(Color::White).paint(first_msg, true));
+    push_labeled_dim_lines(&mut lines, DESCRIPTION_LABEL, &findings[0].message, dim);
 
-        if let Some(why) = first_why {
-            desc.push('\n');
-            desc.push_str(&format!("  {}", dim.paint(why, true)));
-        }
-
-        blocks.push(desc);
+    if let Some(why) = &findings[0].why {
+        push_labeled_dim_lines(&mut lines, WHY_LABEL, why, dim);
     }
 
-    let mut list = Vec::with_capacity(findings.len());
+    lines.push(String::new());
 
-    for diagnostic in findings {
-        let loc_text = diagnostic.location.map_or_else(
-            || "Repository".to_string(),
-            |loc| {
-                let file = sources.get(loc.source);
-                let pos = file.position(loc.span.start);
+    if options.show_snippets {
+        push_colored_diagnostic_snippets(&mut lines, findings, sources);
+    } else {
+        for diagnostic in findings {
+            lines.push(format!("    - {}", format_plain_location(diagnostic, sources)));
+        }
+    }
 
-                format!("{}:{}:{}", file.path(), pos.line, pos.column)
-            },
-        );
-        let styled_loc = dim.paint(&loc_text, true);
-        let mut row = if shared {
-            format!("    {styled_loc}")
+    lines.join("\n")
+}
+
+fn format_plain_location(diagnostic: &Diagnostic, sources: &SourceTable) -> String {
+    diagnostic.location.map_or_else(
+        || "Repository".to_string(),
+        |loc| {
+            let file = sources.get(loc.source);
+            let pos = file.position(loc.span.start);
+
+            format!("{}@{}:{}", file.path(), pos.line, pos.column)
+        },
+    )
+}
+
+fn push_labeled_dim_lines(lines: &mut Vec<String>, label: &str, text: &str, dim: Style) {
+    let width = DESCRIPTION_LABEL.len().max(WHY_LABEL.len());
+    let prefix = format!("    {label}{} ", " ".repeat(width - label.len()));
+    let cont_pad = " ".repeat(prefix.len());
+
+    for (index, line) in text.split('\n').enumerate() {
+        let content = dim.paint(line, true);
+
+        if index == 0 {
+            lines.push(format!("{}{content}", dim.paint(&prefix, true)));
         } else {
-            format!("    {styled_loc}  {}  {}", dim.paint("·", true), diagnostic.message)
-        };
+            lines.push(format!("{cont_pad}{content}"));
+        }
+    }
+}
 
-        if options.show_snippets
-            && let Some(loc) = diagnostic.location
-        {
+fn push_colored_diagnostic_snippets(lines: &mut Vec<String>, findings: &[&Diagnostic], sources: &SourceTable) {
+    for (index, diagnostic) in findings.iter().enumerate() {
+        if index > 0 {
+            lines.push(String::new());
+        }
+
+        lines.push(format!("    - {}", format_plain_location(diagnostic, sources)));
+
+        if let Some(loc) = diagnostic.location {
             let mut copy = (*diagnostic).clone();
-
-            if shared {
-                copy.why = None;
-            }
+            copy.why = None;
 
             let snippet = format_snippet(&copy, sources.get(loc.source), true);
 
-            row.push_str(&format!("\n\n{}\n", indent_lines(&snippet, "      ")));
+            for line in snippet.lines() {
+                if line.is_empty() {
+                    lines.push(String::new());
+                } else {
+                    lines.push(format!("      {line}"));
+                }
+            }
         }
-
-        list.push(row);
     }
-
-    blocks.push(list.join("\n").trim_end().to_string());
-
-    blocks.join("\n\n")
 }
 
 fn format_diagnostic_row(
@@ -608,7 +631,7 @@ pub(super) fn format_summary(
 
         items.push(dim.paint(&format!("{:.3}s", elapsed.as_secs_f64()), true));
 
-        format_summary_footer(&title, &items)
+        format_summary_line(&title, &items)
     } else {
         summary
     }

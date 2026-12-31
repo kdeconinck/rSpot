@@ -47,7 +47,12 @@ fn main() -> ExitCode {
 fn run(args: &[String], io: &mut CommandIo<'_>) -> ExitCode {
     let color = io.color;
     let router = build_router();
-    let machine_output = args.first().is_some_and(|command| command == "analyze")
+    let is_analyze = args.first().is_some_and(|command| command == "analyze");
+    let help_requested = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--help" || arg == "-h");
+    let machine_output = is_analyze
         && parse_args(&router.spec(), args)
             .is_ok_and(|parsed| matches!(parsed.option("format"), Some("json" | "sarif" | "html" | "github")));
 
@@ -55,9 +60,14 @@ fn run(args: &[String], io: &mut CommandIo<'_>) -> ExitCode {
         let _ = writeln!(io.stdout, "{}\n", banner::format_banner(rspot_core::version(), color));
     }
 
-    let indent = if color && !machine_output { 2 } else { 0 };
-    let mut stdout = IndentedWriter::new(io.stdout, indent);
-    let mut stderr = IndentedWriter::new(io.stderr, indent);
+    let stdout_indent = if color && !machine_output && !(is_analyze && !help_requested) {
+        2
+    } else {
+        0
+    };
+    let stderr_indent = if color && !machine_output { 2 } else { 0 };
+    let mut stdout = IndentedWriter::new(io.stdout, stdout_indent);
+    let mut stderr = IndentedWriter::new(io.stderr, stderr_indent);
     let mut io = CommandIo {
         stdout: &mut stdout,
         stderr: &mut stderr,
