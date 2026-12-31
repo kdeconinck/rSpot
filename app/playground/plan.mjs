@@ -4,6 +4,7 @@
 // =====================================================================================================================
 /** Visual execution plan renderer showing phases, sources, facts, dependencies, rules, and rationale. */
 import { dom, emptyResults, includesQuery } from "./render.mjs";
+import { createPlanExpander } from "./plan-expand.mjs";
 
 function plural(count, singular, many) {
   return `${count} ${count === 1 ? singular : many}`;
@@ -117,7 +118,7 @@ function collectCrossRules(plan) {
   return items;
 }
 
-function renderPipelineOverview(container, plan, crossRules) {
+function renderPipelineOverview(container, plan, crossRules, expander) {
   const counts = collectRuleCounts(plan);
   const totalRules = counts.error + counts.warn + counts.info;
   const totalFacts = plan.sources.reduce((sum, item) => sum + (item.facts?.length ?? 0), 0);
@@ -155,6 +156,21 @@ function renderPipelineOverview(container, plan, crossRules) {
     ? `This suite defines ${plural(totalRules, "rule", "rules")} (${summary.join(", ")}).`
     : "This suite defines no rules yet.";
   card.append(dom("p", `${text} Dry run: shows what will run without scanning any files.`, "plan-lead"));
+  if (expander.hasInteractiveCalls()) {
+    const bar = dom("div", undefined, "plan-exp-toolbar");
+    bar.append(dom("span", "Click any highlighted helper call below to expand it in place.", "plan-exp-hint"));
+    const button = dom("button", "Expand all", "plan-exp-global-btn");
+    button.type = "button";
+    let allExpanded = false;
+    button.addEventListener("click", () => expander.setAll(!allExpanded));
+    expander.onChange(({ all }) => {
+      allExpanded = all;
+      button.textContent = all ? "Collapse all" : "Expand all";
+      button.setAttribute("aria-pressed", String(all));
+    });
+    bar.append(button);
+    card.append(bar);
+  }
   container.append(card);
 }
 
@@ -172,7 +188,7 @@ function severityPill(severity) {
   return dom("span", level, `plan-sev plan-sev-${level}`);
 }
 
-function renderRuleRow(rule) {
+function renderRuleRow(rule, expansions = [], scopeLabel = "where", expander = null) {
   const row = dom("div", undefined, "plan-rule-row");
   const head = dom("div", undefined, "plan-title");
   head.append(severityPill(rule.severity), dom("strong", rule.id, "plan-rule-id"));
@@ -188,7 +204,9 @@ function renderRuleRow(rule) {
     row.append(list);
   }
   if (rule.why) row.append(dom("p", `Why: ${rule.why}`, "plan-why"));
-  if (rule.fix) row.append(dom("p", `Fix: ${rule.fix}`, "plan-why"));
+  if (expander) {
+    for (const entry of expansions) row.append(expander.createWidget(entry, scopeLabel));
+  }
   return row;
 }
 
@@ -228,29 +246,23 @@ function factLabel(fact) {
   return extras.length ? `${base} [${extras.join("; ")}]` : base;
 }
 
-function renderPlanDefinitions(container, defines, expansions, query) {
+function renderPlanDefinitions(container, defines, expander, query) {
   if (!defines?.length) return 0;
   const visible = defines.filter(item => includesQuery(item, query));
-  const visibleExpansions = (expansions ?? []).filter(item => includesQuery(item, query));
-  if (!visible.length && !visibleExpansions.length) return 0;
+  if (!visible.length) return 0;
   const section = planSection("Definitions", visible.length,
-    "Named expressions expanded before evaluation so rule logic stays reusable.");
+    "Reusable helpers. Click calls inside rules or facts below to expand them step by step.");
   for (const def of visible) {
-    const node = dom("div", undefined, "plan-card");
-    node.append(dom("strong", `${def.name}(${(def.params ?? []).join(", ")}) = ${def.body}`));
+    const node = dom("div", undefined, "plan-card plan-def-card");
+    const row = dom("div", undefined, "plan-def-row");
+    row.append(dom("code", `${def.name}(${(def.params ?? []).join(", ")}) = ${def.body}`, "plan-code"));
+    const uses = expander.totalCallsForDefine(def.name);
+    if (uses > 0) row.append(dom("span", plural(uses, "call site", "call sites"), "plan-chip"));
+    node.append(row);
     section.append(node);
   }
-  if (visibleExpansions.length) {
-    const card = dom("div", undefined, "plan-card");
-    card.append(dom("span", "Expansions", "plan-sublabel"));
-    for (const entry of visibleExpansions) {
-      const target = entry.field ? `${entry.owner}.${entry.field}` : entry.owner;
-      card.append(dom("p", `${target}: ${entry.original} => ${entry.expanded}`, "plan-why"));
-    }
-    section.append(card);
-  }
   container.append(section);
-  return visible.length + visibleExpansions.length;
+  return visible.length;
 }
 
 function renderFileSets(container, fileSets, query) {
@@ -284,8 +296,19 @@ function renderPatterns(container, patterns, query) {
   return visible.length;
 }
 
-function renderSources(container, sources, query) {
-  const visible = sources.filter(item => includesQuery(item, query));
+function sourceMatchesQuery(item, expander, query) {
+  if (includesQuery(item, query)) return true;
+  for (const fact of item.facts ?? []) {
+    if (expander.matchForFact(item.name, fact.name).some(entry => includesQuery(entry, query))) return true;
+  }
+  for (const rule of item.rules ?? []) {
+    if (expander.matchForRule(item.name, rule).some(entry => includesQuery(entry, query))) return true;
+  }
+  return false;
+}
+
+function renderSources(container, sources, expander, query) {
+  const visible = sources.filter(item => sourceMatchesQuery(item, expander, query));
   if (!visible.length) return 0;
   const section = planSection("1. Scan & extract", visible.length,
     "Each source matches files by glob, skips ignored syntax, extracts facts, and runs per-file rules.");
@@ -313,6 +336,11 @@ function renderSources(container, sources, query) {
       const chips = dom("div", undefined, "plan-chips");
       for (const fact of item.facts) chips.append(dom("span", factLabel(fact), "field-chip"));
       block.append(chips);
+      for (const fact of item.facts) {
+        for (const entry of expander.matchForFact(item.name, fact.name)) {
+          block.append(expander.createWidget(entry, fact.field ?? fact.name));
+        }
+      }
       node.append(block);
     }
 
@@ -321,7 +349,8 @@ function renderSources(container, sources, query) {
       const block = dom("div", undefined, "plan-subblock");
       block.append(dom("span", "Rules (checked per file)", "plan-sublabel"));
       for (const rule of perFileRules) {
-        block.append(renderRuleRow({ ...rule, detail: formatPerFileRuleDetail(rule) }));
+        const ruleExp = expander.matchForRule(item.name, rule);
+        block.append(renderRuleRow({ ...rule, detail: formatPerFileRuleDetail(rule) }, ruleExp, "where", expander));
       }
       node.append(block);
     }
@@ -332,8 +361,9 @@ function renderSources(container, sources, query) {
   return visible.length;
 }
 
-function renderCrossPlan(container, steps, stepNumber, query) {
-  const visible = steps.filter(item => includesQuery(item, query));
+function renderCrossPlan(container, steps, stepNumber, expander, query) {
+  const visible = steps.filter(item =>
+    includesQuery(item, query) || expander.matchForCrossStep(item).some(entry => includesQuery(entry, query)));
   if (!visible.length) return 0;
   const labels = new Map(steps.map(item => [item.index, item.label]));
   const section = planSection(`${stepNumber}. Derive & compute (topological order)`, visible.length,
@@ -357,6 +387,7 @@ function renderCrossPlan(container, steps, stepNumber, query) {
       node.append(list);
     }
     if (step.reason) node.append(dom("p", `Why: ${step.reason}`, "plan-why"));
+    for (const entry of expander.matchForCrossStep(step)) node.append(expander.createWidget(entry, "where"));
     rail.append(node);
   }
   section.append(rail);
@@ -364,13 +395,18 @@ function renderCrossPlan(container, steps, stepNumber, query) {
   return visible.length;
 }
 
-function renderCrossRules(container, crossRules, stepNumber, query) {
-  const visible = crossRules.filter(item => includesQuery(item.raw, query));
+function renderCrossRules(container, crossRules, stepNumber, expander, query) {
+  const visible = crossRules.filter(item =>
+    includesQuery(item.raw, query) || expander.matchForCrossRule(item).some(entry => includesQuery(entry, query)));
   if (!visible.length) return 0;
   const section = planSection(`${stepNumber}. Cross-file & cross-source rules`, visible.length,
     "Runs once all target files and derived facts are collected.");
   const card = dom("div", undefined, "plan-card");
-  for (const rule of visible) card.append(renderRuleRow(rule));
+  for (const rule of visible) {
+    const ruleExp = expander.matchForCrossRule(rule);
+    const scope = rule.kind === "require" || rule.kind === "forbid" ? "unless" : "where";
+    card.append(renderRuleRow(rule, ruleExp, scope, expander));
+  }
   section.append(card);
   container.append(section);
   return visible.length;
@@ -383,20 +419,21 @@ export function renderPlanResults(container, plan, context) {
     return;
   }
   const crossRules = collectCrossRules(plan);
-  if (!context.query) renderPipelineOverview(container, plan, crossRules);
+  const expander = createPlanExpander(plan.defines ?? [], plan.expansions ?? []);
+  if (!context.query) renderPipelineOverview(container, plan, crossRules, expander);
   let count = 0;
   count += renderImports(container, plan.imports ?? [], context.query);
-  count += renderPlanDefinitions(container, plan.defines ?? [], plan.expansions ?? [], context.query);
+  count += renderPlanDefinitions(container, plan.defines ?? [], expander, context.query);
   count += renderFileSets(container, plan.fileSets ?? [], context.query);
   count += renderPatterns(container, plan.patterns ?? [], context.query);
-  count += renderSources(container, plan.sources ?? [], context.query);
+  count += renderSources(container, plan.sources ?? [], expander, context.query);
   let stepNumber = 2;
   if (plan.crossPlan?.length) {
-    count += renderCrossPlan(container, plan.crossPlan, stepNumber, context.query);
+    count += renderCrossPlan(container, plan.crossPlan, stepNumber, expander, context.query);
     stepNumber++;
   }
   if (crossRules.length) {
-    count += renderCrossRules(container, crossRules, stepNumber, context.query);
+    count += renderCrossRules(container, crossRules, stepNumber, expander, context.query);
   }
   if (!count) emptyResults(container, "No matching plan entries", "Try clearing the search filter.", "⌕");
 }

@@ -263,10 +263,26 @@ source Code from "**/*.cs" {
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains("Definitions"));
     assert!(stdout.contains(r#"component_name(text) = text.lower().replace(".", "_")"#));
-    assert!(stdout.contains(
-        r#"expanded component: component_name(file.dir.last("/")) => file.dir.last("/").lower().replace(".", "_")"#
-    ));
-    assert!(stdout.contains(r#"expanded: is_banned(id) => id.startsWith("tmp_")"#));
+    assert!(stdout.contains(concat!(
+        "└── original (component): component_name(file.dir.last(\"/\"))\n",
+        "    │           expands to:\n",
+        "    │             component_name(file.dir.last(\"/\")) ->\n",
+        "    │               file.dir\n",
+        "    │                 .last(\"/\")\n",
+        "    │                 .lower()\n",
+        "    │                 .replace(\".\", \"_\")\n",
+        "    │\n",
+        "    │           expand result:\n",
+        "    │             file.dir\n",
+        "    │               .last(\"/\")\n",
+        "    │               .lower()\n",
+        "    │               .replace(\".\", \"_\")"
+    )), "unexpected stdout:\n{stdout}");
+    assert!(stdout.contains(concat!(
+        "└── original:      is_banned(id)\n",
+        "                expands to:    is_banned(id) -> id.startsWith(\"tmp_\")\n",
+        "                expand result: id.startsWith(\"tmp_\")"
+    )), "unexpected stdout:\n{stdout}");
     assert!(stdout.contains("2 definitions"));
 }
 
@@ -329,7 +345,7 @@ source Api from "**/*.cs" {
 }
 
 #[test]
-fn plan_command_displays_fix_clauses_for_forbid_rules() {
+fn plan_command_omits_fix_clauses_for_forbid_rules() {
     // Arrange.
     let dir = temp_dir("plan_fix");
     let def_path = dir.join("rules.rspot");
@@ -357,7 +373,7 @@ source Api from "**/*.api" {
     // Assert.
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains("why: Separate top-level rules."));
-    assert!(stdout.contains(r#"fix: after nl "\n""#));
+    assert!(!stdout.contains("fix:"));
 }
 
 #[test]

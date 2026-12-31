@@ -5,8 +5,9 @@
 //! Unit tests for `rspot plan` text and colored rendering.
 use rspot_cmd::CommandIo;
 use rspot_core::{
-    Interner, lower_cross_fact_plan, lower_derived_rules, lower_group_rules_with_derived,
-    lower_join_rules_with_derived, lower_query_rules, lower_require_any_rules, lower_source, parse_definition_file,
+    DefineEnv, Interner, collect_define_expansions, lower_cross_fact_plan, lower_derived_rules,
+    lower_group_rules_with_derived, lower_join_rules_with_derived, lower_query_rules, lower_require_any_rules,
+    lower_source_with_defines, parse_definition_file,
 };
 use rspot_output::TreeNode;
 
@@ -18,10 +19,21 @@ fn load_fixture(source: &str) -> LoadedDefinition {
     let mut interner = Interner::new();
     let mut plans = Vec::new();
 
-    for source_ast in ast.all_sources() {
-        plans.push(lower_source(source_ast, &mut interner).unwrap());
+    let define_env = DefineEnv::compile(&ast.defines).unwrap();
+    let all_sources: Vec<_> = ast.all_sources().collect();
+
+    for source_ast in &all_sources {
+        plans.push(lower_source_with_defines(source_ast, &define_env, &mut interner).unwrap());
     }
 
+    let expansions = collect_define_expansions(
+        &all_sources,
+        &ast.derive_rules,
+        &ast.join_rules,
+        &ast.group_rules,
+        &ast.query_rules,
+        &define_env,
+    );
     let derives = lower_derived_rules(&ast.derive_rules, &plans, &interner).unwrap();
     let cross_plan = lower_cross_fact_plan(&plans, &derives, &interner).unwrap();
     let joins = lower_join_rules_with_derived(&ast.join_rules, &plans, &derives, &mut interner).unwrap();
@@ -31,12 +43,11 @@ fn load_fixture(source: &str) -> LoadedDefinition {
 
     LoadedDefinition {
         text: source.to_string(),
-        ast,
         suite: CompiledSuite {
-            defines: Vec::new(),
+            defines: define_env.defs().to_vec(),
             file_sets: Vec::new(),
             patterns: Vec::new(),
-            expansions: Vec::new(),
+            expansions,
             plans,
             derives,
             cross_plan,
@@ -46,6 +57,7 @@ fn load_fixture(source: &str) -> LoadedDefinition {
             require_any,
             interner,
         },
+        ast,
         imports: Vec::new(),
         origin_files: Vec::new(),
     }
@@ -197,5 +209,79 @@ fn format_plan_summary_with_zero_rules_dims_all_counts() {
             "\x1b[90m0 info\x1b[0m \x1b[90m·\x1b[0m ",
             "1 source"
         )
+    );
+}
+
+#[test]
+fn render_full_plan_formats_multiline_expansions_with_tree_indentation() {
+    // Arrange.
+    let loaded = load_fixture(
+        r#"
+define is_sys(ns) = ns == "System" || ns.startsWith("System.")
+source Code from "**/*.cs" {
+  warn ORDER forbid a:ident b:ident
+    where !is_sys(a.compact()) && is_sys(b.compact())
+    message "m"
+}
+"#,
+    );
+
+    // Act.
+    let output = render_plan(&loaded, false);
+
+    // Assert.
+    assert!(
+        output.contains(concat!(
+            "            └── original: !is_sys(a.compact()) && is_sys(b.compact())\n",
+            "                expands to:\n",
+            "                  is_sys(a.compact()) -> ",
+            "a.compact() == \"System\" || a.compact().startsWith(\"System.\")\n",
+            "                  is_sys(b.compact()) -> ",
+            "b.compact() == \"System\" || b.compact().startsWith(\"System.\")\n",
+            "\n",
+            "                expand result:\n",
+            "                  !(\n",
+            "                    a.compact() == \"System\"\n",
+            "                    || a.compact().startsWith(\"System.\")\n",
+            "                  )\n",
+            "                  && (\n",
+            "                    b.compact() == \"System\"\n",
+            "                    || b.compact().startsWith(\"System.\")\n",
+            "                  )"
+        )),
+        "unexpected output:\n{output}"
+    );
+}
+
+#[test]
+fn render_full_plan_marks_builtin_calls_as_no_expansion_needed() {
+    // Arrange.
+    let loaded = load_fixture(
+        r#"
+define is_long(text) = text.length() > 10
+source Code from "**/*.cs" {
+  warn CHECK forbid a:ident b:ident
+    where !has_comment(a) && !has_comment(b) && is_long(a)
+    message "m"
+}
+"#,
+    );
+
+    // Act.
+    let output = render_plan(&loaded, false);
+
+    // Assert.
+    assert!(
+        output.contains(concat!(
+            "            └── original: !has_comment(a) && !has_comment(b) && is_long(a)\n",
+            "                expands to:\n",
+            "                  has_comment(a) -> No expansion needed.\n",
+            "                  has_comment(b) -> No expansion needed.\n",
+            "                  is_long(a) -> a.length() > 10\n",
+            "\n",
+            "                expand result:\n",
+            "                  !has_comment(a) && !has_comment(b) && a.length() > 10"
+        )),
+        "unexpected output:\n{output}"
     );
 }

@@ -50,12 +50,14 @@ pub use line_map::{LineCol, LineMap};
 pub use path::resolve_path;
 pub use plan::{
     CommentSpec, CompiledDefine, CompiledDefinition, CompiledFileSet, ComputedField, CrossEvalPlan, CrossEvalStep,
-    CrossFactCtx, CrossFactQuery, DefineEnv, DefineExpansion, DerivedKeyPair, DerivedRule, ErrorOrigin, EvalCtx,
+    CrossFactCtx, CrossFactQuery, DefineEnv, DefineExpansion, DefineExpansionStep, DerivedKeyPair, DerivedRule,
+    ErrorOrigin, EvalCtx,
     FactDef, FactRule, FileSetEnv, FixAction, FixSpec, ForbidRule, GroupCountRef, GroupRule, GroupSumRef, InnerMatch,
     InterpSpec, JoinExemption, JoinRule, LocatedLowerError, LowerError, MessageTemplate, PatternEnv, QueryRule,
     RequireAnyRule, ResolveQuery, RuleStep, SourcePlan, StringEscape, StringSpec, TemplateArg, TemplateCall,
     TemplatePart, TokenDef, TokenExpr, TokenPattern, UniqueRule, Value, WhereExpr, collect_define_expansions,
-    collect_expr_fact_refs, format_define, format_expr_ast, format_file_set, format_pattern_decl,
+    collect_expr_fact_refs, format_define, format_expr_ast, format_expr_ast_pretty, format_file_set,
+    format_pattern_decl,
     lower_cross_fact_plan, lower_cross_fact_plan_located,
     lower_derived_rules, lower_derived_rules_located, lower_derived_rules_located_with_defines, lower_group_rules,
     lower_group_rules_with_defines, lower_group_rules_with_derived, lower_join_rules, lower_join_rules_with_defines,

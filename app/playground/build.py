@@ -60,7 +60,8 @@ def build(wasm_path):
         "examples/shipguard/repo.mjs", "examples/shipguard/modules.mjs", "examples/shipguard/index.mjs",
         "examples/debugger-lab.mjs", "examples/scenarios.mjs",
         "examples.mjs", "editor.mjs", "transport.mjs", "fix.mjs", "render.mjs", "diagnostics.mjs", "results.mjs",
-        "facts.mjs", "plan.mjs", "layout.mjs", "rule-import.mjs", "project.mjs", "tabs.mjs", "overview.mjs", "main.mjs",
+        "facts.mjs", "plan-expand.mjs", "plan.mjs", "layout.mjs", "rule-import.mjs", "project.mjs",
+        "tabs.mjs", "overview.mjs", "main.mjs",
     ])
     scripts = [module_source(module) for module in modules]
     # Keep generated lines within the repository's 120-column limit.

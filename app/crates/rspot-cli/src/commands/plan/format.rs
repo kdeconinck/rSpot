@@ -5,9 +5,9 @@
 //! Tree-node builders and text formatters for `rspot plan`.
 use rspot_ansi::{Color, Style};
 use rspot_core::{
-    CommentSpec, CrossEvalStep, DefineExpansion, DerivedJoinKind, DerivedRule, FactDef, FactRule, FixSpec, ForbidRule,
-    GroupRule, JoinExemption, JoinKind, JoinRelation, JoinRule, MessageTemplate, QueryRule, RequireAnyRule, Severity,
-    SourcePlan, UniqueRule,
+    CommentSpec, CrossEvalStep, DefineExpansion, DefineExpansionStep, DerivedJoinKind, DerivedRule, FactDef, FactRule,
+    ForbidRule, GroupRule, JoinExemption, JoinKind, JoinRelation, JoinRule, MessageTemplate, QueryRule, RequireAnyRule,
+    Severity, SourcePlan, UniqueRule,
 };
 
 use rspot_output::TreeNode;
@@ -15,24 +15,109 @@ use rspot_output::TreeNode;
 use super::RenderCtx;
 use crate::commands::style::{severity_style, severity_symbol};
 
+const EXPANDS_TO_LABEL: &str = "expands to:";
+const EXPAND_RESULT_LABEL: &str = "expand result:";
+
 pub(super) fn attach_expansions<'a>(
     mut node: TreeNode,
     expansions: impl IntoIterator<Item = &'a DefineExpansion>,
-    prefix: &str,
+    scope: Option<&str>,
     color: bool,
 ) -> TreeNode {
     let dim = Style::new().fg(Color::BrightBlack);
 
     for entry in expansions {
-        let label = match &entry.field {
-            Some(field) => format!("{prefix} {field}: {} => {}", entry.original, entry.expanded),
-            None => format!("{prefix}: {} => {}", entry.original, entry.expanded),
+        let label_scope = entry.field.as_deref().or(scope);
+        let original_label = match label_scope {
+            Some(name) => format!("original ({name}):"),
+            None => "original:".to_string(),
         };
+        let label = format_expansion_block(&original_label, entry, &dim, color);
 
-        node = node.child(TreeNode::new(dim.paint(&label, color)));
+        node = node.child(TreeNode::new(label));
     }
 
     node
+}
+
+fn format_expansion_block(original_label: &str, entry: &DefineExpansion, dim: &Style, color: bool) -> String {
+    let original = &entry.original_pretty;
+    let expanded = &entry.expanded_pretty;
+    let orig_multiline = original.contains('\n');
+    let steps_multiline = entry.steps.len() != 1 || entry.steps[0].to_pretty.contains('\n');
+    let expanded_multiline = expanded.contains('\n');
+
+    if !orig_multiline && !steps_multiline && !expanded_multiline {
+        let width = original_label
+            .len()
+            .max(EXPANDS_TO_LABEL.len())
+            .max(EXPAND_RESULT_LABEL.len());
+        let step = &entry.steps[0];
+        let arrow = dim.paint("->", color);
+
+        return [
+            format!(
+                "{}{} {original}",
+                dim.paint(original_label, color),
+                " ".repeat(width - original_label.len())
+            ),
+            format!(
+                "{}{} {} {arrow} {}",
+                dim.paint(EXPANDS_TO_LABEL, color),
+                " ".repeat(width - EXPANDS_TO_LABEL.len()),
+                step.from,
+                step.to_pretty
+            ),
+            format!(
+                "{}{} {expanded}",
+                dim.paint(EXPAND_RESULT_LABEL, color),
+                " ".repeat(width - EXPAND_RESULT_LABEL.len())
+            ),
+        ]
+        .join("\n");
+    }
+
+    let mut lines = Vec::new();
+
+    if orig_multiline {
+        lines.push(dim.paint(original_label, color));
+        lines.extend(original.lines().map(|line| format!("  {line}")));
+        lines.push(String::new());
+    } else {
+        lines.push(format!("{} {original}", dim.paint(original_label, color)));
+    }
+
+    let step_lines = format_expansion_steps(&entry.steps, dim, color);
+
+    lines.push(dim.paint(EXPANDS_TO_LABEL, color));
+    lines.extend(step_lines.iter().cloned());
+
+    if step_lines.len() > 1 {
+        lines.push(String::new());
+    }
+
+    lines.push(dim.paint(EXPAND_RESULT_LABEL, color));
+    lines.extend(expanded.lines().map(|line| format!("  {line}")));
+
+    lines.join("\n")
+}
+
+fn format_expansion_steps(steps: &[DefineExpansionStep], dim: &Style, color: bool) -> Vec<String> {
+    let arrow = dim.paint("->", color);
+    let mut lines = Vec::new();
+
+    for step in steps {
+        if step.to_pretty == "No expansion needed." {
+            lines.push(format!("  {} {arrow} {}", step.from, dim.paint(&step.to_pretty, color)));
+        } else if step.to_pretty.contains('\n') {
+            lines.push(format!("  {} {arrow}", step.from));
+            lines.extend(step.to_pretty.lines().map(|line| format!("    {line}")));
+        } else {
+            lines.push(format!("  {} {arrow} {}", step.from, step.to_pretty));
+        }
+    }
+
+    lines
 }
 
 pub(super) fn build_group_node(rule: &GroupRule, ctx: &RenderCtx<'_>) -> TreeNode {
@@ -60,7 +145,7 @@ pub(super) fn build_group_node(rule: &GroupRule, ctx: &RenderCtx<'_>) -> TreeNod
         .iter()
         .filter(|entry| entry.kind == "group" && entry.owner == name);
 
-    attach_expansions(node, expansions, "expanded", ctx.color)
+    attach_expansions(node, expansions, None, ctx.color)
 }
 
 pub(super) fn build_query_node(rule: &QueryRule, ctx: &RenderCtx<'_>) -> TreeNode {
@@ -80,7 +165,7 @@ pub(super) fn build_query_node(rule: &QueryRule, ctx: &RenderCtx<'_>) -> TreeNod
         .iter()
         .filter(|entry| entry.kind == "query" && entry.owner == name);
 
-    attach_expansions(node, expansions, "expanded", ctx.color)
+    attach_expansions(node, expansions, None, ctx.color)
 }
 
 pub(super) fn build_require_any_node(rule: &RequireAnyRule, ctx: &RenderCtx<'_>) -> TreeNode {
@@ -107,13 +192,12 @@ pub(super) fn build_forbid_node(source_name: &str, rule: &ForbidRule, ctx: &Rend
     let label = format_rule_label(rule.severity, name, &detail, &extras, ctx.color);
 
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
-    let node = attach_fix(node, rule.fix.as_ref(), ctx.color);
     let expansions =
         ctx.suite.expansions.iter().filter(|entry| {
             entry.kind == "forbid" && entry.source.as_deref() == Some(source_name) && entry.owner == name
         });
 
-    attach_expansions(node, expansions, "expanded", ctx.color)
+    attach_expansions(node, expansions, None, ctx.color)
 }
 
 pub(super) fn build_fact_rule_node(
@@ -138,7 +222,7 @@ pub(super) fn build_fact_rule_node(
         entry.kind == "fact_rule" && entry.source.as_deref() == Some(source_name) && entry.owner == name
     });
 
-    attach_expansions(node, expansions, "expanded", ctx.color)
+    attach_expansions(node, expansions, None, ctx.color)
 }
 
 pub(super) fn build_unique_node(source_name: &str, rule: &UniqueRule, ctx: &RenderCtx<'_>) -> TreeNode {
@@ -186,7 +270,7 @@ pub(super) fn build_join_node(rule: &JoinRule, ctx: &RenderCtx<'_>) -> TreeNode 
         .iter()
         .filter(|entry| entry.kind == "join" && entry.owner == name);
 
-    attach_expansions(node, expansions, "expanded unless", ctx.color)
+    attach_expansions(node, expansions, Some("unless"), ctx.color)
 }
 
 fn format_rule_label(severity: Severity, name: &str, detail: &str, extras: &str, color: bool) -> String {
@@ -213,16 +297,6 @@ fn attach_why(node: TreeNode, why: Option<&MessageTemplate>, color: bool) -> Tre
     node.child(TreeNode::new(
         dim.paint(&format!("why: {}", template.display_text()), color),
     ))
-}
-
-fn attach_fix(node: TreeNode, fix: Option<&FixSpec>, color: bool) -> TreeNode {
-    let Some(fix) = fix else {
-        return node;
-    };
-
-    let dim = Style::new().fg(Color::BrightBlack);
-
-    node.child(TreeNode::new(dim.paint(&format!("fix: {}", fix.display_text()), color)))
 }
 
 pub(super) fn format_ignored(plan: &SourcePlan) -> Option<String> {

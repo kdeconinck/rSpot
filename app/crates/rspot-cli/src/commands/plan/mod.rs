@@ -310,7 +310,7 @@ fn build_facts_node(name: &str, plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'
             ctx.suite.expansions.iter().filter(|entry| {
                 entry.kind == "fact" && entry.source.as_deref() == Some(name) && entry.owner == fact.name
             });
-        let fact_node = attach_expansions(TreeNode::new(format_fact(fact)), fact_expansions, "expanded", ctx.color);
+        let fact_node = attach_expansions(TreeNode::new(format_fact(fact)), fact_expansions, None, ctx.color);
 
         facts_node = facts_node.child(fact_node);
     }
@@ -384,7 +384,7 @@ fn build_cross_step_node(idx: usize, step: &CrossEvalStep, labels: &[String], ct
         .iter()
         .filter(|entry| matches_step_expansion(entry, step, ctx.suite));
 
-    attach_expansions(node, step_expansions, "expanded", ctx.color)
+    attach_expansions(node, step_expansions, None, ctx.color)
 }
 
 fn matches_step_expansion(entry: &rspot_core::DefineExpansion, step: &CrossEvalStep, suite: &CompiledSuite) -> bool {
@@ -470,7 +470,8 @@ fn render_section(root: &TreeNode, subtitle: &str, color: bool, io: &mut Command
 }
 
 fn render_tree(root: &TreeNode, color: bool) -> String {
-    let spaced = insert_tree_spacers(&root.render());
+    let expanded = expand_continuation_lines(&root.render());
+    let spaced = insert_tree_spacers(&expanded);
 
     if !color {
         return spaced;
@@ -495,6 +496,50 @@ fn render_tree(root: &TreeNode, color: bool) -> String {
         .join("\n")
 }
 
+// Prefixes embedded continuation lines with the owning node's branch continuation string.
+fn expand_continuation_lines(rendered: &str) -> String {
+    let mut lines = rendered.lines();
+    let Some(first) = lines.next() else {
+        return String::new();
+    };
+
+    let mut out = vec![first.to_string()];
+    let mut cont_prefix = String::new();
+
+    for line in lines {
+        if let Some(next_prefix) = node_continuation_prefix(line) {
+            cont_prefix = next_prefix;
+            out.push(line.to_string());
+        } else if line.is_empty() {
+            out.push(cont_prefix.trim_end().to_string());
+        } else {
+            out.push(format!("{cont_prefix}{line}"));
+        }
+    }
+
+    out.join("\n")
+}
+
+fn node_continuation_prefix(line: &str) -> Option<String> {
+    let mut offset = 0;
+
+    while let Some(rest) = line.get(offset..) {
+        if rest.starts_with("│   ") {
+            offset += "│   ".len();
+        } else if rest.starts_with("    ") {
+            offset += "    ".len();
+        } else if rest.starts_with("├── ") {
+            return Some(format!("{}│   ", &line[..offset]));
+        } else if rest.starts_with("└── ") {
+            return Some(format!("{}    ", &line[..offset]));
+        } else {
+            return None;
+        }
+    }
+
+    None
+}
+
 // Inserts a blank continuation line before or after any multi-line sibling so blocks breathe
 // while flat lists of single-line items stay compact.
 fn insert_tree_spacers(rendered: &str) -> String {
@@ -504,11 +549,32 @@ fn insert_tree_spacers(rendered: &str) -> String {
         return rendered.to_string();
     }
 
-    let depths: Vec<usize> = lines.iter().enumerate().map(|(idx, line)| tree_depth(idx, line)).collect();
+    let is_node: Vec<bool> = lines
+        .iter()
+        .enumerate()
+        .map(|(idx, line)| idx == 0 || node_continuation_prefix(line).is_some())
+        .collect();
+    let mut depths = Vec::with_capacity(lines.len());
+    let mut last_node_depth = 0;
+
+    for (idx, line) in lines.iter().enumerate() {
+        if is_node[idx] {
+            last_node_depth = tree_depth(idx, line);
+            depths.push(last_node_depth);
+        } else {
+            depths.push(last_node_depth + 1);
+        }
+    }
+
     let mut output = vec![lines[0].to_string()];
     let mut prev_state: Vec<Option<bool>> = Vec::new();
 
     for idx in 1..lines.len() {
+        if !is_node[idx] {
+            output.push(lines[idx].to_string());
+            continue;
+        }
+
         let depth = depths[idx];
         let has_children = idx + 1 < lines.len() && depths[idx + 1] > depth;
 

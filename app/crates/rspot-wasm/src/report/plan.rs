@@ -87,6 +87,8 @@ fn plan_expansions(expansions: &[DefineExpansion]) -> String {
             ("field", opt_string(entry.field.as_deref())),
             ("original", string(&entry.original)),
             ("expanded", string(&entry.expanded)),
+            ("originalPretty", string(&entry.original_pretty)),
+            ("expandedPretty", string(&entry.expanded_pretty)),
         ])
     }))
 }

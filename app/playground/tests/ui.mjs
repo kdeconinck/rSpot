@@ -596,3 +596,29 @@ test("click_plan_on_require_any_example_renders_plain_english_and_rule", async (
   assert.match(output, /requires at least one .* fact/);
   assert.match(output, /This suite defines 1 rule/);
 });
+
+test("click_plan_on_named_expressions_supports_step_and_global_expand", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=named_expressions" } });
+  const findAllByClass = (node, className, out = []) => {
+    if (node.className === className) out.push(node);
+    for (const child of node.children ?? []) findAllByClass(child, className, out);
+    return out;
+  };
+  await get("views").children.find(node => node.dataset.operation === "plan").click();
+  // Act — click the first call chip (component_name -> normalize_dots -> replace).
+  const initialChips = findAllByClass(get("output"), "plan-call-chip");
+  assert.match(text(initialChips[0]), /component_name\(file\.dir\.last\("\/"\)\)/);
+  await initialChips[0].click();
+  const afterStepOne = findAllByClass(get("output"), "plan-call-chip");
+  const hasNested = afterStepOne.some(node => /normalize_dots\(/.test(text(node)));
+  // Act — click the global Expand all button, then Collapse all.
+  const globalBtn = findAllByClass(get("output"), "plan-exp-global-btn")[0];
+  await globalBtn.click();
+  const expandedText = text(get("output"));
+  await globalBtn.click();
+  // Assert.
+  assert.equal(hasNested, true);
+  assert.equal(globalBtn.textContent, "Expand all");
+  assert.match(expandedText, /file\.dir\.last\("\/"\)\.lower\(\)\.replace\("\.", "_"\)/);
+});

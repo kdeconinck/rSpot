@@ -436,6 +436,39 @@ dialog p { color: var(--muted); font-size: 12px; line-height: 1.8; }
 .plan-rule-id { font: 12px var(--code-font); color: var(--text); }
 .plan-rule-detail { font: 11.5px var(--code-font); color: var(--muted); }
 .plan-why { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.plan-code { font: 11.5px/1.6 var(--code-font); color: var(--code); font-weight: 600;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-def-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.plan-exp-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding-top: 8px; border-top: 1px dashed var(--border); }
+.plan-exp-hint { font-size: 11.5px; color: var(--faint); }
+.plan-exp-global-btn { font: 550 11px/1.2 var(--code-font); color: var(--accent); background: var(--selected);
+  border: 1px solid #5146e540; border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
+.plan-exp-global-btn:hover { border-color: var(--accent); background: var(--selected); }
+.plan-exp { display: grid; gap: 6px; padding: 8px 10px; margin-top: 4px; border-radius: 6px; min-width: 0;
+  background: var(--surface); border: 1px solid var(--border); }
+.plan-exp-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.plan-exp-scope { font: 600 11px/1.2 var(--code-font); color: var(--muted); background: var(--soft);
+  padding: 2px 6px; border-radius: 4px; }
+.plan-exp-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.plan-exp-status { font: 10.5px/1.2 var(--code-font); color: var(--faint); }
+.plan-exp-toggle { font: 550 10.5px/1.2 var(--code-font); color: var(--accent); background: transparent;
+  border: 1px solid var(--border); border-radius: 4px; padding: 2px 7px; white-space: nowrap; }
+.plan-exp-toggle:hover { background: var(--selected); border-color: var(--accent); }
+.plan-exp-code { margin: 0; font: 11.5px/1.9 var(--code-font); color: var(--code);
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+.plan-call-chip { display: inline; font: inherit; color: var(--accent); background: transparent;
+  border: 0; border-radius: 0; padding: 0; margin: 0; vertical-align: baseline; line-height: inherit;
+  cursor: pointer; text-decoration: none; }
+.plan-call-chip:hover, .plan-call-chip:focus-visible { background: transparent; text-decoration: underline;
+  text-underline-offset: 2px; }
+.plan-call-expanded { display: inline; }
+.plan-call-collapse { display: inline; font: 10.5px/1 var(--code-font); color: var(--positive);
+  background: transparent; border: 0; border-radius: 0; padding: 0 2px; margin-left: 2px;
+  vertical-align: baseline; cursor: pointer; text-decoration: none; }
+.plan-call-collapse:hover, .plan-call-collapse:focus-visible { background: transparent;
+  text-decoration: underline; text-underline-offset: 2px; }
+.plan-call-body { font: inherit; color: var(--positive); }
 .plan-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .plan-chip { font: 11px/1.4 var(--code-font); color: var(--muted); background: var(--soft);
   padding: 2px 6px; border-radius: 4px; overflow-wrap: anywhere; max-width: 100%; }

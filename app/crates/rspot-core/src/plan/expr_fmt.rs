@@ -197,7 +197,7 @@ fn format_contains(target: &str, pattern: &[PatternItemAst], negated: bool) -> S
     format!("{target} {kw} ({})", format_pattern_list(pattern))
 }
 
-fn format_pattern_list(pattern: &[PatternItemAst]) -> String {
+pub(super) fn format_pattern_list(pattern: &[PatternItemAst]) -> String {
     pattern.iter().map(format_pattern_item).collect::<Vec<_>>().join(" ")
 }
 
@@ -236,7 +236,7 @@ fn format_quantify_pattern(
     )
 }
 
-fn quantifier_kw(kind: QuantifierKind) -> &'static str {
+pub(super) fn quantifier_kw(kind: QuantifierKind) -> &'static str {
     match kind {
         QuantifierKind::All => "all",
         QuantifierKind::Any => "any",
@@ -277,7 +277,7 @@ fn wrap_prec(parent_prec: u8, self_prec: u8, text: String) -> String {
     }
 }
 
-fn cmp_symbol(op: CmpOp) -> &'static str {
+pub(super) fn cmp_symbol(op: CmpOp) -> &'static str {
     match op {
         CmpOp::Eq => "==",
         CmpOp::NotEq => "!=",
@@ -288,7 +288,7 @@ fn cmp_symbol(op: CmpOp) -> &'static str {
     }
 }
 
-fn format_query(query: &crate::CrossFactQueryAst) -> String {
+pub(super) fn format_query(query: &crate::CrossFactQueryAst) -> String {
     let rel = match query.relation {
         crate::JoinRelation::Matching => "matching",
         crate::JoinRelation::Within => "within",
@@ -354,7 +354,7 @@ fn format_pattern_atom(item: &PatternItemAst) -> String {
     }
 }
 
-fn quote_string(text: &str) -> String {
+pub(super) fn quote_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
 
     out.push('"');

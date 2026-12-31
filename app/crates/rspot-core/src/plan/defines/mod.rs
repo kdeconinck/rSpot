@@ -10,12 +10,26 @@ mod validate;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::expr_fmt::format_expr_ast;
+use super::expr_pretty::format_expr_ast_pretty;
 use super::{ErrorOrigin, LocatedLowerError, LowerError};
 use crate::{
     DefineDeclAst, DeriveRuleAst, ExprAst, GroupRuleAst, JoinExemptionAst, JoinRuleAst, QueryRuleAst, SourceAst, Span,
 };
 
 use validate::{BodyCheckCtx, compile_single_define, reject_cycles, validate_body};
+
+/// Records one `define` call substitution performed while expanding an expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefineExpansionStep {
+    /// Call expression as written (with argument sub-calls already expanded).
+    pub from: String,
+
+    /// One-step substituted expression before expanding nested `define` calls.
+    pub to: String,
+
+    /// Multi-line indented form of `to` for plan display.
+    pub to_pretty: String,
+}
 
 /// Records one expression site where `define` call(s) were expanded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,8 +49,17 @@ pub struct DefineExpansion {
     /// Expression as written, containing `define` call(s).
     pub original: String,
 
+    /// Multi-line indented form of `original` for plan display.
+    pub original_pretty: String,
+
+    /// Individual `Source -> Destination` call substitutions in expansion order.
+    pub steps: Vec<DefineExpansionStep>,
+
     /// Expanded expression after substituting all `define` calls.
     pub expanded: String,
+
+    /// Multi-line indented form of `expanded` for plan display.
+    pub expanded_pretty: String,
 }
 
 /// Collects every expression site across a suite where a `define` call was expanded.
@@ -93,7 +116,7 @@ impl ExpansionRecorder<'_> {
             return;
         }
 
-        let Ok(expanded) = self.defines.expand_expr(expr) else {
+        let Ok((expanded, steps)) = self.defines.expand_expr_with_steps(expr) else {
             return;
         };
 
@@ -103,7 +126,10 @@ impl ExpansionRecorder<'_> {
             source: source.map(str::to_string),
             field: field.map(str::to_string),
             original: format_expr_ast(expr),
+            original_pretty: format_expr_ast_pretty(expr),
+            steps,
             expanded: format_expr_ast(&expanded),
+            expanded_pretty: format_expr_ast_pretty(&expanded),
         });
     }
 
@@ -251,31 +277,65 @@ impl DefineEnv {
     /// Expands all calls to definitions inside `expr`, preserving caller argument spans.
     pub fn expand_expr(&self, expr: &ExprAst) -> Result<ExprAst, LowerError> {
         let bindings = BTreeMap::new();
+        let mut ctx = ExpandCtx {
+            expand_calls: true,
+            steps: None,
+        };
 
-        self.expand_with(expr, &bindings)
+        self.expand_with(expr, &bindings, &mut ctx)
     }
 
-    fn expand_with(&self, expr: &ExprAst, bindings: &BTreeMap<String, ExprAst>) -> Result<ExprAst, LowerError> {
+    /// Expands all calls inside `expr` and records each distinct `Source -> Destination` substitution.
+    pub fn expand_expr_with_steps(&self, expr: &ExprAst) -> Result<(ExprAst, Vec<DefineExpansionStep>), LowerError> {
+        let bindings = BTreeMap::new();
+        let mut steps = Vec::new();
+        let mut ctx = ExpandCtx {
+            expand_calls: true,
+            steps: Some(&mut steps),
+        };
+        let expanded = self.expand_with(expr, &bindings, &mut ctx)?;
+
+        Ok((expanded, steps))
+    }
+
+    fn expand_with(
+        &self,
+        expr: &ExprAst,
+        bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
+    ) -> Result<ExprAst, LowerError> {
         match expr {
             ExprAst::Capture { name, .. } => Ok(bindings.get(name).cloned().unwrap_or_else(|| expr.clone())),
-            ExprAst::Not(inner) => Ok(ExprAst::Not(Box::new(self.expand_with(inner, bindings)?))),
-            ExprAst::Compare { op, left, right } => self.expand_compare(*op, left, right, bindings),
-            ExprAst::In { value, items, negated } => self.expand_in(value, items, *negated, bindings),
-            ExprAst::And(left, right) => self.expand_pair(left, right, bindings, ExprAst::And),
-            ExprAst::Or(left, right) => self.expand_pair(left, right, bindings, ExprAst::Or),
-            ExprAst::Concat(left, right) => self.expand_pair(left, right, bindings, ExprAst::Concat),
-            ExprAst::Sub(left, right) => self.expand_pair(left, right, bindings, ExprAst::Sub),
+            ExprAst::Not(inner) => Ok(ExprAst::Not(Box::new(self.expand_with(inner, bindings, ctx)?))),
+            ExprAst::Compare { op, left, right } => self.expand_compare(*op, left, right, bindings, ctx),
+            ExprAst::In { value, items, negated } => self.expand_in(value, items, *negated, bindings, ctx),
+            ExprAst::And(left, right) => self.expand_pair(left, right, bindings, ctx, ExprAst::And),
+            ExprAst::Or(left, right) => self.expand_pair(left, right, bindings, ctx, ExprAst::Or),
+            ExprAst::Concat(left, right) => self.expand_pair(left, right, bindings, ctx, ExprAst::Concat),
+            ExprAst::Sub(left, right) => self.expand_pair(left, right, bindings, ctx, ExprAst::Sub),
             ExprAst::Call {
                 receiver,
                 method,
                 args,
                 span,
-            } => self.expand_call(receiver, *method, args, *span, bindings),
+            } => self.expand_call(receiver, *method, args, *span, bindings, ctx),
             ExprAst::Quantify { .. }
             | ExprAst::QuantifyPattern { .. }
             | ExprAst::Item { .. }
-            | ExprAst::Resolve { .. } => self.expand_structured(expr, bindings),
-            ExprAst::CallDefine { name, span, args } => self.expand_call_define(name, *span, args, bindings),
+            | ExprAst::Resolve { .. } => self.expand_structured(expr, bindings, ctx),
+            ExprAst::CallDefine { name, span, args } => self.expand_call_define(name, *span, args, bindings, ctx),
+            ExprAst::HasComment { .. }
+            | ExprAst::Count { .. }
+            | ExprAst::GroupCount { .. }
+            | ExprAst::GroupSum { .. }
+            | ExprAst::ItemCount { .. }
+            | ExprAst::CountFact { .. }
+            | ExprAst::SumFact { .. }
+            | ExprAst::LookupFact { .. }
+            | ExprAst::Format { .. } => {
+                record_no_expansion_step(expr, ctx);
+                Ok(expr.clone())
+            }
             _ => Ok(expr.clone()),
         }
     }
@@ -286,11 +346,12 @@ impl DefineEnv {
         left: &ExprAst,
         right: &ExprAst,
         bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
     ) -> Result<ExprAst, LowerError> {
         Ok(ExprAst::Compare {
             op,
-            left: Box::new(self.expand_with(left, bindings)?),
-            right: Box::new(self.expand_with(right, bindings)?),
+            left: Box::new(self.expand_with(left, bindings, ctx)?),
+            right: Box::new(self.expand_with(right, bindings, ctx)?),
         })
     }
 
@@ -299,11 +360,12 @@ impl DefineEnv {
         left: &ExprAst,
         right: &ExprAst,
         bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
         build: fn(Box<ExprAst>, Box<ExprAst>) -> ExprAst,
     ) -> Result<ExprAst, LowerError> {
         Ok(build(
-            Box::new(self.expand_with(left, bindings)?),
-            Box::new(self.expand_with(right, bindings)?),
+            Box::new(self.expand_with(left, bindings, ctx)?),
+            Box::new(self.expand_with(right, bindings, ctx)?),
         ))
     }
 
@@ -313,10 +375,11 @@ impl DefineEnv {
         items: &[ExprAst],
         negated: bool,
         bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
     ) -> Result<ExprAst, LowerError> {
         Ok(ExprAst::In {
-            value: Box::new(self.expand_with(value, bindings)?),
-            items: self.expand_slice(items, bindings)?,
+            value: Box::new(self.expand_with(value, bindings, ctx)?),
+            items: self.expand_slice(items, bindings, ctx)?,
             negated,
         })
     }
@@ -328,11 +391,12 @@ impl DefineEnv {
         args: &[ExprAst],
         span: Span,
         bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
     ) -> Result<ExprAst, LowerError> {
         Ok(ExprAst::Call {
-            receiver: Box::new(self.expand_with(receiver, bindings)?),
+            receiver: Box::new(self.expand_with(receiver, bindings, ctx)?),
             method,
-            args: self.expand_slice(args, bindings)?,
+            args: self.expand_slice(args, bindings, ctx)?,
             span,
         })
     }
@@ -341,27 +405,42 @@ impl DefineEnv {
         &self,
         items: &[ExprAst],
         bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
     ) -> Result<Vec<ExprAst>, LowerError> {
-        items.iter().map(|item| self.expand_with(item, bindings)).collect()
+        items
+            .iter()
+            .map(|item| self.expand_with(item, bindings, ctx))
+            .collect()
     }
 
-    fn expand_structured(&self, expr: &ExprAst, bindings: &BTreeMap<String, ExprAst>) -> Result<ExprAst, LowerError> {
+    fn expand_structured(
+        &self,
+        expr: &ExprAst,
+        bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
+    ) -> Result<ExprAst, LowerError> {
         match expr {
-            ExprAst::Quantify { .. } => self.expand_quantify(expr, bindings),
-            ExprAst::QuantifyPattern { .. } => self.expand_quantify_pattern(expr, bindings),
+            ExprAst::Quantify { .. } => self.expand_quantify(expr, bindings, ctx),
+            ExprAst::QuantifyPattern { .. } => self.expand_quantify_pattern(expr, bindings, ctx),
             ExprAst::Item {
                 target,
                 target_span,
                 separator,
                 separator_span,
                 index,
-            } => Ok(ExprAst::Item {
-                target: target.clone(),
-                target_span: *target_span,
-                separator: separator.clone(),
-                separator_span: *separator_span,
-                index: Box::new(self.expand_with(index, bindings)?),
-            }),
+            } => {
+                let result = ExprAst::Item {
+                    target: target.clone(),
+                    target_span: *target_span,
+                    separator: separator.clone(),
+                    separator_span: *separator_span,
+                    index: Box::new(self.expand_with(index, bindings, ctx)?),
+                };
+
+                record_no_expansion_step(&result, ctx);
+
+                Ok(result)
+            }
             ExprAst::Resolve {
                 text,
                 target,
@@ -369,19 +448,30 @@ impl DefineEnv {
                 value,
                 open,
                 close,
-            } => Ok(ExprAst::Resolve {
-                text: Box::new(self.expand_with(text, bindings)?),
-                target: target.clone(),
-                key: key.clone(),
-                value: value.clone(),
-                open: open.clone(),
-                close: close.clone(),
-            }),
+            } => {
+                let result = ExprAst::Resolve {
+                    text: Box::new(self.expand_with(text, bindings, ctx)?),
+                    target: target.clone(),
+                    key: key.clone(),
+                    value: value.clone(),
+                    open: open.clone(),
+                    close: close.clone(),
+                };
+
+                record_no_expansion_step(&result, ctx);
+
+                Ok(result)
+            }
             _ => unreachable!("called only for Quantify, Item, or Resolve"),
         }
     }
 
-    fn expand_quantify(&self, expr: &ExprAst, bindings: &BTreeMap<String, ExprAst>) -> Result<ExprAst, LowerError> {
+    fn expand_quantify(
+        &self,
+        expr: &ExprAst,
+        bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
+    ) -> Result<ExprAst, LowerError> {
         let ExprAst::Quantify {
             kind,
             var,
@@ -406,7 +496,7 @@ impl DefineEnv {
             target_span: *target_span,
             separator: separator.clone(),
             separator_span: *separator_span,
-            predicate: Box::new(self.expand_with(predicate, &inner_bindings)?),
+            predicate: Box::new(self.expand_with(predicate, &inner_bindings, ctx)?),
         })
     }
 
@@ -414,6 +504,7 @@ impl DefineEnv {
         &self,
         expr: &ExprAst,
         bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
     ) -> Result<ExprAst, LowerError> {
         let ExprAst::QuantifyPattern {
             kind,
@@ -441,7 +532,7 @@ impl DefineEnv {
             target_span: *target_span,
             pattern: pattern.clone(),
             pattern_span: *pattern_span,
-            predicate: Box::new(self.expand_with(predicate, &inner_bindings)?),
+            predicate: Box::new(self.expand_with(predicate, &inner_bindings, ctx)?),
         })
     }
 
@@ -451,16 +542,53 @@ impl DefineEnv {
         span: Span,
         args: &[ExprAst],
         bindings: &BTreeMap<String, ExprAst>,
+        ctx: &mut ExpandCtx<'_>,
     ) -> Result<ExprAst, LowerError> {
-        let def = self.lookup_call(name, span, args.len())?;
-        // Expand arguments in the caller's environment first so parameters cannot capture caller names.
-        let mut inner_bindings = BTreeMap::new();
-
-        for (param, arg) in def.params.iter().zip(args.iter()) {
-            inner_bindings.insert(param.clone(), self.expand_with(arg, bindings)?);
+        if !ctx.expand_calls {
+            return Ok(ExprAst::CallDefine {
+                name: name.to_string(),
+                span,
+                args: self.expand_slice(args, bindings, ctx)?,
+            });
         }
 
-        self.expand_with(&def.body, &inner_bindings)
+        let def = self.lookup_call(name, span, args.len())?;
+        // Expand arguments in the caller's environment first so parameters cannot capture caller names.
+        let expanded_args = self.expand_slice(args, bindings, ctx)?;
+        let mut inner_bindings = BTreeMap::new();
+
+        for (param, arg) in def.params.iter().zip(expanded_args.iter()) {
+            inner_bindings.insert(param.clone(), arg.clone());
+        }
+
+        if let Some(steps) = ctx.steps.as_deref_mut() {
+            let mut sub_ctx = ExpandCtx {
+                expand_calls: false,
+                steps: None,
+            };
+            let one_step = self.expand_with(&def.body, &inner_bindings, &mut sub_ctx)?;
+            let from_ast = ExprAst::CallDefine {
+                name: name.to_string(),
+                span,
+                args: expanded_args,
+            };
+            let from = format_expr_ast(&from_ast);
+            let to = format_expr_ast(&one_step);
+
+            if !steps.iter().any(|existing| existing.from == from && existing.to == to) {
+                steps.push(DefineExpansionStep {
+                    from,
+                    to,
+                    to_pretty: format_expr_ast_pretty(&one_step),
+                });
+            }
+
+            let empty_bindings = BTreeMap::new();
+
+            return self.expand_with(&one_step, &empty_bindings, ctx);
+        }
+
+        self.expand_with(&def.body, &inner_bindings, ctx)
     }
 
     fn lookup_call(&self, name: &str, span: Span, arg_count: usize) -> Result<&CompiledDefine, LowerError> {
@@ -482,5 +610,28 @@ impl DefineEnv {
         }
 
         Ok(def)
+    }
+}
+
+struct ExpandCtx<'a> {
+    expand_calls: bool,
+    steps: Option<&'a mut Vec<DefineExpansionStep>>,
+}
+
+const NO_EXPANSION_NEEDED: &str = "No expansion needed.";
+
+fn record_no_expansion_step(expr: &ExprAst, ctx: &mut ExpandCtx<'_>) {
+    let Some(steps) = ctx.steps.as_deref_mut() else {
+        return;
+    };
+
+    let from = format_expr_ast(expr);
+
+    if !steps.iter().any(|existing| existing.from == from && existing.to == NO_EXPANSION_NEEDED) {
+        steps.push(DefineExpansionStep {
+            from,
+            to: NO_EXPANSION_NEEDED.to_string(),
+            to_pretty: NO_EXPANSION_NEEDED.to_string(),
+        });
     }
 }
