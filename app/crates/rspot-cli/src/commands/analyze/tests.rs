@@ -416,7 +416,7 @@ fn format_grouped_by_diagnostic_orders_errors_before_warnings() {
 }
 
 #[test]
-fn format_grouped_by_diagnostic_color_dims_details_and_lists_locations() {
+fn format_grouped_by_diagnostic_color_prints_plain_details_and_locations() {
     // Arrange.
     let mut sources = SourceTable::new();
     let first = sources.add("a.rego", "x\ny");
@@ -475,8 +475,8 @@ fn format_grouped_by_diagnostic_color_dims_details_and_lists_locations() {
         rendered,
         concat!(
             "\x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m \x1b[90m(3)\x1b[0m\n\n",
-            "\x1b[90m    Description: \x1b[0m\x1b[90mMissing check.\x1b[0m\n",
-            "\x1b[90m    Why?         \x1b[0m\x1b[90mGuards every request.\x1b[0m\n\n",
+            "    Description: \x1b[90mMissing check.\x1b[0m\n",
+            "    Why?         \x1b[90mGuards every request.\x1b[0m\n\n",
             "    - a.rego@1:1\n",
             "    - a.rego@2:1\n",
             "    - b.rego@1:1"
@@ -533,11 +533,11 @@ fn format_grouped_by_diagnostic_color_with_snippets_lists_locations() {
         rendered,
         concat!(
             "\x1b[1;33m▲\x1b[0m \x1b[1mREQ\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
-            "\x1b[90m    Description: \x1b[0m\x1b[90mCheck value.\x1b[0m\n\n",
-            "    - a.rego@1:1\n",
+            "    Description: \x1b[90mCheck value.\x1b[0m\n\n",
+            "    - a.rego@1:1\n\n",
             "      \x1b[90m1 |\x1b[0m x\n",
             "        | \x1b[1;33m^\x1b[0m\n\n",
-            "    - b.rego@1:1\n",
+            "    - b.rego@1:1\n\n",
             "      \x1b[90m1 |\x1b[0m y\n",
             "        | \x1b[1;33m^\x1b[0m"
         )
@@ -574,7 +574,7 @@ fn format_grouped_by_diagnostic_color_repository_finding_lists_repository() {
         rendered,
         concat!(
             "\x1b[1;31m×\x1b[0m \x1b[1mNO_LICENSE\x1b[0m \x1b[90m(1)\x1b[0m\n\n",
-            "\x1b[90m    Description: \x1b[0m\x1b[90mMissing LICENSE.\x1b[0m\n\n",
+            "    Description: \x1b[90mMissing LICENSE.\x1b[0m\n\n",
             "    - Repository"
         )
     );

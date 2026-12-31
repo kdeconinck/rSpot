@@ -407,10 +407,10 @@ fn format_colored_diagnostic_group(
     );
     let mut lines = vec![header, String::new()];
 
-    push_labeled_dim_lines(&mut lines, DESCRIPTION_LABEL, &findings[0].message, dim);
+    push_labeled_lines(&mut lines, DESCRIPTION_LABEL, &findings[0].message, dim);
 
     if let Some(why) = &findings[0].why {
-        push_labeled_dim_lines(&mut lines, WHY_LABEL, why, dim);
+        push_labeled_lines(&mut lines, WHY_LABEL, why, dim);
     }
 
     lines.push(String::new());
@@ -438,7 +438,7 @@ fn format_plain_location(diagnostic: &Diagnostic, sources: &SourceTable) -> Stri
     )
 }
 
-fn push_labeled_dim_lines(lines: &mut Vec<String>, label: &str, text: &str, dim: Style) {
+fn push_labeled_lines(lines: &mut Vec<String>, label: &str, text: &str, dim: Style) {
     let width = DESCRIPTION_LABEL.len().max(WHY_LABEL.len());
     let prefix = format!("    {label}{} ", " ".repeat(width - label.len()));
     let cont_pad = " ".repeat(prefix.len());
@@ -447,7 +447,7 @@ fn push_labeled_dim_lines(lines: &mut Vec<String>, label: &str, text: &str, dim:
         let content = dim.paint(line, true);
 
         if index == 0 {
-            lines.push(format!("{}{content}", dim.paint(&prefix, true)));
+            lines.push(format!("{prefix}{content}"));
         } else {
             lines.push(format!("{cont_pad}{content}"));
         }
@@ -467,6 +467,8 @@ fn push_colored_diagnostic_snippets(lines: &mut Vec<String>, findings: &[&Diagno
             copy.why = None;
 
             let snippet = format_snippet(&copy, sources.get(loc.source), true);
+
+            lines.push(String::new());
 
             for line in snippet.lines() {
                 if line.is_empty() {
