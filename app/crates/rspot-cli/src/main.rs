@@ -12,6 +12,8 @@ mod files;
 mod filter;
 mod format;
 mod machine_output;
+#[cfg(test)]
+mod output_tests;
 mod playground_bundle;
 mod snippet;
 
@@ -21,6 +23,7 @@ use std::process::ExitCode;
 use commands::{AnalyzeCommand, InspectCommand, ParseCommand, PlanCommand, TestCommand, TokenizeCommand};
 use rspot_ansi::AnsiMode;
 use rspot_cmd::{CommandIo, Router, parse_args};
+use rspot_output::IndentedWriter;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,16 +41,30 @@ fn main() -> ExitCode {
         color,
     };
 
+    run(&args, &mut io)
+}
+
+fn run(args: &[String], io: &mut CommandIo<'_>) -> ExitCode {
+    let color = io.color;
     let router = build_router();
     let machine_output = args.first().is_some_and(|command| command == "analyze")
-        && parse_args(&router.spec(), &args)
+        && parse_args(&router.spec(), args)
             .is_ok_and(|parsed| matches!(parsed.option("format"), Some("json" | "sarif" | "html" | "github")));
 
     if !machine_output {
         let _ = writeln!(io.stdout, "{}\n", banner::format_banner(rspot_core::version(), color));
     }
 
-    router.dispatch(&args, &mut io)
+    let indent = if color && !machine_output { 2 } else { 0 };
+    let mut stdout = IndentedWriter::new(io.stdout, indent);
+    let mut stderr = IndentedWriter::new(io.stderr, indent);
+    let mut io = CommandIo {
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        color,
+    };
+
+    router.dispatch(args, &mut io)
 }
 
 fn build_router() -> Router {

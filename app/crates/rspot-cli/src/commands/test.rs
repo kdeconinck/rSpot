@@ -136,7 +136,7 @@ fn build_result_table(results: &[TestResult], color: bool) -> Table {
         match &result.outcome {
             TestOutcome::Passed => {
                 let badge = if color {
-                    format!("  {}", pass_style.paint("✓", true))
+                    pass_style.paint("✓", true)
                 } else {
                     format!("{}:", pass_style.paint("[PASS]", false))
                 };
@@ -145,7 +145,7 @@ fn build_result_table(results: &[TestResult], color: bool) -> Table {
             }
             TestOutcome::Failed(reason) => {
                 if color {
-                    let badge = format!("  {}", fail_style.paint("×", true));
+                    let badge = fail_style.paint("×", true);
                     let detail = detail_style.paint(&format!("╰─ {reason}"), true);
 
                     table.row([badge, Style::new().bold().paint(&result.name, true), detail]);

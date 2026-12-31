@@ -259,14 +259,14 @@ fn format_grouped_by_file_groups_and_dims_descriptions() {
     assert_eq!(
         rendered,
         concat!(
-            "  \x1b[1mapp.rego\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
-            "    \x1b[90m1:1\x1b[0m  \x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m   \x1b[37mMissing check.\x1b[0m\n",
-            "                 \x1b[90mGuards every request.\x1b[0m\n\n",
-            "                 \x1b[90m1 |\x1b[0m input\n",
-            "                   | \x1b[1;31m^^^^^\x1b[0m\n\n",
-            "    \x1b[90m2:1\x1b[0m  \x1b[1;33m▲\x1b[0m \x1b[1mHINT\x1b[0m  \x1b[37mCheck style.\x1b[0m\n\n",
-            "                 \x1b[90m2 |\x1b[0m other\n",
-            "                   | \x1b[1;33m^^^^^\x1b[0m"
+            "\x1b[1mapp.rego\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
+            "  \x1b[90m1:1\x1b[0m  \x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m   \x1b[37mMissing check.\x1b[0m\n",
+            "               \x1b[90mGuards every request.\x1b[0m\n\n",
+            "               \x1b[90m1 |\x1b[0m input\n",
+            "                 | \x1b[1;31m^^^^^\x1b[0m\n\n",
+            "  \x1b[90m2:1\x1b[0m  \x1b[1;33m▲\x1b[0m \x1b[1mHINT\x1b[0m  \x1b[37mCheck style.\x1b[0m\n\n",
+            "               \x1b[90m2 |\x1b[0m other\n",
+            "                 | \x1b[1;33m^^^^^\x1b[0m"
         )
     );
 }
@@ -317,10 +317,10 @@ fn format_grouped_by_file_without_snippets_renders_compact_rows() {
     assert_eq!(
         rendered,
         concat!(
-            "  \x1b[1mapp.rego\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
-            "    \x1b[90m1:1\x1b[0m  \x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m   \x1b[37mMissing check.\x1b[0m\n",
-            "                 \x1b[90mGuards every request.\x1b[0m\n\n",
-            "    \x1b[90m2:1\x1b[0m  \x1b[1;33m▲\x1b[0m \x1b[1mHINT\x1b[0m  \x1b[37mCheck style.\x1b[0m"
+            "\x1b[1mapp.rego\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
+            "  \x1b[90m1:1\x1b[0m  \x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m   \x1b[37mMissing check.\x1b[0m\n",
+            "               \x1b[90mGuards every request.\x1b[0m\n\n",
+            "  \x1b[90m2:1\x1b[0m  \x1b[1;33m▲\x1b[0m \x1b[1mHINT\x1b[0m  \x1b[37mCheck style.\x1b[0m"
         )
     );
 }
@@ -354,8 +354,8 @@ fn format_grouped_by_file_repository_omits_location_gap() {
     assert_eq!(
         rendered,
         concat!(
-            "  \x1b[1mRepository\x1b[0m \x1b[90m(1)\x1b[0m\n\n",
-            "    \x1b[1;31m×\x1b[0m \x1b[1mNO_LICENSE\x1b[0m  \x1b[37mMissing LICENSE.\x1b[0m"
+            "\x1b[1mRepository\x1b[0m \x1b[90m(1)\x1b[0m\n\n",
+            "  \x1b[1;31m×\x1b[0m \x1b[1mNO_LICENSE\x1b[0m  \x1b[37mMissing LICENSE.\x1b[0m"
         )
     );
 }
@@ -463,11 +463,11 @@ fn format_grouped_by_diagnostic_color_indents_shared_details_and_files() {
     assert_eq!(
         rendered,
         concat!(
-            "  \x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
-            "    \x1b[37mMissing check.\x1b[0m\n",
-            "    \x1b[90mGuards every request.\x1b[0m\n\n",
-            "      \x1b[90ma.rego:1:1\x1b[0m\n",
-            "      \x1b[90mb.rego:1:1\x1b[0m"
+            "\x1b[1;31m×\x1b[0m \x1b[1mREQ\x1b[0m \x1b[90m(2)\x1b[0m\n\n",
+            "  \x1b[37mMissing check.\x1b[0m\n",
+            "  \x1b[90mGuards every request.\x1b[0m\n\n",
+            "    \x1b[90ma.rego:1:1\x1b[0m\n",
+            "    \x1b[90mb.rego:1:1\x1b[0m"
         )
     );
 }

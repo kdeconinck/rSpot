@@ -102,21 +102,21 @@ source App from "**/*.txt" {
     assert_eq!(
         output,
         concat!(
-            "  \x1b[1mPlan for rules.rspot\x1b[0m\n",
-            "  \x1b[90mPipeline: 1. Scan & extract\x1b[0m\n",
-            "  \x1b[90mDry run: shows what will run without scanning any files.\x1b[0m\n\n",
-            "  \x1b[1m1. Scan & extract\x1b[0m\n",
-            "  \x1b[90mSelects matching files, skips ignored syntax, extracts facts, ",
+            "\x1b[1mPlan for rules.rspot\x1b[0m\n",
+            "\x1b[90mPipeline: 1. Scan & extract\x1b[0m\n",
+            "\x1b[90mDry run: shows what will run without scanning any files.\x1b[0m\n\n",
+            "\x1b[1m1. Scan & extract\x1b[0m\n",
+            "\x1b[90mSelects matching files, skips ignored syntax, extracts facts, ",
             "and runs per-file rules.\x1b[0m\n\n",
-            "  \x1b[90m└── \x1b[0m\x1b[1;36mApp\x1b[0m  \x1b[90m(**/*.txt)\x1b[0m\n",
-            "  \x1b[90m    └── \x1b[0m\x1b[90mrules (checked per file)\x1b[0m\n",
-            "  \x1b[90m        ├── \x1b[0m\x1b[1;31m×\x1b[0m \x1b[1mE_RULE\x1b[0m  ",
+            "\x1b[90m└── \x1b[0m\x1b[1;36mApp\x1b[0m  \x1b[90m(**/*.txt)\x1b[0m\n",
+            "\x1b[90m    └── \x1b[0m\x1b[90mrules (checked per file)\x1b[0m\n",
+            "\x1b[90m        ├── \x1b[0m\x1b[1;31m×\x1b[0m \x1b[1mE_RULE\x1b[0m  ",
             "\x1b[90mflags matching code pattern\x1b[0m\n",
-            "  \x1b[90m        │   └── \x1b[0m\x1b[90mwhy: Keep clean.\x1b[0m\n",
-            "  \x1b[90m        │\x1b[0m\n",
-            "  \x1b[90m        ├── \x1b[0m\x1b[1;33m▲\x1b[0m \x1b[1mW_RULE\x1b[0m  ",
+            "\x1b[90m        │   └── \x1b[0m\x1b[90mwhy: Keep clean.\x1b[0m\n",
+            "\x1b[90m        │\x1b[0m\n",
+            "\x1b[90m        ├── \x1b[0m\x1b[1;33m▲\x1b[0m \x1b[1mW_RULE\x1b[0m  ",
             "\x1b[90mflags matching code pattern\x1b[0m\n",
-            "  \x1b[90m        └── \x1b[0m\x1b[36mℹ\x1b[0m \x1b[1mI_RULE\x1b[0m  ",
+            "\x1b[90m        └── \x1b[0m\x1b[36mℹ\x1b[0m \x1b[1mI_RULE\x1b[0m  ",
             "\x1b[90mflags matching code pattern\x1b[0m\n\n",
             "\x1b[90m────────────────────────────────────────────────────────────\x1b[0m\n",
             "\x1b[1;32m✓\x1b[0m \x1b[1;32mSummary\x1b[0m  ",
@@ -168,7 +168,7 @@ error NEED_ITEM require any App.Item message "missing"
 }
 
 #[test]
-fn render_tree_with_color_indents_and_dims_connectors() {
+fn render_tree_with_color_dims_connectors() {
     // Arrange.
     let root = TreeNode::new("Header")
         .child(TreeNode::new("first").child(TreeNode::new("nested")))
@@ -181,11 +181,11 @@ fn render_tree_with_color_indents_and_dims_connectors() {
     assert_eq!(
         rendered,
         concat!(
-            "  Header\n",
-            "  \x1b[90m├── \x1b[0mfirst\n",
-            "  \x1b[90m│   └── \x1b[0mnested\n",
-            "  \x1b[90m│\x1b[0m\n",
-            "  \x1b[90m└── \x1b[0mlast"
+            "Header\n",
+            "\x1b[90m├── \x1b[0mfirst\n",
+            "\x1b[90m│   └── \x1b[0mnested\n",
+            "\x1b[90m│\x1b[0m\n",
+            "\x1b[90m└── \x1b[0mlast"
         )
     );
 }

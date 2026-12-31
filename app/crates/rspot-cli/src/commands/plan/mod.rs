@@ -147,10 +147,9 @@ fn render_header(def_name: &str, flags: &PipelinePhases, ctx: &RenderCtx<'_>, io
     let title = bold.paint(&format!("Plan for {def_name}"), ctx.color);
     let pipeline = format!("Pipeline: {}", phases.join(if ctx.color { "  →  " } else { "  ->  " }));
     let intro = "Dry run: shows what will run without scanning any files.";
-    let pad = if ctx.color { "  " } else { "" };
-    let _ = writeln!(io.stdout, "{pad}{title}");
-    let _ = writeln!(io.stdout, "{pad}{}", dim.paint(&pipeline, ctx.color));
-    let _ = writeln!(io.stdout, "{pad}{}\n", dim.paint(intro, ctx.color));
+    let _ = writeln!(io.stdout, "{title}");
+    let _ = writeln!(io.stdout, "{}", dim.paint(&pipeline, ctx.color));
+    let _ = writeln!(io.stdout, "{}\n", dim.paint(intro, ctx.color));
 }
 
 fn render_imports(imports: &[ImportRecord], color: bool, io: &mut CommandIo<'_>) {
@@ -456,11 +455,10 @@ fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut Comma
 fn render_section(root: &TreeNode, subtitle: &str, color: bool, io: &mut CommandIo<'_>) {
     let rendered = render_tree(root, color);
     let dim = Style::new().fg(Color::BrightBlack);
-    let pad = if color { "  " } else { "" };
     let mut lines = rendered.splitn(2, '\n');
     let heading = lines.next().unwrap_or_default();
     let _ = writeln!(io.stdout, "{heading}");
-    let _ = writeln!(io.stdout, "{pad}{}", dim.paint(subtitle, color));
+    let _ = writeln!(io.stdout, "{}", dim.paint(subtitle, color));
 
     if let Some(body) = lines.next() {
         let _ = writeln!(io.stdout, "\n{body}\n");
@@ -484,13 +482,13 @@ fn render_tree(root: &TreeNode, color: bool) -> String {
         .enumerate()
         .map(|(idx, line)| {
             if idx == 0 {
-                return format!("  {line}");
+                return line.to_string();
             }
 
             let split = tree_prefix_len(line);
             let (prefix, rest) = line.split_at(split);
 
-            format!("  {}{rest}", dim.paint(prefix, true))
+            format!("{}{rest}", dim.paint(prefix, true))
         })
         .collect::<Vec<_>>()
         .join("\n")

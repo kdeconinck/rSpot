@@ -177,7 +177,7 @@ fn format_file_group(path: &str, findings: &[&Diagnostic], env: &RenderEnv<'_>) 
     );
 
     if color {
-        return format_colored_file_group(format!("  {header}"), findings, env, detail_style);
+        return format_colored_file_group(header, findings, env, detail_style);
     }
 
     let mut table = Table::new().column_gap(1);
@@ -210,7 +210,7 @@ fn format_colored_file_group(header: String, findings: &[&Diagnostic], env: &Ren
         .max()
         .unwrap_or(0);
     let loc_gap = if loc_width > 0 { loc_width + 2 } else { 0 };
-    let msg_pad = " ".repeat(4 + loc_gap + 2 + rule_width + 2);
+    let msg_pad = " ".repeat(2 + loc_gap + 2 + rule_width + 2);
     let mut entries = Vec::with_capacity(findings.len());
 
     for (diagnostic, loc_text) in findings.iter().zip(&loc_texts) {
@@ -258,7 +258,7 @@ fn format_colored_file_entry(
         String::new()
     };
     let styled_msg = format_indented_message(&diagnostic.message, layout.msg_pad);
-    let mut block = format!("    {loc_prefix}{badge} {rule_cell}  {styled_msg}");
+    let mut block = format!("  {loc_prefix}{badge} {rule_cell}  {styled_msg}");
 
     if let Some(why) = &diagnostic.why {
         block.push('\n');
@@ -375,7 +375,7 @@ fn format_diagnostic_group(
     );
 
     if color {
-        return format_colored_diagnostic_group(format!("  {header}"), findings, sources, options, detail_style);
+        return format_colored_diagnostic_group(header, findings, sources, options, detail_style);
     }
 
     let mut table = Table::new().column_gap(1);
@@ -405,11 +405,11 @@ fn format_colored_diagnostic_group(
     let mut blocks = vec![header];
 
     if shared {
-        let mut desc = format!("    {}", Style::new().fg(Color::White).paint(first_msg, true));
+        let mut desc = format!("  {}", Style::new().fg(Color::White).paint(first_msg, true));
 
         if let Some(why) = first_why {
             desc.push('\n');
-            desc.push_str(&format!("    {}", dim.paint(why, true)));
+            desc.push_str(&format!("  {}", dim.paint(why, true)));
         }
 
         blocks.push(desc);
@@ -429,9 +429,9 @@ fn format_colored_diagnostic_group(
         );
         let styled_loc = dim.paint(&loc_text, true);
         let mut row = if shared {
-            format!("      {styled_loc}")
+            format!("    {styled_loc}")
         } else {
-            format!("      {styled_loc}  {}  {}", dim.paint("·", true), diagnostic.message)
+            format!("    {styled_loc}  {}  {}", dim.paint("·", true), diagnostic.message)
         };
 
         if options.show_snippets
@@ -445,7 +445,7 @@ fn format_colored_diagnostic_group(
 
             let snippet = format_snippet(&copy, sources.get(loc.source), true);
 
-            row.push_str(&format!("\n\n{}\n", indent_lines(&snippet, "        ")));
+            row.push_str(&format!("\n\n{}\n", indent_lines(&snippet, "      ")));
         }
 
         list.push(row);

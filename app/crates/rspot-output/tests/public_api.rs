@@ -396,3 +396,115 @@ fn tree_node_render_called_twice_returns_identical_output() {
     // Assert.
     assert_eq!(first, second);
 }
+
+#[test]
+fn write_multiline_output_indents_nonempty_lines() {
+    // Arrange.
+    use std::io::Write;
+    let mut output = Vec::new();
+    let mut writer = rspot_output::IndentedWriter::new(&mut output, 2);
+
+    // Act.
+    writer.write_all(b"heading\n\n  child\nfooter\n").unwrap();
+
+    // Assert.
+    assert_eq!(output, b"  heading\n\n    child\n  footer\n");
+}
+
+#[test]
+fn write_fragmented_output_indents_each_line_once() {
+    // Arrange.
+    use std::io::Write;
+    let mut output = Vec::new();
+    let mut writer = rspot_output::IndentedWriter::new(&mut output, 2);
+
+    // Act.
+    for fragment in ["\x1b[", "1m", "Title", "\x1b[0m", "\n", "next"] {
+        writer.write_all(fragment.as_bytes()).unwrap();
+    }
+
+    // Assert.
+    assert_eq!(output, b"  \x1b[1mTitle\x1b[0m\n  next");
+}
+
+#[test]
+fn write_empty_buffer_does_not_add_indentation() {
+    // Arrange.
+    use std::io::Write;
+    let mut output = Vec::new();
+    let mut writer = rspot_output::IndentedWriter::new(&mut output, 2);
+
+    // Act.
+    writer.write_all(b"").unwrap();
+
+    // Assert.
+    assert!(output.is_empty());
+}
+
+#[test]
+fn write_zero_indent_preserves_bytes() {
+    // Arrange.
+    use std::io::Write;
+    let mut output = Vec::new();
+    let mut writer = rspot_output::IndentedWriter::new(&mut output, 0);
+
+    // Act.
+    writer.write_all("└── item\n\n  detail".as_bytes()).unwrap();
+
+    // Assert.
+    assert_eq!(output, "└── item\n\n  detail".as_bytes());
+}
+
+#[test]
+fn write_short_inner_writes_preserves_indentation() {
+    // Arrange.
+    use std::io::{self, Write};
+    struct ShortWriter(Vec<u8>);
+
+    impl Write for ShortWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let end = buf.len().min(1);
+            self.0.extend_from_slice(&buf[..end]);
+            Ok(end)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut output = ShortWriter(Vec::new());
+    let mut writer = rspot_output::IndentedWriter::new(&mut output, 2);
+
+    // Act.
+    writer.write_all(b"one\ntwo\n").unwrap();
+
+    // Assert.
+    assert_eq!(output.0, b"  one\n  two\n");
+}
+
+#[test]
+fn flush_inner_error_is_returned() {
+    // Arrange.
+    use std::io::{self, Write};
+    struct FailingFlush;
+
+    impl Write for FailingFlush {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    let mut output = FailingFlush;
+    let mut writer = rspot_output::IndentedWriter::new(&mut output, 2);
+
+    // Act.
+    let error = writer.flush().unwrap_err();
+
+    // Assert.
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+}
