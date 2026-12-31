@@ -192,47 +192,105 @@ fn format_file_group(path: &str, findings: &[&Diagnostic], env: &RenderEnv<'_>) 
 }
 
 fn format_colored_file_group(header: String, findings: &[&Diagnostic], env: &RenderEnv<'_>, dim: Style) -> String {
+    let loc_texts: Vec<String> = findings
+        .iter()
+        .map(|d| {
+            d.location.map_or_else(String::new, |loc| {
+                let pos = env.sources.get(loc.source).position(loc.span.start);
+
+                format!("{}:{}", pos.line, pos.column)
+            })
+        })
+        .collect();
+    let loc_width = loc_texts.iter().map(String::len).max().unwrap_or(0);
+    let rule_width = findings
+        .iter()
+        .map(|d| env.interner.resolve(d.rule_id).len())
+        .max()
+        .unwrap_or(0);
+    let loc_gap = if loc_width > 0 { loc_width + 2 } else { 0 };
+    let msg_pad = " ".repeat(4 + loc_gap + 2 + rule_width + 2);
     let mut entries = Vec::with_capacity(findings.len());
 
-    for diagnostic in findings {
-        let badge = severity_style(diagnostic.severity).paint(severity_symbol(diagnostic.severity), true);
-        let rule = Style::new().bold().paint(env.interner.resolve(diagnostic.rule_id), true);
-        let mut block = match diagnostic.location {
-            Some(loc) => {
-                let pos = env.sources.get(loc.source).position(loc.span.start);
-                let location = dim.paint(&format!("{}:{}", pos.line, pos.column), true);
-
-                format!("    {badge} {rule}  {location}")
-            }
-            None => format!("    {badge} {rule}"),
-        };
-
-        block.push_str("\n\n");
-        block.push_str(&format!(
-            "      {}",
-            Style::new().fg(Color::White).paint(&diagnostic.message, true)
+    for (diagnostic, loc_text) in findings.iter().zip(&loc_texts) {
+        entries.push(format_colored_file_entry(
+            diagnostic,
+            loc_text,
+            FileEntryLayout {
+                loc_width,
+                rule_width,
+                msg_pad: &msg_pad,
+            },
+            env,
+            dim,
         ));
-
-        if let Some(why) = &diagnostic.why {
-            block.push('\n');
-            block.push_str(&format!("      {}", dim.paint(why, true)));
-        }
-
-        if env.options.show_snippets
-            && let Some(loc) = diagnostic.location
-        {
-            let mut copy = (*diagnostic).clone();
-            copy.why = None;
-
-            let snippet = format_snippet(&copy, env.sources.get(loc.source), true);
-
-            block.push_str(&format!("\n\n{}", indent_lines(&snippet, "        ")));
-        }
-
-        entries.push(block);
     }
 
     format!("{header}\n\n{}", entries.join("\n\n"))
+}
+
+struct FileEntryLayout<'a> {
+    loc_width: usize,
+    rule_width: usize,
+    msg_pad: &'a str,
+}
+
+fn format_colored_file_entry(
+    diagnostic: &Diagnostic,
+    loc_text: &str,
+    layout: FileEntryLayout<'_>,
+    env: &RenderEnv<'_>,
+    dim: Style,
+) -> String {
+    let badge = severity_style(diagnostic.severity).paint(severity_symbol(diagnostic.severity), true);
+    let raw_rule = env.interner.resolve(diagnostic.rule_id);
+    let rule_cell = format!(
+        "{}{}",
+        Style::new().bold().paint(raw_rule, true),
+        " ".repeat(layout.rule_width.saturating_sub(raw_rule.len()))
+    );
+    let loc_prefix = if layout.loc_width > 0 {
+        let padded = format!("{loc_text:<width$}", width = layout.loc_width);
+
+        format!("{}  ", dim.paint(&padded, true))
+    } else {
+        String::new()
+    };
+    let styled_msg = format_indented_message(&diagnostic.message, layout.msg_pad);
+    let mut block = format!("    {loc_prefix}{badge} {rule_cell}  {styled_msg}");
+
+    if let Some(why) = &diagnostic.why {
+        block.push('\n');
+        block.push_str(&format!("{}{}", layout.msg_pad, dim.paint(why, true)));
+    }
+
+    if env.options.show_snippets
+        && let Some(loc) = diagnostic.location
+    {
+        let mut copy = (*diagnostic).clone();
+        copy.why = None;
+
+        let snippet = format_snippet(&copy, env.sources.get(loc.source), true);
+
+        block.push_str(&format!("\n\n{}", indent_lines(&snippet, layout.msg_pad)));
+    }
+
+    block
+}
+
+fn format_indented_message(message: &str, pad: &str) -> String {
+    let msg_style = Style::new().fg(Color::White);
+
+    message
+        .split('\n')
+        .enumerate()
+        .map(|(idx, line)| {
+            let styled = msg_style.paint(line, true);
+
+            if idx == 0 { styled } else { format!("{pad}{styled}") }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn format_file_row(diagnostic: &Diagnostic, env: &RenderEnv<'_>, detail_style: Style) -> [String; 5] {
