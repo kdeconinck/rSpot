@@ -1,4 +1,4 @@
-::: hero eyebrow="v1.8.0 · Declarative Static Analysis Engine"
+::: hero eyebrow="v1.9.0 · Declarative Static Analysis Engine"
 # Your codebase. Your conventions.
 
 Write readable `.rspot` policies for C#, JSON, Python, Rego, Terraform, or your own internal DSL. Inspect what the
@@ -86,7 +86,7 @@ guess — a dedicated CLI command and playground tab expose each stage verbatim.
 Instead of memorizing disconnected syntax tables, walk through one cohesive engineering story from start to finish.
 **Acme Cloud** operates *OrderFlow* — a polyglot platform with C# services, JSON configs, a custom `.flow` DSL,
 OPA Rego policies, Terraform permissions, and Python scripts. Over eleven hands-on chapters, you will build
-**ShipGuard**, a production-grade policy suite that exercises **every single feature** of rSpot v1.8.0 —
+**ShipGuard**, a production-grade policy suite that exercises **every single feature** of rSpot v1.9.0 —
 including a 3-part ordering & indentation auto-fix capstone.
 :::
 

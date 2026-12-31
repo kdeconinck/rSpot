@@ -4,7 +4,7 @@ In this eleven-part tutorial, you will build **ShipGuard** — a real, working r
 polyglot monorepo, *OrderFlow*. Every chapter walks you through the exact files to create, the code to add, what
 each step does, and the exact findings you should see.
 
-By the end of Part 8, you will have built the complete `ShipGuard` suite using **100% of rSpot v1.8.0** — ending
+By the end of Part 8, you will have built the complete `ShipGuard` suite using **100% of rSpot v1.9.0** — ending
 with **30 active findings**, **1 suppressed finding**, and **5 passing inline tests**. Parts 9–11 then add a
 three-chapter ordering, grouping, and indentation auto-fix capstone (**6 rules**, **8 passing fix tests**).
 

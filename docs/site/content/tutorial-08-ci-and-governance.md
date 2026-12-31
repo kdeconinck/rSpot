@@ -181,10 +181,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Test ShipGuard rules
-        run: docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.8.0 test rules.rspot
+        run: docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.9.0 test rules.rspot
       - name: Analyze repository
         run: >-
-          docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.8.0
+          docker run --rm -v "$PWD:/work:ro" ghcr.io/kdeconinck/rspot:v1.9.0
           analyze rules.rspot . --format github --baseline .rspot/baseline.json --no-cache
 ```
 
@@ -220,7 +220,7 @@ See the [WebAssembly API reference](browser-api.md) for all eight methods (`toke
 
 ## 100% ShipGuard feature checklist
 
-| rSpot v1.8.0 feature area | Built in |
+| rSpot v1.9.0 feature area | Built in |
 | --- | --- |
 | `import`, `files`, `excluding`, `source`, `define`, `plan` | [Part 1](tutorial-01-foundation.md) |
 | `preset`, `ignore`, `doc_comment`, 8 built-ins, `token`, `tokenize` | [Part 2](tutorial-02-lexical-surface.md) |
@@ -240,7 +240,7 @@ See the [WebAssembly API reference](browser-api.md) for all eight methods (`toke
 
 ::: checkpoint Part 8 complete — continue to Parts 9–11!
 You built the entire core **ShipGuard** suite from `Starting point` to **30 active findings**, **1 suppressed
-finding**, and **5 passing inline tests** — covering **100% of rSpot v1.8.0**. Ready for a deeper multi-pass
+finding**, and **5 passing inline tests** — covering **100% of rSpot v1.9.0**. Ready for a deeper multi-pass
 auto-fix challenge? Continue to **[Part 9: Detecting Order & Group Violations](tutorial-09-ordering-detection.md)**
 to build a full `using` ordering, grouping, and indentation suite using `fix before`, `fix after`,
 `line_indent(...)`, `next_indent(...)`, and `.indent(...)`.

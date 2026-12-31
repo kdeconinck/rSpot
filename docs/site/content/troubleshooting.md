@@ -80,7 +80,7 @@ expectation per test block (`expect RULE at N` fails if a second diagnostic fire
 
 ## Accurate current boundaries
 
-::: note What rSpot v1.8.0 does — and does not — include
+::: note What rSpot v1.9.0 does — and does not — include
 rSpot **does** support safe `--fix` edits, inline `spot:ignore` suppressions, rule `tags` with
 `--select`/`--ignore`/`--severity`, content-fingerprinted baselines, `transitive` reachability with `max depth`,
 `union`, `resolve()`, `sum()`, `doc_comment`, `has_comment()`, shared top-level `pattern` declarations, and
