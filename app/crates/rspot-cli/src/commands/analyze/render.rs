@@ -12,6 +12,7 @@ use rspot_core::{Diagnostic, Interner, Severity, SourceTable, SuppressedDiagnost
 use rspot_output::Table;
 
 use super::GroupBy;
+use crate::commands::style::{format_severity_count, format_summary_footer, severity_style, severity_symbol};
 use crate::snippet::format_snippet;
 
 #[derive(Clone, Copy)]
@@ -554,9 +555,9 @@ pub(super) fn format_summary(
     elapsed: Duration,
     color: bool,
 ) -> String {
-    let errors = format_count(counts.errors, "error(s)", Severity::Error, color);
-    let warnings = format_count(counts.warnings, "warning(s)", Severity::Warn, color);
-    let info = format_count(counts.info, "info", Severity::Info, color);
+    let errors = format_severity_count(counts.errors, "error(s)", Severity::Error, color);
+    let warnings = format_severity_count(counts.warnings, "warning(s)", Severity::Warn, color);
+    let info = format_severity_count(counts.info, "info", Severity::Info, color);
     let mut parts = Vec::new();
 
     if notes.suppressed > 0 {
@@ -580,8 +581,6 @@ pub(super) fn format_summary(
 
     if color {
         let dim = Style::new().fg(Color::BrightBlack);
-        let rule = dim.paint("────────────────────────────────────────────────────────────", true);
-        let dot = dim.paint("·", true);
         let title = if counts.errors > 0 {
             format!(
                 "{} {}",
@@ -601,42 +600,16 @@ pub(super) fn format_summary(
                 Style::new().bold().fg(Color::Green).paint("All clear", true)
             )
         };
-        let files = format!("{file_count} file(s)");
-        let time = dim.paint(&format!("{:.3}s", elapsed.as_secs_f64()), true);
-        let extras = if parts.is_empty() {
-            String::new()
-        } else {
-            format!(" {dot} {}", dim.paint(&parts.join(", "), true))
-        };
+        let mut items = vec![errors, warnings, info, format!("{file_count} file(s)")];
 
-        format!("{rule}\n{title}  {errors} {dot} {warnings} {dot} {info} {dot} {files}{extras} {dot} {time}")
+        if !parts.is_empty() {
+            items.push(dim.paint(&parts.join(", "), true));
+        }
+
+        items.push(dim.paint(&format!("{:.3}s", elapsed.as_secs_f64()), true));
+
+        format_summary_footer(&title, &items)
     } else {
         summary
-    }
-}
-
-fn severity_symbol(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Error => "×",
-        Severity::Warn => "▲",
-        Severity::Info => "ℹ",
-    }
-}
-
-fn format_count(count: usize, label: &str, severity: Severity, color: bool) -> String {
-    let text = format!("{count} {label}");
-
-    if count > 0 {
-        severity_style(severity).paint(&text, color)
-    } else {
-        Style::new().fg(Color::BrightBlack).paint(&text, color)
-    }
-}
-
-fn severity_style(severity: Severity) -> Style {
-    match severity {
-        Severity::Error => Style::new().bold().fg(Color::Red),
-        Severity::Warn => Style::new().bold().fg(Color::Yellow),
-        Severity::Info => Style::new().fg(Color::Cyan),
     }
 }

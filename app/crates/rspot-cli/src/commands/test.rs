@@ -12,6 +12,7 @@ use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{CrossSourceRules, TestOutcome, TestResult, run_multi_tests_with_rules, run_tests_on_plans};
 use rspot_output::Table;
 
+use crate::commands::style::format_summary_footer;
 use crate::definition::load_definition;
 
 /// Runs inline `test` blocks declared in a `.rspot` definition file.
@@ -98,8 +99,6 @@ fn render_results(results: &[TestResult], counts: &TestCounts, elapsed: Duration
 
     if io.color {
         let dim = Style::new().fg(Color::BrightBlack);
-        let rule = dim.paint("────────────────────────────────────────────────────────────", true);
-        let dot = dim.paint("·", true);
         let title = if counts.failed > 0 {
             format!(
                 "{} {}",
@@ -121,7 +120,7 @@ fn render_results(results: &[TestResult], counts: &TestCounts, elapsed: Duration
         };
         let time = dim.paint(&format!("{:.3}s", elapsed.as_secs_f64()), true);
 
-        let _ = writeln!(io.stdout, "{rule}\n{title}  {passed} {dot} {failed} {dot} {time}");
+        let _ = writeln!(io.stdout, "{}", format_summary_footer(&title, &[passed, failed, time]));
     } else {
         let _ = writeln!(io.stdout, "{summary}");
     }

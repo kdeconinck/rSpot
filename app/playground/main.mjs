@@ -13,6 +13,7 @@ import { wireLayout } from "./layout.mjs";
 import { resetOpenTabs, showEditor } from "./tabs.mjs";
 import { createOverview } from "./overview.mjs";
 import { applyAllFixes, applySingleFix } from "./fix.mjs";
+import { collectRuleTags } from "./plan.mjs";
 
 function initialExampleState() {
   try {
@@ -57,12 +58,14 @@ function status(message, error = false) {
 
 function renderCurrent() {
   if (!lastResponse) return;
+  const planResponse = overview.get("plan")?.response;
+  const ruleTags = operation === "analyze" && planResponse?.ok ? collectRuleTags(planResponse.result) : null;
   renderResponse(get("output"), operation, lastResponse, {
     definition: app.workspace.definition, definitions: definitionFiles(app.workspace),
     files: app.workspace.files, file: app.workspace.files[app.selected],
     severity: get("severity").value, query: get("search").value.trim(), mode: representation,
     showIgnored: get("show-ignored").checked, showSuppressed: get("show-suppressed").checked,
-    suppressed: lastSuppressed, navigate, applyFix: applyDiagnosticFix,
+    suppressed: lastSuppressed, ruleTags, navigate, applyFix: applyDiagnosticFix,
   });
 }
 
@@ -80,7 +83,8 @@ function resultSummary(response) {
   if (operation === "plan") {
     const facts = items.sources.reduce((sum, item) => sum + (item.facts?.length ?? 0), 0);
     const rules = items.sources.reduce((sum, item) => sum + (item.rules?.length ?? 0), 0)
-      + (items.uniqueRules?.length ?? 0) + items.joins.length + items.groups.length + (items.queries?.length ?? 0);
+      + (items.uniqueRules?.length ?? 0) + items.joins.length + items.groups.length
+      + (items.queries?.length ?? 0) + (items.requireAny?.length ?? 0);
     const parts = [`${items.sources.length} source${items.sources.length === 1 ? "" : "s"}`];
     if (facts) parts.push(`${facts} fact${facts === 1 ? "" : "s"}`);
     if (items.crossPlan.length) parts.push(`${items.crossPlan.length} derive/compute`);
@@ -183,6 +187,10 @@ async function run() {
     if (operation === "analyze" && response.ok) {
       const sup = await runOperation(engine, "suppressed", app.workspace, app.selected);
       lastSuppressed = sup.ok ? sup.result : [];
+      if (!overview.get("plan")) {
+        const planResponse = await runOperation(engine, "plan", app.workspace, app.selected);
+        if (current === revision) overview.capture("plan", planResponse);
+      }
     }
     if (current !== revision) return;
     present(response, performance.now() - started);

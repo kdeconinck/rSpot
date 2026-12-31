@@ -250,9 +250,16 @@ kbd { font: var(--font-small) var(--code-font); padding: 4px 6px; border: 1px so
 .severity-info { color: var(--blue); background: #2874ce0a; border-color: #2874ce2c; }
 .diagnostic-body { min-width: 0; }
 .diagnostic-message { font-size: 12px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }
-.diagnostic-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 7px; }
-.rule-id { font: var(--font-small) var(--code-font); border-radius: 3px; color: var(--muted);
-  background: var(--soft); padding: 2px 5px; max-width: 100%; overflow-wrap: anywhere; }
+.diagnostic-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; }
+.diagnostic-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; }
+.diagnostic-field-label { font: var(--font-small) var(--code-font); color: var(--faint); flex-shrink: 0; }
+.rule-id { font: var(--font-small) var(--code-font); color: var(--text);
+  max-width: 100%; overflow-wrap: anywhere; }
+.diagnostic-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 8px; }
+.diagnostic-tags-label { font: var(--font-small) var(--code-font); color: var(--faint); }
+.diagnostic-tag { font: var(--font-small) var(--code-font); color: var(--muted);
+  background: var(--soft); border: 1px solid var(--border); border-radius: 999px;
+  padding: 1px 7px; white-space: nowrap; }
 .fix-pill, .fix-action { font: var(--font-small) var(--code-font); color: var(--positive);
   border: 1px solid #48a38855; background: #48a38810; border-radius: 999px;
   padding: 1px 8px; white-space: nowrap; margin-left: auto; }
@@ -261,8 +268,8 @@ kbd { font: var(--font-small) var(--code-font); padding: 4px 6px; border: 1px so
 .diagnostic-location { display: inline-block; max-width: 100%; font: var(--font-small) var(--code-font);
   color: var(--blue); padding: 0; text-align: left; overflow-wrap: anywhere; }
 .diagnostic-location:hover { color: var(--accent); text-decoration: underline; background: transparent; }
-.diagnostic-why { font-size: var(--font-small); color: var(--muted); line-height: 1.7;
-  margin-top: 8px; overflow-wrap: anywhere; }
+.diagnostic-why { font-size: var(--font-small); color: var(--muted); line-height: 1.6;
+  margin-top: 5px; overflow-wrap: anywhere; }
 .code-preview { display: block; font: var(--font-small)/1.7 var(--code-font); color: var(--code);
   background: var(--canvas); }
 .code-preview { border: 1px solid var(--border); border-radius: 4px; padding: 7px 9px; margin-top: 9px; }

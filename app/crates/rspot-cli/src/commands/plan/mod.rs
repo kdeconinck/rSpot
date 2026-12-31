@@ -4,6 +4,8 @@
 // =====================================================================================================================
 //! Handler for the `rspot plan <def>` subcommand.
 mod format;
+#[cfg(test)]
+mod tests;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -13,6 +15,7 @@ use rspot_cmd::{ArgSpec, Command, CommandIo, CommandSpec, FlagSpec, ParsedArgs};
 use rspot_core::{CrossEvalStep, Severity, format_define, format_file_set, format_pattern_decl};
 use rspot_output::TreeNode;
 
+use crate::commands::style::{format_severity_count, format_summary_footer};
 use crate::definition::{CompiledSuite, ImportRecord, load_definition};
 use format::{
     attach_expansions, build_fact_rule_node, build_forbid_node, build_group_node, build_join_node, build_query_node,
@@ -115,7 +118,7 @@ fn render_full_plan(
         render_cross_rules_phase(step, &ctx, io);
     }
 
-    render_summary(&loaded.suite, io);
+    render_summary(&loaded.suite, opts.color, io);
 }
 
 pub(super) struct RenderCtx<'a> {
@@ -141,12 +144,13 @@ fn render_header(def_name: &str, flags: &PipelinePhases, ctx: &RenderCtx<'_>, io
         });
     }
 
-    let _ = writeln!(io.stdout, "{}", bold.paint(&format!("Plan for {def_name}"), ctx.color));
-    let _ = writeln!(
-        io.stdout,
-        "{}\n",
-        dim.paint(&format!("Pipeline: {}", phases.join("  ->  ")), ctx.color)
-    );
+    let title = bold.paint(&format!("Plan for {def_name}"), ctx.color);
+    let pipeline = format!("Pipeline: {}", phases.join(if ctx.color { "  →  " } else { "  ->  " }));
+    let intro = "Dry run: shows what will run without scanning any files.";
+    let pad = if ctx.color { "  " } else { "" };
+    let _ = writeln!(io.stdout, "{pad}{title}");
+    let _ = writeln!(io.stdout, "{pad}{}", dim.paint(&pipeline, ctx.color));
+    let _ = writeln!(io.stdout, "{pad}{}\n", dim.paint(intro, ctx.color));
 }
 
 fn render_imports(imports: &[ImportRecord], color: bool, io: &mut CommandIo<'_>) {
@@ -164,7 +168,12 @@ fn render_imports(imports: &[ImportRecord], color: bool, io: &mut CommandIo<'_>)
         root = root.child(node);
     }
 
-    let _ = writeln!(io.stdout, "{}\n", root.render());
+    render_section(
+        &root,
+        "Loaded dependency-first so imported definitions are available to dependents.",
+        color,
+        io,
+    );
 }
 
 fn render_definitions(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) {
@@ -175,7 +184,12 @@ fn render_definitions(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>
         root = root.child(TreeNode::new(format_define(def)));
     }
 
-    let _ = writeln!(io.stdout, "{}\n", root.render());
+    render_section(
+        &root,
+        "Reusable named expressions expanded inline before rules are evaluated.",
+        color,
+        io,
+    );
 }
 
 fn render_file_sets(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) {
@@ -186,7 +200,12 @@ fn render_file_sets(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) 
         root = root.child(TreeNode::new(format_file_set(file_set)));
     }
 
-    let _ = writeln!(io.stdout, "{}\n", root.render());
+    render_section(
+        &root,
+        "Named glob patterns reused by sources to select and exclude files.",
+        color,
+        io,
+    );
 }
 
 fn render_patterns(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) {
@@ -197,7 +216,12 @@ fn render_patterns(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) {
         root = root.child(TreeNode::new(format_pattern_decl(decl)));
     }
 
-    let _ = writeln!(io.stdout, "{}\n", root.render());
+    render_section(
+        &root,
+        "Reusable token patterns shared across sources and imported files.",
+        color,
+        io,
+    );
 }
 
 fn render_extract_phase(ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
@@ -207,30 +231,41 @@ fn render_extract_phase(ctx: &RenderCtx<'_>, io: &mut CommandIo<'_>) {
         root = root.child(build_extract_plan_node(plan, ctx));
     }
 
-    let _ = writeln!(io.stdout, "{}\n", root.render());
+    render_section(
+        &root,
+        "Selects matching files, skips ignored syntax, extracts facts, and runs per-file rules.",
+        ctx.color,
+        io,
+    );
 }
 
 fn build_extract_plan_node(plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'_>) -> TreeNode {
-    let cyan = Style::new().fg(Color::Cyan);
-    let dim = Style::new().fg(Color::BrightBlack);
     let name = ctx.suite.interner.resolve(plan.name);
-    let label = format!("{}  ({})", cyan.paint(name, ctx.color), plan.includes.join(", "));
+    let dim = Style::new().fg(Color::BrightBlack);
+    let label = if ctx.color {
+        let source_style = Style::new().fg(Color::Cyan).bold();
+        let globs = format!("({})", plan.includes.join(", "));
+
+        format!("{}  {}", source_style.paint(name, true), dim.paint(&globs, true))
+    } else {
+        format!("{name}  ({})", plan.includes.join(", "))
+    };
     let mut node = TreeNode::new(label);
 
     if let Some(file_set) = &plan.file_set {
-        node = node.child(TreeNode::new(format!("from file set: {file_set}")));
+        node = node.child(meta_node("from file set", file_set, ctx.color));
     }
 
     if !plan.excludes.is_empty() {
-        node = node.child(TreeNode::new(format!("excluding: {}", plan.excludes.join(", "))));
+        node = node.child(meta_node("excluding", &plan.excludes.join(", "), ctx.color));
     }
 
     if !plan.presets.is_empty() {
-        node = node.child(TreeNode::new(format!("presets: {}", plan.presets.join(", "))));
+        node = node.child(meta_node("presets", &plan.presets.join(", "), ctx.color));
     }
 
     if let Some(ignored) = format_ignored(plan) {
-        node = node.child(TreeNode::new(format!("ignore: {ignored}")));
+        node = node.child(meta_node("ignores", &ignored, ctx.color));
     }
 
     if let Some(facts_node) = build_facts_node(name, plan, ctx) {
@@ -254,12 +289,21 @@ fn build_extract_plan_node(plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'_>) -
     node
 }
 
+fn meta_node(label: &str, value: &str, color: bool) -> TreeNode {
+    let key = Style::new().fg(Color::BrightBlack).paint(&format!("{label}:"), color);
+
+    TreeNode::new(format!("{key} {value}"))
+}
+
 fn build_facts_node(name: &str, plan: &rspot_core::SourcePlan, ctx: &RenderCtx<'_>) -> Option<TreeNode> {
     if plan.facts.is_empty() {
         return None;
     }
 
-    let mut facts_node = TreeNode::new("facts".to_string());
+    let heading = Style::new()
+        .fg(Color::BrightBlack)
+        .paint("facts (extracted from each file)", ctx.color);
+    let mut facts_node = TreeNode::new(heading);
 
     for fact in &plan.facts {
         let fact_expansions =
@@ -279,7 +323,10 @@ fn build_per_file_rules_node(name: &str, plan: &rspot_core::SourcePlan, ctx: &Re
         return None;
     }
 
-    let mut rules_node = TreeNode::new("rules (per file)".to_string());
+    let heading = Style::new()
+        .fg(Color::BrightBlack)
+        .paint("rules (checked per file)", ctx.color);
+    let mut rules_node = TreeNode::new(heading);
 
     for rule in &plan.rules {
         rules_node = rules_node.child(build_forbid_node(name, rule, ctx));
@@ -308,7 +355,12 @@ fn render_cross_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut CommandIo<'
         root = root.child(build_cross_step_node(idx, step, &labels, ctx));
     }
 
-    let _ = writeln!(io.stdout, "{}\n", root.render());
+    render_section(
+        &root,
+        "Builds derived facts and cross-fact fields in dependency order before later rules run.",
+        ctx.color,
+        io,
+    );
 }
 
 fn build_cross_step_node(idx: usize, step: &CrossEvalStep, labels: &[String], ctx: &RenderCtx<'_>) -> TreeNode {
@@ -317,7 +369,7 @@ fn build_cross_step_node(idx: usize, step: &CrossEvalStep, labels: &[String], ct
 
     if let Some(deps) = ctx.suite.cross_plan.dependencies.get(idx) {
         for &dep in deps {
-            let text = format!("after {}. {}", dep + 1, labels[dep]);
+            let text = format!("runs after step {}. {}", dep + 1, labels[dep]);
 
             node = node.child(TreeNode::new(dim.paint(&text, ctx.color)));
         }
@@ -393,15 +445,197 @@ fn render_cross_rules_phase(step_num: usize, ctx: &RenderCtx<'_>, io: &mut Comma
         root = root.child(build_require_any_node(rule, ctx));
     }
 
-    let _ = writeln!(io.stdout, "{}\n", root.render());
+    render_section(
+        &root,
+        "Runs after all target files are scanned and derived facts are computed.",
+        ctx.color,
+        io,
+    );
 }
 
-fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
+fn render_section(root: &TreeNode, subtitle: &str, color: bool, io: &mut CommandIo<'_>) {
+    let rendered = render_tree(root, color);
+    let dim = Style::new().fg(Color::BrightBlack);
+    let pad = if color { "  " } else { "" };
+    let mut lines = rendered.splitn(2, '\n');
+    let heading = lines.next().unwrap_or_default();
+    let _ = writeln!(io.stdout, "{heading}");
+    let _ = writeln!(io.stdout, "{pad}{}", dim.paint(subtitle, color));
+
+    if let Some(body) = lines.next() {
+        let _ = writeln!(io.stdout, "\n{body}\n");
+    } else {
+        let _ = writeln!(io.stdout);
+    }
+}
+
+fn render_tree(root: &TreeNode, color: bool) -> String {
+    let spaced = insert_tree_spacers(&root.render());
+
+    if !color {
+        return spaced;
+    }
+
+    let dim = Style::new().fg(Color::BrightBlack);
+
+    spaced
+        .lines()
+        .enumerate()
+        .map(|(idx, line)| {
+            if idx == 0 {
+                return format!("  {line}");
+            }
+
+            let split = tree_prefix_len(line);
+            let (prefix, rest) = line.split_at(split);
+
+            format!("  {}{rest}", dim.paint(prefix, true))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// Inserts a blank continuation line before or after any multi-line sibling so blocks breathe
+// while flat lists of single-line items stay compact.
+fn insert_tree_spacers(rendered: &str) -> String {
+    let lines: Vec<&str> = rendered.lines().collect();
+
+    if lines.len() <= 1 {
+        return rendered.to_string();
+    }
+
+    let depths: Vec<usize> = lines.iter().enumerate().map(|(idx, line)| tree_depth(idx, line)).collect();
+    let mut output = vec![lines[0].to_string()];
+    let mut prev_state: Vec<Option<bool>> = Vec::new();
+
+    for idx in 1..lines.len() {
+        let depth = depths[idx];
+        let has_children = idx + 1 < lines.len() && depths[idx + 1] > depth;
+
+        if prev_state.len() <= depth {
+            prev_state.resize(depth + 1, None);
+        }
+
+        if let Some(prev_multiline) = prev_state[depth]
+            && (prev_multiline || has_children)
+        {
+            output.push(spacer_prefix(lines[idx]));
+        }
+
+        output.push(lines[idx].to_string());
+        prev_state[depth] = Some(has_children);
+        prev_state.truncate(depth + 1);
+    }
+
+    output.join("\n")
+}
+
+fn tree_depth(idx: usize, line: &str) -> usize {
+    if idx == 0 {
+        return 0;
+    }
+
+    let mut offset = 0;
+    let mut depth = 1;
+
+    while let Some(rest) = line.get(offset..) {
+        if rest.starts_with("│   ") {
+            offset += "│   ".len();
+            depth += 1;
+        } else if rest.starts_with("    ") {
+            offset += "    ".len();
+            depth += 1;
+        } else {
+            break;
+        }
+    }
+
+    depth
+}
+
+fn spacer_prefix(line: &str) -> String {
+    let mut offset = 0;
+
+    while let Some(rest) = line.get(offset..) {
+        if rest.starts_with("│   ") {
+            offset += "│   ".len();
+        } else if rest.starts_with("    ") {
+            offset += "    ".len();
+        } else {
+            break;
+        }
+    }
+
+    format!("{}│", &line[..offset])
+}
+
+fn tree_prefix_len(line: &str) -> usize {
+    let mut offset = 0;
+
+    while let Some(rest) = line.get(offset..) {
+        if rest.starts_with("│   ") {
+            offset += "│   ".len();
+        } else if rest.starts_with("    ") {
+            offset += "    ".len();
+        } else if rest.starts_with("├── ") {
+            return offset + "├── ".len();
+        } else if rest.starts_with("└── ") {
+            return offset + "└── ".len();
+        } else if rest == "│" {
+            return offset + "│".len();
+        } else {
+            break;
+        }
+    }
+
+    offset
+}
+
+fn render_summary(suite: &CompiledSuite, color: bool, io: &mut CommandIo<'_>) {
+    let _ = writeln!(io.stdout, "{}", format_plan_summary(suite, color));
+}
+
+fn format_plan_summary(suite: &CompiledSuite, color: bool) -> String {
+    let (errors, warnings, infos) = count_suite_severities(suite);
+    let mut metrics = collect_summary_metrics(suite);
+
+    if !color {
+        let total_rules = errors + warnings + infos;
+
+        metrics.push(format_rule_totals(total_rules, errors, warnings, infos));
+
+        return format!("Summary: {}.", metrics.join(", "));
+    }
+
+    let title = format!(
+        "{} {}",
+        Style::new().bold().fg(Color::Green).paint("✓", true),
+        Style::new().bold().fg(Color::Green).paint("Summary", true)
+    );
+    let mut items = vec![
+        format_severity_count(
+            errors,
+            if errors == 1 { "error" } else { "errors" },
+            Severity::Error,
+            true,
+        ),
+        format_severity_count(
+            warnings,
+            if warnings == 1 { "warning" } else { "warnings" },
+            Severity::Warn,
+            true,
+        ),
+        format_severity_count(infos, "info", Severity::Info, true),
+    ];
+
+    items.extend(metrics);
+
+    format_summary_footer(&title, &items)
+}
+
+fn collect_summary_metrics(suite: &CompiledSuite) -> Vec<String> {
     let sources = suite.plans.len();
     let facts: usize = suite.plans.iter().map(|plan| plan.facts.len()).sum();
-    let (errors, warnings, infos) = count_suite_severities(suite);
-    let total_rules = errors + warnings + infos;
-
     let mut parts = vec![plural(sources, "source", "sources")];
 
     if facts > 0 {
@@ -428,8 +662,7 @@ fn render_summary(suite: &CompiledSuite, io: &mut CommandIo<'_>) {
         parts.push(plural(suite.patterns.len(), "pattern", "patterns"));
     }
 
-    parts.push(format_rule_totals(total_rules, errors, warnings, infos));
-    let _ = writeln!(io.stdout, "Summary: {}.", parts.join(", "));
+    parts
 }
 
 fn count_suite_severities(suite: &CompiledSuite) -> (usize, usize, usize) {

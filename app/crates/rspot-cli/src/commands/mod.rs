@@ -7,6 +7,7 @@ mod analyze;
 mod inspect;
 mod parse;
 mod plan;
+mod style;
 mod test;
 mod tokenize;
 

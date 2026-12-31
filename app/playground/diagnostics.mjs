@@ -27,12 +27,7 @@ function diagnosticCard(item, context, options = {}) {
   const content = dom("div", undefined, "diagnostic-body");
   content.append(dom("p", item.message, "diagnostic-message"));
   const meta = dom("div", undefined, "diagnostic-meta");
-  meta.append(dom("span", item.ruleId, "rule-id"));
-  const position = item.startLine ? `${item.startLine}:${item.startColumn}`
-    : item.span ? `${item.span.start}..${item.span.end}` : "";
-  const label = `${item.path ?? "Workspace"}${position ? `:${position}` : ""}`;
-  meta.append(item.span ? spanLink(label, item, context, "diagnostic-location")
-    : dom("span", label, "diagnostic-location"));
+  meta.append(dom("span", "ID:", "diagnostic-field-label"), dom("span", item.ruleId, "rule-id"));
   if (item.fix) {
     if (!options.suppressed && typeof context.applyFix === "function") {
       const button = dom("button", "Apply fix", "fix-action");
@@ -45,11 +40,31 @@ function diagnosticCard(item, context, options = {}) {
     }
   }
   content.append(meta);
+  if (item.why) {
+    const why = dom("p", undefined, "diagnostic-why");
+    why.append(dom("span", "Why? ", "diagnostic-field-label"), document.createTextNode(item.why));
+    content.append(why);
+  }
+  const position = item.startLine ? `${item.startLine}:${item.startColumn}`
+    : item.span ? `${item.span.start}..${item.span.end}` : "";
+  const label = `${item.path ?? "Workspace"}${position ? `:${position}` : ""}`;
+  const pathRow = dom("div", undefined, "diagnostic-field");
+  pathRow.append(
+    dom("span", "Path:", "diagnostic-field-label"),
+    item.span ? spanLink(label, item, context, "diagnostic-location") : dom("span", label, "diagnostic-location"),
+  );
+  content.append(pathRow);
   const file = item.kind === "definition" ? context.definitions?.find(file => file.path === item.path)
     ?? { text: context.definition }
     : context.files.find(file => file.path === item.path);
   if (file && item.span) content.append(preview(file, item.span));
-  if (item.why) content.append(dom("p", item.why, "diagnostic-why"));
+  const tags = item.tags ?? context.ruleTags?.get(item.ruleId) ?? [];
+  if (tags.length) {
+    const tagRow = dom("div", undefined, "diagnostic-tags");
+    tagRow.append(dom("span", "Tags:", "diagnostic-tags-label"));
+    for (const tag of tags) tagRow.append(dom("span", tag, "diagnostic-tag"));
+    content.append(tagRow);
+  }
   card.append(icon, content, dom("span", severity === "warn" ? "warning" : severity, "diagnostic-level"));
   return card;
 }
@@ -75,8 +90,10 @@ export function renderDiagnostics(container, items, context) {
         const card = diagnosticCard(entry.diagnostic, context, { suppressed: true });
         card.className += " suppressed";
         const note = entry.reason ? `suppressed: ${entry.reason}` : `suppressed at line ${entry.directiveLine}`;
-        card.querySelector(".diagnostic-why")?.remove();
-        card.children[1].append(dom("p", note, "diagnostic-why"));
+        const whyNode = card.querySelector(".diagnostic-why");
+        const noteNode = dom("p", note, "diagnostic-why");
+        if (whyNode) whyNode.replaceWith(noteNode);
+        else card.children[1].append(noteNode);
         container.append(card);
       }
     }

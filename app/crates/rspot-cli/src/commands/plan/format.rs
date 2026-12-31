@@ -13,6 +13,7 @@ use rspot_core::{
 use rspot_output::TreeNode;
 
 use super::RenderCtx;
+use crate::commands::style::{severity_style, severity_symbol};
 
 pub(super) fn attach_expansions<'a>(
     mut node: TreeNode,
@@ -41,18 +42,16 @@ pub(super) fn build_group_node(rule: &GroupRule, ctx: &RenderCtx<'_>) -> TreeNod
     } else {
         let list: Vec<&str> = rule.counts.iter().map(|entry| entry.key.as_str()).collect();
 
-        format!(" [{}]", list.join(", "))
+        format!(" [also counts: {}]", list.join(", "))
     };
 
-    let label = format!(
-        "{}  {}  group {}.{} by ({}){counts}{}",
-        severity_badge(rule.severity, ctx.color),
-        name,
+    let detail = format!(
+        "groups {}.{} by ({}) and checks counts{counts}",
         rule.target_source,
         rule.target_fact,
-        rule.by.join(", "),
-        format_tags(&rule.tags)
+        rule.by.join(", ")
     );
+    let label = format_rule_label(rule.severity, name, &detail, &format_tags(&rule.tags), ctx.color);
 
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
     let expansions = ctx
@@ -66,16 +65,13 @@ pub(super) fn build_group_node(rule: &GroupRule, ctx: &RenderCtx<'_>) -> TreeNod
 
 pub(super) fn build_query_node(rule: &QueryRule, ctx: &RenderCtx<'_>) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
-    let filter = if rule.filter.is_some() { " (where)" } else { "" };
-    let label = format!(
-        "{}  {}  for each {} in {}.{}{filter}{}",
-        severity_badge(rule.severity, ctx.color),
-        name,
-        rule.var,
-        rule.source,
-        rule.fact,
-        format_tags(&rule.tags)
-    );
+    let filter = if rule.filter.is_some() {
+        " when condition holds"
+    } else {
+        ""
+    };
+    let detail = format!("checks each {}.{} fact{filter}", rule.source, rule.fact);
+    let label = format_rule_label(rule.severity, name, &detail, &format_tags(&rule.tags), ctx.color);
 
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
     let expansions = ctx
@@ -89,38 +85,26 @@ pub(super) fn build_query_node(rule: &QueryRule, ctx: &RenderCtx<'_>) -> TreeNod
 
 pub(super) fn build_require_any_node(rule: &RequireAnyRule, ctx: &RenderCtx<'_>) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
-    let label = format!(
-        "{}  {}  require any {}.{}{}",
-        severity_badge(rule.severity, ctx.color),
-        name,
-        rule.source,
-        rule.fact,
-        format_tags(&rule.tags)
-    );
+    let detail = format!("requires at least one {}.{} fact", rule.source, rule.fact);
+    let label = format_rule_label(rule.severity, name, &detail, &format_tags(&rule.tags), ctx.color);
 
     attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color)
 }
 
 pub(super) fn build_forbid_node(source_name: &str, rule: &ForbidRule, ctx: &RenderCtx<'_>) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
-    let mut details = vec!["forbid pattern".to_string()];
+    let mut detail = "flags matching code pattern".to_string();
 
     if rule.filter.is_some() {
-        details.push("(where)".to_string());
+        detail.push_str(" when condition holds");
     }
 
     if let Some(capture) = &rule.report {
-        details.push(format!("report {capture}"));
+        detail.push_str(&format!(", report {capture}"));
     }
 
-    let label = format!(
-        "{}  {}  {}{}{}",
-        severity_badge(rule.severity, ctx.color),
-        name,
-        details.join(" "),
-        format_tags(&rule.tags),
-        format_excludes(&rule.excludes),
-    );
+    let extras = format!("{}{}", format_tags(&rule.tags), format_excludes(&rule.excludes));
+    let label = format_rule_label(rule.severity, name, &detail, &extras, ctx.color);
 
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
     let node = attach_fix(node, rule.fix.as_ref(), ctx.color);
@@ -139,17 +123,15 @@ pub(super) fn build_fact_rule_node(
     deferred: bool,
 ) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
-    let filter = if rule.filter.is_some() { " (where)" } else { "" };
-    let timing = if deferred { " [after derive/compute]" } else { "" };
-    let label = format!(
-        "{}  {}  for each {} in {}{filter}{timing}{}{}",
-        severity_badge(rule.severity, ctx.color),
-        name,
-        rule.var,
-        rule.fact_name,
-        format_tags(&rule.tags),
-        format_excludes(&rule.excludes)
-    );
+    let filter = if rule.filter.is_some() {
+        " when condition holds"
+    } else {
+        ""
+    };
+    let timing = if deferred { " (after derive/compute)" } else { "" };
+    let detail = format!("checks each {} fact{filter}{timing}", rule.fact_name);
+    let extras = format!("{}{}", format_tags(&rule.tags), format_excludes(&rule.excludes));
+    let label = format_rule_label(rule.severity, name, &detail, &extras, ctx.color);
 
     let node = attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color);
     let expansions = ctx.suite.expansions.iter().filter(|entry| {
@@ -161,48 +143,40 @@ pub(super) fn build_fact_rule_node(
 
 pub(super) fn build_unique_node(source_name: &str, rule: &UniqueRule, ctx: &RenderCtx<'_>) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
-    let label = format!(
-        "{}  {}  unique {source_name}.{} by ({}){}{}",
-        severity_badge(rule.severity, ctx.color),
-        name,
+    let detail = format!(
+        "requires unique {source_name}.{} by ({})",
         rule.fact_name,
-        rule.keys.join(", "),
-        format_tags(&rule.tags),
-        format_excludes(&rule.excludes)
+        rule.keys.join(", ")
     );
+    let extras = format!("{}{}", format_tags(&rule.tags), format_excludes(&rule.excludes));
+    let label = format_rule_label(rule.severity, name, &detail, &extras, ctx.color);
 
     attach_why(TreeNode::new(label), rule.why.as_ref(), ctx.color)
 }
 
 pub(super) fn build_join_node(rule: &JoinRule, ctx: &RenderCtx<'_>) -> TreeNode {
     let name = ctx.suite.interner.resolve(rule.id);
-    let kind = match rule.kind {
-        JoinKind::Require => "require",
-        JoinKind::Forbid => "forbid",
-    };
-
     let on = if rule.on.is_empty() {
         String::new()
     } else {
         format!(" on ({})", rule.on.join(", "))
     };
-
-    let label = format!(
-        "{}  {}  {kind} {}.{} {} {}.{}{on}{}",
-        severity_badge(rule.severity, ctx.color),
-        name,
-        rule.left_source,
-        rule.left_fact,
-        relation_label(rule.relation),
-        rule.right_source,
-        rule.right_fact,
-        format_tags(&rule.tags)
-    );
+    let left = format!("{}.{}", rule.left_source, rule.left_fact);
+    let right = format!("{}.{}", rule.right_source, rule.right_fact);
+    let detail = match (rule.kind, rule.relation) {
+        (JoinKind::Require, JoinRelation::Matching) => format!("requires every {left} to match a {right}{on}"),
+        (JoinKind::Require, relation) => {
+            format!("requires every {left} to be {} {right}{on}", relation_label(relation))
+        }
+        (JoinKind::Forbid, relation) => format!("forbids {left} {} {right}{on}", relation_label(relation)),
+    };
+    let label = format_rule_label(rule.severity, name, &detail, &format_tags(&rule.tags), ctx.color);
 
     let mut node = TreeNode::new(label);
+    let dim = Style::new().fg(Color::BrightBlack);
 
     for exemption in &rule.exemptions {
-        node = node.child(TreeNode::new(format_exemption(exemption)));
+        node = node.child(TreeNode::new(dim.paint(&format_exemption(exemption), ctx.color)));
     }
 
     let node = attach_why(node, rule.why.as_ref(), ctx.color);
@@ -213,6 +187,20 @@ pub(super) fn build_join_node(rule: &JoinRule, ctx: &RenderCtx<'_>) -> TreeNode 
         .filter(|entry| entry.kind == "join" && entry.owner == name);
 
     attach_expansions(node, expansions, "expanded unless", ctx.color)
+}
+
+fn format_rule_label(severity: Severity, name: &str, detail: &str, extras: &str, color: bool) -> String {
+    let badge = severity_badge(severity, color);
+
+    if color {
+        let dim = Style::new().fg(Color::BrightBlack);
+        let id = Style::new().bold().paint(name, true);
+        let body = dim.paint(&format!("{detail}{extras}"), true);
+
+        format!("{badge} {id}  {body}")
+    } else {
+        format!("{badge}  {name}  {detail}{extras}")
+    }
 }
 
 fn attach_why(node: TreeNode, why: Option<&MessageTemplate>, color: bool) -> TreeNode {
@@ -492,10 +480,14 @@ pub(super) fn plural(count: usize, singular: &str, plural: &str) -> String {
 }
 
 fn severity_badge(severity: Severity, color: bool) -> String {
+    if color {
+        return severity_style(severity).paint(severity_symbol(severity), true);
+    }
+
     match severity {
-        Severity::Error => Style::new().fg(Color::Red).bold().paint("error", color),
-        Severity::Warn => Style::new().fg(Color::Yellow).paint("warn ", color),
-        Severity::Info => Style::new().fg(Color::Blue).paint("info ", color),
+        Severity::Error => "error".to_string(),
+        Severity::Warn => "warn ".to_string(),
+        Severity::Info => "info ".to_string(),
     }
 }
 
@@ -505,7 +497,7 @@ fn relation_label(relation: JoinRelation) -> &'static str {
         JoinRelation::Within => "within",
         JoinRelation::Before => "before",
         JoinRelation::After => "after",
-        JoinRelation::SameLine => "same line as",
+        JoinRelation::SameLine => "on the same line as",
         JoinRelation::Adjacent => "adjacent to",
     }
 }

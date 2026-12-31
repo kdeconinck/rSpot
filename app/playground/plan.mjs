@@ -9,6 +9,44 @@ function plural(count, singular, many) {
   return `${count} ${count === 1 ? singular : many}`;
 }
 
+function formatRelation(relation) {
+  return relation === "same line as" ? "on the same line as" : relation;
+}
+
+function formatPerFileRuleDetail(rule) {
+  if (rule.kind === "forbid") {
+    let text = "flags matching code pattern";
+    if (rule.hasFilter) text += " when condition holds";
+    const report = /report\s+(\S+)/u.exec(rule.detail ?? "");
+    if (report) text += `, report ${report[1]}`;
+    return text;
+  }
+  if (rule.kind === "for each") {
+    const match = /^for each \S+ in (\S+)/u.exec(rule.detail ?? "");
+    const fact = match ? match[1] : rule.detail;
+    return `checks each ${fact} fact${rule.hasFilter ? " when condition holds" : ""}`;
+  }
+  return rule.detail ?? "";
+}
+
+/** Collects deduplicated rule tags by rule ID from a compiled plan response. */
+export function collectRuleTags(plan) {
+  const map = new Map();
+  const add = (id, tags) => {
+    if (!id || !tags?.length) return;
+    const list = map.get(id) ?? [];
+    for (const tag of tags) if (!list.includes(tag)) list.push(tag);
+    map.set(id, list);
+  };
+  for (const source of plan?.sources ?? []) for (const rule of source.rules ?? []) add(rule.id, rule.tags);
+  for (const rule of plan?.uniqueRules ?? []) add(rule.ruleId, rule.tags);
+  for (const rule of plan?.joins ?? []) add(rule.ruleId, rule.tags);
+  for (const rule of plan?.groups ?? []) add(rule.ruleId, rule.tags);
+  for (const rule of plan?.queries ?? []) add(rule.ruleId, rule.tags);
+  for (const rule of plan?.requireAny ?? []) add(rule.ruleId, rule.tags);
+  return map;
+}
+
 function collectRuleCounts(plan) {
   const counts = { error: 0, warn: 0, info: 0 };
   const add = sev => { counts[sev] = (counts[sev] ?? 0) + 1; };
@@ -17,6 +55,7 @@ function collectRuleCounts(plan) {
   for (const rule of plan.joins ?? []) add(rule.severity);
   for (const rule of plan.groups ?? []) add(rule.severity);
   for (const rule of plan.queries ?? []) add(rule.severity);
+  for (const rule of plan.requireAny ?? []) add(rule.severity);
   return counts;
 }
 
@@ -25,7 +64,7 @@ function collectCrossRules(plan) {
   for (const rule of plan.uniqueRules ?? []) {
     items.push({
       id: rule.ruleId, severity: rule.severity, kind: "unique",
-      detail: `unique ${rule.source}.${rule.fact} by (${rule.by.join(", ")})`,
+      detail: `requires unique ${rule.source}.${rule.fact} by (${rule.by.join(", ")})`,
       tags: rule.tags ?? [], excludes: rule.excludes ?? [], exemptions: [], why: rule.why, raw: rule,
     });
   }
@@ -33,32 +72,45 @@ function collectCrossRules(plan) {
     for (const rule of (source.rules ?? []).filter(entry => entry.deferred)) {
       items.push({
         id: rule.id, severity: rule.severity, kind: "deferred",
-        detail: `${rule.detail} [after derive/compute]`,
+        detail: `${formatPerFileRuleDetail(rule)} (after derive/compute)`,
         tags: rule.tags ?? [], excludes: rule.excludes ?? [], exemptions: [], why: rule.why, fix: rule.fix, raw: rule,
       });
     }
   }
   for (const rule of plan.joins ?? []) {
     const key = rule.on?.length ? ` on (${rule.on.join(", ")})` : "";
+    const relation = formatRelation(rule.relation);
+    const detail = rule.kind === "require"
+      ? rule.relation === "matching"
+        ? `requires every ${rule.left} to match a ${rule.right}${key}`
+        : `requires every ${rule.left} to be ${relation} ${rule.right}${key}`
+      : `forbids ${rule.left} ${relation} ${rule.right}${key}`;
     items.push({
       id: rule.ruleId, severity: rule.severity, kind: rule.kind,
-      detail: `${rule.kind} ${rule.left} ${rule.relation} ${rule.right}${key}`,
+      detail,
       tags: rule.tags ?? [], excludes: [], exemptions: rule.exemptionLabels ?? [], why: rule.why, raw: rule,
     });
   }
   for (const rule of plan.groups ?? []) {
-    const extra = rule.counts?.length ? ` [${rule.counts.join(", ")}]` : "";
+    const extra = rule.counts?.length ? ` [also counts: ${rule.counts.join(", ")}]` : "";
     items.push({
       id: rule.ruleId, severity: rule.severity, kind: "group",
-      detail: `group ${rule.target} by (${rule.by.join(", ")})${extra}`,
+      detail: `groups ${rule.target} by (${rule.by.join(", ")}) and checks counts${extra}`,
       tags: rule.tags ?? [], excludes: [], exemptions: [], why: rule.why, raw: rule,
     });
   }
   for (const rule of plan.queries ?? []) {
-    const where = rule.hasFilter ? " (where)" : "";
+    const where = rule.hasFilter ? " when condition holds" : "";
     items.push({
       id: rule.ruleId, severity: rule.severity, kind: "for each",
-      detail: `for each ${rule.var} in ${rule.target}${where}`,
+      detail: `checks each ${rule.target} fact${where}`,
+      tags: rule.tags ?? [], excludes: [], exemptions: [], why: rule.why, raw: rule,
+    });
+  }
+  for (const rule of plan.requireAny ?? []) {
+    items.push({
+      id: rule.ruleId, severity: rule.severity, kind: "require any",
+      detail: `requires at least one ${rule.target} fact`,
       tags: rule.tags ?? [], excludes: [], exemptions: [], why: rule.why, raw: rule,
     });
   }
@@ -102,7 +154,7 @@ function renderPipelineOverview(container, plan, crossRules) {
   const text = totalRules
     ? `This suite defines ${plural(totalRules, "rule", "rules")} (${summary.join(", ")}).`
     : "This suite defines no rules yet.";
-  card.append(dom("p", text, "plan-lead"));
+  card.append(dom("p", `${text} Dry run: shows what will run without scanning any files.`, "plan-lead"));
   container.append(card);
 }
 
@@ -257,7 +309,7 @@ function renderSources(container, sources, query) {
 
     if (item.facts?.length) {
       const block = dom("div", undefined, "plan-subblock");
-      block.append(dom("span", "Facts", "plan-sublabel"));
+      block.append(dom("span", "Facts (extracted from each file)", "plan-sublabel"));
       const chips = dom("div", undefined, "plan-chips");
       for (const fact of item.facts) chips.append(dom("span", factLabel(fact), "field-chip"));
       block.append(chips);
@@ -267,8 +319,10 @@ function renderSources(container, sources, query) {
     const perFileRules = (item.rules ?? []).filter(rule => !rule.deferred);
     if (perFileRules.length) {
       const block = dom("div", undefined, "plan-subblock");
-      block.append(dom("span", "Rules (per file)", "plan-sublabel"));
-      for (const rule of perFileRules) block.append(renderRuleRow(rule));
+      block.append(dom("span", "Rules (checked per file)", "plan-sublabel"));
+      for (const rule of perFileRules) {
+        block.append(renderRuleRow({ ...rule, detail: formatPerFileRuleDetail(rule) }));
+      }
       node.append(block);
     }
 
@@ -294,7 +348,9 @@ function renderCrossPlan(container, steps, stepNumber, query) {
     if (step.on?.length) chips.push(`on (${step.on.join(", ")})`);
     if (step.maxDepth != null) chips.push(`max depth ${step.maxDepth}`);
     if (step.hasFilter) chips.push("filtered (where)");
-    for (const dep of step.dependencies ?? []) chips.push(`after ${dep + 1}. ${labels.get(dep) ?? dep}`);
+    for (const dep of step.dependencies ?? []) {
+      chips.push(`runs after step ${dep + 1}. ${labels.get(dep) ?? dep}`);
+    }
     if (chips.length) {
       const list = dom("div", undefined, "plan-chips");
       for (const label of chips) list.append(dom("span", label, "plan-chip"));

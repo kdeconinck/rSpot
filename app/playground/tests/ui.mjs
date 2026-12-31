@@ -540,3 +540,59 @@ test("click_apply_fix_on_card_updates_file_and_reruns", async () => {
   // Assert.
   assert.match(get("status").textContent, /Applied fix for .+OrderModule\.cs/);
 });
+
+test("load_shipguard_part_11_renders_rule_tags_on_fixable_findings", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=shipguard_part_11" } });
+  const findBody = node => node.className === "diagnostic-body" ? node
+    : node.children.map(findBody).find(Boolean);
+  // Act.
+  const body = findBody(get("output"));
+  const metaIndex = body.children.findIndex(node => node.className === "diagnostic-meta");
+  const whyIndex = body.children.findIndex(node => node.className === "diagnostic-why");
+  const pathIndex = body.children.findIndex(node => node.className === "diagnostic-field");
+  const tagsNode = body.children.at(-1);
+  // Assert.
+  assert.match(text(body.children[metaIndex]), /ID:.*Apply fix/);
+  if (whyIndex >= 0) {
+    assert.equal(whyIndex, metaIndex + 1);
+    assert.match(text(body.children[whyIndex]), /^Why\?/);
+    assert.equal(pathIndex, whyIndex + 1);
+  } else {
+    assert.equal(pathIndex, metaIndex + 1);
+  }
+  assert.match(text(body.children[pathIndex]), /Path:/);
+  assert.equal(tagsNode.className, "diagnostic-tags");
+  assert.deepEqual(tagsNode.children.map(node => node.textContent), ["Tags:", "style"]);
+  assert.equal(tagsNode.children[1].className, "diagnostic-tag");
+});
+
+test("load_routes_example_orders_id_why_and_path_fields", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=routes" } });
+  const findBody = node => node.className === "diagnostic-body" ? node
+    : node.children.map(findBody).find(Boolean);
+  // Act.
+  const body = findBody(get("output"));
+  const metaIndex = body.children.findIndex(node => node.className === "diagnostic-meta");
+  const whyIndex = body.children.findIndex(node => node.className === "diagnostic-why");
+  const pathIndex = body.children.findIndex(node => node.className === "diagnostic-field");
+  // Assert.
+  assert.match(text(body.children[metaIndex]), /ID:\s*DUPLICATE_ROUTE/);
+  assert.equal(whyIndex, metaIndex + 1);
+  assert.match(text(body.children[whyIndex]), /Why\?/);
+  assert.equal(pathIndex, whyIndex + 1);
+  assert.match(text(body.children[pathIndex]), /Path:\s*routes\/users\.api:6:1/);
+});
+
+test("click_plan_on_require_any_example_renders_plain_english_and_rule", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=require_any" } });
+  // Act.
+  await get("views").children.find(node => node.dataset.operation === "plan").click();
+  const output = text(get("output"));
+  // Assert.
+  assert.match(output, /Dry run: shows what will run without scanning any files\./);
+  assert.match(output, /requires at least one .* fact/);
+  assert.match(output, /This suite defines 1 rule/);
+});
