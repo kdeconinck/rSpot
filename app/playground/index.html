@@ -249,6 +249,12 @@
     <div class="dialog-actions"><button id="cancel-example" class="secondary">Keep editing</button>
       <button id="confirm-load" class="primary">Load example</button></div>
   </dialog>
+  <dialog id="example-not-found" aria-labelledby="example-not-found-heading">
+    <span class="eyebrow">LOAD EXAMPLE</span>
+    <h2 id="example-not-found-heading">Example not found</h2>
+    <p>The requested example <code id="missing-example-name"></code> could not be found.</p>
+    <div class="dialog-actions"><button id="close-example-not-found" type="button" class="primary">OK</button></div>
+  </dialog>
   <dialog id="rename-dialog" aria-labelledby="rename-heading">
     <span class="eyebrow">WORKSPACE</span><h2 id="rename-heading">Rename file</h2>
     <form id="rename-form"><label for="rename-path">Relative path</label>

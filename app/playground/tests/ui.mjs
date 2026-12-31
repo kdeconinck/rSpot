@@ -61,6 +61,7 @@ async function loadUI(overrides = {}) {
   };
   get("auto-run").checked = false;
   get("example").value = "routes";
+  get("example").options = [{ value: "" }, { value: "shipguard_part_1" }, { value: "shipguard_part_11" }];
   get("severity").value = "all";
   for (const [operation, label] of [
     ["analyze", "Diagnostics"], ["plan", "Plan"], ["tokenize", "Tokens"], ["parse", "Parse Tree"],
@@ -90,15 +91,26 @@ function text(node) {
 
 test("load_bundle_query_example_loads_requested_workspace", async () => {
   // Arrange.
+  const location = { search: "?example=shipguard_part_1" };
+  // Act.
+  const { get } = await loadUI({ location });
+  // Assert.
+  assert.equal(get("example").value, "shipguard_part_1");
+  assert.match(get("definition").value, /ShipGuard/);
+});
+
+test("load_bundle_deep_link_example_resets_dropdown_to_default", async () => {
+  // Arrange.
   const location = { search: "?example=allowed_regions" };
   // Act.
   const { get } = await loadUI({ location });
   // Assert.
-  assert.equal(get("example").value, "allowed_regions");
+  assert.equal(get("example").value, "");
   assert.match(get("definition").value, /DISALLOWED_REGION/);
+  assert.equal(get("example-not-found").open, undefined);
 });
 
-test("load_bundle_unknown_query_example_opens_blank_workspace", async () => {
+test("load_bundle_unknown_query_example_opens_blank_workspace_and_modal", async () => {
   // Arrange.
   const location = { search: "?example=does_not_exist" };
   // Act.
@@ -106,6 +118,17 @@ test("load_bundle_unknown_query_example_opens_blank_workspace", async () => {
   // Assert.
   assert.equal(get("example").value, "");
   assert.equal(get("definition").value, "");
+  assert.equal(get("example-not-found").open, true);
+  assert.equal(get("missing-example-name").textContent, '"does_not_exist"');
+});
+
+test("click_close_example_not_found_dismisses_modal", async () => {
+  // Arrange.
+  const { get } = await loadUI({ location: { search: "?example=does_not_exist" } });
+  // Act.
+  await get("close-example-not-found").click();
+  // Assert.
+  assert.equal(get("example-not-found").open, false);
 });
 
 test("load_bundle_without_query_opens_blank_workspace", async () => {

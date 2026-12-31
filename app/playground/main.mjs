@@ -14,12 +14,21 @@ import { resetOpenTabs, showEditor } from "./tabs.mjs";
 import { createOverview } from "./overview.mjs";
 import { applyAllFixes, applySingleFix } from "./fix.mjs";
 
-function initialExample() {
+function initialExampleState() {
   try {
-    const name = new URLSearchParams(globalThis.location?.search ?? "").get("example");
-    if (name && Object.hasOwn(exampleDescriptions, name)) return name;
+    const raw = new URLSearchParams(globalThis.location?.search ?? "").get("example");
+    if (!raw) return { name: "", missing: "" };
+    if (Object.hasOwn(exampleDescriptions, raw)) return { name: raw, missing: "" };
+    return { name: "", missing: raw };
   } catch { /* Ignore unavailable or malformed location objects. */ }
-  return "";
+  return { name: "", missing: "" };
+}
+
+function syncExamplePicker(name) {
+  const picker = get("example");
+  const options = picker.options ? [...picker.options] : picker.querySelectorAll?.("option") ?? [];
+  const hasOption = Boolean(name) && options.some(option => option.value === name);
+  picker.value = hasOption ? name : "";
 }
 
 function isBlankWorkspace(workspace) {
@@ -27,7 +36,7 @@ function isBlankWorkspace(workspace) {
 }
 
 const get = id => document.getElementById(id);
-const startExample = initialExample();
+const { name: startExample, missing: missingExample } = initialExampleState();
 const initialWorkspace = startExample ? exampleWorkspace(startExample) : { definition: "", files: [] };
 const app = { workspace: initialWorkspace, selected: 0, dirty: false, activeEditor: "definition" };
 app.definitionPath = "rules.rspot";
@@ -349,7 +358,8 @@ async function applyWorkspaceFixes() {
 }
 
 Object.assign(app, { status, select, selectDefinition, replace, changed });
-get("example").value = startExample;
+syncExamplePicker(startExample);
+get("close-example-not-found").addEventListener("click", () => get("example-not-found").close());
 wireProject(app);
 wireLayout();
 for (const id of ["rules-file", "definition-tab"]) get(id).addEventListener("click", () => {
@@ -409,6 +419,11 @@ try {
   get("run").disabled = false;
   await run();
   await overview.refresh();
+  if (missingExample) {
+    get("missing-example-name").textContent = `"${missingExample}"`;
+    get("example-not-found").showModal();
+    status(`Example "${missingExample}" was not found`, true);
+  }
 } catch (error) {
   status(`Cannot load WebAssembly: ${error.message}`, true);
 }
